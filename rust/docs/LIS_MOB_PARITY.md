@@ -143,13 +143,13 @@ This also prevents the generic hostile fallback from adding a melee goal and aut
 
 ## Droid Boss form-chain recovery (2026-12-22)
 
-The compiled `EntityDroidBoss` death hook now drives the original arena transition: a form-0 death creates twelve form-1 replacements at the recovered coordinates and sends the red Familiar Voice message to players inside the source arena. When a form-1 Droid Boss is the last remaining Droid Boss loaded in the current dimension, the runtime creates the registered Urogo entity at the recovered final position and sends Urogo's gold message. The Urogo spawn is omitted with an explicit warning when its registry mapping cannot be resolved; Droid Boss clone behavior remains available. The adapter validates the fixture's `BossForm` key, form methods, twelve boss constructions, position calls, message constants, and coordinate constants.
+The compiled `EntityDroidBoss` death hook now drives the original arena transition: a form-0 death creates twelve form-1 replacements at the recovered coordinates and sends the red Familiar Voice message to players inside the source arena. When a form-1 Droid Boss is the last remaining Droid Boss loaded in the current dimension (matching the source's world-wide class count), the runtime creates the registered Urogo entity at the recovered final position and sends Urogo's gold message. The Urogo spawn is omitted with an explicit warning when its registry mapping cannot be resolved; Droid Boss clone behavior remains available. The adapter validates the fixture's `BossForm` key and form methods, one clone allocation inside the source loop, twelve owner-qualified Droid Boss position calls, one Urogo allocation and position call, both form-setter calls, message constants, and coordinate constants.
 
 ## Fixed compiled boss attack recovery (2026-12-22)
 
 Compiled max-health attacks are now scanned for every registered entity, not only deviants detected through a Supermutation Rod. A fixed `dealMaxHealth` divisor is emitted without introducing a synthetic mutation field; mutation-scaled profiles still require recovered mutation state. The LIS `EntityDroidBoss` fixture confirms its ordinary mob attack applies the target's maximum-health divisor of 20 (5% per hit).
 
-This is attack parity only. Droid Boss's compiled form/death chain is still outstanding: its first death spawns twelve form-1 copies at hard-coded arena positions, and the final form conditionally creates Urogo. Those encounter transitions are not marked complete by the attack recovery.
+Droid Boss's form/death transitions are now emitted by `DroidBossEvents`: form 0 creates twelve form-1 copies at the recovered positions, and the final form conditionally creates Urogo. Remaining verification is in-game lifecycle and multiplayer behavior, including confirming that the persistent `BossForm` tag reproduces Urogo's original internal `setForm(1)` behavior.
 
 
 ## Hostile player targeting with specialized prey goals (2026-12-22)

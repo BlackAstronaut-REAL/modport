@@ -73,7 +73,7 @@ fn invocation_count_for_owner(
         };
         let index = u16::from_be_bytes([bytes[0], bytes[1]]);
         class.member_reference(index).is_some_and(|(owner, name, _)| {
-            simple_name(owner) == expected_owner
+            simple_name(&owner) == expected_owner
                 && expected_names.iter().any(|expected| name == *expected)
         })
     }).count())
