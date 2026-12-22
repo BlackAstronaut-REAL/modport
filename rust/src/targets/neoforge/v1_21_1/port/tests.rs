@@ -4084,9 +4084,14 @@ mod legacy_mob_attack_event_regression_tests {
             "com.example", &entity, None, None, false, false, false,
             None, Some(&attack), None, None, &[],
         );
+        assert!(java.contains("doHurtTarget"), "generated entity omitted attack override:\\n{java}");
+        assert!(
+            java.contains("CombatDamage.dealMaxHealthDamage"),
+            "generated entity omitted fixed max-health damage call:\\n{java}"
+        );
         assert!(java.contains(
             "CombatDamage.dealMaxHealthDamage(this, livingTarget, Math.max(1, (int)Math.round(20D + 0D * 0)))"
-        ));
+        ), "unexpected fixed max-health expression:\\n{java}");
         assert!(!java.contains("getLegacyMutation()"));
     }
 
