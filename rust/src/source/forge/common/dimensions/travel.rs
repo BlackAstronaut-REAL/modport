@@ -98,9 +98,14 @@ pub fn write_village_sets(output_root: &Path, mod_id: &str, java_files: &BTreeMa
   "use_expansion_hack": true
 }}
 "#))?;
+            // Stay clear of the dimension's merged code-structure set when the mod has one.
+            let sibling = format!("code_dim_dim_{}", dim.slug);
+            let exclusion = if worldgen.join(format!("structure_set/{sibling}.json")).is_file() {
+                format!(r#", "exclusion_zone": {{ "other_set": "{mod_id}:{sibling}", "chunk_count": 5 }}"#)
+            } else { String::new() };
             fs::write(worldgen.join(format!("structure_set/{id}.json")), format!(r#"{{
   "structures": [ {{ "structure": "{mod_id}:{id}", "weight": 1 }} ],
-  "placement": {{ "type": "minecraft:random_spread", "spacing": {spacing}, "separation": {separation}, "salt": {salt} }}
+  "placement": {{ "type": "minecraft:random_spread", "spacing": {spacing}, "separation": {separation}, "salt": {salt}{exclusion} }}
 }}
 "#))?;
             written += 1;

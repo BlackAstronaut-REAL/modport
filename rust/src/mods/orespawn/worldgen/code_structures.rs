@@ -877,6 +877,9 @@ pub fn write_code_structures(
     ];
     if any_structure { written.push(format!("src/main/java/{}/worldgen/CodeTemplateStructure.java", package.replace('.', "/"))); }
     let feature_type = format!("{mod_id}:code_structure");
+    // Custom-dimension structures share one structure set per dimension: each random_spread cell holds exactly one
+    // structure (weighted by the original per-chunk odds), so structures from different sets cannot pile up.
+    let merged_dims = merged_dimension_groups(structures, dim_biomes);
     for s in structures {
         let mut files: Vec<(String, Vec<u8>)> = if s.nbt.len() == 1 {
             vec![(format!("data/{mod_id}/structure/code/{}.nbt", s.name), s.nbt[0].clone())]
@@ -917,11 +920,9 @@ pub fn write_code_structures(
                 let salt = s.name.bytes().fold(0x811c9dc5u32, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193)) & 0x7fff_ffff;
                 let set = json!({ "structures": [{ "structure": format!("{mod_id}:code_{}", s.name), "weight": 1 }],
                     "placement": { "type": "minecraft:random_spread", "spacing": spacing, "separation": (spacing / 2).max(1), "salt": salt } });
-                for (path, value) in [
-                    (format!("data/{mod_id}/worldgen/structure/code_{}.json", s.name), structure),
-                    (format!("data/{mod_id}/worldgen/structure_set/code_{}.json", s.name), set),
-                ] {
-                    files.push((path, serde_json::to_vec_pretty(&value)?));
+                files.push((format!("data/{mod_id}/worldgen/structure/code_{}.json", s.name), serde_json::to_vec_pretty(&structure)?));
+                if !is_merged_structure(s) {
+                    files.push((format!("data/{mod_id}/worldgen/structure_set/code_{}.json", s.name), serde_json::to_vec_pretty(&set)?));
                 }
             } else {
                 let configured = json!({ "type": feature_type, "config": {
@@ -955,7 +956,52 @@ pub fn write_code_structures(
             written.push(relative);
         }
     }
+    for (dim, members) in &merged_dims {
+        let density: f64 = members.iter().map(|(_, chance)| 1.0 / (*chance as f64)).sum();
+        let spacing = ((1.0 / density).sqrt().round() as i32).max(3);
+        let separation = ((spacing as f64 * 0.6).ceil() as i32).clamp(1, spacing - 1);
+        let salt = dim.bytes().fold(0x811c9dc5u32, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193)) & 0x7fff_ffff;
+        let entries: Vec<serde_json::Value> = members.iter().map(|(name, chance)| json!({
+            "structure": format!("{mod_id}:code_{name}"),
+            "weight": ((100000.0 / (*chance as f64)).round() as i64).max(1),
+        })).collect();
+        let mut placement = json!({
+            "type": "minecraft:random_spread", "spacing": spacing, "separation": separation, "salt": salt });
+        // Keep clear of a dimension's own structure set (for example its villages) when one exists.
+        let suffix = dim.strip_prefix("dim_").unwrap_or(dim);
+        if let Ok(listing) = fs::read_dir(resources_root.join(format!("data/{mod_id}/worldgen/structure_set"))) {
+            let other = listing.flatten().filter_map(|entry| entry.path().file_stem().and_then(|n| n.to_str()).map(str::to_owned))
+                .find(|name| !name.starts_with("code_") && name.ends_with(suffix));
+            if let Some(other) = other {
+                placement["exclusion_zone"] = json!({ "other_set": format!("{mod_id}:{other}"), "chunk_count": 4 });
+            }
+        }
+        let set = json!({ "structures": entries, "placement": placement });
+        let relative = format!("data/{mod_id}/worldgen/structure_set/code_dim_{dim}.json");
+        let path = resources_root.join(&relative);
+        if let Some(parent) = path.parent() { fs::create_dir_all(parent)?; }
+        fs::write(&path, serde_json::to_vec_pretty(&set)?)?;
+        written.push(relative);
+    }
     Ok(written)
+}
+
+fn is_merged_structure(s: &CodeStructure) -> bool {
+    s.as_structure && s.chance > 0 && !s.dims.is_empty() && !s.base_world
+}
+
+/// Structures per custom dimension (keyed by the dimension's biome name without namespace) with their odds.
+fn merged_dimension_groups(structures: &[CodeStructure], dim_biomes: &BTreeMap<String, String>) -> BTreeMap<String, Vec<(String, i32)>> {
+    let mut groups: BTreeMap<String, Vec<(String, i32)>> = BTreeMap::new();
+    for s in structures.iter().filter(|s| is_merged_structure(s)) {
+        for dim in &s.dims {
+            let Some(biome) = dim_biomes.get(dim) else { continue };
+            let key = biome.rsplit(':').next().unwrap_or(biome).to_owned();
+            let members = groups.entry(key).or_default();
+            if !members.iter().any(|(name, _)| name == &s.name) { members.push((s.name.clone(), s.chance)); }
+        }
+    }
+    groups
 }
 
 #[cfg(test)]
