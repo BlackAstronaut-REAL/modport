@@ -269,7 +269,7 @@ mod tests {
             entity_class:"EntityDragon".into(),renderer_class:"RenderDragon".into(),
             model_class:"ModelDragon".into(),model_args:Vec::new(),renderer_args:Vec::new(),
             shadow_size:1.2,visual_scale:1.5,texture_refs:Vec::new(),mutation_texture_refs:Default::default(),
-            source_class:"RenderRegistry".into(),source_offset:0
+            source_class:"RenderRegistry".into(),source_offset:0,hidden:false
         }
     }
 

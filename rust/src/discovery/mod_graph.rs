@@ -37,6 +37,9 @@ pub struct RendererRegistration {
     pub source_class: String,
     #[serde(default)]
     pub source_offset: usize,
+    /// The original renderer draws nothing (empty doRender, null texture): the entity is invisible.
+    #[serde(default)]
+    pub hidden: bool,
 }
 fn default_shadow() -> f64 { 0.5 }
 fn default_scale() -> f64 { 1.0 }
@@ -636,6 +639,7 @@ fn parse_registration_call(
     textures.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
     mutation_textures.extend(source_mutation_texture_references(raw_args));
 
+    let hidden = renderer_sources(&renderer, index).and_then(|path| java_texts.get(&path)).map_or(false, |text| renderer_draws_nothing(text));
     Some(RendererRegistration {
         entity_class: entity,
         renderer_class: renderer,
@@ -648,7 +652,17 @@ fn parse_registration_call(
         mutation_texture_refs: mutation_textures,
         source_class: java_path.file_name().and_then(|v| v.to_str()).unwrap_or("").to_owned(),
         source_offset: offset,
+        hidden,
     })
+}
+
+fn renderer_draws_nothing(text: &str) -> bool {
+    let Some(start) = text.find("func_76986_a(") else { return false };
+    let _ = start;
+    let draw = cached_regex(r"func_76986_a\([^)]*\)\s*\{([^{}]*)\}").expect("fixed doRender regex");
+    let bodies: Vec<String> = draw.captures_iter(text).map(|found| found[1].trim().to_owned()).collect();
+    !bodies.is_empty() && bodies.iter().all(|body| body.is_empty())
+        && cached_regex(r"func_110775_a\([^)]*\)\s*\{\s*return\s+null\s*;").map_or(false, |re| re.is_match(text))
 }
 
 fn source_attribute_number(source: &str, attribute_names: &[&str]) -> Option<f64> {
@@ -1249,6 +1263,7 @@ fn compiled_registration_from_call(
         mutation_texture_refs: BTreeMap::new(),
         source_class: source_class.to_owned(),
         source_offset: offset,
+        hidden: false,
     })
 }
 

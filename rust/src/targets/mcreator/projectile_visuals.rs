@@ -725,6 +725,7 @@ mod tests {
             mutation_texture_refs: Default::default(),
             source_class: "ClientRenderers".to_owned(),
             source_offset: 0,
+            hidden: false,
         };
         let arrow = RendererRegistration {
             entity_class: "ModArrowEntity".to_owned(),

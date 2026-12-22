@@ -910,6 +910,7 @@ mod tests {
             ]),
             source_class: "RenderDeviantPiglin.java".to_owned(),
             source_offset: 0,
+            hidden: false,
         };
         let generated = generate_entity_renderers_java(
             "com.example", "example", temp.path(), &[entity.clone()], &[], &[], &[], &[],

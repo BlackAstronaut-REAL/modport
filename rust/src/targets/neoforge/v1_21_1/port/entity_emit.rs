@@ -1530,6 +1530,10 @@ public final class ModEntityRenderers {
         } else {
             texture_return
         };
+        if renderer_registrations.iter().any(|registration| registration.hidden && compact(&registration.entity_class) == compact(&entity.class_name)) {
+            body.push_str(&format!("        event.registerEntityRenderer(ModEntities.{field}.get(), net.minecraft.client.renderer.entity.NoopRenderer::new);\n"));
+            continue;
+        }
         if compact(&entity.class_name).contains("multiverseghost") {
             body.push_str(&format!(r#"        event.registerEntityRenderer(ModEntities.{field}.get(), context -> {{
             net.minecraft.client.model.PlayerModel<{class_name}> ghostModel =

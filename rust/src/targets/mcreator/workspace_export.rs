@@ -625,7 +625,7 @@ mod tests {
             entity_class:"EntityWingBeast".into(),renderer_class:"RenderWingBeast".into(),
             model_class:"ModelWing".into(),model_args:Vec::new(),renderer_args:Vec::new(),
             shadow_size:0.5,visual_scale:1.0,texture_refs:vec!["ModelWing.png".into()],mutation_texture_refs:Default::default(),
-            source_class:"RenderRegistry".into(),source_offset:0
+            source_class:"RenderRegistry".into(),source_offset:0,hidden:false
         };
         let metadata = EntityMetadata {
             class_name:"EntityWingBeast".into(),display_name:"Wing Beast".into(),registry_name:"wing_beast".into(),
