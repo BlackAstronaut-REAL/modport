@@ -45,6 +45,12 @@ fn has_utf8(class: &ClassFile, expected: &str) -> bool {
     })
 }
 
+fn has_utf8_fragment(class: &ClassFile, expected: &str) -> bool {
+    class.constant_pool.iter().any(|entry| {
+        matches!(entry, Some(ConstantPoolEntry::Utf8(value)) if value.contains(expected))
+    })
+}
+
 fn has_double(class: &ClassFile, expected: f64) -> bool {
     class.constant_pool.iter().any(|entry| {
         matches!(entry, Some(ConstantPoolEntry::Double(value)) if (*value - expected).abs() < 1.0e-8)
@@ -119,7 +125,7 @@ pub fn discover_droid_boss_plan(
     if !has_utf8(&class, "BossForm")
         || !has_utf8(&class, "Familiar Voice: You didn't really think this would be that easy?")
         || !has_utf8(&class, "Urogo: Enough of this! Just surrender.")
-        || !has_utf8(&class, "EntityUrogo")
+        || !has_utf8_fragment(&class, "EntityUrogo")
     {
         return None;
     }
