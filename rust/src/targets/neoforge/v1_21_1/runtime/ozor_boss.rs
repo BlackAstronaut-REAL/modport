@@ -157,7 +157,7 @@ mod tests{
   for s in ["tickMovement(Mob b)","chooseNewMove(Mob b)","tickFireModes(Mob b)","announceMode(Mob b",
    "fireLaser(Mob b","tickIllusion(Mob b)","beginIllusion(Mob b)","performIllusion(Mob b)","randomArenaPosition(Mob b)",
    "spawnDecoys(Mob b","clearDecoys(Mob b)","tickDecoy(Entity e)","applyProtected(Mob b)","removeProtected(Mob b)",
-   "onLifeConsumed(Entity e","new int[] {30,50,5}","new int[] {300,120,200}",
+   "onLifeConsumed(Entity e","LASERS={30,50,5}","DURATIONS={300,120,200}",
    "ResourceLocation.fromNamespaceAndPath(NeoForgeMod.MOD_ID, \"laser_blast\")"]{assert!(java.contains(s),"missing {s}");}
   assert!(java.contains("private static final int MIN_X=-3,MIN_Y=60,MIN_Z=-149,MAX_X=52"));
   assert!(java.contains("Ozor: Embrace Illusion..."));assert!(java.contains("Ozor is at "));
