@@ -1199,13 +1199,16 @@ pub fn scan_legacy_mob_interactions_with_compiled(
                 }
                 report.supermutation_ai.push(behavior);
             }
-            let source_attack = classes.get(class_name)
-                .and_then(|class_source| source_mutation_attack_behavior(class_name, &class_source.source));
-            let compiled_attack = compiled.get(class_name)
-                .and_then(|class| compiled_mutation_attack_behavior(class_name, class));
-            if let Some(attack) = source_attack.or(compiled_attack) {
-                report.mutation_attacks.push(attack);
-            }
+        }
+    }
+    for entity in entities {
+        let class_name = simple_class_name(&entity.class_name);
+        let source_attack = classes.get(class_name)
+            .and_then(|class_source| source_mutation_attack_behavior(&entity.class_name, &class_source.source));
+        let compiled_attack = compiled.get(class_name)
+            .and_then(|class| compiled_mutation_attack_behavior(&entity.class_name, class));
+        if let Some(attack) = source_attack.or(compiled_attack) {
+            report.mutation_attacks.push(attack);
         }
     }
     report.supermutation_ai.sort_by(|a, b| a.entity_class.cmp(&b.entity_class));
@@ -1359,6 +1362,31 @@ mod tests {
             warnings: Vec::new(),
             behavior: Default::default(),
         }
+    }
+
+    #[test]
+    fn recovers_compiled_droid_boss_fixed_max_health_attack_outside_supermutation() {
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/lost-infinity-1.12.2/xol/lostinfinity/mob/entity/boss/EntityDroidBoss.class");
+        let entities = vec![entity(
+            "EntityDroidBoss",
+            "lostinfinity:droid_boss",
+            "EntityMob",
+        )];
+        let class_paths = BTreeMap::from([("EntityDroidBoss".to_owned(), fixture)]);
+        let report = scan_legacy_mob_interactions_with_compiled(
+            &[],
+            &[],
+            &BTreeMap::new(),
+            &entities,
+            &class_paths,
+        );
+        assert_eq!(report.mutation_attacks.len(), 1, "{:?}", report.warnings);
+        let attack = &report.mutation_attacks[0];
+        assert_eq!(attack.entity_class, "EntityDroidBoss");
+        assert_eq!(attack.divisor_base, 20.0);
+        assert_eq!(attack.divisor_per_mutation, 0.0);
+        assert!(!attack.deals_true_damage);
     }
 
     #[test]

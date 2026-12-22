@@ -4059,6 +4059,38 @@ mod legacy_mob_attack_event_regression_tests {
     }
 
     #[test]
+    fn fixed_compiled_max_health_attack_does_not_require_mutation_state() {
+        use crate::conversion::entities::legacy_interactions::LegacyMutationAttackBehavior;
+        use crate::discovery::mod_graph::{EntityBehavior, EntityMetadata};
+
+        let entity = EntityMetadata {
+            class_name: "EntityDroidBoss".into(),
+            display_name: "Droid Boss".into(),
+            registry_name: "droid_boss".into(),
+            superclass: "EntityMob".into(),
+            width: 1.5, height: 3.2, health: 1000.0,
+            movement_speed: 0.4, attack_damage: 1.0, armor: 1.0,
+            follow_range: 64.0, xp: 5, fire_immune: false,
+            water_mob: false, flying_mob: false, ai_classes: Vec::new(),
+            warnings: Vec::new(), behavior: EntityBehavior::default(),
+        };
+        let attack = LegacyMutationAttackBehavior {
+            entity_class: "EntityDroidBoss".into(),
+            divisor_base: 20.0,
+            divisor_per_mutation: 0.0,
+            deals_true_damage: false,
+        };
+        let java = generate_entity_java_with_mutation(
+            "com.example", &entity, None, None, false, false, false,
+            None, Some(&attack), None, None, &[],
+        );
+        assert!(java.contains(
+            "CombatDamage.dealMaxHealthDamage(this, livingTarget, Math.max(1, (int)Math.round(20D + 0D * 0)))"
+        ));
+        assert!(!java.contains("getLegacyMutation()"));
+    }
+
+    #[test]
     fn generated_mutable_ranged_goal_tracks_supermutation_delay_without_vanilla_fixed_interval() {
         use crate::conversion::entities::legacy_interactions::LegacySupermutationAiBehavior;
         use crate::discovery::mod_graph::{EntityBehavior, EntityMetadata};

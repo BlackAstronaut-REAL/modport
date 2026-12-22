@@ -1,6 +1,6 @@
 # Lost Infinity mob parity
 
-Last audited: 2026-12-21
+Last audited: 2026-12-22
 
 This file tracks recovered mob behavior separately from weapon parity. A generic
 AI-goal mapping means the source/bytecode scanner can preserve that task when it
@@ -60,7 +60,7 @@ custom entity target, and the unregistered-custom fallback.
 
 | Area | Current source-backed coverage | Remaining verification |
 |---|---|---|
-| Entity AI | Recovered goal registrations, inherited selectors, target tasks, mutation-scaled ranged cadence, ten additional generic goals, and 20 additional vanilla/custom target mappings; inherited tameable/breedable traits now select CREATURE instead of MONSTER | Compare target selection, priority conflicts, navigation, and custom goals in-world |
+| Entity AI | Recovered goal registrations, inherited selectors, target tasks, mutation-scaled ranged cadence, ten additional generic goals, 20 additional vanilla/custom target mappings, inherited tameable/breedable categories, and fixed compiled max-health mob attacks (including Droid Boss's 1/20 hit) | Compare target selection, priority conflicts, navigation, and custom goals in-world |
 | Multi-life | Dynamic life limits, persistent mutation state, owner-reactive life removal, final-life transitions, final-death spawn/effects and fixed item drops; compiled Ozor 150-life + arena-card drop and Vycellia 100-life caps are regression-tested | Exercise full life reset/consumption and multiplayer behavior |
 | Ozor boss | 150-life lifecycle and arena bounds are recovered; bytecode confirms three laser modes, a timed illusion phase, 12 arena decoys, and decoy fade cleanup | Implement and verify laser cadence/projectiles, phase transition, decoy spawn/fade, and protection timing |
 | Deviants | Mutation attack scaling, supermutation movement/ranged behavior, projectile factory and impact baseline | Verify each mutation stage's model, attacks, sounds, and particles |
@@ -138,3 +138,10 @@ Custom `EntityLaserBlast` form/damage behavior still needs its own impact class 
 Entity registration now consumes the inherited `tameable` and `breedable` traits recovered by the shared entity graph when choosing `MobCategory`. A registered child whose custom superclass is `EntityMultiLivesTameable` (or another custom tameable/breedable base) is emitted as `CREATURE` even when neither its own class name nor immediate superclass contains the word `animal`.
 
 This also prevents the generic hostile fallback from adding a melee goal and automatic Player target selector to a tameable/breedable entity with no recovered combat goals. Regression coverage checks both `TamableAnimal` and `Animal` generated bases and verifies that neither receives the hostile fallback solely because its inherited base has a custom name. These are generation-level checks; original-world behavior still needs in-game comparison.
+
+
+## Fixed compiled boss attack recovery (2026-12-22)
+
+Compiled max-health attacks are now scanned for every registered entity, not only deviants detected through a Supermutation Rod. A fixed `dealMaxHealth` divisor is emitted without introducing a synthetic mutation field; mutation-scaled profiles still require recovered mutation state. The LIS `EntityDroidBoss` fixture confirms its ordinary mob attack applies the target's maximum-health divisor of 20 (5% per hit).
+
+This is attack parity only. Droid Boss's compiled form/death chain is still outstanding: its first death spawns twelve form-1 copies at hard-coded arena positions, and the final form conditionally creates Urogo. Those encounter transitions are not marked complete by the attack recovery.

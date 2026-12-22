@@ -79,11 +79,19 @@ if !legacy_mob_interactions.is_empty() {
         let ranged_updates = legacy_mob_interactions.supermutation_ai.iter()
             .filter(|behavior| behavior.ranged_attack_delay_base.is_some())
             .count();
-        let mutation_attacks = legacy_mob_interactions.mutation_attacks.len();
         warnings.push(format!(
-            "Supermutation supports synchronized mutation state and recovered stage textures, applies {movement_updates} mutation-scaled movement update(s), emits {ranged_updates} mutation-scaled mutable ranged goal(s), and carries {mutation_attacks} mutation-scaled max-health attack profile(s)."
+            "Supermutation supports synchronized mutation state and recovered stage textures, applies {movement_updates} mutation-scaled movement update(s), and emits {ranged_updates} mutation-scaled mutable ranged goal(s)."
         ));
     }
+}
+if !legacy_mob_interactions.mutation_attacks.is_empty() {
+    let fixed = legacy_mob_interactions.mutation_attacks.iter()
+        .filter(|attack| attack.divisor_per_mutation == 0.0)
+        .count();
+    let scaled = legacy_mob_interactions.mutation_attacks.len() - fixed;
+    warnings.push(format!(
+        "Recovered {fixed} fixed and {scaled} mutation-scaled max-health attack profile(s) from registered entity attack methods."
+    ));
 }
 let legacy_potion_effects = crate::conversion::combat::potion_effects::discover_legacy_potion_effects(roots, &graph.class_files);
 let legacy_effect_fields: BTreeSet<String> = legacy_potion_effects.iter()

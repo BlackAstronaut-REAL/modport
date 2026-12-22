@@ -274,6 +274,12 @@ pub(super) fn compiled_mutation_attack_behavior(
     class: &ClassFile,
 ) -> Option<LegacyMutationAttackBehavior> {
     for method in &class.methods {
+        if !matches!(
+            method.name.as_str(),
+            "func_70652_k" | "attackEntityAsMob" | "doHurtTarget" | "hitEntity" | "hit"
+        ) {
+            continue;
+        }
         let Some(code) = method.code.as_ref() else { continue; };
         let Ok(instructions) = decode_instructions(&code.code) else { continue; };
 
@@ -302,6 +308,36 @@ pub(super) fn compiled_mutation_attack_behavior(
                         divisor_base: base,
                         divisor_per_mutation: per_mutation,
                         deals_true_damage: true,
+                    });
+                }
+            }
+        }
+
+        let has_mutation_state = instructions.iter().any(|instruction| {
+            if !matches!(instruction.opcode, 0xb6..=0xb9) { return false; }
+            let Some(bytes) = instruction.operands.get(0..2) else { return false; };
+            class.member_reference(u16::from_be_bytes([bytes[0], bytes[1]]))
+                .is_some_and(|(_, name, _)| name == "getMutation")
+        });
+        if !has_mutation_state {
+            let fixed_damage_index = instructions.iter().enumerate().find_map(|(index, instruction)| {
+                if !matches!(instruction.opcode, 0xb6..=0xb9) { return None; }
+                let bytes = instruction.operands.get(0..2)?;
+                let (_, name, descriptor) =
+                    class.member_reference(u16::from_be_bytes([bytes[0], bytes[1]]))?;
+                (name == "dealMaxHealth" && descriptor.split(')').next().is_some_and(|args| args.ends_with('I')))
+                    .then_some(index)
+            });
+            if let Some(damage_index) = fixed_damage_index {
+                let divisor = instructions[..damage_index].iter().rev().take(10)
+                    .find_map(|instruction| compiled_integer_constant(class, instruction))
+                    .filter(|value| (1..=4096).contains(value));
+                if let Some(divisor) = divisor {
+                    return Some(LegacyMutationAttackBehavior {
+                        entity_class: entity_class.to_owned(),
+                        divisor_base: divisor as f64,
+                        divisor_per_mutation: 0.0,
+                        deals_true_damage: false,
                     });
                 }
             }

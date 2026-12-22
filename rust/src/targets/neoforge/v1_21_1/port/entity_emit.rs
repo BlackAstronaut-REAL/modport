@@ -939,21 +939,28 @@ pub(super) fn generate_entity_java_with_mutation(
     } else {
         String::new()
     };
-    let mutation_attack_code = mutation_attack.map(|attack| {
-        if attack.deals_true_damage {
-            format!(
-                "        if (!this.level().isClientSide() && target instanceof net.minecraft.world.entity.LivingEntity livingTarget) {{\n            var damageResult = {package}.combat.CombatDamage.dealTrueDamage(this, livingTarget, (float)(livingTarget.getMaxHealth() * ({base}D + {per}D * this.getLegacyMutation())));\n            hit = damageResult.didSuccessfulHit();\n        }}\n",
-                base = attack.divisor_base,
-                per = attack.divisor_per_mutation,
-            )
-        } else {
-            format!(
-                "        if (!this.level().isClientSide() && target instanceof net.minecraft.world.entity.LivingEntity livingTarget) {{\n            var damageResult = {package}.combat.CombatDamage.dealMaxHealthDamage(this, livingTarget, Math.max(1, (int)Math.round({base}D + {per}D * this.getLegacyMutation())), 1.0F);\n            hit = damageResult.didSuccessfulHit();\n        }}\n",
-                base = attack.divisor_base,
-                per = attack.divisor_per_mutation,
-            )
-        }
-    }).unwrap_or_default();
+    let mutation_attack_code = mutation_attack
+        .filter(|attack| has_mutation_state || attack.divisor_per_mutation == 0.0)
+        .map(|attack| {
+            let mutation_level = if has_mutation_state {
+                "this.getLegacyMutation()"
+            } else {
+                "0"
+            };
+            if attack.deals_true_damage {
+                format!(
+                    "        if (!this.level().isClientSide() && target instanceof net.minecraft.world.entity.LivingEntity livingTarget) {{\n            var damageResult = {package}.combat.CombatDamage.dealTrueDamage(this, livingTarget, (float)(livingTarget.getMaxHealth() * ({base}D + {per}D * {mutation_level})));\n            hit = damageResult.didSuccessfulHit();\n        }}\n",
+                    base = attack.divisor_base,
+                    per = attack.divisor_per_mutation,
+                )
+            } else {
+                format!(
+                    "        if (!this.level().isClientSide() && target instanceof net.minecraft.world.entity.LivingEntity livingTarget) {{\n            var damageResult = {package}.combat.CombatDamage.dealMaxHealthDamage(this, livingTarget, Math.max(1, (int)Math.round({base}D + {per}D * {mutation_level})), 1.0F);\n            hit = damageResult.didSuccessfulHit();\n        }}\n",
+                    base = attack.divisor_base,
+                    per = attack.divisor_per_mutation,
+                )
+            }
+        }).unwrap_or_default();
     let ai = entity.ai_classes.join(" ").to_ascii_lowercase();
     let has_melee = behavior.tasks.iter().any(|task| {
         let name = task.class_name.to_ascii_lowercase();
