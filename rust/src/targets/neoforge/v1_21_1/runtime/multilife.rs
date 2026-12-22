@@ -194,7 +194,7 @@ pub fn write_multi_life_events_java(output_root: &Path, package: &str, plan: &Na
     let java_root = output_root.join("src/main/java").join(package.replace('.', "/")).join("combat");
     fs::create_dir_all(&java_root)?;
     fs::write(java_root.join("MultiLifeEvents.java"), generate_multi_life_events_java(package, plan))?;
-    let mut generated=vec![format!("src/main/java/{}/combat/MultiLifeEvents.java",package.replace('.','/'))];
+    let mut generated=vec![format!("src/main/java/{}/combat/MultiLifeEvents.java",package.replace('.', "/"))];
     if let Some(ozor)=plan.ozor_boss.as_ref(){
         generated.extend(crate::targets::neoforge::v1_21_1::runtime::ozor_boss::write_ozor_boss_events_java(output_root,package,ozor)?);
     }
