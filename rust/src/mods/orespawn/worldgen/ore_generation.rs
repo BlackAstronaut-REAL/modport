@@ -96,6 +96,16 @@ public class CrystalVeinFeature extends Feature<CrystalVeinFeature.Config> {{
 
     @Override
     public boolean place(FeaturePlaceContext<Config> context) {{
+        long slowStart = System.nanoTime();
+        boolean result = placeTimed(context);
+        long slowMs = (System.nanoTime() - slowStart) / 1000000L;
+        if (slowMs > 250) {{
+            org.slf4j.LoggerFactory.getLogger("orespawn").warn("Slow worldgen feature {{}} took {{}} ms at {{}}", getClass().getSimpleName(), slowMs, context.origin());
+        }}
+        return result;
+    }}
+
+    private boolean placeTimed(FeaturePlaceContext<Config> context) {{
         WorldGenLevel level = context.level();
         Config c = context.config();
         Random random = new Random(context.random().nextLong());
@@ -176,6 +186,16 @@ public class CrystalMazeFeature extends Feature<CrystalMazeFeature.Config> {{
 
     @Override
     public boolean place(FeaturePlaceContext<Config> context) {{
+        long slowStart = System.nanoTime();
+        boolean result = placeTimed(context);
+        long slowMs = (System.nanoTime() - slowStart) / 1000000L;
+        if (slowMs > 250) {{
+            org.slf4j.LoggerFactory.getLogger("orespawn").warn("Slow worldgen feature {{}} took {{}} ms at {{}}", getClass().getSimpleName(), slowMs, context.origin());
+        }}
+        return result;
+    }}
+
+    private boolean placeTimed(FeaturePlaceContext<Config> context) {{
         WorldGenLevel level = context.level();
         Random random = new Random(context.random().nextLong());
         int x0 = context.origin().getX() & ~15;
@@ -476,7 +496,10 @@ pub fn write(output_root: &Path, package: &str, mod_id: &str, java_files: &BTree
             }
         }
         // The per-chunk maze layer (CrystalMaze at the y given in ChunkProviderOreSpawn5).
-        if let (Some(_), Some(stone)) = (java_files.get("CrystalMaze"), crystal_stone.as_ref()) {
+        // LegacyCrystalDungeon (crystal_dungeon.rs) already builds the maze with its chests and spawners; a second feature-built
+        // maze on top of it only doubled the work per chunk, so the feature form is off unless that class was not emitted.
+        let dungeon_emitted = output_root.join("src/main/java").join(package.replace('.', "/")).join("registry/LegacyCrystalDungeon.java").exists();
+        if let (Some(_), Some(stone), false) = (java_files.get("CrystalMaze"), crystal_stone.as_ref(), dungeon_emitted) {
             let y = java_files.get("ChunkProviderOreSpawn5").and_then(|p| fs::read_to_string(p).ok())
                 .and_then(|t| Regex::new(r"buildCrystalMaze\([^,]+,[^,]+,\s*(\d+),").ok().and_then(|re| re.captures(&t).and_then(|c| c[1].parse::<i64>().ok())))
                 .unwrap_or(25);

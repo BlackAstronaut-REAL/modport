@@ -258,8 +258,21 @@ pub fn write_dimension_content(
             "spawners": plains_spawners(explicit_spawns.contains(&dim.slug)), "spawn_costs": {}, "carvers": {}, "features": []
         }))?;
         let feature_type = format!("{mod_id}:code_structure");
+        let flat_generator = dim_json["generator"]["type"] == "minecraft:flat";
         for tree in trees.iter().filter(|t| t.provider.as_deref() == Some(generator) || t.shared_with.iter().any(|p| p == generator)) {
             let id = format!("{}_{}", dim.slug, tree.name);
+            if flat_generator {
+                // Flat generators get their trees from LegacyFlatTrees, placed per new chunk (see flat_trees.rs).
+                let count = tree_count(&dim.slug, &tree.name);
+                put(format!("data/{mod_id}/legacy_flat_trees/{id}.json"), json!({
+                    "dimension": format!("{mod_id}:{}", dim.slug),
+                    "template": format!("{mod_id}:code/{}", tree.name), "variants": tree.variants(),
+                    "offset_x": tree.origin_offset.0, "offset_y": tree.origin_offset.1, "offset_z": tree.origin_offset.2,
+                    "min": count["count"]["min_inclusive"], "max": count["count"]["max_inclusive"],
+                    "chance": tree_rarity(&dim.slug, &tree.name)["chance"],
+                }))?;
+                continue;
+            }
             put(format!("data/{mod_id}/worldgen/configured_feature/{id}.json"), json!({
                 "type": feature_type, "config": {
                     "template": format!("{mod_id}:code/{}", tree.name), "variants": tree.variants(),

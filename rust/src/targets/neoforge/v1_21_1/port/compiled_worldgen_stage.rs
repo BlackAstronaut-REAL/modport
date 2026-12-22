@@ -518,7 +518,15 @@ if crate::mods::orespawn::worldgen::skylands::has_island_generator(&index) {
                                     listed.extend(rest.iter().flat_map(|r| r.biome_fields.iter().filter_map(|f| f.strip_prefix("DIM.")).map(str::to_owned).collect::<Vec<_>>()));
                                     listed
                                 }) {
-                                Ok(files) => generated_resource_files.extend(files),
+                                Ok(files) => {
+                                    if files.iter().any(|f| f.contains("/legacy_flat_trees/")) {
+                                        match crate::source::forge::common::dimensions::flat_trees::write(output_root, &target_package, &target_mod_id) {
+                                            Ok(java) => generated_java_files.extend(java),
+                                            Err(error) => warnings.push(format!("Could not write the flat-dimension tree placer: {error:#}")),
+                                        }
+                                    }
+                                    generated_resource_files.extend(files)
+                                }
                                 Err(error) => warnings.push(format!("Could not write dimension trees and flowers: {error:#}")),
                             }
                         }

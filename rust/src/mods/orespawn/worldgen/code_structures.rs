@@ -682,6 +682,16 @@ public class CodeStructureFeature extends Feature<CodeStructureFeature.Config> {
 
     @Override
     public boolean place(FeaturePlaceContext<Config> context) {{
+        long slowStart = System.nanoTime();
+        boolean result = placeTimed(context);
+        long slowMs = (System.nanoTime() - slowStart) / 1000000L;
+        if (slowMs > 250) {{
+            org.slf4j.LoggerFactory.getLogger("orespawn").warn("Slow worldgen feature {{}} took {{}} ms at {{}}", getClass().getSimpleName(), slowMs, context.origin());
+        }}
+        return result;
+    }}
+
+    private boolean placeTimed(FeaturePlaceContext<Config> context) {{
         Config config = context.config();
         ServerLevel level = context.level().getLevel();
         if (level.getServer() == null) return false;

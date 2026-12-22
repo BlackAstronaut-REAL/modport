@@ -75,7 +75,14 @@ public final class LegacyCrystalDungeon {
         NeoForge.EVENT_BUS.addListener(LegacyCrystalDungeon::onChunk);
     }
 
+    private static final java.util.Map<String, Block> BLOCK_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.Map<String, EntityType<?>> ENTITY_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
+
     private static Block modBlock(String compactName) {
+        return BLOCK_CACHE.computeIfAbsent(compactName, LegacyCrystalDungeon::scanBlock);
+    }
+
+    private static Block scanBlock(String compactName) {
         for (var entry : BuiltInRegistries.BLOCK.entrySet()) {
             ResourceLocation id = entry.getKey().location();
             if (!id.getNamespace().equals("__MOD__")) continue;
@@ -88,6 +95,10 @@ public final class LegacyCrystalDungeon {
     }
 
     private static EntityType<?> modEntity(String compactName) {
+        return ENTITY_CACHE.computeIfAbsent(compactName, LegacyCrystalDungeon::scanEntity);
+    }
+
+    private static EntityType<?> scanEntity(String compactName) {
         for (var entry : BuiltInRegistries.ENTITY_TYPE.entrySet()) {
             ResourceLocation id = entry.getKey().location();
             if (!id.getNamespace().equals("__MOD__")) continue;
