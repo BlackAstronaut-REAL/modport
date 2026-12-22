@@ -509,3 +509,7 @@ The official 1.12.2 source repository states that its source is provided for vie
 
 - OreSpawn mob routing: shared `BiomeGenUtopianPlains` spawn list (17 mobs) is read from its constructor, split into creature/water/ambient lists, and routed to the five biome-backed dimensions; Extreme uses its provider list.
 - OreSpawn skylands: `addIslands`/`Island.create_island` are read to confirm the Islands-dimension island generator; floating mycelium/end-stone/diamond islands are generated statically (1 per 10 chunks, 20-45 blocks above surface). The original drift of the Island entity is not ported.
+
+- [x] Recover Droid Boss's twelve-copy death transition and conditional final Urogo spawn from its compiled `func_70645_a` hook. The generated NeoForge event runtime preserves clone coordinates, BossForm state, arena messages, and the final Urogo spawn location; it warns when Urogo's registry entry cannot be resolved.
+
+- [x] Preserve inherited hostile-player targeting when a hostile child defines an additional nearest-target selector for another species. Generated entities keep both the recovered prey selector and Player targeting; tameable/breedable entities remain excluded. Regression coverage uses a LIS-style deviant targeting Zombies.

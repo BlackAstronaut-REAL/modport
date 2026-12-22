@@ -979,9 +979,6 @@ pub(super) fn generate_entity_java_with_mutation(
                 && !task.args.iter().any(|argument| argument.starts_with("Entity") || argument.ends_with("Player")))
         )
     });
-    let has_nearest_target = behavior.tasks.iter().any(|task| {
-        task.target && task.class_name.to_ascii_lowercase().contains("nearestattackabletarget")
-    }) || ai.contains("nearestattackabletarget");
     let has_hurt_target = behavior.tasks.iter().any(|task| {
         task.target && task.class_name.to_ascii_lowercase().contains("hurtby")
     });
@@ -1032,7 +1029,7 @@ pub(super) fn generate_entity_java_with_mutation(
             if !has_hurt_target {
                 goals.push_str(&format!("        this.targetSelector.addGoal(1, new {g}.target.HurtByTargetGoal(this));\n"));
             }
-            if !behavior.tameable && !has_nearest_target && !has_player_target {
+            if hostile_mob && !behavior.tameable && !has_player_target {
                 goals.push_str(&format!("        this.targetSelector.addGoal(2, new {g}.target.NearestAttackableTargetGoal<>(this, net.minecraft.world.entity.player.Player.class, true));\n"));
             }
         }

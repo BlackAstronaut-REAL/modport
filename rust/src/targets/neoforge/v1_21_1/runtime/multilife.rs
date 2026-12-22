@@ -198,6 +198,9 @@ pub fn write_multi_life_events_java(output_root: &Path, package: &str, plan: &Na
     if let Some(ozor)=plan.ozor_boss.as_ref(){
         generated.extend(crate::targets::neoforge::v1_21_1::runtime::ozor_boss::write_ozor_boss_events_java(output_root,package,ozor)?);
     }
+    if let Some(droid_boss)=plan.droid_boss.as_ref(){
+        generated.extend(crate::targets::neoforge::v1_21_1::runtime::droid_boss::write_droid_boss_events_java(output_root,package,droid_boss)?);
+    }
     Ok(generated)
 }
 

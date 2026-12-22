@@ -7,6 +7,7 @@ use std::path::Path;
 use crate::bytecode::{decode_instructions, ClassFile, ConstantPoolEntry, ConstantValue};
 use crate::source::java::extract_balanced;
 use crate::discovery::mod_graph::{EntityMetadata, ModGraph};
+use crate::mods::lost_infinity::droid_boss::{discover_droid_boss_plan, NativeDroidBossPlan};
 use crate::mods::lost_infinity::ozor_boss::{discover_ozor_boss_plan, NativeOzorBossPlan};
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -72,6 +73,8 @@ pub struct NativeMultiLifePlan {
     pub detected_base_classes: Vec<String>,
     #[serde(default)]
     pub ozor_boss: Option<NativeOzorBossPlan>,
+    #[serde(default)]
+    pub droid_boss: Option<NativeDroidBossPlan>,
 }
 
 #[derive(Debug, Clone)]
@@ -828,8 +831,9 @@ pub fn discover_multi_life_entities(graph: &ModGraph, entities: &[EntityMetadata
     detected_base_classes.sort();
     detected_base_classes.dedup();
     let ozor_boss = discover_ozor_boss_plan(graph, entities);
-    if plans.is_empty() { None } else {
-        Some(NativeMultiLifePlan { entities: plans, detected_base_classes, ozor_boss })
+    let droid_boss = discover_droid_boss_plan(graph, entities);
+    if plans.is_empty() && ozor_boss.is_none() && droid_boss.is_none() { None } else {
+        Some(NativeMultiLifePlan { entities: plans, detected_base_classes, ozor_boss, droid_boss })
     }
 }
 
@@ -1110,6 +1114,7 @@ mod tests {
             }],
             detected_base_classes: vec!["EntityMultiLivesTameable".to_owned()],
             ozor_boss: None,
+            droid_boss: None,
         };
         let java = generate_multi_life_events_java("com.example", &plan);
         assert!(java.contains("EXTRA_LIVES_KEY"));
@@ -1237,6 +1242,7 @@ mod tests {
             }],
             detected_base_classes: vec!["EntityMultipleLives".to_owned()],
             ozor_boss: None,
+            droid_boss: None,
         };
         let java = generate_multi_life_events_java("com.example", &plan);
         assert!(java.contains("nextUsed >= maxLives"));
@@ -1265,6 +1271,7 @@ mod tests {
             }],
             detected_base_classes: vec!["VitalBase".to_owned()],
             ozor_boss: None,
+            droid_boss: None,
         };
         let java = generate_multi_life_events_java("com.example.ported", &plan);
         assert!(java.contains("ModEntities.ENTITY_ANCIENT_GUARDIAN.get()"));

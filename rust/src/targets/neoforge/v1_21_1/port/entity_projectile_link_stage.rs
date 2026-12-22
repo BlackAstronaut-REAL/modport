@@ -64,10 +64,23 @@ if let Ok(index) = crate::discovery::compiled_registry::scan_compiled_registrati
 }
 let mut native_multi_life = crate::conversion::entities::multilife::discover_multi_life_entities(&graph, &native_entities);
 if let Some(life) = native_multi_life.as_ref() {
-    warnings.push(format!(
-        "Recovered persistent multi-life behavior for {} registered entity type(s) from {} source base class(es).",
-        life.entities.len(), life.detected_base_classes.len()
-    ));
+    if !life.entities.is_empty() {
+        warnings.push(format!(
+            "Recovered persistent multi-life behavior for {} registered entity type(s) from {} source base class(es).",
+            life.entities.len(), life.detected_base_classes.len()
+        ));
+    }
+    if let Some(droid_boss) = life.droid_boss.as_ref() {
+        warnings.push(format!(
+            "Recovered Droid Boss's form-0 death transition with {} fixed arena copies and its form-1 encounter transition.",
+            droid_boss.clone_positions.len()
+        ));
+        if droid_boss.urogo_registry_name.is_none() {
+            warnings.push(
+                "Droid Boss's final Urogo spawn was not emitted because EntityUrogo has no resolved registry entry.".to_owned()
+            );
+        }
+    }
     let protected_bosses = life.entities.iter()
         .filter(|entity| entity.minion_protection.is_some()).count();
     if protected_bosses > 0 {

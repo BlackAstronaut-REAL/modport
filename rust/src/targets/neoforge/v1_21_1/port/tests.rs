@@ -2551,6 +2551,38 @@ mod tests {
     }
 
     #[test]
+    fn hostile_custom_prey_target_keeps_inherited_player_targeting() {
+        use crate::discovery::mod_graph::{AiTask, EntityBehavior, EntityMetadata};
+
+        let mut entity = EntityMetadata {
+            class_name: "EntityInheritedDeviant".into(),
+            display_name: "Inherited Deviant".into(),
+            registry_name: "inherited_deviant".into(),
+            superclass: "EntityDeviantMob".into(),
+            width: 1.0, height: 1.8, health: 100.0,
+            movement_speed: 0.3, attack_damage: 8.0, armor: 2.0,
+            follow_range: 32.0, xp: 25, fire_immune: false,
+            water_mob: false, flying_mob: false, ai_classes: Vec::new(),
+            warnings: Vec::new(), behavior: EntityBehavior::default(),
+        };
+        entity.behavior.tasks.push(AiTask {
+            target: true,
+            priority: 3,
+            class_name: "EntityAINearestAttackableTarget".into(),
+            args: vec!["?".into(), "EntityZombie".into(), "false".into()],
+        });
+
+        let java = generate_entity_java("com.example", &entity, None, None);
+        assert!(java.contains(
+            "NearestAttackableTargetGoal<>(this, net.minecraft.world.entity.monster.Zombie.class, true)"
+        ));
+        assert!(java.contains(
+            "NearestAttackableTargetGoal<>(this, net.minecraft.world.entity.player.Player.class, true)"
+        ), "a specialized prey target must not suppress inherited player hostility");
+        assert!(java.contains("MeleeAttackGoal(this, 1.0D, true)"));
+    }
+
+    #[test]
     fn inherited_tameable_and_breedable_mobs_are_creatures_not_hostile_monsters() {
         let mut pet = EntityMetadata {
             class_name: "EntityPickleMan".into(),

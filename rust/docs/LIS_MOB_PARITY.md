@@ -60,9 +60,10 @@ custom entity target, and the unregistered-custom fallback.
 
 | Area | Current source-backed coverage | Remaining verification |
 |---|---|---|
-| Entity AI | Recovered goal registrations, inherited selectors, target tasks, mutation-scaled ranged cadence, ten additional generic goals, 20 additional vanilla/custom target mappings, inherited tameable/breedable categories, and fixed compiled max-health mob attacks (including Droid Boss's 1/20 hit) | Compare target selection, priority conflicts, navigation, and custom goals in-world |
+| Entity AI | Recovered goal registrations, inherited selectors, target tasks, mutation-scaled ranged cadence, ten additional generic goals, 20 additional vanilla/custom target mappings, inherited tameable/breedable categories, fixed compiled max-health mob attacks (including Droid Boss's 1/20 hit), and inherited hostile-player fallback alongside specialized prey targets | Compare target selection, priority conflicts, navigation, and custom goals in-world |
 | Multi-life | Dynamic life limits, persistent mutation state, owner-reactive life removal, final-life transitions, final-death spawn/effects and fixed item drops; compiled Ozor 150-life + arena-card drop and Vycellia 100-life caps are regression-tested | Exercise full life reset/consumption and multiplayer behavior |
 | Ozor boss | 150-life lifecycle and arena bounds are recovered; bytecode confirms three laser modes, a timed illusion phase, 12 arena decoys, and decoy fade cleanup | Implement and verify laser cadence/projectiles, phase transition, decoy spawn/fade, and protection timing |
+| Droid Boss | Compiled 1/20 max-health melee hit; form-0 death creates twelve form-1 copies at recovered arena positions; final form-1 death spawns registered Urogo | In-game lifecycle and multiplayer checks; Urogo's internal form setter remains a separate recovery item |
 | Deviants | Mutation attack scaling, supermutation movement/ranged behavior, projectile factory and impact baseline | Verify each mutation stage's model, attacks, sounds, and particles |
 | Drops | Source-driven and compiled fixed drops, inherited drop behavior, drop-item-only mobs, spider string, king drop blacklist | Random/branching/dynamic drop expressions and loot-table edge cases |
 | Special interactions | Deviation/analyzer items, entity inputs, Pickle Man buff, World Splitter summon/aura, special harvesting and block interactions | Live cooldown, range, ownership, and multiplayer checks |
@@ -89,8 +90,8 @@ boss timing and arena occupancy still need verification.
 
 ## Next recovery targets
 
-- Audit the LIS boss classes (`EntityDroidBoss`, `EntityOzor`, and
-  `EntityVycellia`) for phase transitions, attack scheduling, and death hooks.
+- Continue the remaining LIS boss audit on `EntityOzor` and `EntityVycellia` for
+  phase transitions, attack scheduling, protection timing, and death hooks.
 - Audit `EntityMultiLivesTameable` and its descendants for owner, sit, follow,
   and tame-state edge cases.
 - Expand compiled-only AI recovery only when constructor arguments and target
@@ -140,8 +141,17 @@ Entity registration now consumes the inherited `tameable` and `breedable` traits
 This also prevents the generic hostile fallback from adding a melee goal and automatic Player target selector to a tameable/breedable entity with no recovered combat goals. Regression coverage checks both `TamableAnimal` and `Animal` generated bases and verifies that neither receives the hostile fallback solely because its inherited base has a custom name. These are generation-level checks; original-world behavior still needs in-game comparison.
 
 
+## Droid Boss form-chain recovery (2026-12-22)
+
+The compiled `EntityDroidBoss` death hook now drives the original arena transition: a form-0 death creates twelve form-1 replacements at the recovered coordinates and sends the red Familiar Voice message to players inside the source arena. When a form-1 Droid Boss is the last remaining Droid Boss loaded in the current dimension, the runtime creates the registered Urogo entity at the recovered final position and sends Urogo's gold message. The Urogo spawn is omitted with an explicit warning when its registry mapping cannot be resolved; Droid Boss clone behavior remains available. The adapter validates the fixture's `BossForm` key, form methods, twelve boss constructions, position calls, message constants, and coordinate constants.
+
 ## Fixed compiled boss attack recovery (2026-12-22)
 
 Compiled max-health attacks are now scanned for every registered entity, not only deviants detected through a Supermutation Rod. A fixed `dealMaxHealth` divisor is emitted without introducing a synthetic mutation field; mutation-scaled profiles still require recovered mutation state. The LIS `EntityDroidBoss` fixture confirms its ordinary mob attack applies the target's maximum-health divisor of 20 (5% per hit).
 
 This is attack parity only. Droid Boss's compiled form/death chain is still outstanding: its first death spawns twelve form-1 copies at hard-coded arena positions, and the final form conditionally creates Urogo. Those encounter transitions are not marked complete by the attack recovery.
+
+
+## Hostile player targeting with specialized prey goals (2026-12-22)
+
+Hostile entities that inherit their player hostility from `EntityMob` or a custom hostile base no longer lose player targeting merely because the concrete class also declares a nearest-target goal for another species. The generated entity retains the recovered prey selector and adds the inherited Player selector unless an explicit Player target is already present. Tameable/breedable creatures are excluded from this fallback. A regression test covers a deviant with a Zombie prey selector and verifies that both Zombie and Player targets, plus its inherited melee fallback, are emitted.

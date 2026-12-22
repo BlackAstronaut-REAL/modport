@@ -166,6 +166,8 @@ pub use self::multilife::{generate_multi_life_events_java, write_multi_life_even
 /// NeoForge Ozor boss encounter runtime.
 pub mod ozor_boss;
 pub use self::ozor_boss::{generate_ozor_boss_events_java,write_ozor_boss_events_java};
+pub mod droid_boss;
+pub use self::droid_boss::{generate_droid_boss_events_java, write_droid_boss_events_java};
 
 
 /// Legacy ModelBase motion translator emitted as NeoForge 1.21.1 setupAnim code.
