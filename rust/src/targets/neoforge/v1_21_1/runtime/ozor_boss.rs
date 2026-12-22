@@ -51,7 +51,7 @@ public final class OzorBossEvents{
   if(e.getType()==ModEntities.@ENTITY@.get()&&e instanceof Mob boss)tickBoss(boss);
   if(isDecoy(e))tickDecoy(e);
  }
- private static void tickBoss(Mob b){tickMovement(b);tickFireModes(b);tickIllusion(b);}
+ private static void tickBoss(Mob b){if(b.getPersistentData().getInt(PHASE)==0){tickMovement(b);tickFireModes(b);}tickIllusion(b);}
  private static AABB arena(Entity e){return new AABB(MIN_X,MIN_Y,MIN_Z,MAX_X+1.0D,MAX_Y+1.0D,MAX_Z+1.0D);}
  private static void tickMovement(Mob b){
   CompoundTag d=b.getPersistentData();if(!d.contains(X)||b.tickCount%MOVE==0)chooseNewMove(b);
@@ -65,7 +65,7 @@ public final class OzorBossEvents{
  }
  private static void tickFireModes(Mob b){
   CompoundTag d=b.getPersistentData();int mode=Math.floorMod(d.getInt(MODE),3),timer=Math.max(0,d.getInt(TIMER));
-  if(b.tickCount%LASERS[mode]==0)fireLaser(b,mode==0?0:mode==1?4:5);
+  if(b.tickCount%LASERS[mode]==0)fireLaser(b,mode);
   if(timer>0)timer--;if(timer==0){mode=(mode+1)%3;timer=DURATIONS[(mode+2)%3];}else if(timer==ANN)announceMode(b,(mode+1)%3);
   d.putInt(MODE,mode);d.putInt(TIMER,timer);
  }
@@ -126,7 +126,7 @@ public final class OzorBossEvents{
  public static void onLifeConsumed(Entity e,int used,int max){
   if(e.getType()!=ModEntities.@ENTITY@.get()||used>=max||max<=0)return;int pct=Math.round((max-used)*100.0F/max);
   broadcastArenaMessage(e,"Ozor is at "+pct+"% health.",ChatFormatting.GOLD);
-  if(e.getPersistentData().getInt(PHASE)==1&&e instanceof Mob b){e.getPersistentData().putInt(PHASE,0);clearDecoys(b);b.setNoAi(false);b.setInvisible(false);e.getPersistentData().putInt(IT,RESET);}
+  if(e.getPersistentData().getInt(PHASE)==2&&e instanceof Mob b){e.getPersistentData().putInt(PHASE,0);clearDecoys(b);b.setNoAi(false);b.setInvisible(false);e.getPersistentData().putInt(IT,RESET);}
  }
  private static void broadcastArenaMessage(Entity e,String msg,ChatFormatting color){for(Player p:e.level().getEntitiesOfClass(Player.class,arena(e)))p.sendSystemMessage(Component.literal(msg).withStyle(color));}
  private static void playArenaSound(Entity e,String path,float volume){
