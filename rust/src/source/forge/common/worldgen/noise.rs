@@ -1207,7 +1207,7 @@ public final class LegacyNoiseChunkGenerator extends ChunkGenerator {
                     double lower = min[index] / this.profile.lowerLimitScale;
                     double upper = max[index] / this.profile.upperLimitScale;
                     double blend = (main[index] / 10.0D + 1.0D) / 2.0D;
-                    double density = lerp(blend, lower, upper) - densityOffset;
+                    double density = lerp(Math.max(0.0D, Math.min(1.0D, blend)), lower, upper) - densityOffset;
                     if (y > 29) {
                         double fade = (double)(y - 29) / 3.0D;
                         density = density * (1.0D - fade) + -10.0D * fade;
