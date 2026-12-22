@@ -114,6 +114,23 @@ mod tests{
             field_registry:BTreeMap::from([("xol/lostinfinity/init/PotionInit#PROTECTED".into(),"lostinfinity:protected".into())]),
             ..Default::default()
         };
+        let class_path = g.class_files.get("EntityOzor").unwrap();
+        let class = ClassFile::parse(&std::fs::read(class_path).unwrap()).unwrap();
+        assert_eq!(arena(&class), Some(([-3,60,-149],[52,85,-36])), "arena recovery");
+        assert_eq!(int_return(&class,"getMaxFly"), Some(10), "max flight");
+        let update = ints(&class,"func_70636_d","()V").expect("Ozor tick method should decode");
+        for expected in [70,30,300,20,50,120,5,200,100,10] {
+            assert!(update.contains(&expected), "missing tick constant {expected}; recovered {update:?}");
+        }
+        let movement = ints(&class,"findNewMove","()V").expect("Ozor movement method should decode");
+        assert!(movement.contains(&6), "missing movement margin; recovered {movement:?}");
+        let illusion = ints(&class,"performIllusion","()V").expect("Ozor illusion method should decode");
+        assert!(illusion.contains(&12) && illusion.contains(&16), "missing illusion constants; recovered {illusion:?}");
+        let life = ints(&class,"updateLifeAction","()V").expect("Ozor life hook should decode");
+        assert!(life.contains(&500), "missing illusion reset; recovered {life:?}");
+        let motion = doubles(&class,"func_70636_d","()V").expect("Ozor movement constants should decode");
+        assert!(motion.iter().any(|v|(*v-0.03).abs()<1e-6) && motion.iter().any(|v|(*v-0.02).abs()<1e-6),
+            "missing movement accelerations; recovered {motion:?}");
         let p=discover_ozor_boss_plan(&g,&[e]).unwrap();
         assert_eq!(p.entity_registry_name,"lostinfinity:ozor");assert_eq!(p.arena_min,[-3,60,-149]);assert_eq!(p.arena_max,[52,85,-36]);
         assert_eq!(p.max_fly_height,10);assert_eq!(p.movement_retarget_ticks,70);assert_eq!(p.movement_margin,6);
