@@ -18,7 +18,7 @@ pub fn generate_ozor_boss_events_java(package:&str,p:&NativeOzorBossPlan)->Strin
         ("@MINX@",min_x.to_string()),("@MINY@",min_y.to_string()),("@MINZ@",min_z.to_string()),
         ("@MAXX@",max_x.to_string()),("@MAXY@",max_y.to_string()),("@MAXZ@",max_z.to_string()),
         ("@FLY@",p.max_fly_height.to_string()),("@MOVE@",p.movement_retarget_ticks.to_string()),("@MARGIN@",p.movement_margin.to_string()),
-        ("@H@",p.horizontal_acceleration.to_string()),("@V@",p.vertical_acceleration.to_string()),
+        ("@H@",p.horizontal_acceleration.to_string()),("@V@",p.vertical_acceleration.to_string()),("@INITIAL@",p.initial_fire_timer_ticks.to_string()),
         ("@L0@",p.laser_intervals[0].to_string()),("@L1@",p.laser_intervals[1].to_string()),("@L2@",p.laser_intervals[2].to_string()),
         ("@D0@",p.fire_mode_durations[0].to_string()),("@D1@",p.fire_mode_durations[1].to_string()),("@D2@",p.fire_mode_durations[2].to_string()),
         ("@ANN@",p.mode_announcement_lead_ticks.to_string()),("@START@",p.illusion_start_cooldown_ticks.to_string()),
@@ -43,7 +43,7 @@ public final class OzorBossEvents{
  private static final int MIN_X=@MINX@,MIN_Y=@MINY@,MIN_Z=@MINZ@,MAX_X=@MAXX@,MAX_Y=@MAXY@,MAX_Z=@MAXZ@;
  private static final int FLY=@FLY@,MOVE=@MOVE@,MARGIN=@MARGIN@;private static final double H=@H@D,V=@V@D;
  private static final int[] LASERS={@L0@,@L1@,@L2@},DURATIONS={@D0@,@D1@,@D2@};
- private static final int ANN=@ANN@,START=@START@,PHASE_TICKS=@PHASE@,RESET=@RESET@,PROT=@PROT@,COUNT=@COUNT@,IMARGIN=@IMARGIN@;
+ private static final int ANN=@ANN@,START=@START@,PHASE_TICKS=@PHASE@,RESET=@RESET@,PROT=@PROT@,COUNT=@COUNT@,IMARGIN=@IMARGIN@,INITIAL_TIMER=@INITIAL@;
  private static final ResourceLocation LASER_ID=@LASER@,DECOY_ID=@DECOY@,EFFECT_ID=@EFFECT@;
  private OzorBossEvents(){}
  @SubscribeEvent public static void onEntityTick(EntityTickEvent.Post event){
@@ -64,7 +64,7 @@ public final class OzorBossEvents{
   d.putInt(X,MIN_X+MARGIN/2+b.getRandom().nextInt(xr));d.putInt(Y,MIN_Y+b.getRandom().nextInt(FLY));d.putInt(Z,MIN_Z+MARGIN/2+b.getRandom().nextInt(zr));
  }
  private static void tickFireModes(Mob b){
-  CompoundTag d=b.getPersistentData();int mode=Math.floorMod(d.getInt(MODE),3),timer=Math.max(0,d.getInt(TIMER));
+  CompoundTag d=b.getPersistentData();int mode=Math.floorMod(d.getInt(MODE),3),timer;if(!d.contains(TIMER)){mode=0;timer=INITIAL_TIMER;}else timer=Math.max(0,d.getInt(TIMER));
   if(b.tickCount%LASERS[mode]==0)fireLaser(b,mode);
   if(timer>0)timer--;if(timer==0){mode=(mode+1)%3;timer=DURATIONS[(mode+2)%3];}else if(timer==ANN)announceMode(b,(mode+1)%3);
   d.putInt(MODE,mode);d.putInt(TIMER,timer);
@@ -79,11 +79,11 @@ public final class OzorBossEvents{
    if(type!=null)for(Player target:level.getEntitiesOfClass(Player.class,arena(b))){
     if(target.isSpectator()||target.isCreative())continue;Entity shot=type.create(level);if(!(shot instanceof Projectile projectile))continue;
     Vec3 start=b.getEyePosition(),dir=target.getBoundingBox().getCenter().subtract(start);shot.moveTo(start.x,start.y,start.z,b.getYRot(),b.getXRot());
-    projectile.setOwner(b);float speed=form==1?3.0F:form==2?2.5F:1.0F;projectile.shoot(dir.x,dir.y,dir.z,speed,form==5?8.0F:0.0F);
+    projectile.setOwner(b);float speed=form==1?3.0F:form==2?2.5F:1.0F;projectile.shoot(dir.x,dir.y,dir.z,speed,form==2?8.0F:0.0F);
     shot.getPersistentData().putInt("ozor_laser_form",form);level.addFreshEntity(shot);
     level.sendParticles(net.minecraft.core.particles.ParticleTypes.LAVA,shot.getX(),shot.getY(),shot.getZ(),1,0,0,0,0);fired++;
    }}
-  if(fired>0)playArenaSound(b,form==1?"laser_weapon_4":form==2?"laser_weapon_3":"laser_weapon_5",form==2?0.2F:0.75F);
+  if(fired>0)playArenaSound(b,form==1?"laser_weapon_4":form==2?"laser_weapon_3":"laser_weapon_5",form==2?0.25F:0.75F);
  }
  private static void tickIllusion(Mob b){
   CompoundTag d=b.getPersistentData();if(!d.contains(IT))d.putInt(IT,START);int phase=d.getInt(PHASE),timer=Math.max(0,d.getInt(IT));
@@ -146,8 +146,8 @@ mod tests{
  use super::*;
  fn sample()->NativeOzorBossPlan{NativeOzorBossPlan{
   entity_registry_name:"lostinfinity:ozor".into(),arena_min:[-3,60,-149],arena_max:[52,85,-36],
-  max_fly_height:10,movement_retarget_ticks:70,movement_margin:6,horizontal_acceleration:0.03,vertical_acceleration:0.02,
-  laser_intervals:[30,50,5],fire_mode_durations:[300,120,200],mode_announcement_lead_ticks:20,
+  max_fly_height:10,movement_retarget_ticks:70,movement_margin:6,initial_fire_timer_ticks:200,horizontal_acceleration:0.03,vertical_acceleration:0.02,
+  laser_intervals:[30,50,2],fire_mode_durations:[300,120,200],mode_announcement_lead_ticks:20,
   illusion_start_cooldown_ticks:100,illusion_phase_ticks:100,illusion_reset_cooldown_ticks:500,protected_effect_ticks:10,
   illusion_decoy_count:12,illusion_margin:16,laser_projectile_registry_name:Some("lostinfinity:laser_blast".into()),
   decoy_registry_name:Some("lostinfinity:ozor_decoy".into()),protected_effect_registry_name:Some("lostinfinity:protected".into())
@@ -157,8 +157,11 @@ mod tests{
   for s in ["tickMovement(Mob b)","chooseNewMove(Mob b)","tickFireModes(Mob b)","announceMode(Mob b",
    "fireLaser(Mob b","tickIllusion(Mob b)","beginIllusion(Mob b)","performIllusion(Mob b)","randomArenaPosition(Mob b)",
    "spawnDecoys(Mob b","clearDecoys(Mob b)","tickDecoy(Entity e)","applyProtected(Mob b)","removeProtected(Mob b)",
-   "onLifeConsumed(Entity e","LASERS={30,50,5}","DURATIONS={300,120,200}",
+   "onLifeConsumed(Entity e","LASERS={30,50,2}","DURATIONS={300,120,200}","INITIAL_TIMER=200",
    "ResourceLocation.fromNamespaceAndPath(NeoForgeMod.MOD_ID, \"laser_blast\")"]{assert!(java.contains(s),"missing {s}");}
+  assert!(java.contains("projectile.shoot(dir.x,dir.y,dir.z,speed,form==2?8.0F:0.0F)"));
+  assert!(java.contains("if(!d.contains(TIMER)){mode=0;timer=INITIAL_TIMER;}"));
+  assert!(java.contains("form==2?0.25F:0.75F"));
   assert!(java.contains("private static final int MIN_X=-3,MIN_Y=60,MIN_Z=-149,MAX_X=52"));
   assert!(java.contains("Ozor: Embrace Illusion..."));assert!(java.contains("Ozor is at "));
  }
