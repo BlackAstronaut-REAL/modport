@@ -163,6 +163,10 @@ pub use self::pickle_man_buff::{generate_pickle_man_buff_java, write_pickle_man_
 pub mod multilife;
 pub use self::multilife::{generate_multi_life_events_java, write_multi_life_events_java};
 
+/// NeoForge Ozor boss encounter runtime.
+pub mod ozor_boss;
+pub use self::ozor_boss::{generate_ozor_boss_events_java,write_ozor_boss_events_java};
+
 
 /// Legacy ModelBase motion translator emitted as NeoForge 1.21.1 setupAnim code.
 pub mod model_motion;
