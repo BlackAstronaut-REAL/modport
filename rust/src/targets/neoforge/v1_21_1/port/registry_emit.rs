@@ -257,6 +257,17 @@ pub(super) fn write_native_registries(
             .and_then(|split| split.sound_id.clone())
     }));
 
+    if multi_life.is_some_and(|plan| plan.ozor_boss.is_some()) {
+        additional_sound_ids.extend([
+            "laser_weapon_3".to_owned(),
+            "laser_weapon_4".to_owned(),
+            "laser_weapon_5".to_owned(),
+            "ozor_message".to_owned(),
+            "ozor_vanish".to_owned(),
+            "ozor_reappear".to_owned(),
+        ]);
+    }
+
     for behavior in &mob_interactions.supermutation_ai {
         for sound in [
             behavior.ranged_before_shoot_sound.as_deref(),
