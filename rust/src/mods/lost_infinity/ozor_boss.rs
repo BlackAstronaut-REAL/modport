@@ -108,9 +108,6 @@ pub fn discover_ozor_boss_plan(g:&ModGraph,entities:&[EntityMetadata])->Option<N
         u32::try_from(recovered_durations[1]).ok()?,
         u32::try_from(recovered_durations[2]).ok()?
     ];
-    let recovered_intervals=modulo_divisors(&class,"func_70636_d","()V")?;
-    if recovered_intervals.len()!=3{return None}
-    let laser_intervals=[recovered_intervals[0],recovered_intervals[1],recovered_intervals[2]];
     let movement_margin=*ints(&class,"findNewMove","()V")?.iter().find(|v|**v==6)?;
     let illusion=ints(&class,"performIllusion","()V")?;
     let illusion_decoy_count=*illusion.iter().find(|v|**v==12)? as u32;
