@@ -34,6 +34,40 @@ impl Ex {
     fn new(code: impl Into<String>, ty: Ty) -> Self { Self { code: code.into(), ty, part: false } }
 }
 
+/// Records the legacy render method's draw calls (with the GL matrix in effect) so the model can replay them.
+const DRAW_SUPPORT: &str = r#"
+	private final java.util.ArrayList<Object[]> lm_draws = new java.util.ArrayList<>();
+	private final java.util.ArrayDeque<org.joml.Matrix4f> lm_stack = new java.util.ArrayDeque<>();
+	private org.joml.Matrix4f lm_matrix = new org.joml.Matrix4f();
+	private boolean lm_drawn = false;
+	private boolean lm_drawUnknown = false;
+	private void lm_beginFrame() { lm_draws.clear(); lm_stack.clear(); lm_matrix = new org.joml.Matrix4f(); lm_drawn = false; lm_drawUnknown = false; }
+	private void lm_draw(ModelPart part) {
+		lm_drawn = true;
+		lm_draws.add(new Object[] { part, new float[] { part.x, part.y, part.z, part.xRot, part.yRot, part.zRot }, new org.joml.Matrix4f(lm_matrix) });
+	}
+	private void lm_rot(float a, float x, float y, float z) { lm_matrix.rotate((float) Math.toRadians(a), x, y, z); }
+	private void lm_tr(float x, float y, float z) { lm_matrix.translate(x, y, z); }
+	private void lm_sc(float x, float y, float z) { lm_matrix.scale(x, y, z); }
+	private void lm_push() { lm_stack.push(new org.joml.Matrix4f(lm_matrix)); }
+	private void lm_pop() { if (!lm_stack.isEmpty()) lm_matrix = lm_stack.pop(); }
+	private void lm_renderDraws(PoseStack poseStack, VertexConsumer vertexConsumer, int packedLight, int packedOverlay, int packedColor) {
+		for (Object[] draw : lm_draws) {
+			ModelPart part = (ModelPart) draw[0];
+			float[] pose = (float[]) draw[1];
+			org.joml.Matrix4f matrix = (org.joml.Matrix4f) draw[2];
+			float[] saved = { part.x, part.y, part.z, part.xRot, part.yRot, part.zRot };
+			part.x = pose[0]; part.y = pose[1]; part.z = pose[2]; part.xRot = pose[3]; part.yRot = pose[4]; part.zRot = pose[5];
+			poseStack.pushPose();
+			poseStack.last().pose().mul(matrix);
+			poseStack.last().normal().mul(new org.joml.Matrix3f(matrix));
+			part.render(poseStack, vertexConsumer, packedLight, packedOverlay, packedColor);
+			poseStack.popPose();
+			part.x = saved[0]; part.y = saved[1]; part.z = saved[2]; part.xRot = saved[3]; part.yRot = saved[4]; part.zRot = saved[5];
+		}
+	}
+"#;
+
 const PART_DESC: &str = "Lnet/minecraft/client/model/ModelRenderer;";
 
 fn sanitize(name: &str) -> String {
@@ -572,6 +606,21 @@ fn translate_method_mode(ctx: &Context, method: &MemberInfo, java_name: &str, fl
                     if let Some((ex, _)) = math_helper(&name, &args) { result = Some(ex); handled = true; }
                 } else if op == 0xb8 && owner == "java/lang/Math" {
                     if let Some(ex) = math_class(&name, &args, &parsed.return_type) { result = Some(ex); handled = true; }
+                } else if owner == "net/minecraft/client/model/ModelRenderer" && matches!(name.as_str(), "func_78785_a" | "func_78791_b") && desc == "(F)V" {
+                    if let Some(part) = receiver.as_ref().filter(|r| r.part) {
+                        out.push(format!("{}this.lm_draw({});", pad(indent), part.code));
+                    } else {
+                        out.push(format!("{}this.lm_drawUnknown = true;", pad(indent)));
+                    }
+                    handled = true;
+                } else if owner == "org/lwjgl/opengl/GL11" && op == 0xb8 && matches!(name.as_str(), "glRotatef" | "glTranslatef" | "glScalef" | "glPushMatrix" | "glPopMatrix" | "glTranslated" | "glRotated" | "glScaled") {
+                    let call = match name.as_str() {
+                        "glRotatef" | "glRotated" => "lm_rot", "glTranslatef" | "glTranslated" => "lm_tr", "glScalef" | "glScaled" => "lm_sc",
+                        "glPushMatrix" => "lm_push", _ => "lm_pop",
+                    };
+                    let rendered: Vec<String> = args.iter().map(|arg| format!("(float) ({})", arg.code)).collect();
+                    out.push(format!("{}this.{call}({});", pad(indent), rendered.join(", ")));
+                    handled = true;
                 } else if owner == "net/minecraft/client/model/ModelRenderer" && name == "func_78793_a" {
                     if let (Some(part), 3) = (receiver.as_ref().filter(|r| r.part), args.len()) {
                         out.push(format!("{p}{r}.x = {x};\n{p}{r}.y = {y};\n{p}{r}.z = {z};",
@@ -772,7 +821,8 @@ pub fn translate_model_motion(
         JvmType::Float => floats.next().unwrap_or("0.0F").to_owned(),
         _ => "entity".to_owned(),
     }).collect();
-    let entry_call = format!("\t\tthis.{}({});\n", method_names[&entry_key], args.join(", "));
+    let draws = translated.values().any(|text| text.contains("this.lm_draw("));
+    let entry_call = format!("{}\t\tthis.{}({});\n", if draws { "\t\tthis.lm_beginFrame();\n" } else { "" }, method_names[&entry_key], args.join(", "));
 
     let initial = constructor_defaults(class, &this_name, &primitives);
     let mut members = String::new();
@@ -790,6 +840,7 @@ pub fn translate_model_motion(
     members.push_str("\tprivate LmInfo lm_info(Entity entity) { return lm_infos.computeIfAbsent(entity, key -> new LmInfo()); }\n");
     members.push('\n');
     for text in translated.values() { members.push_str(text); members.push('\n'); }
+    members.push_str(DRAW_SUPPORT);
 
     let mut warnings = Vec::new();
     for (key, reason) in &failures {

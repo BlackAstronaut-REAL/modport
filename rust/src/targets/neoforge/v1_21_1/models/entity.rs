@@ -322,6 +322,14 @@ fn generate_neoforge_entity_model_sources_internal(
         let anchor = "\t@Override\n\tpublic void renderToBuffer(";
         if let Some(position) = source.find(anchor) {
             source.insert_str(position, &format!("{}\n", motion.members));
+            if motion.members.contains("lm_renderDraws(") {
+                if let Some(start) = source.find("\tpublic void renderToBuffer(") {
+                    if let Some(brace) = source[start..].find(") {\n") {
+                        let insert_at = start + brace + 4;
+                        source.insert_str(insert_at, "\t\tif (this.lm_drawn && !this.lm_drawUnknown) { this.lm_renderDraws(poseStack, vertexConsumer, packedLight, packedOverlay, packedColor); return; }\n");
+                    }
+                }
+            }
         }
     }
 

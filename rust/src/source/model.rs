@@ -192,7 +192,7 @@ fn resolve_rendered_parts(
 /// Port of Beta 12's conservative explicit render-loop detector. A loop is
 /// expanded only when it renders a known model part and changes the angle used
 /// by the render transform. Unrelated animation loops are left untouched.
-fn extract_modern_render_instances(
+pub(crate) fn extract_modern_render_instances(
     source: &str,
     class_name: &str,
     parts: &[Part],
@@ -631,6 +631,25 @@ pub fn parse_modern_java_model(text: &str, source_name: &str) -> Result<ParsedMo
     model.render_instances = render_instances;
     model.render_runtime_rotations = render_runtime_rotations;
     Ok(model)
+}
+
+/// Rewrites legacy (SRG-named) render code into the modern vocabulary the repeat detector reads.
+pub(crate) fn normalize_legacy_render_source(source: &str) -> String {
+    let mut text = source.to_owned();
+    for (from, to) in [
+        ("field_78795_f", "xRot"), ("field_78796_g", "yRot"), ("field_78808_h", "zRot"),
+        ("field_78800_c", "x"), ("field_78797_d", "y"), ("field_78798_e", "z"),
+        (".func_78785_a(", ".render("), (".func_78791_b(", ".render("), ("func_78088_a(", "render("),
+    ] {
+        text = text.replace(from, to);
+    }
+    let rotate = crate::parsing::regex_cache::cached_regex(
+        r"GL11\.glRotatef\(\s*([A-Za-z_$][\w$.]*)\s*,\s*(1|0)\.0F\s*,\s*(1|0)\.0F\s*,\s*(1|0)\.0F\s*\)"
+    ).unwrap();
+    rotate.replace_all(&text, |capture: &regex::Captures| {
+        let axis = if &capture[2] == "1" { "X" } else if &capture[3] == "1" { "Y" } else if &capture[4] == "1" { "Z" } else { return capture[0].to_owned() };
+        format!("Axis.{axis}P.rotationDegrees({})", &capture[1])
+    }).into_owned()
 }
 
 /// Detect and parse either modern Mojmap or legacy ModelRenderer Java source.

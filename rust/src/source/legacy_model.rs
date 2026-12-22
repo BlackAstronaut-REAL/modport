@@ -576,6 +576,14 @@ pub fn parse_legacy_java_model(
     let mut model = ParsedModel::new(class_name, texture_width, texture_height, parts, warnings);
     model.source_format = "legacy_java_source".to_owned();
     model.constructor_args = constructor_args.to_vec();
+    {
+        let normalized = crate::source::model::normalize_legacy_render_source(&clean);
+        let (instances, runtime_rotations, render_warnings) = crate::source::model::extract_modern_render_instances(
+            &normalized, &model.class_name, &model.parts, &constants);
+        model.render_instances = instances;
+        model.render_runtime_rotations = runtime_rotations;
+        model.warnings.extend(render_warnings);
+    }
     model.animation_analysis = serde_json::json!({
         "source_format":"legacy_java_source",
         "mode":"geometry_recovered",
@@ -707,4 +715,33 @@ mod tests {
         assert_eq!((cube.uv_x, cube.uv_y), (40, 16));
     }
 
+}
+
+#[cfg(test)]
+mod render_loop_tests {
+    use super::*;
+
+    #[test]
+    fn legacy_render_loops_become_instances() {
+        let source = r#"
+        public class ModelLoop extends ModelBase {
+            ModelRenderer Shape1;
+            public ModelLoop() {
+                this.field_78090_t = 64; this.field_78089_u = 32;
+                this.Shape1 = new ModelRenderer(this, 0, 12);
+                this.Shape1.func_78789_a(-4.0F, -4.0F, -0.5F, 8, 1, 1);
+                this.Shape1.func_78793_a(0.0F, 0.0F, 0.0F);
+            }
+            public void func_78088_a(Entity entity, float f, float f1, float f2, float f3, float f4, float f5) {
+                float newangle = 0.0F;
+                for(int i = 0; i < 8; ++i) {
+                    this.Shape1.field_78808_h = newangle;
+                    this.Shape1.func_78785_a(f5);
+                    newangle += ((float)Math.PI / 4F);
+                }
+            }
+        }"#;
+        let model = parse_legacy_java_model(source, "ModelLoop.java", &[]).unwrap();
+        assert_eq!(model.render_instances.get("Shape1").map(Vec::len), Some(8), "{:?}", model.render_instances);
+    }
 }
