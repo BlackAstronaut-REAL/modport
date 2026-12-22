@@ -298,6 +298,42 @@ public final class LegacyHeldItemRenderer extends BlockEntityWithoutLevelRendere
     private record Entry(Class<?> model, String texture, boolean full3d, float[][] third, float[][] first) {{}}
 
     private static final Map<String, Entry> ENTRIES = new HashMap<>();
+    /** Live adjustment of the held pose: dx, dy, dz, rotX, rotY, rotZ (degrees), uniform scale. See /legacyheld. */
+    private static final float[] TUNE_FIRST = {{0, 0, 0, 0, 0, 0, 1}};
+    private static final float[] TUNE_THIRD = {{0, 0, 0, 0, 0, 0, 1}};
+
+    @EventBusSubscriber(modid = "{mod_id}", bus = EventBusSubscriber.Bus.GAME, value = Dist.CLIENT)
+    public static final class TuneCommand {{
+        @SubscribeEvent
+        public static void register(net.neoforged.neoforge.client.event.RegisterClientCommandsEvent event) {{
+            var d = event.getDispatcher();
+            var cmd = net.minecraft.commands.Commands.literal("legacyheld");
+            for (String view : new String[]{{"first", "third"}}) {{
+                cmd.then(net.minecraft.commands.Commands.literal(view)
+                    .then(net.minecraft.commands.Commands.argument("dx", com.mojang.brigadier.arguments.FloatArgumentType.floatArg())
+                    .then(net.minecraft.commands.Commands.argument("dy", com.mojang.brigadier.arguments.FloatArgumentType.floatArg())
+                    .then(net.minecraft.commands.Commands.argument("dz", com.mojang.brigadier.arguments.FloatArgumentType.floatArg())
+                    .then(net.minecraft.commands.Commands.argument("rx", com.mojang.brigadier.arguments.FloatArgumentType.floatArg())
+                    .then(net.minecraft.commands.Commands.argument("ry", com.mojang.brigadier.arguments.FloatArgumentType.floatArg())
+                    .then(net.minecraft.commands.Commands.argument("rz", com.mojang.brigadier.arguments.FloatArgumentType.floatArg())
+                    .then(net.minecraft.commands.Commands.argument("scale", com.mojang.brigadier.arguments.FloatArgumentType.floatArg(0.01F))
+                    .executes(c -> {{
+                        float[] t = view.equals("first") ? TUNE_FIRST : TUNE_THIRD;
+                        String[] names = {{"dx", "dy", "dz", "rx", "ry", "rz"}};
+                        for (int i = 0; i < 6; i++) t[i] = com.mojang.brigadier.arguments.FloatArgumentType.getFloat(c, names[i]);
+                        t[6] = com.mojang.brigadier.arguments.FloatArgumentType.getFloat(c, "scale");
+                        c.getSource().sendSystemMessage(net.minecraft.network.chat.Component.literal(view + " held pose adjusted"));
+                        return 1;
+                    }})))))))));
+            }}
+            cmd.then(net.minecraft.commands.Commands.literal("reset").executes(c -> {{
+                java.util.Arrays.fill(TUNE_FIRST, 0); TUNE_FIRST[6] = 1;
+                java.util.Arrays.fill(TUNE_THIRD, 0); TUNE_THIRD[6] = 1;
+                return 1;
+            }}));
+            d.register(cmd);
+        }}
+    }}
     private static final Map<Class<?>, Model> MODELS = new HashMap<>();
     private static LegacyHeldItemRenderer instance;
 
@@ -373,6 +409,10 @@ public final class LegacyHeldItemRenderer extends BlockEntityWithoutLevelRendere
             }}
             pose.mulPose(vanilla.invert().mul(legacy));
         }}
+        float[] tune = context.firstPerson() ? TUNE_FIRST : TUNE_THIRD;
+        pose.translate(tune[0], tune[1], tune[2]);
+        pose.mulPose(new org.joml.Quaternionf().rotationXYZ((float) Math.toRadians(tune[3]), (float) Math.toRadians(tune[4]), (float) Math.toRadians(tune[5])));
+        pose.scale(tune[6], tune[6], tune[6]);
         for (float[] op : context.firstPerson() ? entry.first() : entry.third()) {{
             switch ((int) op[0]) {{
                 case 0 -> pose.mulPose(new Quaternionf(new AxisAngle4f((float) Math.toRadians(op[1]), op[2], op[3], op[4])));
