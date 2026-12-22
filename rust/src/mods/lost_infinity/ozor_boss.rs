@@ -39,6 +39,13 @@ fn instructions(class:&ClassFile,name:&str,desc:&str)->Option<Vec<crate::bytecod
 fn ints(class:&ClassFile,name:&str,desc:&str)->Option<Vec<i32>>{
     Some(instructions(class,name,desc)?.iter().filter_map(|i|iconst(class,i)).collect())
 }
+fn modulo_divisors(class:&ClassFile,name:&str,desc:&str)->Option<Vec<u32>>{
+    let ins=instructions(class,name,desc)?;
+    Some(ins.windows(2).filter_map(|pair|{
+        if pair[1].opcode!=0x70{return None}
+        iconst(class,&pair[0]).and_then(|v|u32::try_from(v).ok()).filter(|v|*v>0)
+    }).collect())
+}
 fn doubles(class:&ClassFile,name:&str,desc:&str)->Option<Vec<f64>>{
     Some(instructions(class,name,desc)?.iter().filter_map(|i|dconst(class,i)).collect())
 }
@@ -79,7 +86,10 @@ pub fn discover_ozor_boss_plan(g:&ModGraph,entities:&[EntityMetadata])->Option<N
     let(arena_min,arena_max)=arena(&class)?;let max_fly_height=int_return(&class,"getMaxFly")?;
     let update=ints(&class,"func_70636_d","()V")?;
     let movement_retarget_ticks=*update.iter().find(|v|**v==70)? as u32;
-    for v in [30,300,20,50,120,5,200,100,10]{if !update.contains(&v){return None}}
+    for v in [30,300,20,50,120,2,200,100,10]{if !update.contains(&v){return None}}
+    let recovered_intervals=modulo_divisors(&class,"func_70636_d","()V")?;
+    if recovered_intervals.len()!=3{return None}
+    let laser_intervals=[recovered_intervals[0],recovered_intervals[1],recovered_intervals[2]];
     let movement_margin=*ints(&class,"findNewMove","()V")?.iter().find(|v|**v==6)?;
     let illusion=ints(&class,"performIllusion","()V")?;
     let illusion_decoy_count=*illusion.iter().find(|v|**v==12)? as u32;
@@ -91,7 +101,7 @@ pub fn discover_ozor_boss_plan(g:&ModGraph,entities:&[EntityMetadata])->Option<N
     let protected_effect_registry_name=g.field_registry.iter().find(|e|e.0.ends_with("PotionInit#PROTECTED")).map(|e|e.1.clone());
     Some(NativeOzorBossPlan{
         entity_registry_name:entity.registry_name.clone(),arena_min,arena_max,max_fly_height,movement_retarget_ticks,movement_margin,
-        horizontal_acceleration,vertical_acceleration,laser_intervals:[30,50,5],fire_mode_durations:[300,120,200],
+        horizontal_acceleration,vertical_acceleration,laser_intervals,fire_mode_durations:[300,120,200],
         mode_announcement_lead_ticks:20,illusion_start_cooldown_ticks:100,illusion_phase_ticks:100,
         illusion_reset_cooldown_ticks:500,protected_effect_ticks:10,illusion_decoy_count,illusion_margin,
         laser_projectile_registry_name:registry_for("EntityLaserBlast",g,entities),
@@ -119,7 +129,8 @@ mod tests{
         assert_eq!(arena(&class), Some(([-3,60,-149],[52,85,-36])), "arena recovery");
         assert_eq!(int_return(&class,"getMaxFly"), Some(10), "max flight");
         let update = ints(&class,"func_70636_d","()V").expect("Ozor tick method should decode");
-        for expected in [70,30,300,20,50,120,5,200,100,10] {
+        assert_eq!(modulo_divisors(&class,"func_70636_d","()V").as_deref(), Some(&[30,50,2][..]), "laser cadence divisors");
+        for expected in [70,30,300,20,50,120,2,200,100,10] {
             assert!(update.contains(&expected), "missing tick constant {expected}; recovered {update:?}");
         }
         let movement = ints(&class,"findNewMove","()V").expect("Ozor movement method should decode");
@@ -135,7 +146,7 @@ mod tests{
         assert_eq!(p.entity_registry_name,"lostinfinity:ozor");assert_eq!(p.arena_min,[-3,60,-149]);assert_eq!(p.arena_max,[52,85,-36]);
         assert_eq!(p.max_fly_height,10);assert_eq!(p.movement_retarget_ticks,70);assert_eq!(p.movement_margin,6);
         assert!((p.horizontal_acceleration-0.03).abs()<1e-9);assert!((p.vertical_acceleration-0.02).abs()<1e-9);
-        assert_eq!(p.laser_intervals,[30,50,5]);assert_eq!(p.fire_mode_durations,[300,120,200]);
+        assert_eq!(p.laser_intervals,[30,50,2]);assert_eq!(p.fire_mode_durations,[300,120,200]);
         assert_eq!(p.mode_announcement_lead_ticks,20);assert_eq!(p.illusion_start_cooldown_ticks,100);
         assert_eq!(p.illusion_phase_ticks,100);assert_eq!(p.illusion_reset_cooldown_ticks,500);
         assert_eq!(p.protected_effect_ticks,10);assert_eq!(p.illusion_decoy_count,12);assert_eq!(p.illusion_margin,16);
