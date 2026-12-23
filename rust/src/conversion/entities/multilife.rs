@@ -1164,8 +1164,8 @@ mod tests {
         assert!(java.contains("ModEntities.ENTITY_DEVIANT_CAVE_SPIDER.get()"));
         assert!(java.contains("ModEntities.ENTITY_DEVIANT_SPIDER.get()"));
         assert!(java.contains("event.setCanceled(true)"));
-        let handler_doc = java.find("    /**\\n     * Arena minion shields").unwrap();
-        assert!(java[..handler_doc].ends_with("    }\\n\\n"));
+        let handler_doc = java.find("    /**\n     * Arena minion shields").unwrap();
+        assert!(java[..handler_doc].ends_with("    }\n\n"));
     }
 
 
