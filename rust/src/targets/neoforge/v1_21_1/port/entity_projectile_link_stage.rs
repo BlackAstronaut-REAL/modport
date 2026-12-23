@@ -150,6 +150,34 @@ if let Some(ozor) = native_multi_life.as_mut().and_then(|plan| plan.ozor_boss.as
 for projectile in &mut native_projectile_records {
     projectile.source_path = prepared.display_source_path(&projectile.source_path);
 }
+if let Some(vycellia) = native_multi_life.as_mut().and_then(|plan| plan.vycellia_boss.as_mut()) {
+    if vycellia.spider_blast_registry_name.is_none() {
+        vycellia.spider_blast_registry_name = native_projectile_records.iter()
+            .find(|projectile| projectile.class_name.rsplit(|ch: char| !ch.is_ascii_alphanumeric()).next().unwrap_or(&projectile.class_name) == "EntitySpiderBlast")
+            .map(|projectile| projectile.id.clone());
+    }
+    if vycellia.gloom_spell_registry_name.is_none() {
+        vycellia.gloom_spell_registry_name = native_projectile_records.iter()
+            .find(|projectile| projectile.class_name.rsplit(|ch: char| !ch.is_ascii_alphanumeric()).next().unwrap_or(&projectile.class_name) == "EntityGloomSpell")
+            .map(|projectile| projectile.id.clone());
+    }
+    if vycellia.deviant_spider_registry_name.is_none() {
+        vycellia.deviant_spider_registry_name = graph.registry_names.iter()
+            .find(|entry| entry.0.rsplit(|ch: char| !ch.is_ascii_alphanumeric()).next().unwrap_or(entry.0.as_str()) == "EntityDeviantSpider")
+            .map(|entry| entry.1.clone());
+    }
+    if vycellia.deviant_cave_spider_registry_name.is_none() {
+        vycellia.deviant_cave_spider_registry_name = graph.registry_names.iter()
+            .find(|entry| entry.0.rsplit(|ch: char| !ch.is_ascii_alphanumeric()).next().unwrap_or(entry.0.as_str()) == "EntityDeviantCaveSpider")
+            .map(|entry| entry.1.clone());
+    }
+    if vycellia.spider_blast_registry_name.is_none() || vycellia.gloom_spell_registry_name.is_none() {
+        warnings.push("Vycellia's attack cadence was recovered, but one or more projectile registrations are missing; those attacks will be skipped.".to_owned());
+    }
+    if vycellia.deviant_spider_registry_name.is_none() || vycellia.deviant_cave_spider_registry_name.is_none() {
+        warnings.push("Vycellia's timed minion waves were recovered, but one or more deviant spider registrations are missing; unavailable variants will be skipped.".to_owned());
+    }
+}
 let native_projectile_models = collect_native_projectile_models(
     &graph, &native_projectile_records, roots, &resources_root,
     &source_mod_id, &target_mod_id, &target_package, &mut warnings

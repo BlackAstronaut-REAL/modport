@@ -201,6 +201,9 @@ pub fn write_multi_life_events_java(output_root: &Path, package: &str, plan: &Na
     if let Some(droid_boss)=plan.droid_boss.as_ref(){
         generated.extend(crate::targets::neoforge::v1_21_1::runtime::droid_boss::write_droid_boss_events_java(output_root,package,droid_boss)?);
     }
+    if let Some(vycellia)=plan.vycellia_boss.as_ref(){
+        generated.extend(crate::targets::neoforge::v1_21_1::runtime::vycellia_boss::write_vycellia_boss_events_java(output_root,package,vycellia)?);
+    }
     Ok(generated)
 }
 

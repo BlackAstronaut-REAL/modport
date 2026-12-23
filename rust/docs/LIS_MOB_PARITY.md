@@ -64,6 +64,7 @@ custom entity target, and the unregistered-custom fallback.
 | Multi-life | Dynamic life limits, persistent mutation state, owner-reactive life removal, final-life transitions, final-death spawn/effects and fixed item drops; compiled Ozor 150-life + arena-card drop and Vycellia 100-life caps are regression-tested | Exercise full life reset/consumption and multiplayer behavior |
 | Ozor boss | 150-life lifecycle and arena bounds are recovered; bytecode confirms three laser modes, a timed illusion phase, 12 arena decoys, and decoy fade cleanup | Implement and verify laser cadence/projectiles, phase transition, decoy spawn/fade, and protection timing |
 | Droid Boss | Compiled 1/20 max-health melee hit; form-0 death creates twelve form-1 copies at recovered arena positions; final form-1 death spawns registered Urogo | In-game lifecycle and multiplayer checks; Urogo's internal form setter remains a separate recovery item |
+| Vycellia | Easy-mode default, 350-tick stealth/hover stage, 500/250-tick deviant-spider waves, 30-tick Spider Blast and 4-tick Gloom Spell cadence; hard-mode 400/150-tick minion waves, 150-tick stage swaps, 15-tick/3-tick attacks, 15-spider cap and initial spider cleanup | Hard-mode visual size growth and live attack/projectile impact checks |
 | Deviants | Mutation attack scaling, supermutation movement/ranged behavior, projectile factory and impact baseline | Verify each mutation stage's model, attacks, sounds, and particles |
 | Drops | Source-driven and compiled fixed drops, inherited drop behavior, drop-item-only mobs, spider string, king drop blacklist | Random/branching/dynamic drop expressions and loot-table edge cases |
 | Special interactions | Deviation/analyzer items, entity inputs, Pickle Man buff, World Splitter summon/aura, special harvesting and block interactions | Live cooldown, range, ownership, and multiplayer checks |
@@ -90,8 +91,9 @@ boss timing and arena occupancy still need verification.
 
 ## Next recovery targets
 
-- Continue the remaining LIS boss audit on `EntityOzor` and `EntityVycellia` for
-  phase transitions, attack scheduling, protection timing, and death hooks.
+- Continue the remaining LIS boss audit on `EntityOzor` for custom laser impact behavior,
+  phase transitions, attack scheduling, protection timing, and death hooks. Vycellia's
+  tick-stage and attack scheduler is now emitted from the compiled fixture.
 - Audit `EntityMultiLivesTameable` and its descendants for owner, sit, follow,
   and tame-state edge cases.
 - Expand compiled-only AI recovery only when constructor arguments and target
@@ -155,3 +157,12 @@ Droid Boss's form/death transitions are now emitted by `DroidBossEvents`: form 0
 ## Hostile player targeting with specialized prey goals (2026-12-22)
 
 Hostile entities that inherit their player hostility from `EntityMob` or a custom hostile base no longer lose player targeting merely because the concrete class also declares a nearest-target goal for another species. The generated entity retains the recovered prey selector and adds the inherited Player selector unless an explicit Player target is already present. Tameable/breedable creatures are excluded from this fallback. A regression test covers a deviant with a Zombie prey selector and verifies that both Zombie and Player targets, plus its inherited melee fallback, are emitted.
+
+
+## Vycellia timed encounter recovery (2026-12-22)
+
+The compiled `EntityVycellia` tick method now drives a dedicated NeoForge event runtime. The fixture confirms Easy mode is the default and recovers the arena `(-3, 60, -149)` to `(52, 85, -36)`.
+
+Easy mode spawns a 2–4 member deviant-spider wave at tick interval 500 with offset 250, toggles the stealth/hover stage every 350 ticks, fires Spider Blast every 30 ticks in the visible stage, and fires Gloom Spell every 4 ticks in the invisible hovering stage. Hard mode preserves the initial 15-spider setup and 5-tick cleanup, then alternates the two attack stages every 150 ticks; it schedules mixed spider waves every 400 ticks at offset 150, Spider Blast every 15 ticks, and Gloom Spell every 3 ticks. Wave spawning retains the source 15-minion arena cap and 2–4 random count.
+
+The generated runtime exposes `setEasyMode(Mob, boolean)` for recovered controls that need to switch difficulty. Projectile/minion registrations are looked up by their recovered registry IDs; missing IDs create explicit warnings and the affected behavior is skipped. The source's hard-mode model/bounding-box growth and original custom sound playback remain outstanding. In-game timing and projectile impact parity still need verification.

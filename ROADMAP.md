@@ -513,3 +513,6 @@ The official 1.12.2 source repository states that its source is provided for vie
 - [x] Recover Droid Boss's twelve-copy death transition and conditional final Urogo spawn from its compiled `func_70645_a` hook. The generated NeoForge event runtime preserves clone coordinates, BossForm state, arena messages, and the final Urogo spawn location; it warns when Urogo's registry entry cannot be resolved.
 
 - [x] Preserve inherited hostile-player targeting when a hostile child defines an additional nearest-target selector for another species. Generated entities keep both the recovered prey selector and Player targeting; tameable/breedable entities remain excluded. Regression coverage uses a LIS-style deviant targeting Zombies.
+
+
+- [x] Recover Vycellia's compiled Easy/Hard stage schedules, deviant-spider wave cadence/cap, stealth/hover toggle, and Spider Blast/Gloom Spell firing cadences. Emit a dedicated NeoForge entity-tick runtime, retain registry-gated projectile/minion spawns, and leave hard-mode visual growth and custom sound playback as explicit follow-up items.
