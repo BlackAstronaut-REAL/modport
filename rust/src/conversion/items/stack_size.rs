@@ -312,7 +312,7 @@ fn rewrite_field_accesses(source: &mut String, variables: &BTreeSet<String>, hel
                 if rhs_end <= rhs_start { break; }
                 let rhs = source[rhs_start..rhs_end].trim().to_owned();
                 let helper = *helper;
-                let helper_name = match operator {
+                let helper_name = match *operator {
                     ">>>=" => "legacyStackUnsignedShiftRight",
                     "<<=" => "legacyStackShiftLeft",
                     ">>=" => "legacyStackShiftRight",
