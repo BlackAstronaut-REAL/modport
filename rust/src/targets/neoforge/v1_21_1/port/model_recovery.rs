@@ -566,8 +566,12 @@ pub(super) fn collect_native_entity_models(
     package: &str,
     warnings: &mut Vec<String>,
 ) -> Vec<NativeEntityModelSource> {
-    let mut output = Vec::new();
-    for entity in entities {
+    // Every entity's model is parsed and emitted independently, so they run on all cores; per-entity warnings are
+    // merged back in entity order.
+    use rayon::prelude::*;
+    let per_entity: Vec<(Vec<NativeEntityModelSource>, Vec<String>)> = entities.par_iter().map(|entity| {
+        let mut output = Vec::new();
+        let mut warnings: Vec<String> = Vec::new();
         let registrations: Vec<&crate::discovery::mod_graph::RendererRegistration> = graph.registrations.iter()
             .filter(|registration| compact(&registration.entity_class) == compact(&entity.class_name))
             .collect();
@@ -698,6 +702,12 @@ pub(super) fn collect_native_entity_models(
                 entity.registry_name
             ));
         }
+        (output, warnings)
+    }).collect();
+    let mut output = Vec::new();
+    for (sources, entity_warnings) in per_entity {
+        output.extend(sources);
+        warnings.extend(entity_warnings);
     }
     output.sort_by(|a, b| a.plan.entity_registry_name.cmp(&b.plan.entity_registry_name));
     output

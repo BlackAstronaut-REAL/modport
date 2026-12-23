@@ -348,25 +348,40 @@ pub fn recover_code_structures(index: &CompiledRegistryIndex, mod_id: &str) -> V
     let loot = crate::source::forge::v1_7_10::worldgen::chest_loot::LootIndex::scan(index, mod_id);
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
+    let mut tasks: Vec<(&'static str, String)> = Vec::new();
     for class in BUILDER_CLASSES {
         let Some(info) = index.parsed_classes.values().find(|c| c.this_name().is_some_and(|n| n.rsplit('/').next() == Some(class))) else { continue };
-        let methods: Vec<String> = info.methods.iter()
+        for method in info.methods.iter()
             .filter(|m| (m.name.starts_with("make") || m.name == "buildBasiliskMaze") && m.descriptor == "(Lnet/minecraft/world/World;III)V")
-            .map(|m| m.name.clone()).collect();
-        for method in methods {
-            let Some(mut recorded) = record_structure_builder(index, class, &method, &[]) else {
+            .map(|m| m.name.clone()) {
+            tasks.push((class, method));
+        }
+    }
+    // Recording and baking a builder is independent per method, so the slow part runs on every core; the results
+    // are folded back in the original order below so names, loot and duplicates resolve exactly as before.
+    let baked: Vec<Option<(Option<crate::source::forge::v1_7_10::worldgen::chest_loot::LootTable>, Option<(Vec<u8>, (i32, i32, i32), (i32, i32, i32))>)>> = {
+        use rayon::prelude::*;
+        tasks.par_iter().map(|(class, method)| {
+            let Some(mut recorded) = record_structure_builder(index, class, method, &[]) else {
                 if std::env::var_os("MODPORT_STRUCT_DEBUG").is_some() { eprintln!("[structure-unrecorded] {class}.{method}"); }
-                continue;
+                return None;
             };
+            let name = structure_name(class, method);
+            let table = loot.table_for(class, method);
+            if table.is_some() { recorded.loot = Some(format!("{mod_id}:chests/{name}")); }
+            let result = bake(index, mod_id, &recorded, None);
+            if result.is_none() && std::env::var_os("MODPORT_STRUCT_DEBUG").is_some() { eprintln!("[structure-unbaked] {class}.{method}"); }
+            Some((table, result))
+        }).collect()
+    };
+    for ((class, method), result) in tasks.into_iter().zip(baked) {
+        {
+            let Some((table, baked)) = result else { continue };
             let name = structure_name(class, &method);
-            if let Some(table) = loot.table_for(class, &method) {
-                recorded.loot = Some(format!("{mod_id}:chests/{name}"));
+            if let Some(table) = table {
                 STRUCTURE_LOOT.lock().unwrap().insert(name.clone(), table);
             }
-            let Some((nbt, size, origin_offset)) = bake(index, mod_id, &recorded, None) else {
-                if std::env::var_os("MODPORT_STRUCT_DEBUG").is_some() { eprintln!("[structure-unbaked] {class}.{method}"); }
-                continue;
-            };
+            let Some((nbt, size, origin_offset)) = baked else { continue };
             if !seen.insert(name.clone()) { continue; }
             let rule = rules.get(&format!("{class}.{method}"));
             let (biomes, tag) = match rule {
@@ -424,10 +439,11 @@ pub fn recover_huge_trees(index: &CompiledRegistryIndex, mod_id: &str) -> Vec<Co
     let Some(world) = index.parsed_classes.values().find(|c| c.this_name().is_some_and(|n| n.rsplit('/').next() == Some("OreSpawnWorld"))) else { return Vec::new() };
     let Some(dims) = dimension_branches(world).get("addHugeTree").cloned() else { return Vec::new() };
     let class = "ItemMagicApple";
-    let mut out = Vec::new();
-    // (method, style name, share of the 1-in-50 chunk roll in percent)
-    for (method, style, percent) in [("MakeBigSquareTree", "square", 25), ("MakeBigCircularTree", "circular", 60), ("MakeBigRoundTree", "round", 15)] {
-        let mut runs: Vec<Recorded> = Vec::new();
+    // (method, style name, share of the 1-in-50 chunk roll in percent); the styles are independent of each other.
+    use rayon::prelude::*;
+    let styles = [("MakeBigSquareTree", "square", 25), ("MakeBigCircularTree", "circular", 60), ("MakeBigRoundTree", "round", 15)];
+    let built: Vec<Option<CodeStructure>> = styles.par_iter().map(|&(method, style, percent)| {
+        let mut jobs: Vec<(i32, i32, &str, u64)> = Vec::new();
         let mut seed = 7000u64;
         for tree_type in 0..4 {
             for radius in [4, 5, 6] {
@@ -435,28 +451,36 @@ pub fn recover_huge_trees(index: &CompiledRegistryIndex, mod_id: &str) -> Vec<Co
                     // Apple leaves only decorate the non-jungle types, rarely: keep them to one radius.
                     if leaf.starts_with("os:") && (tree_type == 3 || radius != 6) { continue; }
                     seed += 7919;
-                    // ints: x y z, tree_type, radius; booleans: no chests or critters; Round has none.
-                    let ints = [0, 0, 0, tree_type, radius, 1];
-                    if let Some(r) = crate::source::forge::common::worldgen::fixed_placements::record_tree_method(index, class, method, &ints, &["field_150364_r", leaf, "field_150341_Y"], seed) {
-                        runs.push(r);
-                    }
+                    jobs.push((tree_type, radius, leaf, seed));
                 }
             }
         }
+        // Each recording is an independent interpreter run, so they spread across cores; order is kept.
+        let mut runs: Vec<Recorded> = {
+            use rayon::prelude::*;
+            jobs.par_iter().filter_map(|&(tree_type, radius, leaf, seed)| {
+                // ints: x y z, tree_type, radius; booleans: no chests or critters; Round has none.
+                let ints = [0, 0, 0, tree_type, radius, 1];
+                crate::source::forge::common::worldgen::fixed_placements::record_tree_method(index, class, method, &ints, &["field_150364_r", leaf, "field_150341_Y"], seed)
+            }).collect::<Vec<_>>()
+        };
         // Roots only reach a few blocks below the grass line; the original filled until stone.
         for r in &mut runs { r.blocks.retain(|(_, y, _), _| *y >= -4); }
-        let Some(lo) = runs.iter().filter_map(kept_min).reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.min(b.2))) else { continue };
-        let baked: Vec<_> = runs.iter().filter_map(|r| bake(index, mod_id, r, Some(lo))).collect();
-        if baked.is_empty() { continue; }
+        let lo = runs.iter().filter_map(kept_min).reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.min(b.2)))?;
+        let baked: Vec<_> = {
+            use rayon::prelude::*;
+            runs.par_iter().filter_map(|r| bake(index, mod_id, r, Some(lo))).collect()
+        };
+        if baked.is_empty() { return None; }
         let size = baked.iter().fold((0, 0, 0), |a, b| (a.0.max(b.1.0), a.1.max(b.1.1), a.2.max(b.1.2)));
-        out.push(CodeStructure {
+        Some(CodeStructure {
             name: format!("huge_tree_{style}"), class: class.to_owned(), method: method.to_owned(),
             chance: 50 * 100 / percent, biomes: Vec::new(), biome_tag: None, size, origin_offset: lo,
             provider: None, dims: dims.iter().cloned().collect(), base_world: false, shared_with: Vec::new(), as_structure: false,
             nbt: baked.into_iter().map(|b| b.0).collect(),
-        });
-    }
-    out
+        })
+    }).collect();
+    built.into_iter().flatten().collect()
 }
 
 const TREE_PROVIDERS: [&str; 3] = ["ChunkProviderOreSpawn4", "ChunkProviderOreSpawn5", "ChunkProviderOreSpawn6"];
@@ -474,9 +498,12 @@ pub fn recover_provider_trees(index: &CompiledRegistryIndex, mod_id: &str) -> Ve
                 && (m.name == "ScragglyTreeWithBranches" || m.name.ends_with("CrystalTree") || m.name == "ScragglyCrystalTreeWithBranches"))
             .map(|m| m.name.clone()).collect();
         for method in methods {
-            let runs: Vec<Recorded> = (0..TREE_VARIANTS)
-                .filter_map(|k| crate::source::forge::common::worldgen::fixed_placements::record_builder(index, provider, &method, 1000 + k * 7919, &[], true))
-                .collect();
+            let runs: Vec<Recorded> = {
+                use rayon::prelude::*;
+                (0..TREE_VARIANTS).into_par_iter()
+                    .filter_map(|k| crate::source::forge::common::worldgen::fixed_placements::record_builder(index, provider, &method, 1000 + k * 7919, &[], true))
+                    .collect()
+            };
             let Some(lo) = runs.iter().filter_map(kept_min)
                 .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.min(b.2))) else { continue };
             let name = format!("tree_{}", snake(&method));

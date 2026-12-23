@@ -177,6 +177,7 @@ pub fn port_to_neoforge(
     // The docs index does not depend on the mod being ported, so load it on a
     // background thread while the source scans run. It is joined before output
     // is touched, exactly where it used to be loaded.
+    crate::timing::lap("discover_sources");
     let source_stage = discover_port_sources(
         input_roots,
         mod_id_override,
@@ -204,6 +205,7 @@ pub fn port_to_neoforge(
         mut warnings,
     } = source_stage;
     let roots = &prepared.roots;
+    crate::timing::lap("create_project");
     let target_project = create_neoforge_project(
         output_root, &target_mod_id, &target_mod_name, &target_package,
         neoforge_version, overwrite
@@ -211,6 +213,7 @@ pub fn port_to_neoforge(
 
     warnings.extend(target_project.warnings.iter().cloned());
 
+    crate::timing::lap("prepare_resources");
     let resource_stage = prepare_target_resources(
         roots,
         &prepared,
@@ -229,6 +232,7 @@ pub fn port_to_neoforge(
         native_recipes,
     } = resource_stage;
 
+    crate::timing::lap("discover_content");
     let content_stage = discover_target_content(
         roots,
         &prepared,
@@ -295,6 +299,7 @@ pub fn port_to_neoforge(
         ));
     }
 
+    crate::timing::lap("combat");
     let CombatRecoveryStage {
         mut native_combat,
         native_tool_charge_systems,
@@ -318,6 +323,7 @@ pub fn port_to_neoforge(
         warnings: &mut warnings,
     });
 
+    crate::timing::lap("entity_projectile");
     let EntityProjectileLinkStage {
         native_entities,
         native_multi_life,
@@ -342,12 +348,14 @@ pub fn port_to_neoforge(
         warnings: &mut warnings,
     });
 
+    crate::timing::lap("creative_tabs");
     let CreativeTabRecoveryStage { catalog: creative_tab_catalog, assignments: creative_tab_assignments } =
         discover_creative_tabs(
             roots, &item_records, &tool_records, &block_records, &native_armors,
             &equipment, &block_sources, &native_registry_fields, &mut warnings,
         );
 
+    crate::timing::lap("legacy_behavior");
     let LegacyBehaviorRecoveryStage {
         legacy_mob_interactions,
         legacy_potion_effects,
@@ -370,6 +378,7 @@ pub fn port_to_neoforge(
         warnings: &mut warnings,
     });
 
+    crate::timing::lap("native_registries");
     let mut generated_java_files = write_native_registries(
         output_root,
         &resources_root,
@@ -404,14 +413,18 @@ pub fn port_to_neoforge(
         &legacy_held_items,
         &legacy_effect_ticks,
     )?;
+    crate::timing::lap("multi_life");
     emit_registry_dependent_multi_life_runtime(
         output_root, &target_package, native_multi_life.as_ref(), &mut generated_java_files
     )?;
+    crate::timing::lap("native_resources");
     let mut generated_resource_files = write_native_resources(
         &resources_root, &target_mod_id, &item_records, &tool_records, &block_records, &native_armors, &native_fluids
     )?;
     generated_resource_files.extend(ore_recipe_resources);
+    crate::timing::lap("armor_names");
     apply_recovered_armor_display_names(roots, &source_mod_id, &resources_root, &target_mod_id, &native_armors);
+    crate::timing::lap("localization");
     complete_content_localization(ContentLocalizationContext {
         roots,
         source_mod_id: &source_mod_id,
@@ -427,11 +440,13 @@ pub fn port_to_neoforge(
         generated_resource_files: &mut generated_resource_files,
     })?;
 
+    crate::timing::lap("recipes_structures");
     prepare_recipe_and_structure_resources(
         &resources_root, &target_mod_id, fluid_texture_files, &native_machine_recipes,
         &mut generated_resource_files, &mut warnings,
     );
 
+    crate::timing::lap("compiled_worldgen");
     run_compiled_worldgen_stage(CompiledWorldgenStageContext {
         input_roots,
         roots,
@@ -449,6 +464,7 @@ pub fn port_to_neoforge(
         warnings: &mut warnings,
     });
 
+    crate::timing::lap("runtime_behavior");
     emit_runtime_behavior_stage(RuntimeBehaviorEmitContext {
         output_root,
         resources_root: &resources_root,
@@ -470,8 +486,10 @@ pub fn port_to_neoforge(
         warnings: &mut warnings,
     })?;
 
+    crate::timing::lap("normalize_models");
     normalize_generated_model_resources(&resources_root, &source_mod_id, &target_mod_id, &mut warnings);
 
+    crate::timing::lap("plan_assembly");
     let PortPlanAssembly {
         items,
         blocks,
@@ -503,8 +521,10 @@ pub fn port_to_neoforge(
             *counts.entry(extension.clone()).or_insert(0) += count;
             counts
         });
+    crate::timing::lap("finalize_layout");
     finalize_target_resource_layout(output_root, &target_mod_id, &graph.java_files, &mut warnings);
 
+    crate::timing::lap("report");
     let analysis_file = output_root.join("modport/port-analysis.json");
     let target_api_knowledge = target_api_dictionary();
     let report = NeoForgePortReport {

@@ -67,6 +67,7 @@ if let Some(combat) = native_combat.as_mut() {
         }
     }
 }
+crate::timing::lap("e_registry_scan");
 if let Ok(index) = crate::discovery::compiled_registry::scan_compiled_registrations(roots) {
     let flyers = crate::source::forge::common::entities::flying::flying_entity_classes(&index);
     let aquatic_mobs = crate::source::forge::common::entities::flying::water_entity_classes(&index);
@@ -76,6 +77,7 @@ if let Ok(index) = crate::discovery::compiled_registry::scan_compiled_registrati
         if aquatic_mobs.contains(simple) { entity.water_mob = true; }
     }
 }
+crate::timing::lap("e_multilife");
 let mut native_multi_life = crate::conversion::entities::multilife::discover_multi_life_entities(&graph, &native_entities);
 if let Some(life) = native_multi_life.as_ref() {
     if !life.entities.is_empty() {
@@ -104,12 +106,14 @@ if let Some(life) = native_multi_life.as_ref() {
     }
 }
 
+crate::timing::lap("e_raw_cubes");
 let native_raw_cube_pickups = collect_native_raw_cube_pickups(
     &graph, &native_entities, &equipment, &item_records
 );
 for pickup in &native_raw_cube_pickups {
     warnings.extend(pickup.warnings.iter().cloned());
 }
+crate::timing::lap("e_entity_models");
 let native_entity_model_sources = collect_native_entity_models(
     &graph, &native_entities, &native_raw_cube_pickups,
     &target_mod_id, &target_package, &mut warnings
@@ -127,6 +131,7 @@ for entity in &native_entities {
 // Include registered tiered tools as launcher candidates too. Their generated
 // launcher subclasses retain the recovered TierItem constructor while supplying
 // the source-backed projectile use hook.
+crate::timing::lap("e_projectiles");
 let launchable_item_ids = projectile_launcher_item_ids(item_records, equipment);
 let mut native_projectile_records = collect_native_projectiles(
     &projectile_sources, &equipment, &launchable_item_ids,

@@ -7,6 +7,7 @@
 // Transitional architecture namespaces. These are re-exports only; the
 // original module declarations below remain available for compatibility.
 pub mod assets;
+pub mod timing;
 pub mod conversion;
 pub mod models;
 pub mod mods;

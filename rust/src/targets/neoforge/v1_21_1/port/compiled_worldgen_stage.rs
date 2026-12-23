@@ -29,8 +29,10 @@ pub(super) fn run_compiled_worldgen_stage(context: CompiledWorldgenStageContext<
         orespawn_adapter_active, generated_java_files, generated_resource_files, mut warnings,
     } = context;
 
+crate::timing::lap("w_scan_registrations");
 match crate::discovery::compiled_registry::scan_compiled_registrations(input_roots) {
     Ok(index) => {
+crate::timing::lap("w_biomes");
         let biomes = crate::source::forge::common::worldgen::biomes::scan_legacy_biomes(&index);
         if let Some(combat) = native_combat.as_mut() {
             let mut biome_damage_classes =
@@ -65,6 +67,7 @@ match crate::discovery::compiled_registry::scan_compiled_registrations(input_roo
         }
         let mut biome_fields = crate::source::forge::common::worldgen::biomes::biome_static_fields(&index, &biomes);
         let mut spawn_rules = crate::source::forge::common::entities::spawn::scan_spawn_rules(&index);
+crate::timing::lap("w_dimensions_scan");
         let scanned_dimensions = crate::source::forge::common::dimensions::providers::scan_legacy_dimensions(&index);
         let mut dimension_spawns = crate::source::forge::common::dimensions::compiled::scan_dimension_spawns(&index, &scanned_dimensions);
         let provider_listed: std::collections::BTreeSet<String> = dimension_spawns.iter()
@@ -103,6 +106,7 @@ match crate::discovery::compiled_registry::scan_compiled_registrations(input_roo
                 Err(error) => warnings.push(format!("Could not write legacy spawn rules: {error:#}")),
             }
         }
+crate::timing::lap("w_dimensions2");
         let mut dimensions = crate::source::forge::common::dimensions::providers::scan_legacy_dimensions(&index);
         for dim in &mut dimensions {
             if let Some(provider) = dim.biome_provider.clone() {
@@ -110,18 +114,24 @@ match crate::discovery::compiled_registry::scan_compiled_registrations(input_roo
             }
         }
         if !dimensions.is_empty() {
+crate::timing::lap("x_grid");
             let detected_grid_plans = crate::source::forge::common::worldgen::grid_source::scan_legacy_grid_generators(
                 roots, &index, &dimensions, &source_mod_id, &target_mod_id
             );
+crate::timing::lap("x_cartographer");
             let detected_cartographer_plans =
                 crate::source::forge::common::worldgen::grid_source::scan_legacy_cartographer_generators(roots, &dimensions);
+crate::timing::lap("x_random_template");
             let detected_random_template_plans =
                 crate::source::forge::common::worldgen::grid_source::scan_legacy_outpost_random_generators(roots, &dimensions);
             let mut active_grid_plans = Vec::new();
             let mut active_cartographer_plans = Vec::new();
             let mut active_random_template_plans = Vec::new();
+crate::timing::lap("x_mirror_scan");
             let detected_mirror_plans =
                 crate::source::forge::common::dimensions::mirror::scan_legacy_dimension_mirror_plans(roots, &index, &dimensions);
+crate::timing::lap("x_after_mirror_scan");
+crate::timing::lap("y_mirror");
             let mut active_mirror_plans = Vec::new();
             if !detected_mirror_plans.is_empty() {
                 match crate::source::forge::common::dimensions::mirror::write_legacy_dimension_mirror_java(
@@ -160,13 +170,16 @@ match crate::discovery::compiled_registry::scan_compiled_registrations(input_roo
                 }
             }
 
+crate::timing::lap("y_noise_scan");
             let mut detected_noise_plans = crate::source::forge::common::worldgen::noise::scan_legacy_noise_generators(
                 roots, &source_mod_id, &target_mod_id, &index, &dimensions, &biomes, &biome_fields
             );
+crate::timing::lap("y_bytecode_noise");
             let bytecode_noise_plans = crate::source::forge::common::dimensions::compiled::scan_noise_plans(
                 &index, &dimensions, &biomes, &target_mod_id, &detected_noise_plans
             );
             detected_noise_plans.extend(bytecode_noise_plans);
+crate::timing::lap("y_cave");
             let detected_cave_plans = crate::source::forge::common::worldgen::noise::scan_legacy_cave_generators(
                 roots, &index, &detected_noise_plans, &target_mod_id
             );
@@ -186,10 +199,12 @@ match crate::discovery::compiled_registry::scan_compiled_registrations(input_roo
                 }
             }
 
+crate::timing::lap("y_decoration_scan");
             let detected_decoration_plans = crate::source::forge::common::worldgen::biome_decoration::scan_legacy_biome_decorations(
                 roots, &index, &active_noise_plans, &biomes, &target_mod_id
             );
             if !detected_decoration_plans.is_empty() {
+crate::timing::lap("w_biome_decoration");
                 match crate::source::forge::common::worldgen::biome_decoration::write_legacy_biome_decoration(
                     output_root, &resources_root, &target_package, &target_mod_id,
                     &detected_decoration_plans
@@ -213,17 +228,27 @@ match crate::discovery::compiled_registry::scan_compiled_registrations(input_roo
                 }
             }
 
-            let provider_trees = if orespawn_adapter_active {
-                crate::mods::orespawn::worldgen::code_structures::recover_provider_trees(&index, &target_mod_id)
+            // The three recoveries only read the registry index, so they run side by side.
+crate::timing::lap("y_trees");
+            let (provider_trees, recovered_structures, huge_trees) = if orespawn_adapter_active {
+                crate::mods::orespawn::worldgen::code_structures::set_entity_ids(native_entities.iter().map(|e| (e.class_name.clone(), normalized_id(&e.registry_name))));
+                let (provider_trees, (structures, huge)) = rayon::join(
+                    || { let t = std::time::Instant::now(); let r = crate::mods::orespawn::worldgen::code_structures::recover_provider_trees(&index, &target_mod_id); if std::env::var_os("MODPORT_TIMING").is_some() { eprintln!("[timing] recover_provider_trees {:.2}s", t.elapsed().as_secs_f64()); } r },
+                    || rayon::join(
+                        || { let t = std::time::Instant::now(); let r = crate::mods::orespawn::worldgen::code_structures::recover_code_structures(&index, &target_mod_id); if std::env::var_os("MODPORT_TIMING").is_some() { eprintln!("[timing] recover_code_structures {:.2}s", t.elapsed().as_secs_f64()); } r },
+                        || { let t = std::time::Instant::now(); let r = crate::mods::orespawn::worldgen::code_structures::recover_huge_trees(&index, &target_mod_id); if std::env::var_os("MODPORT_TIMING").is_some() { eprintln!("[timing] recover_huge_trees {:.2}s", t.elapsed().as_secs_f64()); } r },
+                    ),
+                );
+                (provider_trees, structures, huge)
             } else {
-                Vec::new()
+                (Vec::new(), Vec::new(), Vec::new())
             };
             if orespawn_adapter_active {
-                crate::mods::orespawn::worldgen::code_structures::set_entity_ids(native_entities.iter().map(|e| (e.class_name.clone(), normalized_id(&e.registry_name))));
-                let mut code_structures = crate::mods::orespawn::worldgen::code_structures::recover_code_structures(&index, &target_mod_id);
+                let mut code_structures = recovered_structures;
             code_structures.extend(provider_trees.iter().cloned());
-            code_structures.extend(crate::mods::orespawn::worldgen::code_structures::recover_huge_trees(&index, &target_mod_id));
+            code_structures.extend(huge_trees);
             {
+crate::timing::lap("y_after_trees");
                 let veggie_biomes: Vec<String> = crate::mods::orespawn::worldgen::code_structures::veggie_dimension_suffixes(&index).iter().filter_map(|suffix| {
                     dimensions.iter().filter(|d| !d.void_terrain).find(|d| crate::mods::orespawn::worldgen::code_structures::provider_suffix(&d.provider_class) == suffix.as_str()).map(|d| {
                         d.biome_slug.as_deref().map(|s| format!("{target_mod_id}:{s}"))
@@ -231,12 +256,14 @@ match crate::discovery::compiled_registry::scan_compiled_registrations(input_roo
                     })
                 }).collect();
                 let has_duplicator = crate::mods::orespawn::worldgen::code_structures::has_duplicator_block(output_root, &target_package);
+crate::timing::lap("w_veggies");
                 match crate::mods::orespawn::worldgen::veggies::write(&resources_root, &target_mod_id, &veggie_biomes, has_duplicator) {
                     Ok(files) => generated_resource_files.extend(files),
                     Err(error) => warnings.push(format!("Could not emit veggie decoration: {error:#}")),
                 }
             }
             if !code_structures.is_empty() {
+crate::timing::lap("w_code_structures");
                 match crate::mods::orespawn::worldgen::code_structures::write_code_structures(
                     output_root, &resources_root, &target_package, &target_mod_id, &code_structures,
                     &dimensions.iter().filter(|d| !d.void_terrain).map(|d| {
@@ -263,6 +290,7 @@ match crate::discovery::compiled_registry::scan_compiled_registrations(input_roo
 
 
             if orespawn_adapter_active {
+crate::timing::lap("w_machines");
 match crate::mods::orespawn::blocks::vanilla_machines::write_vanilla_machines(output_root, &resources_root, &target_package, &target_mod_id, &index) {
                 Ok(files) => {
                     if !files.is_empty() {
@@ -286,6 +314,7 @@ match crate::mods::orespawn::blocks::vanilla_machines::write_vanilla_machines(ou
                     Err(error) => warnings.push(format!("Could not emit chest loot hooks: {error:#}")),
                 }
             }
+crate::timing::lap("w_item_models");
             match crate::conversion::items::models::write_item_models(output_root, &resources_root, &target_package, &target_mod_id, &index, &graph.class_files, &mut warnings) {
                 Ok(files) => {
                     if !files.is_empty() {
@@ -305,6 +334,7 @@ match crate::mods::orespawn::blocks::vanilla_machines::write_vanilla_machines(ou
                 if removed > 0 { warnings.push(format!("Recipe cleanup: removed {removed} duplicate or unresolved recipe files.")); }
             }
             if orespawn_adapter_active {
+crate::timing::lap("w_spawn_eggs");
 match crate::mods::orespawn::entities::spawn_eggs::write(output_root, &target_package, &target_mod_id, &graph.java_files) {
                 Ok((0, 0)) => {}
                 Ok((done, missed)) => warnings.push(format!("Spawn eggs: {done} eggs now spawn their mob, {missed} left as plain items (mob not found in the port).")),
@@ -332,6 +362,7 @@ match crate::mods::orespawn::projectiles::hits::write(output_root, &target_packa
                 output_root, &target_package, &target_mod_id,
             ));
             if orespawn_adapter_active {
+crate::timing::lap("w_item_uses");
 match crate::mods::orespawn::items::uses::write(output_root, &target_package, &target_mod_id, &graph.java_files) {
                 Ok(0) => {}
                 Ok(_) => warnings.push("Item uses: Thunder Staff, Squid Zooka, Step Up/Down/Across, Instant Shelter and Miner's Dream now work.".to_owned()),
@@ -356,6 +387,7 @@ match crate::mods::orespawn::blocks::tints::write(output_root, &target_package, 
                 Err(error) => warnings.push(format!("Could not apply mob texture transparency: {error:#}")),
             }
             if orespawn_adapter_active {
+crate::timing::lap("w_sword_hits");
 match crate::mods::orespawn::items::sword_hits::write(output_root, &target_package, &target_mod_id, &graph.java_files) {
                 Ok(0) => {}
                 Ok(count) => warnings.push(format!("Sword hits: {count} swords now apply their original on-hit effects.")),
@@ -391,6 +423,7 @@ match crate::mods::orespawn::entities::spawn_rules::write(output_root, &target_p
             }
             }
             if orespawn_adapter_active {
+crate::timing::lap("w_entity_stats");
 match crate::mods::orespawn::entities::stats::write(output_root, &target_package, &graph.java_files) {
                 Ok((0, 0)) => {}
                 Ok((done, missed)) => warnings.push(format!("Mob stats: health/attack/armor patched on {done} mob entities from OreSpawnMain stats, {missed} not matched.")),
@@ -419,6 +452,7 @@ match crate::mods::orespawn::entities::stats::write(output_root, &target_package
                     Err(error) => warnings.push(format!("Could not add King drop blacklist: {error:#}")),
                 }
             }
+crate::timing::lap("w_drops");
             match crate::source::forge::common::entities::drops::write_compiled(
                 output_root, &target_package, &target_mod_id, &graph.class_files, &graph.field_registry
             ) {
@@ -429,6 +463,7 @@ match crate::mods::orespawn::entities::stats::write(output_root, &target_package
                 Err(error) => warnings.push(format!("Could not recover compiled mob drops: {error:#}")),
             }
             if orespawn_adapter_active {
+crate::timing::lap("w_crystal");
 match crate::mods::orespawn::worldgen::crystal_dungeon::write(output_root, &output_root.join("src/main/resources"), &target_package, &target_mod_id, &graph.java_files) {
                 Ok(Some(files)) => {
                     generated_java_files.extend(files);
@@ -451,6 +486,7 @@ if let Some(tables) = crate::mods::orespawn::entities::cages::scan(&graph.java_f
             }
             }
             let config_entries = crate::source::forge::common::config::scan_config_entries(roots);
+crate::timing::lap("w_config");
             match crate::source::forge::common::config::write_legacy_config(output_root, &target_package, &target_mod_id, &config_entries) {
                 Ok(files) => {
                     if !files.is_empty() {
@@ -473,6 +509,7 @@ if let Some(tables) = crate::mods::orespawn::entities::cages::scan(&graph.java_f
 if crate::mods::orespawn::worldgen::skylands::has_island_generator(&index) {
                 if let Some(d) = dimensions.iter().find(|d| d.slug == "islands" && !d.void_terrain) {
                     let biome = crate::source::forge::common::dimensions::compiled::dimension_biome_id(&target_mod_id, &d.slug);
+crate::timing::lap("w_skylands");
                     match crate::mods::orespawn::worldgen::skylands::write_skylands(output_root, &resources_root, &target_package, &target_mod_id, &biome) {
                         Ok(files) => {
                             for file in files {
@@ -486,6 +523,7 @@ if crate::mods::orespawn::worldgen::skylands::has_island_generator(&index) {
             }
             }
 
+crate::timing::lap("w_dimension_write");
             match crate::source::forge::common::dimensions::providers::write_legacy_dimensions_with_worldgen_plans(
                 &resources_root, &target_mod_id, &dimensions, &active_grid_plans,
                 &active_noise_plans, &active_cartographer_plans, &active_random_template_plans
@@ -535,6 +573,7 @@ if crate::mods::orespawn::worldgen::skylands::has_island_generator(&index) {
                 }
             }
             if orespawn_adapter_active {
+crate::timing::lap("w_chaos");
 match crate::mods::orespawn::worldgen::chaos_dimension::write(output_root, &target_package, &target_mod_id, &graph.java_files) {
                 Ok(0) => {}
                 Ok(_) => warnings.push("Chaos dimension: terrain now uses a port of the original Nether-style noise generator.".to_owned()),
@@ -542,6 +581,7 @@ match crate::mods::orespawn::worldgen::chaos_dimension::write(output_root, &targ
             }
             }
             if orespawn_adapter_active {
+crate::timing::lap("w_ore_generation");
 match crate::mods::orespawn::worldgen::ore_generation::write(output_root, &target_package, &target_mod_id, &graph.java_files) {
                 Ok((0, 0)) => {}
                 Ok((written, _)) => warnings.push(format!("Ore generation: {written} OreSpawn ore veins rebuilt as overworld, nether and custom-dimension features.")),
