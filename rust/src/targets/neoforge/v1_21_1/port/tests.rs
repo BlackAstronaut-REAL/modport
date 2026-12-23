@@ -2697,6 +2697,65 @@ mod tests {
         };
         assert_eq!(recover_item_properties(&item_source).durability, Some(321));
         assert_eq!(recover_constant_getter(&item_source.source_text, "getItemStackLimit"), Some(16.0));
+        assert_eq!(
+            crate::conversion::items::recovery::recover_item_stack_size(
+                &item_source.source_text, &item_source.source_path
+            ),
+            16,
+            "a static stack limit may exceed vanilla's common defaults while remaining item-wide"
+        );
+
+        let parameterized_limit = EquipmentSource {
+            class_name: "ParameterizedStackLimit".to_owned(),
+            superclass: "Item".to_owned(),
+            registry_name: "parameterized_stack_limit".to_owned(),
+            element_type: "item".to_owned(),
+            tool_type: None,
+            source_path: "ParameterizedStackLimit.class".to_owned(),
+            source_text: "public int getItemStackLimit(ItemStack stack) { return 96; }".to_owned(),
+        };
+        assert_eq!(
+            crate::conversion::items::recovery::recover_item_stack_size(
+                &parameterized_limit.source_text, &parameterized_limit.source_path
+            ),
+            96
+        );
+
+        let dynamic_limit = EquipmentSource {
+            class_name: "DynamicStackLimit".to_owned(),
+            superclass: "Item".to_owned(),
+            registry_name: "dynamic_stack_limit".to_owned(),
+            element_type: "item".to_owned(),
+            tool_type: None,
+            source_path: "DynamicStackLimit.class".to_owned(),
+            source_text: "public int getItemStackLimit(ItemStack stack) { if (stack.hasTagCompound()) return 16; return 64; }".to_owned(),
+        };
+        assert!(crate::conversion::items::recovery::has_dynamic_item_stack_limit(
+            &dynamic_limit.source_text, &dynamic_limit.source_path
+        ));
+        assert_eq!(
+            crate::conversion::items::recovery::recover_item_stack_size(
+                &dynamic_limit.source_text, &dynamic_limit.source_path
+            ),
+            64,
+            "a dynamic getter must not be flattened into one arbitrary stack limit"
+        );
+
+        let explicit_setter = EquipmentSource {
+            class_name: "ExplicitStackLimit".to_owned(),
+            superclass: "Item".to_owned(),
+            registry_name: "explicit_stack_limit".to_owned(),
+            element_type: "item".to_owned(),
+            tool_type: None,
+            source_path: "ExplicitStackLimit.class".to_owned(),
+            source_text: "public ExplicitStackLimit() { setMaxStackSize(128); }".to_owned(),
+        };
+        assert_eq!(
+            crate::conversion::items::recovery::recover_item_stack_size(
+                &explicit_setter.source_text, &explicit_setter.source_path
+            ),
+            128
+        );
     }
 
     #[test]

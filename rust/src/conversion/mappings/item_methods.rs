@@ -179,6 +179,7 @@ const DEFINITIONS: &[Definition] = &[
     Definition { source: "isMap", target: "ItemStack#has(DataComponents.MAP_ID) / MapItem behavior", category: "item_variants", status: "semantic_adapter_required", notes: "This legacy identity query distinguishes map items from ordinary items. Recover map-specific behavior with the MapItem type or MAP_ID component; avoid treating arbitrary custom map-like items as vanilla filled maps without checking their source logic.", docs: "items/datacomponents.md" },
     Definition { source: "ItemStack#getItem", target: "ItemStack#getItem()", category: "item_stack", status: "direct_api", notes: "The backing item remains directly accessible from the modern stack.", docs: "items/index.md" },
     Definition { source: "ItemStack#getCount", target: "ItemStack#getCount()", category: "item_stack", status: "direct_api", notes: "Read the stack count as mutable stack state, not as an item registration property.", docs: "items/index.md" },
+    Definition { source: "ItemStack#stackSize", target: "ItemStack#getCount() / ItemStack#setCount(int)", category: "item_stack", status: "field_access_rewrite_required", notes: "Legacy 1.7.10/1.8.9/1.12.2 code reads and writes the public stackSize field directly. Translate reads to getCount(), assignments to setCount(int), and increment/decrement operations to grow(int)/shrink(int); do not leave a reference to the removed field.", docs: "items/index.md" },
     Definition { source: "ItemStack#setCount", target: "ItemStack#setCount(int)", category: "item_stack", status: "direct_api", notes: "Mutates the count in place. Preserve zero-count EMPTY semantics and the caller's inventory insertion behavior.", docs: "items/index.md" },
     Definition { source: "ItemStack#grow", target: "ItemStack#grow(int)", category: "item_stack", status: "direct_api", notes: "Mutates the count in place. Preserve max-stack-size validation and any subsequent inventory insertion logic.", docs: "items/index.md" },
     Definition { source: "ItemStack#shrink", target: "ItemStack#shrink(int)", category: "item_stack", status: "direct_api", notes: "Mutates the count in place and can turn the stack into ItemStack.EMPTY. Preserve the caller's guards for negative amounts.", docs: "items/index.md" },
@@ -308,6 +309,13 @@ fn item_stack_static_call_regex() -> &'static Regex {
     ).expect("static ItemStack comparison helper regex"))
 }
 
+fn item_stack_size_field_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| crate::parsing::regex_cache::cached_regex(
+        r"\b(?P<receiver>(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?:stackSize|field_77994_a)\b"
+    ).expect("static ItemStack stack-size field regex"))
+}
+
 fn declaration_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| crate::parsing::regex_cache::cached_regex(
@@ -363,12 +371,25 @@ pub fn map_legacy_item_methods(source: &str) -> Vec<ItemMethodMapping> {
             .map(|value| format!("ItemStack#{}", value.as_str())))
         .collect();
 
+    let item_stack_size_field_accesses = item_stack_size_field_regex()
+        .captures_iter(source)
+        .filter(|capture| capture.name("receiver")
+            .map(|value| {
+                let receiver: String = value.as_str().chars().filter(|ch| !ch.is_whitespace()).collect();
+                let variable = receiver.strip_prefix("this.").unwrap_or(&receiver);
+                item_stack_variables.contains(variable)
+            })
+            .unwrap_or(false))
+        .map(|_| "ItemStack#stackSize".to_owned())
+        .collect::<BTreeSet<_>>();
+
     DEFINITIONS.iter()
         .filter(|definition| declared.contains(definition.source)
             || property_calls.contains(definition.source)
             || registry_calls.contains(definition.source)
             || item_stack_calls.contains(definition.source)
-            || item_stack_static_calls.contains(definition.source))
+            || item_stack_static_calls.contains(definition.source)
+            || item_stack_size_field_accesses.contains(definition.source))
         .map(to_mapping)
         .collect()
 }
@@ -387,6 +408,24 @@ fn to_mapping(definition: &Definition) -> ItemMethodMapping {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reports_legacy_item_stack_size_field_reads_and_writes() {
+        let mappings = map_legacy_item_methods(r#"
+            class StackUser {
+                void update(ItemStack stack, int amount) {
+                    int before = stack.stackSize;
+                    stack.stackSize = amount;
+                    stack.stackSize += 2;
+                    stack.stackSize--;
+                }
+            }
+        "#);
+        let mapping = mappings.iter().find(|entry| entry.source_method == "ItemStack#stackSize")
+            .expect("direct stackSize field use should be tracked");
+        assert_eq!(mapping.target_api, "ItemStack#getCount() / ItemStack#setCount(int)");
+        assert_eq!(mapping.conversion_status, "field_access_rewrite_required");
+    }
 
     #[test]
     fn dictionary_covers_item_method_families() {
@@ -428,7 +467,7 @@ mod tests {
             "getDefaultInstance", "getDestroySpeed", "getDigSpeed",
             "getDisplayDamage",
             "getByNameOrId", "getIdFromItem", "getItemById", "getItemFromBlock",
-            "ItemStack#getItem", "ItemStack#getCount", "ItemStack#setCount",
+            "ItemStack#getItem", "ItemStack#getCount", "ItemStack#setCount", "ItemStack#stackSize",
             "ItemStack#grow", "ItemStack#shrink", "ItemStack#splitStack", "ItemStack#copy",
             "ItemStack#isEmpty", "ItemStack#isStackable", "ItemStack#getMaxStackSize",
             "ItemStack#getItemDamage", "ItemStack#setItemDamage", "ItemStack#isItemDamaged",

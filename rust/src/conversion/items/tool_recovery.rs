@@ -4,7 +4,10 @@
 //! names and registration Java remain in the target layer.
 
 use crate::conversion::items::lore::LegacyLanguageLoreIndex;
-use crate::conversion::items::recovery::{collect_source_lore, is_native_tool_kind, normalize_recovered_item_id};
+use crate::conversion::items::recovery::{
+    collect_source_lore, has_dynamic_item_stack_limit, is_native_tool_kind,
+    normalize_recovered_item_id, recover_item_stack_size,
+};
 use crate::source::forge::common::items::source::EquipmentSource;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -79,6 +82,15 @@ pub(crate) fn recover_tools(
         let stats = material_stats.get(&compact(&id));
         let tiered = matches!(kind, "Sword" | "Axe" | "Pickaxe" | "Shovel" | "Hoe");
         let mut tool_warnings = Vec::new();
+        let legacy_stack_size = recover_item_stack_size(&source.source_text, &source.source_path);
+        if legacy_stack_size > 1 && legacy_stack_size != 64 {
+            tool_warnings.push(format!(
+                "Recovered legacy stack limit {legacy_stack_size}, but the generated damageable {kind} uses NeoForge durability, which locks max stack size to 1; the effective target limit remains 1."
+            ));
+        }
+        if has_dynamic_item_stack_limit(&source.source_text, &source.source_path) {
+            tool_warnings.push("A runtime-dependent getItemStackLimit(ItemStack) override was detected on this damageable tool; its dynamic limit is not reconstructed and the generated durability item remains limited to one per stack.".to_owned());
+        }
         let source_durability = durability_call.captures(&source.source_text)
             .and_then(|capture| capture.get(1))
             .and_then(|value| value.as_str().parse::<u32>().ok())

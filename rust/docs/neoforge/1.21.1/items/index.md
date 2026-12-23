@@ -28,6 +28,15 @@ Like with basic blocks, for basic items that need no special functionality (thin
 - `requiredFeatures` - Sets the required feature flags for this item. This is mainly used for vanilla's feature locking system in minor versions. It is discouraged to use this, unless you're integrating with a system locked behind feature flags by vanilla.
 - `food` - Sets the [`FoodProperties`][food] of this item (via `DataComponents#FOOD`).
 
+### Legacy stack-size behavior
+
+Legacy Item#setMaxStackSize(int) and an unconditional numeric getItemStackLimit(ItemStack) override can be recovered as the registered item's default maximum using Item.Properties#stacksTo(int). This is not restricted to 16 or 64; the recovered positive value is retained up to the target API's integer limit.
+
+Legacy code also accessed the public ItemStack.stackSize field directly. The modern field is private; reads must become ItemStack#getCount(), writes must become ItemStack#setCount(int), and arithmetic updates should use grow(int) or shrink(int). These are stack-instance operations, distinct from the registered item's default maximum.
+
+A conditional getItemStackLimit(ItemStack) override is stack-sensitive and cannot safely be reduced to one stacksTo value. ModPort flags this case for a dedicated IItemExtension#getMaxStackSize(ItemStack) adapter rather than silently choosing one branch. Damageable native tools remain limited to one item per stack, as required by Item.Properties#durability(int).
+
+
 For examples, or to look at the various values used by Minecraft, have a look at the `Items` class.
 
 ### Food

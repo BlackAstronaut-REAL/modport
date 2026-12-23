@@ -6,6 +6,8 @@
 use crate::source::forge::common::items::source::EquipmentSource;
 use crate::conversion::items::lore::LegacyLanguageLoreIndex;
 use std::collections::BTreeSet;
+use std::fs;
+use std::io::Read;
 use std::path::Path;
 
 #[derive(Debug, Clone)]
@@ -27,17 +29,265 @@ pub(crate) struct FoodRecord {
 }
 
 pub(crate) fn recover_constant_getter(source_text: &str, method_name: &str) -> Option<f64> {
+    // Some Forge-era APIs (notably Item#getItemStackLimit) pass the current
+    // ItemStack into the getter. Accept parameters, but only fold a method when
+    // its body contains one unconditional numeric return.
     let declaration = crate::parsing::regex_cache::cached_regex(&format!(
-        r"(?i)\b{}\s*\(\s*\)\s*\{{",
+        r"(?i)\b{}\s*\([^;{{}}]*\)\s*\{{",
         regex::escape(method_name)
     )).ok()?;
-    let body_start = declaration.find(source_text)?.end();
-    let body_end = source_text[body_start..].find('}')? + body_start;
-    let body = &source_text[body_start..body_end];
-    let returned = crate::parsing::regex_cache::cached_regex(r"(?is)\breturn\s+(-?\d+(?:\.\d+)?)[fFdD]?\s*;").ok()?;
-    returned.captures(body)?.get(1)?.as_str().parse::<f64>().ok()
+    let matched = declaration.find(source_text)?;
+    let open = matched.end().checked_sub(1)?;
+    let (body, _) = crate::source::java::extract_balanced(source_text, open, '{', '}').ok()?;
+    let control_flow = crate::parsing::regex_cache::cached_regex(
+        r"(?i)\b(?:if|else|switch|case|for|while|do|try|catch)\b|\?|&&|\|\|"
+    ).ok()?;
+    if control_flow.is_match(&body) { return None; }
+
+    let returned = crate::parsing::regex_cache::cached_regex(
+        r"(?is)\breturn\s+(-?\d+(?:\.\d+)?)[fFdD]?\s*;"
+    ).ok()?;
+    let mut values = returned.captures_iter(&body);
+    let value = values.next()?.get(1)?.as_str().parse::<f64>().ok()?;
+    values.next().is_none().then_some(value)
 }
 
+/// Read a loose class file or a class entry from a jar/zip source path.
+fn read_compiled_equipment_class(source_path: &str) -> Option<Vec<u8>> {
+    if let Some((archive_path, entry_name)) = source_path.split_once("!/") {
+        let file = fs::File::open(archive_path).ok()?;
+        let mut archive = zip::ZipArchive::new(file).ok()?;
+        let mut entry = archive.by_name(entry_name).ok()?;
+        let mut bytes = Vec::new();
+        entry.read_to_end(&mut bytes).ok()?;
+        return Some(bytes);
+    }
+    let path = Path::new(source_path);
+    path.extension()?.eq_ignore_ascii_case("class").then(|| fs::read(path).ok()).flatten()
+}
+
+fn stack_limit_bytecode_constant(
+    class: &crate::bytecode::ClassFile,
+    instruction: &crate::bytecode::Instruction,
+) -> Option<i64> {
+    match instruction.opcode {
+        0x02..=0x08 => Some(instruction.opcode as i64 - 3),
+        0x10 => instruction.operands.first().map(|value| *value as i8 as i64),
+        0x11 => Some(i16::from_be_bytes([
+            *instruction.operands.first()?, *instruction.operands.get(1)?
+        ]) as i64),
+        0x12..=0x14 => {
+            let index = if instruction.opcode == 0x12 {
+                *instruction.operands.first()? as u16
+            } else {
+                u16::from_be_bytes([*instruction.operands.first()?, *instruction.operands.get(1)?])
+            };
+            match class.constant(index)? {
+                crate::bytecode::ConstantValue::Integer(value) => Some(value as i64),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Evaluate simple straight-line integer methods used by legacy stack-limit
+/// overrides. Branching methods are intentionally not guessed.
+fn compiled_stack_limit_method_value(
+    class: &crate::bytecode::ClassFile,
+    method: &crate::bytecode::MemberInfo,
+) -> Option<i64> {
+    let code = method.code.as_ref()?;
+    let instructions = crate::bytecode::decode_instructions(&code.code).ok()?;
+    if instructions.iter().any(|instruction| {
+        matches!(instruction.opcode, 0x99..=0xab | 0xc6 | 0xc7)
+    }) {
+        return None;
+    }
+    let mut stack = Vec::<Option<i64>>::new();
+    for instruction in &instructions {
+        let opcode = instruction.opcode;
+        if matches!(opcode, 0x02..=0x14) {
+            stack.push(stack_limit_bytecode_constant(class, instruction));
+            continue;
+        }
+        match opcode {
+            0x00 | 0x84 => {}
+            0x15..=0x2d => stack.push(None),
+            0x2e..=0x35 => { stack.pop(); stack.pop(); stack.push(None); }
+            0x36..=0x4e | 0x57 => { stack.pop(); }
+            0x4f..=0x56 => { stack.pop(); stack.pop(); stack.pop(); }
+            0x59 => {
+                let value = *stack.last()?;
+                stack.push(value);
+            }
+            0x60 | 0x64 | 0x68 | 0x6c | 0x70 => {
+                let right = stack.pop().flatten();
+                let left = stack.pop().flatten();
+                let result = match (left, right, opcode) {
+                    (Some(left), Some(right), 0x60) => Some(left + right),
+                    (Some(left), Some(right), 0x64) => Some(left - right),
+                    (Some(left), Some(right), 0x68) => Some(left * right),
+                    (Some(left), Some(right), 0x6c) if right != 0 => Some(left / right),
+                    (Some(left), Some(right), 0x70) if right != 0 => Some(left % right),
+                    _ => None,
+                };
+                stack.push(result);
+            }
+            0x74 => {
+                let value = stack.pop().flatten().map(|value| -value);
+                stack.push(value);
+            }
+            0xb2 => stack.push(None),
+            0xb3 => { stack.pop(); }
+            0xb4 => { stack.pop(); stack.push(None); }
+            0xb5 => { stack.pop(); stack.pop(); }
+            0xb6..=0xb9 => {
+                let index = u16::from_be_bytes([
+                    *instruction.operands.first()?, *instruction.operands.get(1)?
+                ]);
+                let (_, _, descriptor) = class.member_reference(index)?;
+                let descriptor = crate::bytecode::parse_method_descriptor(&descriptor).ok()?;
+                for _ in 0..descriptor.parameters.len() { stack.pop(); }
+                if opcode != 0xb8 { stack.pop(); }
+                if !matches!(descriptor.return_type, crate::bytecode::JvmType::Void) {
+                    stack.push(None);
+                }
+            }
+            0xac => return stack.pop().flatten(),
+            0xad..=0xaf | 0xb0 | 0xb1 => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Recover a stack limit from a compiled override or a constructor's
+/// setMaxStackSize(int) call. This keeps compiled-only imports on the same path
+/// as source/decompiled imports without guessing from unrelated constants.
+fn compiled_item_stack_limit(source_path: &str) -> Option<u32> {
+    let bytes = read_compiled_equipment_class(source_path)?;
+    let class = crate::bytecode::ClassFile::parse(&bytes).ok()?;
+
+    for method in &class.methods {
+        if matches!(method.name.as_str(), "getItemStackLimit" | "func_77639_j") {
+            if let Some(value) = compiled_stack_limit_method_value(&class, method) {
+                if let Ok(value) = u32::try_from(value) {
+                    if value > 0 { return Some(value.min(i32::MAX as u32)); }
+                }
+            }
+        }
+    }
+
+    let setter_names = ["setMaxStackSize", "func_77625_d"];
+    for constructor in class.methods.iter().filter(|method| method.name == "<init>") {
+        let Some(code) = constructor.code.as_ref() else { continue };
+        let Ok(instructions) = crate::bytecode::decode_instructions(&code.code) else { continue };
+        if instructions.iter().any(|instruction| {
+            matches!(instruction.opcode, 0x99..=0xab | 0xc6 | 0xc7)
+        }) { continue; }
+        let mut stack = Vec::<Option<i64>>::new();
+        for instruction in &instructions {
+            let opcode = instruction.opcode;
+            if matches!(opcode, 0x02..=0x14) {
+                stack.push(stack_limit_bytecode_constant(&class, instruction));
+                continue;
+            }
+            match opcode {
+                0x00 | 0x84 => {}
+                0x15..=0x2d => stack.push(None),
+                0x2e..=0x35 => { stack.pop(); stack.pop(); stack.push(None); }
+                0x36..=0x4e | 0x57 => { stack.pop(); }
+                0x4f..=0x56 => { stack.pop(); stack.pop(); stack.pop(); }
+                0x59 => { let value = *stack.last().unwrap_or(&None); stack.push(value); }
+                0x60 | 0x64 | 0x68 | 0x6c | 0x70 => {
+                    let right = stack.pop().flatten();
+                    let left = stack.pop().flatten();
+                    let result = match (left, right, opcode) {
+                        (Some(left), Some(right), 0x60) => Some(left + right),
+                        (Some(left), Some(right), 0x64) => Some(left - right),
+                        (Some(left), Some(right), 0x68) => Some(left * right),
+                        (Some(left), Some(right), 0x6c) if right != 0 => Some(left / right),
+                        (Some(left), Some(right), 0x70) if right != 0 => Some(left % right),
+                        _ => None,
+                    };
+                    stack.push(result);
+                }
+                0x74 => { let value = stack.pop().flatten().map(|value| -value); stack.push(value); }
+                0xb2 => stack.push(None),
+                0xb3 => { stack.pop(); }
+                0xb4 => { stack.pop(); stack.push(None); }
+                0xb5 => { stack.pop(); stack.pop(); }
+                0xb6..=0xb9 => {
+                    let index = u16::from_be_bytes([
+                        *instruction.operands.first()?, *instruction.operands.get(1)?
+                    ]);
+                    let (_owner, name, descriptor) = class.member_reference(index)?;
+                    let parsed = crate::bytecode::parse_method_descriptor(&descriptor).ok()?;
+                    let mut arguments = Vec::with_capacity(parsed.parameters.len());
+                    for _ in &parsed.parameters { arguments.push(stack.pop().flatten()); }
+                    arguments.reverse();
+                    if setter_names.contains(&name.as_str()) && parsed.parameters.len() == 1 {
+                        if let Some(value) = arguments.first().copied().flatten() {
+                            if let Ok(value) = u32::try_from(value) {
+                                if value > 0 { return Some(value.min(i32::MAX as u32)); }
+                            }
+                        }
+                    }
+                    if opcode != 0xb8 { stack.pop(); }
+                    if !matches!(parsed.return_type, crate::bytecode::JvmType::Void) {
+                        stack.push(None);
+                    }
+                }
+                0xac..=0xb1 => break,
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
+fn recover_constant_item_stack_limit(source_text: &str) -> Option<f64> {
+    recover_constant_getter(source_text, "getItemStackLimit")
+        .or_else(|| recover_constant_getter(source_text, "func_77639_j"))
+}
+
+/// Recover the default count limit for a registered item. Static ItemStack-aware
+/// getters are safe to fold into the item default; state-dependent getters are
+/// left for a generated IItemExtension adapter and reported by the caller.
+pub(crate) fn recover_item_stack_size(source_text: &str, source_path: &str) -> u32 {
+    let setter = crate::parsing::regex_cache::cached_regex(
+        r"(?i)(?:setMaxStackSize|func_77625_d|stacksTo)\s*\(\s*(\d+)"
+    ).expect("static item stack-size setter regex");
+    recover_constant_item_stack_limit(source_text)
+        .filter(|value| value.is_finite() && *value > 0.0)
+        .map(|value| value.round().clamp(1.0, i32::MAX as f64) as u32)
+        .or_else(|| setter.captures(source_text).and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<u64>().ok())
+            .filter(|value| *value > 0)
+            .map(|value| value.min(i32::MAX as u64) as u32))
+        .or_else(|| compiled_item_stack_limit(source_path))
+        .unwrap_or(64)
+        .clamp(1, i32::MAX as u32)
+}
+
+pub(crate) fn has_dynamic_item_stack_limit(source_text: &str, source_path: &str) -> bool {
+    let declaration = crate::parsing::regex_cache::cached_regex(
+        r"(?i)\b(?:getItemStackLimit|func_77639_j)\s*\([^;{}]*\)\s*\{"
+    ).expect("static item stack-size getter regex");
+    if declaration.is_match(source_text) {
+        return recover_constant_item_stack_limit(source_text).is_none();
+    }
+
+    // Compiled-only inputs have no source text. Still surface a custom getter
+    // when its bytecode is present but cannot be safely folded to one constant.
+    let Some(bytes) = read_compiled_equipment_class(source_path) else { return false; };
+    let Ok(class) = crate::bytecode::ClassFile::parse(&bytes) else { return false; };
+    class.methods.iter().any(|method| {
+        matches!(method.name.as_str(), "getItemStackLimit" | "func_77639_j")
+            && compiled_stack_limit_method_value(&class, method).is_none()
+    })
+}
 pub(crate) fn legacy_food_effect_name(expression: &str) -> Option<&'static str> {
     let numeric_id = crate::parsing::regex_cache::cached_regex(r"(?i)\bgetPotionById\s*\(\s*(\d+)\s*\)")
         .expect("static potion ID lookup regex")
@@ -448,9 +698,6 @@ pub(crate) fn recover_item_records(
     warnings: &mut Vec<String>,
     source_release: &str,
 ) -> Vec<RecoveredItemRecord> {
-    let stack_regex = crate::parsing::regex_cache::cached_regex(
-        r"(?i)(?:setMaxStackSize|stacksTo)\s*\(\s*(\d+)"
-    ).expect("static regex");
     let mut items = Vec::new();
     for source in equipment {
         // Armor is handled by the dedicated ArmorMaterial/ArmorItem path below;
@@ -461,15 +708,13 @@ pub(crate) fn recover_item_records(
         {
             continue;
         }
-        let stack_size = stack_regex.captures(&source.source_text).and_then(|capture| capture.get(1))
-            .and_then(|value| value.as_str().parse::<u32>().ok())
-            .or_else(|| recover_constant_getter(&source.source_text, "getItemStackLimit")
-                .filter(|value| value.is_finite() && *value > 0.0)
-                .map(|value| value.round().clamp(1.0, 64.0) as u32))
-            .unwrap_or(64).clamp(1, 64);
+        let stack_size = recover_item_stack_size(&source.source_text, &source.source_path);
         let mut record_warnings = Vec::new();
         if source.element_type == "tool" || source.tool_type.is_some() {
             record_warnings.push("Tool/weapon registry recovered, but its legacy combat stats, mining rules, durability and use behavior are not yet transferred.".to_owned());
+        }
+        if has_dynamic_item_stack_limit(&source.source_text, &source.source_path) {
+            record_warnings.push("A stack-sensitive getItemStackLimit(ItemStack) override was detected, but its runtime-dependent result could not be reduced to a safe constant. The default stack size of 64 was retained; a generated IItemExtension#getMaxStackSize(ItemStack) adapter is still required.".to_owned());
         }
         let lore = collect_source_lore(&source.source_path, &source.source_text, language_lore, &source.registry_name);
         let mut food = recover_food_properties(source, source_release);
