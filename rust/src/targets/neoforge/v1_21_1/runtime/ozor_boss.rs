@@ -121,7 +121,7 @@ public final class OzorBossEvents{
  }
  private static void removeProtected(Mob b){
   if(EFFECT_ID==null)return;var r=b.level().registryAccess().registryOrThrow(Registries.MOB_EFFECT);ResourceKey<MobEffect> k=ResourceKey.create(Registries.MOB_EFFECT,EFFECT_ID);
-  r.getHolder(k).ifPresent(h->b.removeEffect(h.value()));
+  r.getHolder(k).ifPresent(h->b.removeEffect(h));
  }
  public static void onLifeConsumed(Entity e,int used,int max){
   if(e.getType()!=ModEntities.@ENTITY@.get()||used>=max||max<=0)return;int pct=Math.round((max-used)*100.0F/max);
@@ -163,6 +163,7 @@ mod tests{
   assert!(java.contains("if(!d.contains(TIMER)){mode=0;timer=INITIAL_TIMER;}"));
   assert!(java.contains("form==2?0.25F:0.75F"));
   assert!(java.contains("private static final int MIN_X=-3,MIN_Y=60,MIN_Z=-149,MAX_X=52"));
+  assert!(java.contains("r.getHolder(k).ifPresent(h->b.removeEffect(h));"));
   assert!(java.contains("Ozor: Embrace Illusion..."));assert!(java.contains("Ozor is at "));
  }
 }
