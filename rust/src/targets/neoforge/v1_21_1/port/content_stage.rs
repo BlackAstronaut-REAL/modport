@@ -181,6 +181,13 @@ pub(super) fn discover_target_content(
                 }
             }
         }
+        for block in &mut block_records {
+            if let Some(source) = all_block_sources.iter().find(|source| source.class_name == block.class_name) {
+                if crate::source::forge::common::blocks::render_layer::source_culls_same_neighbor(&source.source_text) {
+                    block.properties.insert("cull_same_neighbor".to_owned(), json!(true));
+                }
+            }
+        }
         // The blockstate selects the model used in-world. Copy each source
         // blockstate and its model/parent chain into the actual NeoForge output.
         for block in &block_records {
@@ -316,6 +323,17 @@ pub(super) fn discover_target_content(
             .map(|block| (block.id.clone(), block.class_name.clone())).collect();
         let mut native_guis = discover_block_guis(roots, &block_entity_bindings)?;
         if let Ok(index) = crate::discovery::compiled_registry::scan_compiled_registrations(roots) {
+            for block in &mut block_records {
+                // Blocks recovered only from a blockstate carry no class; the bytecode registrations still name it.
+                let class = index.registries.iter()
+                    .find(|(_, names)| names.iter().any(|name| name.rsplit(':').next() == Some(block.id.rsplit(':').next().unwrap_or(&block.id))))
+                    .map(|(class, _)| class.as_str())
+                    .filter(|_| block.class_name == "ResourceBlockstateFallback")
+                    .unwrap_or(block.class_name.as_str());
+                if crate::source::forge::common::blocks::render_layer::compiled_culls_same_neighbor(&index, class) {
+                    block.properties.insert("cull_same_neighbor".to_owned(), json!(true));
+                }
+            }
             for block in &mut block_records {
                 if block.properties.contains_key("model_render_type") { continue; }
                 if let Some((kind, no_occlusion)) = crate::source::forge::common::blocks::render_layer::render_type(&index, &block.class_name) {

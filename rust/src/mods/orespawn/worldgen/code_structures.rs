@@ -653,7 +653,22 @@ public class CodeStructureFeature extends Feature<CodeStructureFeature.Config> {
         }}
     }}
 
+    private record Loaded(ServerLevel level, int x, int z) {{}}
+
+    private static final java.util.Queue<Loaded> LOADED = new ConcurrentLinkedQueue<>();
+
     private static void onLevelTick(LevelTickEvent.Post event) {{
+        if (event.getLevel() instanceof ServerLevel loadedLevel && !LOADED.isEmpty()) {{
+            List<Loaded> other = new ArrayList<>();
+            Loaded loaded;
+            int handled = 0;
+            while (handled < 16 && (loaded = LOADED.poll()) != null) {{
+                if (loaded.level() != loadedLevel) {{ other.add(loaded); continue; }}
+                handled++;
+                fill(loadedLevel, Pending.get(loadedLevel), loaded.x(), loaded.z());
+            }}
+            LOADED.addAll(other);
+        }}
         if (!(event.getLevel() instanceof ServerLevel level) || FRESH.isEmpty()) return;
         Pending pending = Pending.get(level);
         List<Fresh> keep = new ArrayList<>();
@@ -677,7 +692,8 @@ public class CodeStructureFeature extends Feature<CodeStructureFeature.Config> {
         ChunkPos pos = event.getChunk().getPos();
         Pending pending = Pending.get(level);
         if (pending.entries.isEmpty()) return;
-        level.getServer().execute(() -> fill(level, pending, pos.x, pos.z));
+        // Queued, not executed: MinecraftServer.execute runs inline while the server waits on a chunk, which can deadlock.
+        LOADED.add(new Loaded(level, pos.x, pos.z));
     }}
 
     @Override

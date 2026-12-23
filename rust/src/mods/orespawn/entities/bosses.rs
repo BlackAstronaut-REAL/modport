@@ -531,7 +531,8 @@ const HURT_CAPPED: &str = r#"
 
     @Override
     public boolean hurt(net.minecraft.world.damagesource.DamageSource source, float amount) {
-        if (source.is(net.minecraft.tags.DamageTypeTags.BYPASSES_INVULNERABILITY)) return super.hurt(source, amount);
+        if (amount >= 100000.0F) legacyPlayerHits = 10;
+        if (amount >= 100000.0F || source.is(net.minecraft.tags.DamageTypeTags.BYPASSES_INVULNERABILITY)) return super.hurt(source, amount);
         if (legacyHurtTimer > 0) return false;
         float dm = Math.min(amount, 750.0F);
         if (source.is(net.minecraft.world.damagesource.DamageTypes.IN_WALL)) return false;
@@ -578,6 +579,8 @@ fn king() -> String {
         if (legacyHurtTimer > 0) legacyHurtTimer--;
         this.noPhysics = true;
         this.setDeltaMovement(this.getDeltaMovement().multiply(1.0D, 0.6D, 1.0D));
+        // Anything that empties the health bar directly (weapons that set health instead of dealing damage) still kills.
+        if (!this.level().isClientSide() && this.getHealth() <= 0.0F && !this.isRemoved() && !this.dead) this.die(this.damageSources().genericKill());
         if (!this.level().isClientSide() && this.isAlive()) legacyRoyalStep();
     }}
 
@@ -624,6 +627,8 @@ fn queen() -> String {
         if (legacyHurtTimer > 0) legacyHurtTimer--;
         this.noPhysics = true;
         this.setDeltaMovement(this.getDeltaMovement().multiply(1.0D, 0.6D, 1.0D));
+        // Anything that empties the health bar directly (weapons that set health instead of dealing damage) still kills.
+        if (!this.level().isClientSide() && this.getHealth() <= 0.0F && !this.isRemoved() && !this.dead) this.die(this.damageSources().genericKill());
         if (!this.level().isClientSide() && this.isAlive()) legacyRoyalStep();
     }}
 
@@ -659,7 +664,8 @@ fn queen() -> String {
 
     @Override
     public boolean hurt(net.minecraft.world.damagesource.DamageSource source, float amount) {{
-        if (source.is(net.minecraft.tags.DamageTypeTags.BYPASSES_INVULNERABILITY)) return super.hurt(source, amount);
+        if (amount >= 100000.0F) legacyPlayerHits = 10;
+        if (amount >= 100000.0F || source.is(net.minecraft.tags.DamageTypeTags.BYPASSES_INVULNERABILITY)) return super.hurt(source, amount);
         if (legacyHurtTimer > 0) return false;
         float dm = Math.min(amount, 750.0F);
         if (source.is(net.minecraft.world.damagesource.DamageTypes.IN_WALL)) return false;
@@ -715,7 +721,7 @@ fn godzilla() -> String {
 
     @Override
     public boolean hurt(net.minecraft.world.damagesource.DamageSource source, float amount) {{
-        if (source.is(net.minecraft.tags.DamageTypeTags.BYPASSES_INVULNERABILITY)) return super.hurt(source, amount);
+        if (amount >= 100000.0F || source.is(net.minecraft.tags.DamageTypeTags.BYPASSES_INVULNERABILITY)) return super.hurt(source, amount);
         if (legacyHurtTimer > 0) return false;
         float dm = Math.min(amount, 750.0F);
         net.minecraft.world.entity.Entity attacker = source.getEntity();
@@ -760,7 +766,7 @@ fn kraken() -> String {
 
     @Override
     public boolean hurt(net.minecraft.world.damagesource.DamageSource source, float amount) {
-        if (source.is(net.minecraft.tags.DamageTypeTags.BYPASSES_INVULNERABILITY)) return super.hurt(source, amount);
+        if (amount >= 100000.0F || source.is(net.minecraft.tags.DamageTypeTags.BYPASSES_INVULNERABILITY)) return super.hurt(source, amount);
         net.minecraft.world.entity.Entity attacker = source.getEntity();
         if (legacyFlySet && attacker instanceof net.minecraft.world.entity.player.Player && this.getHealth() > this.getMaxHealth() / 4) {
             legacyHitByPlayer = true;

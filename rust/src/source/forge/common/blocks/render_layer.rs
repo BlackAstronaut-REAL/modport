@@ -114,11 +114,59 @@ pub fn render_type(index: &CompiledRegistryIndex, class_name: &str) -> Option<(&
     None
 }
 
+const FACE_METHODS: [&str; 3] = ["shouldSideBeRendered", "func_176225_a", "func_149646_a"];
+/// Vanilla bases whose faces next to the same block are never drawn (glass, ice and friends).
+const CULLING_BASES: [&str; 5] = ["BlockGlass", "BlockStainedGlass", "BlockBreakable", "BlockIce", "BlockPackedIce"];
+
+/// Whether a decompiled block hides the faces it shares with a neighbour of its own kind: it extends a glass-like
+/// vanilla base, or its `shouldSideBeRendered` compares the neighbouring block with `this`.
+pub fn source_culls_same_neighbor(source: &str) -> bool {
+    use crate::source::java::extract_balanced;
+    for method in FACE_METHODS {
+        let Ok(pattern) = regex::Regex::new(&format!(r"(?s)\b{}\s*\([^)]*\)\s*\{{", regex::escape(method))) else { continue };
+        for matched in pattern.find_iter(source) {
+            let Some(open) = matched.end().checked_sub(1) else { continue };
+            let Ok((body, _)) = extract_balanced(source, open, '{', '}') else { continue };
+            return regex::Regex::new(r"(==|!=)\s*this\b|\bthis\s*(==|!=)").map(|re| re.is_match(&body)).unwrap_or(false);
+        }
+    }
+    regex::Regex::new(r"\bextends\s+(?:[A-Za-z0-9_$.]*\.)?(BlockGlass|BlockStainedGlass|BlockBreakable|BlockIce|BlockPackedIce)\b")
+        .map(|re| re.is_match(source)).unwrap_or(false)
+}
+
+/// The compiled form of [`source_culls_same_neighbor`], following the superclass chain through the mod's own classes.
+pub fn compiled_culls_same_neighbor(index: &CompiledRegistryIndex, class_name: &str) -> bool {
+    let Some(mut current) = index.parsed_classes.values().find(|c| c.this_name().is_some_and(|n| simple(n) == simple(class_name))).cloned() else { return false };
+    for _ in 0..8 {
+        if let Some(method) = current.methods.iter().find(|m| FACE_METHODS.contains(&m.name.as_str())) {
+            let Some(code) = method.code.as_ref().and_then(|c| decode_instructions(&c.code).ok()) else { return false };
+            let compares = code.iter().any(|i| i.opcode == 0xa5 || i.opcode == 0xa6);
+            let loads_this = code.iter().any(|i| i.opcode == 0x2a);
+            return compares && loads_this;
+        }
+        let Some(parent) = current.super_name().map(str::to_owned) else { return false };
+        if CULLING_BASES.contains(&simple(&parent)) { return true; }
+        match index.parsed_classes.values().find(|c| c.this_name().is_some_and(|n| n == parent)) {
+            Some(next) => current = next.clone(),
+            None => return false,
+        }
+    }
+    false
+}
+
 
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn culling_detection_reads_glass_bases_and_self_comparisons() {
+        assert!(source_culls_same_neighbor("public class A extends BlockGlass { }"));
+        assert!(source_culls_same_neighbor("class A extends Block { public boolean shouldSideBeRendered(IBlockState s, IBlockAccess w, BlockPos p, EnumFacing f) { return w.getBlockState(p.offset(f)).getBlock() != this; } }"));
+        assert!(!source_culls_same_neighbor("class A extends Block { public boolean shouldSideBeRendered(IBlockState s, IBlockAccess w, BlockPos p, EnumFacing f) { return true; } }"));
+        assert!(!source_culls_same_neighbor("class A extends Block { }"));
+    }
 
     #[test]
     fn source_render_layers_preserve_mipmap_and_blending_modes() {

@@ -55,6 +55,7 @@ public final class LegacyFlatTrees {
 
     public static void register() {
         NeoForge.EVENT_BUS.addListener(LegacyFlatTrees::onChunk);
+        NeoForge.EVENT_BUS.addListener(LegacyFlatTrees::onTick);
     }
 
     private static List<Spec> specs(ServerLevel level) {
@@ -83,8 +84,21 @@ public final class LegacyFlatTrees {
         for (Spec spec : specs(level)) if (spec.dimension().equals(dimension)) matching.add(spec);
         if (matching.isEmpty()) return;
         ChunkPos pos = event.getChunk().getPos();
-        // Placing blocks through the level while the chunk is still being finished would wait on itself, so defer one tick.
-        level.getServer().execute(() -> place(level, pos, matching));
+        // Placing blocks while the chunk is still being finished waits on that very chunk (and MinecraftServer.execute
+        // runs the task inline during such a wait), so the chunk is only queued here and built from the server tick.
+        PENDING.add(new Pending(level, pos, matching));
+    }
+
+    private record Pending(ServerLevel level, ChunkPos pos, List<Spec> specs) {}
+
+    private static final java.util.Queue<Pending> PENDING = new java.util.concurrent.ConcurrentLinkedQueue<>();
+
+    private static void onTick(net.neoforged.neoforge.event.tick.ServerTickEvent.Post event) {
+        for (int budget = 0; budget < 3; budget++) {
+            Pending next = PENDING.poll();
+            if (next == null) return;
+            place(next.level(), next.pos(), next.specs());
+        }
     }
 
     private static void place(ServerLevel level, ChunkPos pos, List<Spec> matching) {

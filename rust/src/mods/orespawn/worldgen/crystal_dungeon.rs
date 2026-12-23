@@ -57,7 +57,9 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.RandomizableContainerBlockEntity;
 import net.minecraft.world.level.block.entity.SpawnerBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.storage.loot.LootTable;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.level.ChunkEvent;
@@ -73,6 +75,7 @@ public final class LegacyCrystalDungeon {
 
     public static void register() {
         NeoForge.EVENT_BUS.addListener(LegacyCrystalDungeon::onChunk);
+        NeoForge.EVENT_BUS.addListener(LegacyCrystalDungeon::onTick);
     }
 
     private static final java.util.Map<String, Block> BLOCK_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
@@ -109,17 +112,41 @@ public final class LegacyCrystalDungeon {
         return null;
     }
 
+    private record Pending(ServerLevel level, int x, int z) {}
+
+    private static final java.util.Queue<Pending> PENDING = new java.util.concurrent.ConcurrentLinkedQueue<>();
+
+    /**
+     * Only queues the chunk. Writing blocks while the chunk is still being finished (and running tasks inline from a
+     * chunk-load event) can wait on the very chunk being loaded, which froze the dimension.
+     */
     private static void onChunk(ChunkEvent.Load event) {
         if (!event.isNewChunk()) return;
         LevelAccessor level = event.getLevel();
         if (!(level instanceof ServerLevel server)) return;
         if (!server.dimension().location().toString().equals(DIMENSION)) return;
-        ChunkAccess chunk = event.getChunk();
+        ChunkPos pos = event.getChunk().getPos();
+        PENDING.add(new Pending(server, pos.x, pos.z));
+    }
+
+    private static void onTick(net.neoforged.neoforge.event.tick.ServerTickEvent.Post event) {
+        for (int budget = 0; budget < 3; budget++) buildNext();
+    }
+
+    private static void buildNext() {
+        Pending next = PENDING.poll();
+        if (next == null) return;
+        ServerLevel server = next.level();
+        if (!server.hasChunk(next.x(), next.z())) return;
+        LevelChunk chunk = server.getChunk(next.x(), next.z());
         int baseX = chunk.getPos().getMinBlockX();
         int baseZ = chunk.getPos().getMinBlockZ();
         Random random = new Random(server.getSeed() ^ ((long) chunk.getPos().x * 341873128712L + (long) chunk.getPos().z * 132897987541L));
         buildMaze(chunk, baseX, baseZ, random);
         addChestsAndSpawners(server, chunk, baseX, baseZ, random);
+        chunk.setUnsaved(true);
+        var packet = new net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket(chunk, server.getLightEngine(), null, null);
+        for (var player : server.getChunkSource().chunkMap.getPlayers(chunk.getPos(), false)) player.connection.send(packet);
     }
 
     private static void set(ChunkAccess chunk, int x, int y, int z, BlockState state) {

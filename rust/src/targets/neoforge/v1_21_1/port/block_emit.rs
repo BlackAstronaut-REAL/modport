@@ -317,14 +317,29 @@ public final class ModBlocks {{
         // Light opacity remains independent and is emitted by getLightBlock.
         let no_occlusion = block.properties.get("no_occlusion").and_then(Value::as_bool)
             .unwrap_or(block.plant_like || non_solid_model);
-        let light_opacity_override = light_opacity.map(|value| format!(
-            r#" {{
+        let mut anonymous_methods = String::new();
+        if let Some(value) = light_opacity {
+            anonymous_methods.push_str(&format!(r#"
         @Override
         protected int getLightBlock(BlockState state, BlockGetter level, BlockPos pos) {{
             return {value};
         }}
-    }}"#
-        )).unwrap_or_default();
+"#));
+        }
+        // A see-through block that hides the faces it shares with its own kind (glass, laser fields), as
+        // shouldSideBeRendered did; without this every neighbouring block shows its inner faces through the next.
+        // Blocks recovered from a blockstate alone have no class to read the hook from; a see-through full cube is
+        // practically always glass-like, so it culls against its own kind too.
+        let blockstate_only_clear_cube = block.class_name == "ResourceBlockstateFallback" && no_occlusion && block.shape == "cube";
+        if blockstate_only_clear_cube || block.properties.get("cull_same_neighbor").and_then(Value::as_bool).unwrap_or(false) {
+            anonymous_methods.push_str(r#"
+        @Override
+        protected boolean skipRendering(BlockState state, BlockState adjacent, net.minecraft.core.Direction direction) {
+            return adjacent.is(this) || super.skipRendering(state, adjacent, direction);
+        }
+"#);
+        }
+        let light_opacity_override = if anonymous_methods.is_empty() { String::new() } else { format!(" {{{anonymous_methods}    }}") };
         let mut properties = if block.shape == "torch" {
             "BlockBehaviour.Properties.of().instabreak().sound(SoundType.WOOD).pushReaction(net.minecraft.world.level.material.PushReaction.DESTROY)".to_owned()
         } else {
