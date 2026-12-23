@@ -1077,7 +1077,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 
-public final class {class_name} extends Item implements LegacyHeldItem {{
+public class {class_name} extends Item implements LegacyHeldItem {{
     public {class_name}(Item.Properties properties) {{
         super(properties);
     }}

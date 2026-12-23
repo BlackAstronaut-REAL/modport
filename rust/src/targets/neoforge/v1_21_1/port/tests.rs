@@ -11,6 +11,118 @@ mod tests {
     use crate::discovery::mod_graph::EntityBehavior;
 
     #[test]
+    fn emits_stack_sensitive_item_limit_override_and_preserves_stack_size_expressions() {
+        let source = r#"
+            public class ConditionalStackItem extends Item {
+                public int getItemStackLimit(ItemStack stack) {
+                    if (stack.hasTagCompound()) {
+                        stack.stackSize = stack.stackSize > 16 ? 16 : stack.stackSize;
+                        return stack.getItemDamage() > 0 ? 1 : 16;
+                    }
+                    return 64;
+                }
+            }
+        "#;
+        let recovered = crate::conversion::items::stack_size::recover_stack_limit_override(source)
+            .expect("conditional getter should be recovered");
+        let generated = generate_stack_limit_item_java(
+            "com.example",
+            "StackLimitConditionalStackItem",
+            "Item",
+            "Item.Properties properties",
+            "super(properties);",
+            &recovered,
+        );
+        assert!(generated.contains("public final class StackLimitConditionalStackItem extends Item"));
+        assert!(generated.contains("public int getMaxStackSize(ItemStack stack)"));
+        assert!(generated.contains("stack.has(net.minecraft.core.component.DataComponents.CUSTOM_DATA)"));
+        assert!(generated.contains("stack.getCount() > 16"));
+        assert!(generated.contains("legacyStackSetCount(stack,"));
+        assert!(generated.contains("stack.getDamageValue() > 0"));
+        assert!(generated.contains("return 64;"));
+
+        let item = ItemRecord {
+            id: "conditional_stack_item".to_owned(),
+            class_name: "ConditionalStackItem".to_owned(),
+            source_path: "ConditionalStackItem.java".to_owned(),
+            source_text: source.to_owned(),
+            stack_size: 64,
+            kind: "item".to_owned(),
+            lore: Vec::new(),
+            projectile_entity: None,
+            food: None,
+            durability: None,
+            rarity: None,
+            fire_resistant: false,
+            craft_remainder: None,
+            no_repair: false,
+            warnings: Vec::new(),
+        };
+        let registration = generate_items_java(
+            "com.example",
+            "example",
+            std::slice::from_ref(&item),
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+        );
+        assert!(registration.contains("DeferredItem<com.example.item.StackLimitConditionalStackItem>"));
+        assert!(registration.contains("new com.example.item.StackLimitConditionalStackItem(new Item.Properties().stacksTo(64))"));
+    }
+
+    #[test]
+    fn registers_dynamic_stack_limit_tool_wrapper_over_native_tiered_parent() {
+        let source = r#"
+            public int getItemStackLimit(ItemStack stack) {
+                return stack.getItemDamage() == 0 ? 16 : 1;
+            }
+        "#;
+        let recovered = crate::conversion::items::stack_size::recover_stack_limit_override(source)
+            .expect("dynamic tool getter should be recovered");
+        let tool = ToolRecord {
+            id: "adaptive_sword".to_owned(),
+            class_name: "AdaptiveSword".to_owned(),
+            source_path: "AdaptiveSword.java".to_owned(),
+            kind: "Sword".to_owned(),
+            tier_field: "ADAPTIVE_SWORD".to_owned(),
+            harvest_level: 3,
+            tag: "NEEDS_DIAMOND_TOOL".to_owned(),
+            uses: 800,
+            efficiency: 8.0,
+            damage_bonus: 3.0,
+            enchantability: 18,
+            attribute_damage: 7.0,
+            attribute_speed: -2.4,
+            durability: 800,
+            lore: Vec::new(),
+            source_text: source.to_owned(),
+            warnings: Vec::new(),
+        };
+        let generated = generate_stack_limit_item_java(
+            "com.example",
+            "StackLimitAdaptiveSword",
+            "SwordItem",
+            "Tier tier, Item.Properties properties",
+            "super(tier, properties);",
+            &recovered,
+        );
+        assert!(generated.contains("import net.minecraft.world.item.SwordItem;"));
+        assert!(generated.contains("import net.minecraft.world.item.Tier;"));
+        assert!(generated.contains("extends SwordItem"));
+        assert!(generated.contains("StackLimitAdaptiveSword(Tier tier, Item.Properties properties)"));
+        assert!(generated.contains("super(tier, properties);"));
+        assert!(generated.contains("return stack.getDamageValue() == 0 ? 16 : 1;"));
+
+        let registration = generate_tool_registration(&tool, "com.example", &[], &[], &[]);
+        assert!(registration.contains("DeferredItem<com.example.item.StackLimitAdaptiveSword>"));
+        assert!(registration.contains("new com.example.item.StackLimitAdaptiveSword(ModToolTiers.ADAPTIVE_SWORD"));
+    }
+
+    #[test]
     fn compiled_lore_restores_missing_styles_without_importing_other_variants() {
         let mut selected = vec![
             "Shared description".to_owned(),

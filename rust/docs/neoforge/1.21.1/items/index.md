@@ -34,7 +34,7 @@ Legacy Item#setMaxStackSize(int) and an unconditional numeric getItemStackLimit(
 
 Legacy code also accessed the public ItemStack.stackSize field directly. The modern field is private; reads must become ItemStack#getCount(), writes must become ItemStack#setCount(int), and arithmetic updates should use grow(int) or shrink(int). These are stack-instance operations, distinct from the registered item's default maximum.
 
-A conditional getItemStackLimit(ItemStack) override is stack-sensitive and cannot safely be reduced to one stacksTo value. ModPort flags this case for a dedicated IItemExtension#getMaxStackSize(ItemStack) adapter rather than silently choosing one branch. Damageable native tools remain limited to one item per stack, as required by Item.Properties#durability(int).
+A conditional getItemStackLimit(ItemStack) override is stack-sensitive and cannot safely be reduced to one stacksTo value. ModPort now emits a generated item subclass that overrides IItemExtension#getMaxStackSize(ItemStack), preserving supported source/decompiled method bodies. Within adapted bodies, typed stackSize and field_77994_a reads become getCount(); assignments preserve their expression value through generated helpers, compound updates use matching arithmetic helpers, and prefix/postfix increments retain their old/new result semantics. Common legacy damage and NBT-presence/tag accessors are also rewritten to modern ItemStack/DataComponents equivalents. Compiled-only conditional getters without a source body remain explicitly warned. Damageable native tools remain subject to the target durability/stacking rules.
 
 
 For examples, or to look at the various values used by Minecraft, have a look at the `Items` class.

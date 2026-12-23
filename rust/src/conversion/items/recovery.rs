@@ -713,8 +713,9 @@ pub(crate) fn recover_item_records(
         if source.element_type == "tool" || source.tool_type.is_some() {
             record_warnings.push("Tool/weapon registry recovered, but its legacy combat stats, mining rules, durability and use behavior are not yet transferred.".to_owned());
         }
-        if has_dynamic_item_stack_limit(&source.source_text, &source.source_path) {
-            record_warnings.push("A stack-sensitive getItemStackLimit(ItemStack) override was detected, but its runtime-dependent result could not be reduced to a safe constant. The default stack size of 64 was retained; a generated IItemExtension#getMaxStackSize(ItemStack) adapter is still required.".to_owned());
+        if has_dynamic_item_stack_limit(&source.source_text, &source.source_path)
+            && crate::conversion::items::stack_size::recover_stack_limit_override(&source.source_text).is_none() {
+            record_warnings.push("A stack-sensitive getItemStackLimit(ItemStack) override was detected, but its source body references unsupported class state/helpers or is unavailable. The recovered default remains a fallback; compiled-only dynamic getter bytecode is not yet decompiled into a runtime adapter.".to_owned());
         }
         let lore = collect_source_lore(&source.source_path, &source.source_text, language_lore, &source.registry_name);
         let mut food = recover_food_properties(source, source_release);

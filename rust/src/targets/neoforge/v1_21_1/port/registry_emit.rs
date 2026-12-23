@@ -4,6 +4,7 @@
 //! generation of the target registry classes and registration wiring.
 
 use super::*;
+use crate::conversion::items::stack_size::recover_stack_limit_override;
 
 pub(super) fn write_native_registries(
     output_root: &Path,
@@ -77,7 +78,13 @@ pub(super) fn write_native_registries(
         let Some(previous) = mod_items_java.lines()
             .find(|line| line.contains(&format!(" {field} = ")))
             .map(str::to_owned) else { continue };
-        let class_name = crate::source::forge::common::items::held_items::held_item_class_name(&item.id);
+        let held_class = crate::source::forge::common::items::held_items::held_item_class_name(&item.id);
+        let dynamic_stack_limit = recover_stack_limit_override(&item.source_text).is_some();
+        let class_name = if dynamic_stack_limit {
+            super::item_emit::stack_limit_item_class_name(&item.id)
+        } else {
+            held_class.clone()
+        };
         let replacement = format!(
             "    public static final DeferredItem<{package}.item.{class_name}> {field} = ITEMS.register(\"{id}\", () -> new {package}.item.{class_name}({properties}));",
             id = item.id,
@@ -420,8 +427,10 @@ pub(super) fn write_native_registries(
     let has_generated_item_classes = !raw_cube_pickups.is_empty()
         || !held_items.is_empty()
         || !effect_ticks.is_empty()
-        || items.iter().any(|item| !item.lore.is_empty() || item.projectile_entity.is_some())
-        || tools.iter().any(|tool| !tool.lore.is_empty())
+        || items.iter().any(|item| !item.lore.is_empty() || item.projectile_entity.is_some()
+            || recover_stack_limit_override(&item.source_text).is_some())
+        || tools.iter().any(|tool| !tool.lore.is_empty()
+            || recover_stack_limit_override(&tool.source_text).is_some())
         || item_actions.iter().any(|action| !action.use_routes.is_empty())
         || native_combat.is_some_and(|combat| !combat.max_health_attack_items.is_empty())
         || armors.iter().flat_map(|armor| &armor.pieces).any(|piece| !piece.lore.is_empty());
@@ -447,6 +456,15 @@ pub(super) fn write_native_registries(
                     crate::source::forge::common::items::held_items::generate_held_item_java(package, &class_name, plan, &item.lore)
                 )?;
                 generated.push(format!("src/main/java/{}/item/{class_name}.java", package.replace('.', "/")));
+                if let Some(stack_limit) = recover_stack_limit_override(&item.source_text) {
+                    let wrapper = super::item_emit::stack_limit_item_class_name(&item.id);
+                    let source = generate_stack_limit_item_java(
+                        package, &wrapper, &class_name,
+                        "Item.Properties properties", "super(properties);", &stack_limit
+                    );
+                    fs::write(item_root.join(format!("{wrapper}.java")), source)?;
+                    generated.push(format!("src/main/java/{}/item/{wrapper}.java", package.replace('.', "/")));
+                }
             }
         }
 
@@ -467,7 +485,8 @@ pub(super) fn write_native_registries(
                 && (!item.lore.is_empty() || item.projectile_entity.is_some()
                 || item_actions.iter().any(|action| action.registry_name == item.id && !action.use_routes.is_empty())
                 || native_combat.is_some_and(|combat| combat.max_health_attack_items.iter()
-                    .any(|rule| rule.registry_name == item.id)))
+                    .any(|rule| rule.registry_name == item.id))
+                || recover_stack_limit_override(&item.source_text).is_some())
         }) {
             let action = item_actions.iter().find(|action| {
                 action.registry_name == item.id && !action.use_routes.is_empty()
@@ -519,6 +538,23 @@ pub(super) fn write_native_registries(
                 fs::write(item_root.join(format!("{class_name}.java")), source)?;
                 generated.push(format!("src/main/java/{}/item/{class_name}.java", package.replace('.', "/")));
             }
+
+            let stack_limit_parent = if let Some(rule) = native_combat.and_then(|combat| {
+                combat.max_health_attack_items.iter().find(|rule| rule.registry_name == item.id)
+            }) {
+                max_health_attack_item_class_name(&item.id)
+            } else {
+                parent_class.clone()
+            };
+            if let Some(stack_limit) = recover_stack_limit_override(&item.source_text) {
+                let class_name = super::item_emit::stack_limit_item_class_name(&item.id);
+                let source = generate_stack_limit_item_java(
+                    package, &class_name, &stack_limit_parent,
+                    "Item.Properties properties", "super(properties);", &stack_limit
+                );
+                fs::write(item_root.join(format!("{class_name}.java")), source)?;
+                generated.push(format!("src/main/java/{}/item/{class_name}.java", package.replace('.', "/")));
+            }
         }
 
         for tool in tools.iter().filter(|tool| {
@@ -527,6 +563,7 @@ pub(super) fn write_native_registries(
                 || super::projectile_emit::projectile_for_launcher_item(&tool.id, projectiles).is_some()
                 || native_combat.is_some_and(|combat| combat.max_health_attack_items.iter()
                     .any(|rule| rule.registry_name == tool.id))
+                || recover_stack_limit_override(&tool.source_text).is_some()
         }) {
             let builtin_parent = generated_tool_item_type(tool);
             let (parameters, super_call) = if matches!(tool.kind.as_str(), "Sword" | "Axe" | "Pickaxe" | "Shovel" | "Hoe") {
@@ -584,6 +621,22 @@ pub(super) fn write_native_registries(
                 );
                 fs::write(item_root.join(format!("{class_name}.java")), source)?;
                 generated.push(format!("src/main/java/{}/item/{class_name}.java", package.replace('.', "/")));
+                let stack_limit_parent = class_name.clone();
+                if let Some(stack_limit) = recover_stack_limit_override(&tool.source_text) {
+                    let wrapper = super::item_emit::stack_limit_item_class_name(&tool.id);
+                    let source = generate_stack_limit_item_java(
+                        package, &wrapper, &stack_limit_parent, parameters, super_call, &stack_limit
+                    );
+                    fs::write(item_root.join(format!("{wrapper}.java")), source)?;
+                    generated.push(format!("src/main/java/{}/item/{wrapper}.java", package.replace('.', "/")));
+                }
+            } else if let Some(stack_limit) = recover_stack_limit_override(&tool.source_text) {
+                let wrapper = super::item_emit::stack_limit_item_class_name(&tool.id);
+                let source = generate_stack_limit_item_java(
+                    package, &wrapper, &parent_class, parameters, super_call, &stack_limit
+                );
+                fs::write(item_root.join(format!("{wrapper}.java")), source)?;
+                generated.push(format!("src/main/java/{}/item/{wrapper}.java", package.replace('.', "/")));
             }
         }
 

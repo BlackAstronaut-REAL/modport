@@ -69,6 +69,7 @@ const DEFINITIONS: &[Definition] = &[
     t!("Item", "isCorrectToolForDrops", "boolean isCorrectToolForDrops(ItemStack, BlockState)", "tool", "Translate harvest-level logic to Tool rules and tags rather than a single numeric tier.", "net/minecraft/world/item/Item.html", "Item#canHarvestBlock; Block#getHarvestLevel"),
     t!("Item", "onCraftedBy", "void onCraftedBy(ItemStack, Level, Player)", "item_lifecycle", "Preserve crafting context and item stack initialization.", "net/minecraft/world/item/Item.html", "Item#onCreated"),
     t!("IItemExtension", "getBurnTime", "int getBurnTime(ItemStack, RecipeType<?>)", "fuel", "Recipe-type-aware and stack-aware burn time; do not collapse custom fuel logic into a single global integer.", "net/neoforged/neoforge/common/extensions/IItemExtension.html", "Item#getItemBurnTime; IFuelHandler#getBurnTime"),
+    t!("IItemExtension", "getMaxStackSize", "int getMaxStackSize(ItemStack)", "stacking", "Preserve conditional ItemStack-sensitive limits from legacy getItemStackLimit(ItemStack) overrides; static values belong in Item.Properties#stacksTo(int).", "net/neoforged/neoforge/common/extensions/IItemExtension.html", "Item#getItemStackLimit"),
     // Common Item.Properties mappings used by legacy Item setters.
     t!("Item.Properties", "stacksTo", "Item.Properties stacksTo(int maxStackSize)", "item_properties", "Static legacy stack limits map to the registered item's Item.Properties; durability items remain non-stackable.", "net/minecraft/world/item/Item.Properties.html", "Item#setMaxStackSize"),
     t!("Item.Properties", "durability", "Item.Properties durability(int maxDamage)", "item_properties", "Static legacy max damage becomes the item's initial MAX_DAMAGE and DAMAGE components; durability automatically enforces a stack size of one.", "net/minecraft/world/item/Item.Properties.html", "Item#setMaxDamage"),
@@ -1594,6 +1595,16 @@ mod tests {
                 "missing native item property contract for {alias}"
             );
         }
+    }
+
+    #[test]
+    fn stack_sensitive_legacy_item_limit_maps_to_the_neoforge_item_extension() {
+        let matches = find_target_api_methods("IItemExtension", "getMaxStackSize");
+        assert!(matches.iter().any(|entry|
+            entry.signature == "int getMaxStackSize(ItemStack)"
+                && entry.category == "stacking"
+                && entry.legacy_aliases.iter().any(|alias| alias == "Item#getItemStackLimit")
+        ));
     }
 
     #[test]

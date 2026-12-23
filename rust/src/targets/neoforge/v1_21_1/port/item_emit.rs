@@ -4,6 +4,7 @@
 //! conversion pipeline. This module owns target Java generation and registration.
 
 use super::*;
+use crate::conversion::items::stack_size::{recover_stack_limit_override, StackLimitOverride};
 
 pub(super) fn generate_armor_models_event_java(package: &str, models: &[NativeArmorModelSource]) -> String {
     // Armor model classes live in the sibling client.model package. Import each
@@ -44,6 +45,90 @@ public final class ModArmorModels {{
 
 pub(super) fn lore_class_name(registry_id: &str) -> String {
     format!("Lore{}", java_type_identifier(registry_id))
+}
+
+
+pub(super) fn stack_limit_item_class_name(registry_id: &str) -> String {
+    format!("StackLimit{}", java_type_identifier(registry_id))
+}
+
+fn stack_size_helper_java(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "legacyStackSetCount" => "    private static int legacyStackSetCount(ItemStack stack, int value) { stack.setCount(value); return value; }\n",
+        "legacyStackAddCount" => "    private static int legacyStackAddCount(ItemStack stack, int value) { return legacyStackSetCount(stack, stack.getCount() + value); }\n",
+        "legacyStackSubtractCount" => "    private static int legacyStackSubtractCount(ItemStack stack, int value) { return legacyStackSetCount(stack, stack.getCount() - value); }\n",
+        "legacyStackMultiplyCount" => "    private static int legacyStackMultiplyCount(ItemStack stack, int value) { return legacyStackSetCount(stack, stack.getCount() * value); }\n",
+        "legacyStackDivideCount" => "    private static int legacyStackDivideCount(ItemStack stack, int value) { return legacyStackSetCount(stack, stack.getCount() / value); }\n",
+        "legacyStackRemainderCount" => "    private static int legacyStackRemainderCount(ItemStack stack, int value) { return legacyStackSetCount(stack, stack.getCount() % value); }\n",
+        "legacyStackAndCount" => "    private static int legacyStackAndCount(ItemStack stack, int value) { return legacyStackSetCount(stack, stack.getCount() & value); }\n",
+        "legacyStackOrCount" => "    private static int legacyStackOrCount(ItemStack stack, int value) { return legacyStackSetCount(stack, stack.getCount() | value); }\n",
+        "legacyStackXorCount" => "    private static int legacyStackXorCount(ItemStack stack, int value) { return legacyStackSetCount(stack, stack.getCount() ^ value); }\n",
+        "legacyStackShiftLeft" => "    private static int legacyStackShiftLeft(ItemStack stack, int value) { return legacyStackSetCount(stack, stack.getCount() << value); }\n",
+        "legacyStackShiftRight" => "    private static int legacyStackShiftRight(ItemStack stack, int value) { return legacyStackSetCount(stack, stack.getCount() >> value); }\n",
+        "legacyStackUnsignedShiftRight" => "    private static int legacyStackUnsignedShiftRight(ItemStack stack, int value) { return legacyStackSetCount(stack, stack.getCount() >>> value); }\n",
+        "legacyStackPreIncrement" => "    private static int legacyStackPreIncrement(ItemStack stack) { return legacyStackSetCount(stack, stack.getCount() + 1); }\n",
+        "legacyStackPreDecrement" => "    private static int legacyStackPreDecrement(ItemStack stack) { return legacyStackSetCount(stack, stack.getCount() - 1); }\n",
+        "legacyStackPostIncrement" => "    private static int legacyStackPostIncrement(ItemStack stack) { int old = stack.getCount(); stack.setCount(old + 1); return old; }\n",
+        "legacyStackPostDecrement" => "    private static int legacyStackPostDecrement(ItemStack stack) { int old = stack.getCount(); stack.setCount(old - 1); return old; }\n",
+        _ => return None,
+    })
+}
+
+pub(super) fn generate_stack_limit_item_java(
+    package: &str,
+    class_name: &str,
+    parent_class: &str,
+    constructor_parameters: &str,
+    super_call: &str,
+    stack_limit: &StackLimitOverride,
+) -> String {
+    let mut helper_names = stack_limit.helper_methods.clone();
+    if !helper_names.is_empty() {
+        helper_names.insert("legacyStackSetCount");
+    }
+    let helpers = helper_names.iter()
+        .filter_map(|name| stack_size_helper_java(name))
+        .collect::<String>();
+    let body = stack_limit.body.trim().lines()
+        .map(|line| format!("        {}\n", line.trim_start()))
+        .collect::<String>();
+    let tier_import = if constructor_parameters.contains("Tier") {
+        "import net.minecraft.world.item.Tier;\n"
+    } else {
+        ""
+    };
+    let parent_import = if matches!(
+        parent_class,
+        "SwordItem" | "AxeItem" | "PickaxeItem" | "ShovelItem" | "HoeItem"
+            | "BowItem" | "CrossbowItem" | "FishingRodItem" | "ShearsItem"
+    ) {
+        format!("import net.minecraft.world.item.{parent_class};\n")
+    } else {
+        String::new()
+    };
+    let parent = parent_class;
+    format!(r#"package {package}.item;
+
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+{tier_import}{parent_import}
+public final class {class_name} extends {parent} {{
+    public {class_name}({constructor_parameters}) {{
+        {super_call}
+    }}
+
+{helpers}    @Override
+    public int getMaxStackSize(ItemStack {stack_parameter}) {{
+{body}    }}
+}}
+"#,
+        tier_import=tier_import,
+        parent_import=parent_import,
+        parent=parent,
+        helpers=helpers,
+        stack_parameter=stack_limit.parameter_name,
+        body=body
+    )
 }
 
 pub(super) fn generate_lore_item_java(
@@ -404,7 +489,10 @@ pub(super) fn generate_tool_registration(
     let field = java_field_name(&tool.id, "ITEM");
     let has_max_health_attack = max_health_attack_items.iter()
         .any(|rule| rule.registry_name == tool.id);
-    let item_type = if has_max_health_attack {
+    let dynamic_stack_limit = recover_stack_limit_override(&tool.source_text).is_some();
+    let item_type = if dynamic_stack_limit {
+        format!("{package}.item.{}", stack_limit_item_class_name(&tool.id))
+    } else if has_max_health_attack {
         format!("{package}.item.{}", max_health_attack_item_class_name(&tool.id))
     } else if item_actions.iter().any(|action| action.registry_name == tool.id && !action.use_routes.is_empty()) {
         format!("{package}.item.{}", legacy_action_item_class_name(&tool.id))
@@ -763,6 +851,15 @@ public final class ModItems {
             };
             body.push_str(&format!(
                 "    public static final DeferredItem<RawCubeItem> {field} = ITEMS.register(\"{id}\", () -> new RawCubeItem({properties}, \"{id}\", {lore_expression}));\n",
+                id = item.id
+            ));
+            continue;
+        }
+
+        if recover_stack_limit_override(&item.source_text).is_some() {
+            let class_name = stack_limit_item_class_name(&item.id);
+            body.push_str(&format!(
+                "    public static final DeferredItem<{package}.item.{class_name}> {field} = ITEMS.register(\"{id}\", () -> new {package}.item.{class_name}({properties}));\n",
                 id = item.id
             ));
             continue;

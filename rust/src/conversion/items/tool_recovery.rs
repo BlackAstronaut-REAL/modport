@@ -89,7 +89,11 @@ pub(crate) fn recover_tools(
             ));
         }
         if has_dynamic_item_stack_limit(&source.source_text, &source.source_path) {
-            tool_warnings.push("A runtime-dependent getItemStackLimit(ItemStack) override was detected on this damageable tool; its dynamic limit is not reconstructed and the generated durability item remains limited to one per stack.".to_owned());
+            if crate::conversion::items::stack_size::recover_stack_limit_override(&source.source_text).is_some() {
+                tool_warnings.push("The stack-sensitive getItemStackLimit(ItemStack) override is emitted as IItemExtension#getMaxStackSize(ItemStack); NeoForge durability still prevents damageable tool stacks from stacking.".to_owned());
+            } else {
+                tool_warnings.push("A runtime-dependent getItemStackLimit(ItemStack) override was detected on this damageable tool, but its source body references unsupported class state/helpers or is unavailable; the generated durability item remains subject to its target stacking rules.".to_owned());
+            }
         }
         let source_durability = durability_call.captures(&source.source_text)
             .and_then(|capture| capture.get(1))

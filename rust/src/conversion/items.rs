@@ -2,6 +2,7 @@
 
 pub mod lore;
 pub mod recovery;
+pub mod stack_size;
 pub mod tool_recovery;
 
 pub mod tool_charges;

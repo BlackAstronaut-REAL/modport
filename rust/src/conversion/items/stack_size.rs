@@ -1,0 +1,632 @@
+//! Legacy ItemStack count-field and stack-limit override conversion.
+//!
+//! Forge exposed ItemStack.stackSize as a public field. Modern Minecraft keeps
+//! the count private, so source-backed expressions are rewritten to ItemStack
+//! accessors while preserving assignment-expression results with small helpers.
+//! Stack-sensitive getItemStackLimit overrides are emitted as IItemExtension
+//! getMaxStackSize(ItemStack) overrides on generated item subclasses.
+
+use regex::Regex;
+use std::collections::BTreeSet;
+use std::sync::OnceLock;
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct StackSizeRewrite {
+    pub(crate) source: String,
+    pub(crate) helper_methods: BTreeSet<&'static str>,
+    pub(crate) rewritten_fields: usize,
+    pub(crate) rewritten_methods: usize,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct StackLimitOverride {
+    pub(crate) parameter_name: String,
+    pub(crate) body: String,
+    pub(crate) helper_methods: BTreeSet<&'static str>,
+    pub(crate) rewritten_fields: usize,
+    pub(crate) rewritten_methods: usize,
+}
+
+fn code_mask(source: &str) -> Vec<bool> {
+    // A byte mask keeps regex match offsets aligned with the original UTF-8
+    // source while excluding comments and quoted literals.
+    let bytes = source.as_bytes();
+    let mut mask = vec![false; bytes.len()];
+    let mut index = 0usize;
+    let mut state = 0u8; // 0 code, 1 string, 2 char, 3 line comment, 4 block comment
+    while index < bytes.len() {
+        let byte = bytes[index];
+        let next = bytes.get(index + 1).copied();
+        match state {
+            0 => {
+                if byte == b'/' && next == Some(b'/') {
+                    state = 3;
+                    index += 2;
+                } else if byte == b'/' && next == Some(b'*') {
+                    state = 4;
+                    index += 2;
+                } else if byte == b'"' {
+                    state = 1;
+                    index += 1;
+                } else if byte == b'\'' {
+                    state = 2;
+                    index += 1;
+                } else {
+                    mask[index] = true;
+                    index += 1;
+                }
+            }
+            1 | 2 => {
+                let quote = if state == 1 { b'"' } else { b'\'' };
+                if byte == b'\\' {
+                    index = (index + 2).min(bytes.len());
+                } else if byte == quote {
+                    state = 0;
+                    index += 1;
+                } else {
+                    index += 1;
+                }
+            }
+            3 => {
+                if byte == b'\n' { state = 0; }
+                index += 1;
+            }
+            _ => {
+                if byte == b'*' && next == Some(b'/') {
+                    state = 0;
+                    index += 2;
+                } else {
+                    index += 1;
+                }
+            }
+        }
+    }
+    mask
+}
+
+fn is_code_span(mask: &[bool], start: usize, end: usize) -> bool {
+    start < end && end <= mask.len() && mask[start..end].iter().all(|value| *value)
+}
+
+fn item_stack_variable_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| Regex::new(
+        r"\b(?:(?:final|volatile)\s+)*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)*ItemStack\s+([A-Za-z_$][A-Za-z0-9_$]*)\b"
+    ).expect("ItemStack local/parameter declaration regex"))
+}
+
+fn stack_field_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| Regex::new(
+        r"(?P<receiver>(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?:stackSize|field_77994_a)\b"
+    ).expect("legacy ItemStack count-field regex"))
+}
+
+fn stack_method_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| Regex::new(
+        r"(?P<receiver>(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?P<name>getItemDamage|func_77960_j|hasTagCompound|func_77942_o|getTagCompound|func_77978_p)\s*\(\s*\)"
+    ).expect("legacy ItemStack method-alias regex"))
+}
+
+fn stack_variables(source: &str, additional: &[String]) -> BTreeSet<String> {
+    let mask = code_mask(source);
+    let mut variables = additional.iter().cloned().collect::<BTreeSet<_>>();
+    for capture in item_stack_variable_regex().captures_iter(source) {
+        let Some(full) = capture.get(0) else { continue };
+        if !is_code_span(&mask, full.start(), full.end()) { continue; }
+        if let Some(name) = capture.get(1) {
+            variables.insert(name.as_str().to_owned());
+        }
+    }
+    variables
+}
+
+fn receiver_is_item_stack(receiver: &str, variables: &BTreeSet<String>) -> bool {
+    let compact: String = receiver.chars().filter(|ch| !ch.is_whitespace()).collect();
+    let variable = compact.strip_prefix("this.").unwrap_or(&compact);
+    variables.contains(variable)
+}
+
+fn skip_space(source: &str, mut index: usize) -> usize {
+    let bytes = source.as_bytes();
+    while index < bytes.len() && bytes[index].is_ascii_whitespace() { index += 1; }
+    index
+}
+
+fn expression_end(source: &str, start: usize) -> usize {
+    let bytes = source.as_bytes();
+    let mut index = start;
+    let mut parens = 0i32;
+    let mut brackets = 0i32;
+    let mut braces = 0i32;
+    let mut quote = 0u8;
+    let mut escaped = false;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if quote != 0 {
+            if escaped {
+                escaped = false;
+            } else if byte == b'\\' {
+                escaped = true;
+            } else if byte == quote {
+                quote = 0;
+            }
+            index += 1;
+            continue;
+        }
+        if byte == b'"' || byte == b'\'' {
+            quote = byte;
+            index += 1;
+            continue;
+        }
+        match byte {
+            b'(' => parens += 1,
+            b')' if parens > 0 => parens -= 1,
+            b')' if parens == 0 => break,
+            b'[' => brackets += 1,
+            b']' if brackets > 0 => brackets -= 1,
+            b']' if brackets == 0 => break,
+            b'{' => braces += 1,
+            b'}' if braces > 0 => braces -= 1,
+            b'}' if braces == 0 => break,
+            b';' | b',' if parens == 0 && brackets == 0 && braces == 0 => break,
+            _ => {}
+        }
+        index += 1;
+    }
+    while index > start && bytes[index - 1].is_ascii_whitespace() { index -= 1; }
+    index
+}
+
+#[derive(Debug, Clone)]
+enum FieldOperation {
+    Read,
+    PrefixIncrement(bool),
+    PostfixIncrement(bool),
+    Assign(&'static str, &'static str),
+}
+
+fn field_operation(source: &str, start: usize, end: usize) -> (FieldOperation, usize) {
+    let bytes = source.as_bytes();
+    let before = source[..start].trim_end();
+    if before.ends_with("++") {
+        let op_start = before.len() - 2;
+        return (FieldOperation::PrefixIncrement(true), op_start);
+    }
+    if before.ends_with("--") {
+        let op_start = before.len() - 2;
+        return (FieldOperation::PrefixIncrement(false), op_start);
+    }
+
+    let after = skip_space(source, end);
+    if source.get(after..).is_some_and(|tail| tail.starts_with("++")) {
+        return (FieldOperation::PostfixIncrement(true), end);
+    }
+    if source.get(after..).is_some_and(|tail| tail.starts_with("--")) {
+        return (FieldOperation::PostfixIncrement(false), end);
+    }
+
+    let operators: &[(&str, &str, &str)] = &[
+        (">>>=", "legacyStackUnsignedShiftRight", "unused"),
+        ("<<=", "legacyStackShiftLeft", "unused"),
+        (">>=", "legacyStackShiftRight", "unused"),
+        ("+=", "legacyStackAddCount", "unused"),
+        ("-=", "legacyStackSubtractCount", "unused"),
+        ("*=", "legacyStackMultiplyCount", "unused"),
+        ("/=", "legacyStackDivideCount", "unused"),
+        ("%=", "legacyStackRemainderCount", "unused"),
+        ("&=", "legacyStackAndCount", "unused"),
+        ("|=", "legacyStackOrCount", "unused"),
+        ("^=", "legacyStackXorCount", "unused"),
+        ("=", "legacyStackSetCount", "unused"),
+    ];
+    for (operator, helper, _) in operators {
+        if !source.get(after..).is_some_and(|tail| tail.starts_with(operator)) { continue; }
+        if *operator == "=" {
+            let previous = source[..after].chars().next_back();
+            let next = bytes.get(after + 1).copied();
+            if matches!(previous, Some('=' | '!' | '<' | '>')) || matches!(next, Some(b'=' | b'>')) {
+                continue;
+            }
+        }
+        return (FieldOperation::Assign(*operator, *helper), after + operator.len());
+    }
+    (FieldOperation::Read, end)
+}
+
+fn helper_for(operation: &FieldOperation) -> Option<&'static str> {
+    match operation {
+        FieldOperation::Read => None,
+        FieldOperation::PrefixIncrement(true) => Some("legacyStackPreIncrement"),
+        FieldOperation::PrefixIncrement(false) => Some("legacyStackPreDecrement"),
+        FieldOperation::PostfixIncrement(true) => Some("legacyStackPostIncrement"),
+        FieldOperation::PostfixIncrement(false) => Some("legacyStackPostDecrement"),
+        FieldOperation::Assign(_, helper) => Some(helper),
+    }
+}
+
+fn rewrite_field_accesses(source: &mut String, variables: &BTreeSet<String>, helpers: &mut BTreeSet<&'static str>) -> usize {
+    let mut rewritten = 0usize;
+    let max_iterations = 4096usize;
+
+    // Reads are independent edits. Apply them from right to left so byte offsets
+    // remain stable, and leave assignment/increment targets for the next pass.
+    let mask = code_mask(source);
+    let reads = stack_field_regex().captures_iter(source)
+        .filter_map(|capture| {
+            let full = capture.get(0)?;
+            let receiver = capture.name("receiver")?;
+            if !is_code_span(&mask, full.start(), full.end())
+                || !receiver_is_item_stack(receiver.as_str(), variables) {
+                return None;
+            }
+            let (operation, _) = field_operation(source, full.start(), full.end());
+            matches!(operation, FieldOperation::Read).then(|| (
+                full.start(), full.end(), receiver.as_str().to_owned()
+            ))
+        }).collect::<Vec<_>>();
+    for (start, end, receiver) in reads.into_iter().rev() {
+        source.replace_range(start..end, &format!("{receiver}.getCount()"));
+        rewritten += 1;
+    }
+
+    // Writes may nest inside other assignment expressions. Re-scan after each
+    // innermost edit, avoiding stale ranges when an RHS is rewritten first.
+    for _ in 0..max_iterations {
+        let mask = code_mask(source);
+        let candidate = stack_field_regex().captures_iter(source).filter_map(|capture| {
+            let full = capture.get(0)?;
+            let receiver = capture.name("receiver")?;
+            if !is_code_span(&mask, full.start(), full.end())
+                || !receiver_is_item_stack(receiver.as_str(), variables) {
+                return None;
+            }
+            let (operation, rhs_start) = field_operation(source, full.start(), full.end());
+            (!matches!(operation, FieldOperation::Read)).then(|| (
+                full.start(), full.end(), receiver.as_str().to_owned(), operation, rhs_start
+            ))
+        }).last();
+        let Some((start, end, receiver, operation, rhs_start)) = candidate else { break };
+        let replacement = match &operation {
+            FieldOperation::PrefixIncrement(_) | FieldOperation::PostfixIncrement(_) => {
+                let Some(helper) = helper_for(&operation) else { break; };
+                let mut actual_start = start;
+                if matches!(operation, FieldOperation::PrefixIncrement(_)) {
+                    let before = source[..start].trim_end();
+                    actual_start = before.len().saturating_sub(2);
+                }
+                let after = skip_space(source, end);
+                let actual_end = if matches!(operation, FieldOperation::PostfixIncrement(_)) {
+                    after + 2
+                } else { end };
+                let value = format!("{helper}({receiver})");
+                source.replace_range(actual_start..actual_end, &value);
+                rewritten += 1;
+                helpers.insert(helper);
+                continue;
+            }
+            FieldOperation::Assign(operator, helper) => {
+                let rhs_start = skip_space(source, rhs_start);
+                let rhs_end = expression_end(source, rhs_start);
+                if rhs_end <= rhs_start { break; }
+                let rhs = source[rhs_start..rhs_end].trim().to_owned();
+                let helper = *helper;
+                let helper_name = match operator {
+                    ">>>=" => "legacyStackUnsignedShiftRight",
+                    "<<=" => "legacyStackShiftLeft",
+                    ">>=" => "legacyStackShiftRight",
+                    "+=" => "legacyStackAddCount",
+                    "-=" => "legacyStackSubtractCount",
+                    "*=" => "legacyStackMultiplyCount",
+                    "/=" => "legacyStackDivideCount",
+                    "%=" => "legacyStackRemainderCount",
+                    "&=" => "legacyStackAndCount",
+                    "|=" => "legacyStackOrCount",
+                    "^=" => "legacyStackXorCount",
+                    _ => helper,
+                };
+                helpers.insert(helper_name);
+                format!("{helper_name}({receiver}, ({rhs}))")
+            }
+            FieldOperation::Read => unreachable!(),
+        };
+        let end_replacement = match operation {
+            FieldOperation::Assign(_, _) => expression_end(source, skip_space(source, rhs_start)),
+            _ => end,
+        };
+        source.replace_range(start..end_replacement, &replacement);
+        rewritten += 1;
+    }
+    rewritten
+}
+
+
+fn rewrite_legacy_compound_tag_methods(source: &mut String) -> usize {
+    let uses_legacy_stack_tag = Regex::new(
+        r"\b(?:getTagCompound|func_77978_p)\s*\("
+    ).is_ok_and(|pattern| pattern.is_match(source));
+    if !uses_legacy_stack_tag { return 0; }
+
+    let aliases = [
+        ("getInteger", "getInt"),
+        ("setInteger", "putInt"),
+        ("hasKey", "contains"),
+        ("getCompoundTag", "getCompound"),
+        ("getTagList", "getList"),
+        ("setTag", "put"),
+        ("setBoolean", "putBoolean"),
+        ("setByte", "putByte"),
+        ("setShort", "putShort"),
+        ("setLong", "putLong"),
+        ("setFloat", "putFloat"),
+        ("setDouble", "putDouble"),
+        ("setString", "putString"),
+        ("setByteArray", "putByteArray"),
+        ("setIntArray", "putIntArray"),
+    ];
+    let mut rewritten = 0usize;
+    for (legacy, modern) in aliases {
+        let pattern = Regex::new(&format!(r"\b{}\b", regex::escape(legacy)))
+            .expect("static NBTTagCompound method alias regex");
+        let mask = code_mask(source);
+        let matches = pattern.find_iter(source)
+            .filter(|found| {
+                is_code_span(&mask, found.start(), found.end())
+                    && source.get(skip_space(source, found.end())..)
+                        .is_some_and(|tail| tail.starts_with('('))
+            })
+            .map(|found| (found.start(), found.end()))
+            .collect::<Vec<_>>();
+        for (start, end) in matches.into_iter().rev() {
+            source.replace_range(start..end, modern);
+            rewritten += 1;
+        }
+    }
+    rewritten
+}
+
+fn rewrite_item_stack_method_calls(source: &mut String, variables: &BTreeSet<String>) -> usize {
+    let mut rewritten = 0usize;
+    let mask = code_mask(source);
+    let matches = stack_method_regex().captures_iter(source).filter_map(|capture| {
+        let full = capture.get(0)?;
+        let receiver = capture.name("receiver")?;
+        let name = capture.name("name")?;
+        if !is_code_span(&mask, full.start(), full.end())
+            || !receiver_is_item_stack(receiver.as_str(), variables) {
+            return None;
+        }
+        let replacement = match name.as_str() {
+            "getItemDamage" | "func_77960_j" => format!("{}.getDamageValue()", receiver.as_str()),
+            "hasTagCompound" | "func_77942_o" => format!(
+                "{}.has(net.minecraft.core.component.DataComponents.CUSTOM_DATA)",
+                receiver.as_str()
+            ),
+            "getTagCompound" | "func_77978_p" => format!(
+                "{}.getOrDefault(net.minecraft.core.component.DataComponents.CUSTOM_DATA, net.minecraft.world.item.component.CustomData.EMPTY).copyTag()",
+                receiver.as_str()
+            ),
+            _ => return None,
+        };
+        Some((full.start(), full.end(), replacement))
+    }).collect::<Vec<_>>();
+    for (start, end, replacement) in matches.into_iter().rev() {
+        source.replace_range(start..end, &replacement);
+        rewritten += 1;
+    }
+    rewritten
+}
+
+/// Rewrites typed legacy ItemStack fields/methods in a Java body. Unknown
+/// receivers are left untouched; only variables declared as ItemStack or
+/// explicitly supplied as ItemStack method parameters are eligible.
+pub(crate) fn rewrite_legacy_item_stack_accesses(
+    source: &str,
+    additional_stack_variables: &[String],
+) -> StackSizeRewrite {
+    let variables = stack_variables(source, additional_stack_variables);
+    let mut result = StackSizeRewrite { source: source.to_owned(), ..Default::default() };
+    result.rewritten_fields = rewrite_field_accesses(
+        &mut result.source, &variables, &mut result.helper_methods
+    );
+    result.rewritten_methods = rewrite_legacy_compound_tag_methods(&mut result.source);
+    result.rewritten_methods += rewrite_item_stack_method_calls(&mut result.source, &variables);
+    result
+}
+
+fn stack_limit_method_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| Regex::new(
+        r"(?is)\b(?:(?:public|protected)\s+)?(?:final\s+)?(?:int|Integer)\s+(?P<name>getItemStackLimit|func_77639_j)\s*\((?P<params>[^;{}]*)\)\s*\{"
+    ).expect("legacy stack-limit method declaration regex"))
+}
+
+
+
+fn has_unqualified_method_calls(body: &str) -> bool {
+    static CALL: OnceLock<Regex> = OnceLock::new();
+    let call = CALL.get_or_init(|| Regex::new(
+        r"\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\("
+    ).expect("unqualified method-call scan regex"));
+    let mask = code_mask(body);
+    call.captures_iter(body).any(|capture| {
+        let Some(full) = capture.get(0) else { return false };
+        let Some(name) = capture.get(1).map(|value| value.as_str()) else { return false };
+        if !is_code_span(&mask, full.start(), full.end()) { return false; }
+        if matches!(name, "if" | "for" | "while" | "switch" | "catch" | "synchronized"
+            | "try" | "new" | "super" | "this" | "assert") {
+            return false;
+        }
+        let prefix = body[..full.start()].trim_end();
+        !prefix.ends_with('.')
+            && !prefix.split_whitespace().next_back().is_some_and(|word| word == "new")
+    })
+}
+
+fn parameter_name(parameters: &str) -> Option<Option<String>> {
+    let parameters = parameters.trim();
+    if parameters.is_empty() { return Some(None); }
+    let item_stack = Regex::new(
+        r"(?is)^(?:(?:final)\s+)?(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)*ItemStack\s+([A-Za-z_$][A-Za-z0-9_$]*)$"
+    ).ok()?;
+    let capture = item_stack.captures(parameters)?;
+    Some(capture.get(1).map(|value| value.as_str().to_owned()))
+}
+
+/// Recover a source/decompiled stack-sensitive getter body. Compiled-only
+/// overrides are deliberately not guessed as Java source; callers retain the
+/// explicit warning from the bytecode recovery path in that case.
+pub(crate) fn recover_stack_limit_override(source_text: &str) -> Option<StackLimitOverride> {
+    let mask = code_mask(source_text);
+    for capture in stack_limit_method_regex().captures_iter(source_text) {
+        let Some(full) = capture.get(0) else { continue };
+        if !is_code_span(&mask, full.start(), full.end()) { continue; }
+        let Some(parameters) = capture.name("params").map(|value| value.as_str()) else { continue };
+        let Some(parameter) = parameter_name(parameters) else { continue };
+        let Some(method_name) = capture.name("name").map(|value| value.as_str()) else { continue };
+        let Some(open) = full.end().checked_sub(1) else { continue };
+        let Ok((body, _)) = crate::source::java::extract_balanced(source_text, open, '{', '}') else {
+            continue;
+        };
+
+        let synthetic = format!("public int {method_name}({parameters}) {{{body}}}");
+        if crate::conversion::items::recovery::recover_constant_getter(&synthetic, method_name).is_some() {
+            continue;
+        }
+
+        let parameter_name = parameter.clone().unwrap_or_else(|| {
+            let body_variables = stack_variables(&body, &[]);
+            if body_variables.contains("stack") { "_modportStack".to_owned() }
+            else { "stack".to_owned() }
+        });
+        let additional = parameter.into_iter().collect::<Vec<_>>();
+        let variables = stack_variables(&body, &additional);
+
+        // Do not emit a wrapper whose body still refers to a source-class
+        // ItemStack field or helper method that was not carried across. Such
+        // cases are left visible as a warning instead of producing broken Java.
+        let unsupported_stack_field = stack_field_regex().captures_iter(&body).any(|found| {
+            found.name("receiver")
+                .is_some_and(|receiver| !receiver_is_item_stack(receiver.as_str(), &variables))
+        });
+        let unsupported_stack_method = stack_method_regex().captures_iter(&body).any(|found| {
+            found.name("receiver")
+                .is_some_and(|receiver| !receiver_is_item_stack(receiver.as_str(), &variables))
+        });
+        if unsupported_stack_field
+            || unsupported_stack_method
+            || body.contains("this.")
+            || body.contains("super.")
+            || has_unqualified_method_calls(&body) {
+            continue;
+        }
+
+        let rewritten = rewrite_legacy_item_stack_accesses(&body, &additional);
+        return Some(StackLimitOverride {
+            parameter_name,
+            body: rewritten.source,
+            helper_methods: rewritten.helper_methods,
+            rewritten_fields: rewritten.rewritten_fields,
+            rewritten_methods: rewritten.rewritten_methods,
+        });
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rewrites_stack_size_reads_writes_and_increment_results_only_on_itemstacks() {
+        let source = r#"
+            void mutate(ItemStack stack, int amount, String label) {
+                int before = stack.stackSize;
+                int old = stack.stackSize++;
+                int next = ++stack.stackSize;
+                int assigned = (stack.stackSize = amount);
+                stack.stackSize += amount;
+                stack.stackSize -= 2;
+                stack.stackSize *= 3;
+                stack.stackSize /= 2;
+                stack.stackSize %= 5;
+                label = "leave stack.stackSize alone";
+                // stack.stackSize = 99;
+                OtherStack.stackSize = 7;
+            }
+        "#;
+        let rewritten = rewrite_legacy_item_stack_accesses(source, &[]);
+        assert!(rewritten.source.contains("stack.getCount()"));
+        assert!(rewritten.source.contains("legacyStackPostIncrement(stack)"));
+        assert!(rewritten.source.contains("legacyStackPreIncrement(stack)"));
+        assert!(rewritten.source.contains("legacyStackSetCount(stack, (amount))"));
+        assert!(rewritten.source.contains("legacyStackAddCount(stack, (amount))"));
+        assert!(rewritten.source.contains("legacyStackSubtractCount(stack, (2))"));
+        assert!(rewritten.source.contains("legacyStackMultiplyCount(stack, (3))"));
+        assert!(rewritten.source.contains("legacyStackDivideCount(stack, (2))"));
+        assert!(rewritten.source.contains("legacyStackRemainderCount(stack, (5))"));
+        assert!(rewritten.source.contains("label = \"leave stack.stackSize alone\""));
+        assert!(rewritten.source.contains("// stack.stackSize = 99;"));
+        assert!(rewritten.source.contains("OtherStack.stackSize = 7"));
+        assert!(rewritten.helper_methods.contains("legacyStackSetCount"));
+        assert_eq!(rewritten.rewritten_fields, 9);
+    }
+
+    #[test]
+    fn rewrites_common_itemstack_damage_and_tag_accessors() {
+        let source = r#"
+            int limit(ItemStack stack) {
+                if (stack.hasTagCompound()) return stack.getItemDamage() > 0 ? 1 : 16;
+                return stack.func_77978_p().getInteger("limit");
+            }
+        "#;
+        let rewritten = rewrite_legacy_item_stack_accesses(source, &[]);
+        assert!(rewritten.source.contains("stack.has(net.minecraft.core.component.DataComponents.CUSTOM_DATA)"));
+        assert!(rewritten.source.contains("stack.getDamageValue()"));
+        assert!(rewritten.source.contains("stack.getOrDefault(net.minecraft.core.component.DataComponents.CUSTOM_DATA, net.minecraft.world.item.component.CustomData.EMPTY).copyTag().getInt(\"limit\")"));
+    }
+
+    #[test]
+    fn extracts_and_rewrites_a_conditional_stack_limit_override() {
+        let source = r#"
+            public int getItemStackLimit(ItemStack stack) {
+                if (stack.stackSize > 16) return 16;
+                if (stack.getItemDamage() > 0) return 1;
+                return 64;
+            }
+        "#;
+        let recovered = recover_stack_limit_override(source).unwrap();
+        assert_eq!(recovered.parameter_name, "stack");
+        assert!(recovered.body.contains("stack.getCount() > 16"));
+        assert!(recovered.body.contains("stack.getDamageValue() > 0"));
+    }
+
+
+    #[test]
+    fn refuses_stack_limit_bodies_that_depend_on_unported_class_members() {
+        let helper_call = r#"
+            public int getItemStackLimit(ItemStack stack) {
+                return recoverLimit(stack);
+            }
+        "#;
+        let instance_field = r#"
+            private int customLimit = 16;
+            public int getItemStackLimit(ItemStack stack) {
+                return Math.min(stack.getCount(), this.customLimit);
+            }
+        "#;
+        assert!(recover_stack_limit_override(helper_call).is_none());
+        assert!(recover_stack_limit_override(instance_field).is_none());
+    }
+
+    #[test]
+    fn extracts_srg_stack_limit_override_and_zero_argument_signature() {
+        let srg = "public int func_77639_j(ItemStack held) { return held.stackSize > 1 ? 16 : 64; }";
+        let recovered = recover_stack_limit_override(srg).unwrap();
+        assert_eq!(recovered.parameter_name, "held");
+        assert!(recovered.body.contains("held.getCount()"));
+        let zero_arg = "public int getItemStackLimit() { return 32; }";
+        assert!(recover_stack_limit_override(zero_arg).is_none(), "constant getter should use stacksTo");
+    }
+}
