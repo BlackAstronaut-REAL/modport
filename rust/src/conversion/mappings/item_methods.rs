@@ -423,7 +423,7 @@ mod tests {
         "#);
         let mapping = mappings.iter().find(|entry| entry.source_method == "ItemStack#stackSize")
             .expect("direct stackSize field use should be tracked");
-        assert_eq!(mapping.target_api, "ItemStack#getCount() / ItemStack#setCount(int)");
+        assert_eq!(mapping.target_api, "ItemStack#getCount() / ItemStack#setCount(int) / grow(int) / shrink(int)");
         assert_eq!(mapping.conversion_status, "automatic_expression_rewrite");
     }
 
