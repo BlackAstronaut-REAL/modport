@@ -524,6 +524,7 @@ pub(super) fn write_native_registries(
         for tool in tools.iter().filter(|tool| {
             !tool.lore.is_empty()
                 || item_actions.iter().any(|action| action.registry_name == tool.id && !action.use_routes.is_empty())
+                || super::projectile_emit::projectile_for_launcher_item(&tool.id, projectiles).is_some()
                 || native_combat.is_some_and(|combat| combat.max_health_attack_items.iter()
                     .any(|rule| rule.registry_name == tool.id))
         }) {
@@ -540,6 +541,14 @@ pub(super) fn write_native_registries(
                 let base_class = legacy_action_item_class_name(&tool.id);
                 let source = generate_legacy_action_item_java(
                     package, &base_class, builtin_parent, parameters, super_call, &tool.lore, &action.use_routes
+                );
+                fs::write(item_root.join(format!("{base_class}.java")), source)?;
+                generated.push(format!("src/main/java/{}/item/{base_class}.java", package.replace('.', "/")));
+                base_class
+            } else if let Some(projectile) = super::projectile_emit::projectile_for_launcher_item(&tool.id, projectiles) {
+                let base_class = projectile_launcher_class(&tool.id);
+                let source = super::projectile_emit::generate_tool_projectile_launcher_java_with_classes(
+                    package, &base_class, tool, projectile, class_files
                 );
                 fs::write(item_root.join(format!("{base_class}.java")), source)?;
                 generated.push(format!("src/main/java/{}/item/{base_class}.java", package.replace('.', "/")));

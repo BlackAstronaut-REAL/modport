@@ -3834,7 +3834,7 @@ mod projectile_launcher_profile_tests {
             stack_size: 1,
             kind: "item".into(),
             lore: Vec::new(),
-            projectile_entity: Some("infinity_trident".into()),
+            projectile_entity: Some("trident".into()),
             food: None,
             durability: None,
             rarity: None,
@@ -3846,7 +3846,7 @@ mod projectile_launcher_profile_tests {
         let mut impact = trident_impact;
         impact.return_behavior = Some(trident_return);
         let projectile = ProjectileRecord {
-            id: "infinity_trident".into(),
+            id: "trident".into(),
             class_name: "EntityInfinityTrident".into(),
             source_path: "EntityInfinityTrident.class".into(),
             bound_item: Some("infinity_trident".into()),
@@ -3867,6 +3867,65 @@ mod projectile_launcher_profile_tests {
         let generated_projectile = generate_projectile_java("com.example", &projectile);
         assert!(generated_projectile.contains("data.putInt(\"empty_data\", 0)"));
         assert!(generated_projectile.contains("data.putInt(\"essence\", this.getEssence())"));
+
+        // MK1 is discovered as a tiered Sword tool, not a generic ItemRecord.
+        // Its projectile association must preserve the tool's registered item ID.
+        let equipment = discover_equipment_sources(&[fixture_root.clone()]).unwrap();
+        let mk1_equipment = equipment.iter()
+            .find(|entry| entry.class_name == "ItemInfinityTrident")
+            .expect("compiled MK1 should be discovered as equipment");
+        assert_eq!(mk1_equipment.tool_type.as_deref(), Some("Sword"));
+        let launchable_ids = projectile_launcher_item_ids(&[], &equipment);
+        assert!(launchable_ids.contains("infinity_trident"));
+        assert_eq!(
+            projectile_for_launcher_item("infinity_trident", std::slice::from_ref(&projectile))
+                .map(|entry| entry.id.as_str()),
+            Some("trident")
+        );
+
+        let tool = ToolRecord {
+            id: "infinity_trident".to_owned(),
+            class_name: "ItemInfinityTrident".to_owned(),
+            source_path: item_trident.to_string_lossy().into_owned(),
+            kind: "Sword".to_owned(),
+            tier_field: "INFINITY_TRIDENT".to_owned(),
+            harvest_level: 0,
+            tag: "NEEDS_IRON_TOOL".to_owned(),
+            uses: 250,
+            efficiency: 1.0,
+            damage_bonus: 3.0,
+            enchantability: 10,
+            attribute_damage: 3.0,
+            attribute_speed: -2.4,
+            durability: 250,
+            lore: Vec::new(),
+            source_text: String::new(),
+            warnings: Vec::new(),
+        };
+        let tool_launcher = generate_tool_projectile_launcher_java_with_classes(
+            "com.example",
+            "ProjectileLauncherInfinityTrident",
+            &tool,
+            &projectile,
+            &trident_item_classes,
+        );
+        assert!(tool_launcher.contains("public class ProjectileLauncherInfinityTrident extends SwordItem"));
+        assert!(tool_launcher.contains("public ProjectileLauncherInfinityTrident(Tier tier, Item.Properties properties)"));
+        assert!(tool_launcher.contains("super(tier, properties);"));
+        assert!(tool_launcher.contains("0.0F, 2F, 0F"));
+        assert!(tool_launcher.contains("weaponState.getInt(\"empty_data\") != 0"));
+        assert!(tool_launcher.contains("projectile.setReturnItem(\"infinity_trident\")"));
+        assert!(tool_launcher.contains("projectile.setEssence("));
+
+        let tool_registration = generate_tool_registration(
+            &tool,
+            "com.example",
+            &[],
+            &[],
+            std::slice::from_ref(&projectile),
+        );
+        assert!(tool_registration.contains("DeferredItem<com.example.item.ProjectileLauncherInfinityTrident>"));
+        assert!(tool_registration.contains("new com.example.item.ProjectileLauncherInfinityTrident(ModToolTiers.INFINITY_TRIDENT"));
     }
 
     #[test]

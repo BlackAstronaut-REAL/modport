@@ -399,6 +399,7 @@ pub(super) fn generate_tool_registration(
     package: &str,
     item_actions: &[LegacyItemActionPlan],
     max_health_attack_items: &[crate::conversion::combat::plan::NativeMaxHealthAttackItemRule],
+    projectiles: &[ProjectileRecord],
 ) -> String {
     let field = java_field_name(&tool.id, "ITEM");
     let has_max_health_attack = max_health_attack_items.iter()
@@ -407,6 +408,8 @@ pub(super) fn generate_tool_registration(
         format!("{package}.item.{}", max_health_attack_item_class_name(&tool.id))
     } else if item_actions.iter().any(|action| action.registry_name == tool.id && !action.use_routes.is_empty()) {
         format!("{package}.item.{}", legacy_action_item_class_name(&tool.id))
+    } else if super::projectile_emit::projectile_for_launcher_item(&tool.id, projectiles).is_some() {
+        format!("{package}.item.{}", projectile_launcher_class(&tool.id))
     } else if tool.lore.is_empty() {
         generated_tool_item_type(tool).to_owned()
     } else {
@@ -809,7 +812,7 @@ public final class ModItems {
         }
     }
     for tool in tools {
-        body.push_str(&generate_tool_registration(tool, package, item_actions, max_health_attack_items));
+        body.push_str(&generate_tool_registration(tool, package, item_actions, max_health_attack_items, projectiles));
     }
     for block in blocks {
         if super::cake_block::placing_item_id(block).is_some() { continue; }

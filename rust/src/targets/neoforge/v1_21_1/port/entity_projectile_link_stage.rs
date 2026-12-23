@@ -32,6 +32,20 @@ pub(super) struct EntityProjectileLinkStage {
     pub(super) native_projectile_models: Vec<NativeProjectileModelSource>,
 }
 
+pub(super) fn projectile_launcher_item_ids(
+    item_records: &[ItemRecord],
+    equipment: &[EquipmentSource],
+) -> BTreeSet<String> {
+    let mut ids = item_records.iter().map(|item| item.id.clone()).collect::<BTreeSet<_>>();
+    ids.extend(
+        equipment.iter()
+            .filter(|source| source.tool_type.is_some())
+            .map(|source| normalized_id(&source.registry_name))
+            .filter(|registry_name| !registry_name.is_empty())
+    );
+    ids
+}
+
 pub(super) fn link_entity_projectile_assets(
     context: EntityProjectileLinkContext<'_>,
 ) -> EntityProjectileLinkStage {
@@ -110,10 +124,10 @@ for entity in &native_entities {
         ));
     }
 }
-// Only bind automatically to generic Item records here. Tiered tools have
-// their own generated classes and should not be pointed at a launcher class
-// that would conflict with their specialized constructor.
-let launchable_item_ids: BTreeSet<String> = item_records.iter().map(|item| item.id.clone()).collect();
+// Include registered tiered tools as launcher candidates too. Their generated
+// launcher subclasses retain the recovered TierItem constructor while supplying
+// the source-backed projectile use hook.
+let launchable_item_ids = projectile_launcher_item_ids(item_records, equipment);
 let mut native_projectile_records = collect_native_projectiles(
     &projectile_sources, &equipment, &launchable_item_ids,
     &projectile_effect_registry_names, &graph.class_files

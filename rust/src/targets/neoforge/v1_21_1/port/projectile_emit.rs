@@ -18,6 +18,16 @@ pub(super) fn projectile_launcher_class(item_id: &str) -> String {
     format!("ProjectileLauncher{}", java_type_identifier(item_id))
 }
 
+pub(super) fn projectile_for_launcher_item<'a>(
+    item_id: &str,
+    projectiles: &'a [ProjectileRecord],
+) -> Option<&'a ProjectileRecord> {
+    projectiles.iter()
+        .find(|projectile| projectile.primary_bound_items.iter().any(|bound| bound == item_id))
+        .or_else(|| projectiles.iter()
+            .find(|projectile| projectile.bound_items.iter().any(|bound| bound == item_id)))
+}
+
 
 pub(super) fn generate_projectile_launcher_java(
     package: &str,
@@ -59,6 +69,30 @@ pub(super) fn generate_projectile_launcher_java_with_profile(
     item: &ItemRecord,
     projectile: &ProjectileRecord,
     profile: &ProjectileLaunchProfile,
+) -> String {
+    generate_projectile_launcher_java_with_profile_and_parent(
+        package,
+        class_name,
+        item,
+        projectile,
+        profile,
+        "Item",
+        "Item.Properties properties",
+        "super(properties);",
+        "",
+    )
+}
+
+pub(super) fn generate_projectile_launcher_java_with_profile_and_parent(
+    package: &str,
+    class_name: &str,
+    item: &ItemRecord,
+    projectile: &ProjectileRecord,
+    profile: &ProjectileLaunchProfile,
+    parent_class: &str,
+    constructor_parameters: &str,
+    constructor_body: &str,
+    parent_imports: &str,
 ) -> String {
     let projectile_class = generated_projectile_class(projectile);
     let entity_field = projectile_entity_field(projectile);
@@ -124,7 +158,7 @@ pub(super) fn generate_projectile_launcher_java_with_profile(
 import java.util.List;
 import {package}.entity.{projectile_class};
 import {package}.registry.ModEntities;
-{ammo_import}import net.minecraft.ChatFormatting;
+{parent_imports}{ammo_import}import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResultHolder;
@@ -134,8 +168,8 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.TooltipFlag;
 import net.minecraft.world.level.Level;
 
-public class {class_name} extends Item {{
-"#, ammo_import=ammo_import);
+public class {class_name} extends {parent_class} {{
+"#, ammo_import=ammo_import, parent_imports=parent_imports, parent_class=parent_class);
     if !components.is_empty() {
         source.push_str("    private static final List<Component> LEGACY_LORE = List.of(\n");
         for (index, component) in components.iter().enumerate() {
@@ -161,8 +195,8 @@ public class {class_name} extends Item {{
         )))
         .unwrap_or_default();
     source.push_str(&format!(r#"
-    public {class_name}(Item.Properties properties) {{
-        super(properties);
+    public {class_name}({constructor_parameters}) {{
+        {constructor_body}
     }}
 
     @Override
@@ -224,6 +258,65 @@ public class {class_name} extends Item {{
     }
     source.push_str("}\n");
     source
+}
+
+
+pub(super) fn generate_tool_projectile_launcher_java_with_classes(
+    package: &str,
+    class_name: &str,
+    tool: &ToolRecord,
+    projectile: &ProjectileRecord,
+    class_files: &BTreeMap<String, PathBuf>,
+) -> String {
+    let has_source_use_hook = Regex::new(
+        r"(?is)\b(?:func_77659_a|onItemRightClick|use|chargeStart)\s*\("
+    ).is_ok_and(|pattern| pattern.is_match(&tool.source_text));
+    let source_profile = projectile_launch_profile(&tool.id, &tool.source_text);
+    let profile = if has_source_use_hook {
+        source_profile
+    } else {
+        compiled_projectile_launch_profile(&tool.class_name, class_files)
+            .unwrap_or(source_profile)
+    };
+    let item = ItemRecord {
+        id: tool.id.clone(),
+        class_name: tool.class_name.clone(),
+        source_path: tool.source_path.clone(),
+        source_text: tool.source_text.clone(),
+        stack_size: 1,
+        kind: "tool".to_owned(),
+        lore: tool.lore.clone(),
+        projectile_entity: Some(projectile.id.clone()),
+        food: None,
+        durability: Some(tool.durability),
+        rarity: None,
+        fire_resistant: false,
+        craft_remainder: None,
+        no_repair: false,
+        warnings: tool.warnings.clone(),
+    };
+    let parent_class = generated_tool_item_type(tool);
+    let tiered = matches!(tool.kind.as_str(), "Sword" | "Axe" | "Pickaxe" | "Shovel" | "Hoe");
+    let (constructor_parameters, constructor_body) = if tiered {
+        ("Tier tier, Item.Properties properties", "super(tier, properties);")
+    } else {
+        ("Item.Properties properties", "super(properties);")
+    };
+    let mut parent_imports = format!("import net.minecraft.world.item.{parent_class};\n");
+    if tiered {
+        parent_imports.push_str("import net.minecraft.world.item.Tier;\n");
+    }
+    generate_projectile_launcher_java_with_profile_and_parent(
+        package,
+        class_name,
+        &item,
+        projectile,
+        &profile,
+        parent_class,
+        constructor_parameters,
+        constructor_body,
+        &parent_imports,
+    )
 }
 
 
