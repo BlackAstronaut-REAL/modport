@@ -779,6 +779,15 @@ pub(super) fn generate_projectile_java(package: &str, projectile: &ProjectileRec
     protected ItemStack getDefaultPickupItem() {{
         return new ItemStack(Items.ARROW);
     }}
+
+    /**
+     * Public compatibility bridge for generated launchers that attach their
+     * source item to an arrow projectile. AbstractArrow exposes only the
+     * protected setPickupItemStack method.
+     */
+    public void setItem(ItemStack stack) {{
+        this.setPickupItemStack(stack);
+    }}
 "#)
     } else if projectile.is_fireball {
         format!(r#"public final class {class_name} extends LargeFireball {{
@@ -923,4 +932,29 @@ import net.minecraft.world.level.Level;
         projectile_base=projectile_base,
         gravity_override=gravity_override
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arrow_projectiles_expose_item_payload_setter_for_generated_launchers() {
+        let projectile = ProjectileRecord {
+            id: "irukandji_arrow".to_owned(),
+            class_name: "IrukandjiArrow".to_owned(),
+            source_path: "EntityIrukandjiArrow.java".to_owned(),
+            bound_item: Some("orespawn_skatebow".to_owned()),
+            bound_items: vec!["orespawn_skatebow".to_owned(), "orespawn_ultimatebow".to_owned()],
+            primary_bound_items: vec!["orespawn_skatebow".to_owned()],
+            is_arrow: true,
+            is_fireball: false,
+            impact: None,
+        };
+        let java = generate_projectile_java("com.modport.orespawn", &projectile);
+        assert!(java.contains("extends AbstractArrow"));
+        assert!(java.contains("public void setItem(ItemStack stack)"));
+        assert!(java.contains("this.setPickupItemStack(stack);"));
+        assert!(java.contains("import net.minecraft.world.item.ItemStack;"));
+    }
 }
