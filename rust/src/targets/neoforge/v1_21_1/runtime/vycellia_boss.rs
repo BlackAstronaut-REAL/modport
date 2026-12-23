@@ -356,7 +356,7 @@ mod tests {
         assert!(!java.contains("setInvisible("), "Vycellia's source switches gravity, not invisibility");
         assert!(java.contains("boss.setNoGravity(stage == 1)"));
         assert!(java.contains("data.putFloat(SCALE_KEY, scale);"));
-        assert!(java.contains("@MAX_X@D + 1.0D, @MAX_Y@D + 1.0D, @MAX_Z@D + 1.0D"));
+        assert!(java.contains("52D + 1.0D, 85D + 1.0D, -36D + 1.0D"));
         assert!(java.contains("fireBlast(level, boss, 2.5F, false)"));
         assert!(java.contains("fireGloom(level, boss, 1.0F, -0.1F)"));
         assert!(java.contains("setEasyMode(Mob boss, boolean easy)"));
