@@ -303,10 +303,11 @@ public final class ModBlocks {{
             && has_starforge_depleted_ore;
         let random_ticks = block.properties.get("random_ticks").and_then(Value::as_bool).unwrap_or(false)
             || is_starforge_depleted_block;
+        let leaves = block.properties.get("leaves").and_then(Value::as_bool).unwrap_or(false);
         let light_opacity = block.properties.get("light_opacity").and_then(Value::as_i64)
-            .map(|value| value.clamp(0, 15));
+            .map(|value| value.clamp(0, 15)).or(leaves.then_some(1));
         let sound = block.properties.get("step_sound").and_then(Value::as_str)
-            .map(java_block_sound_type).unwrap_or("STONE");
+            .map(java_block_sound_type).unwrap_or(if leaves { "GRASS" } else { "STONE" });
 
         let has_gravity = block.properties.get("has_gravity").and_then(Value::as_bool).unwrap_or(false);
         let non_solid_model = matches!(block.shape.as_str(), "cross" | "crop" | "torch");
@@ -315,7 +316,7 @@ public final class ModBlocks {{
         // Cross/crop models are alpha-cutout planes: they must not be treated
         // as an occluding full cube, even when the class name is generic.
         // Light opacity remains independent and is emitted by getLightBlock.
-        let no_occlusion = block.properties.get("no_occlusion").and_then(Value::as_bool)
+        let no_occlusion = leaves || block.properties.get("no_occlusion").and_then(Value::as_bool)
             .unwrap_or(block.plant_like || non_solid_model);
         let mut anonymous_methods = String::new();
         if let Some(value) = light_opacity {
@@ -353,6 +354,10 @@ public final class ModBlocks {{
         if random_ticks { properties.push_str(".randomTicks()"); }
         if no_collision { properties.push_str(".noCollission()"); }
         if no_occlusion { properties.push_str(".noOcclusion()"); }
+        if leaves {
+            // Leaves let light and sight through like the vanilla ones: no occluding shape, no spawning, no suffocation.
+            properties.push_str(".isValidSpawn((state, level, pos, type) -> false).isSuffocating((state, level, pos) -> false).isViewBlocking((state, level, pos) -> false)");
+        }
         if block.properties.get("ignited_by_lava").and_then(Value::as_bool).unwrap_or(false) {
             properties.push_str(".ignitedByLava()");
         }

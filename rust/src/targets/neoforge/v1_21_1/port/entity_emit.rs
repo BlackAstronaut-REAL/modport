@@ -1065,6 +1065,17 @@ pub(super) fn generate_entity_java_with_mutation(
     sounds.push_str(&sound_method(&behavior.living_sound, "protected net.minecraft.sounds.SoundEvent getAmbientSound()"));
     sounds.push_str(&sound_method(&behavior.hurt_sound, "protected net.minecraft.sounds.SoundEvent getHurtSound(net.minecraft.world.damagesource.DamageSource source)"));
     sounds.push_str(&sound_method(&behavior.death_sound, "protected net.minecraft.sounds.SoundEvent getDeathSound()"));
+    // A mob that extends a vanilla one keeps the parent's voice (an apple cow still moos and grunts like a cow).
+    if let Some(prefix) = vanilla_sound_prefix(&entity.superclass).or_else(|| behavior.vanilla_ancestor.as_deref().and_then(vanilla_sound_prefix)) {
+        let mut inherited = |present: &Option<String>, signature: &str, suffix: &str| {
+            if present.as_deref().and_then(entity_sound_id).is_none() {
+                sounds.push_str(&format!("\n    @Override\n    {signature} {{\n        return net.minecraft.sounds.SoundEvents.{prefix}_{suffix};\n    }}\n"));
+            }
+        };
+        inherited(&behavior.living_sound, "protected net.minecraft.sounds.SoundEvent getAmbientSound()", "AMBIENT");
+        inherited(&behavior.hurt_sound, "protected net.minecraft.sounds.SoundEvent getHurtSound(net.minecraft.world.damagesource.DamageSource source)", "HURT");
+        inherited(&behavior.death_sound, "protected net.minecraft.sounds.SoundEvent getDeathSound()", "DEATH");
+    }
     let (movement_members, movement_ctor) = if entity.flying_mob {
         goals = goals.replace(
             "new net.minecraft.world.entity.ai.goal.RandomStrollGoal(this, 1.0D)",
@@ -1693,4 +1704,17 @@ public final class ModEntityRenderers {
     }
     body.push_str("    }\n}\n");
     body
+}
+
+
+/// `SoundEvents` prefix of the vanilla 1.7.10 mob a converted entity extends, for mobs whose voice is not overridden.
+fn vanilla_sound_prefix(superclass: &str) -> Option<&'static str> {
+    Some(match superclass.rsplit(['.', '/']).next().unwrap_or(superclass) {
+        "EntityCow" => "COW", "EntityPig" => "PIG", "EntitySheep" => "SHEEP", "EntityChicken" => "CHICKEN",
+        "EntityZombie" => "ZOMBIE", "EntitySkeleton" => "SKELETON", "EntitySpider" | "EntityCaveSpider" => "SPIDER",
+        "EntityEnderman" => "ENDERMAN", "EntitySquid" => "SQUID", "EntityBat" => "BAT", "EntityOcelot" => "CAT",
+        "EntityWolf" => "WOLF", "EntityGhast" => "GHAST", "EntityBlaze" => "BLAZE", "EntityVillager" => "VILLAGER",
+        "EntityHorse" => "HORSE", "EntityMooshroom" => "COW",
+        _ => return None,
+    })
 }

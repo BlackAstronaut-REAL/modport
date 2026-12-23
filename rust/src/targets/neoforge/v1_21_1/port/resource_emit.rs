@@ -463,7 +463,26 @@ pub(super) fn write_native_resources(
                     } else {
                         (namespace_root.join(format!("models/block/{}_slice{bites}.json", block.id)), format!("minecraft:block/cake_slice{bites}"))
                     };
-                    write_json_file(&path, &json!({"parent":parent,"textures":textures}))?;
+                    let _ = parent;
+                    // Explicit 14x4 legacy-sized slice (matches the collision shape) instead of the vanilla 14x8 cake.
+                    let x0 = 1.0 + bites as f64 * 2.0;
+                    let face = |uv: [f64; 4], tex: &str, cull: &str| json!({"uv":uv,"texture":tex,"cullface":cull});
+                    let model = json!({
+                        "textures": textures,
+                        "render_type": "minecraft:cutout",
+                        "elements": [{
+                            "from": [x0, 0, 1], "to": [15, 4, 15],
+                            "faces": {
+                                "down": face([x0, 1.0, 15.0, 15.0], "#bottom", "down"),
+                                "up": face([x0, 1.0, 15.0, 15.0], "#top", "up"),
+                                "north": {"uv":[1.0, 12.0, 15.0 - (x0 - 1.0), 16.0], "texture":"#side"},
+                                "south": {"uv":[x0, 12.0, 15.0, 16.0], "texture":"#side"},
+                                "west": if bites == 0 { json!({"uv":[1.0, 12.0, 15.0, 16.0], "texture":"#side"}) } else { json!({"uv":[1.0, 12.0, 15.0, 16.0], "texture":"#inside"}) },
+                                "east": {"uv":[1.0, 12.0, 15.0, 16.0], "texture":"#side"}
+                            }
+                        }]
+                    });
+                    write_json_file(&path, &model)?;
                     written.push(relative_to(resources_root, &path));
                 }
                 write_json_file(&block_state, &json!({"variants":variants}))?;

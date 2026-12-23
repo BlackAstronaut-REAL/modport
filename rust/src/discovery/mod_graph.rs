@@ -158,6 +158,9 @@ pub struct EntityBehavior {
     /// Vanilla 1.7.10 model class the renderer uses when the mod ships none (`ModelCow`, `ModelPig`, ...).
     #[serde(default)]
     pub vanilla_model: Option<String>,
+    /// Highest ancestor outside the mod (the vanilla class a chain of mod subclasses finally extends).
+    #[serde(default)]
+    pub vanilla_ancestor: Option<String>,
 }
 fn default_width() -> f64 { 0.6 }
 fn default_height() -> f64 { 1.8 }
@@ -1408,6 +1411,62 @@ pub fn renderer_texture_hint(class: &ClassFile) -> Option<String> {
     None
 }
 
+
+/// Texture a shared renderer picks for one entity: `getEntityTexture` often chains `instanceof` tests over several
+/// `ResourceLocation` constants (one renderer drawing apple, golden and enchanted cows). `chain` is the entity's own
+/// simple class name followed by its ancestors; the first matching test wins, else the unconditional return.
+pub fn renderer_texture_for_entity(class: &ClassFile, chain: &[String]) -> Option<String> {
+    // Which png each static ResourceLocation field is built from.
+    let mut field_png: BTreeMap<String, String> = BTreeMap::new();
+    if let Some(init) = class.methods.iter().find(|m| m.name == "<clinit>") {
+        let instructions = decode_instructions(&init.code.as_ref()?.code).ok()?;
+        let mut last_png: Option<String> = None;
+        for instruction in &instructions {
+            match instruction.opcode {
+                0x12 | 0x13 => {
+                    if let Some(CompiledValue::Text(text)) = compiled_constant(class, instruction) {
+                        if text.to_ascii_lowercase().ends_with(".png") { last_png = Some(text); }
+                    }
+                }
+                0xb3 if instruction.operands.len() >= 2 => {
+                    let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+                    if let (Some((_, field, _)), Some(png)) = (class.member_reference(index), last_png.take()) {
+                        field_png.insert(field, png);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    if field_png.len() < 2 { return None; }
+    let method = class.methods.iter().find(|m| m.name == "func_110775_a" && m.descriptor.starts_with("(Lnet/minecraft/entity/Entity;)"))?;
+    let instructions = decode_instructions(&method.code.as_ref()?.code).ok()?;
+    let mut pending: Option<String> = None;
+    let mut tests: Vec<(String, String)> = Vec::new();
+    let mut default: Option<String> = None;
+    for instruction in &instructions {
+        match instruction.opcode {
+            0xc1 => {
+                pending = compiled_u16(&instruction.operands, 0).and_then(|i| class.class_name(i)).map(|name| simple_name(name).to_owned());
+            }
+            0xb2 if instruction.operands.len() >= 2 => {
+                let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+                let Some((_, field, _)) = class.member_reference(index) else { continue };
+                let Some(png) = field_png.get(&field) else { continue };
+                match pending.take() {
+                    Some(test) => tests.push((test, png.clone())),
+                    None => default = Some(png.clone()),
+                }
+            }
+            _ => {}
+        }
+    }
+    for (test, png) in &tests {
+        if chain.iter().any(|name| name == test) { return Some(png.clone()); }
+    }
+    default
+}
+
 /// Recover a renderer's explicit scale field from its constructor bytecode.
 pub fn renderer_visual_scale(class: &ClassFile) -> Option<f64> {
     let init = class.methods.iter().find(|method| method.name == "<init>" && method.code.is_some())?;
@@ -2488,9 +2547,22 @@ fn scan_mod_graph_uncached(root: &Path, source_roots: &[PathBuf]) -> Result<ModG
                 entity.behavior.vanilla_model.get_or_insert(model);
             }
         }
-        if let Some(hint) = renderer_texture_hint(class.as_ref()) {
-            if let Some(entity) = entities.get_mut(&registration.entity_class) {
+        {
+            let mut chain = vec![simple_name(&registration.entity_class).to_owned()];
+            let mut current = class_files.get(&registration.entity_class).or_else(|| class_files.get(simple_name(&registration.entity_class))).cloned();
+            for _ in 0..10 {
+                let Some(path) = current.take() else { break };
+                let Some(entity_class) = compiled_content.parsed_class_paths.get(&path) else { break };
+                let Some(sup) = entity_class.super_name() else { break };
+                chain.push(simple_name(sup).to_owned());
+                current = class_files.get(simple_name(sup)).cloned();
+            }
+            let hint = renderer_texture_for_entity(class.as_ref(), &chain).or_else(|| renderer_texture_hint(class.as_ref()));
+            if let (Some(hint), Some(entity)) = (hint, entities.get_mut(&registration.entity_class)) {
                 entity.behavior.texture_hint.get_or_insert(hint);
+            }
+            if let (Some(last), Some(entity)) = (chain.last(), entities.get_mut(&registration.entity_class)) {
+                if !class_files.contains_key(last) { entity.behavior.vanilla_ancestor.get_or_insert(last.clone()); }
             }
         }
     }
