@@ -652,7 +652,7 @@ pub fn classify_tool(superclass: &str, simple_class: &str) -> Option<String> {
         ("saber", "Sword"), ("sabre", "Sword"), ("maul", "Sword"),
         ("warhammer", "Sword"), ("battleaxe", "Axe"),
         ("sword", "Sword"), ("dagger", "Sword"), ("knife", "Sword"), ("katana", "Sword"),
-        ("blade", "Sword"), ("spear", "Sword"), ("pike", "Sword"), ("trident", "Sword"),
+        ("blade", "Sword"), ("spear", "Sword"), ("pike", "Sword"),
         ("staff", "Sword"), ("wand", "Sword"), ("mace", "Sword"), ("club", "Sword"),
         ("fist", "Sword"), ("claw", "Sword"), ("gauntlet", "Sword"), ("knuckle", "Sword"),
         ("whip", "Sword"), ("flail", "Sword"), ("halberd", "Sword"), ("rapier", "Sword"),
@@ -2861,6 +2861,29 @@ mod tests {
         assert_eq!(classify_tool("net.minecraft.world.item.PickaxeItem", "Custom"), Some("Pickaxe".to_owned()));
         assert_eq!(classify_tool("net.minecraft.world.item.Item", "ExampleBow"), Some("Bow".to_owned()));
         assert_eq!(classify_tool("LivingEntity", "EntityDragon"), None);
+        // A plain Item whose class name ends in Trident is not automatically a
+        // durable sword. Real sword/trident subclasses are still classified by
+        // their actual superclass chain or combat behavior.
+        assert_eq!(classify_tool("Item", "ItemInfinityTrident"), None);
+        assert_eq!(classify_tool("ItemSword", "ItemInfinityTrident"), Some("Sword".to_owned()));
+    }
+
+    #[test]
+    fn keeps_plain_item_trident_launchers_out_of_durable_tool_classification() {
+        let source = r#"
+            public class ItemInfinityTrident extends Item {
+                public ItemInfinityTrident() { this.func_77625_d(1); }
+                public ActionResult<ItemStack> func_77659_a(World world, EntityPlayer player, EnumHand hand) {
+                    EntityInfinityTrident shot = new EntityInfinityTrident(world, player);
+                    world.func_72838_d(shot);
+                    return super.func_77659_a(world, player, hand);
+                }
+            }
+        "#;
+        assert_eq!(
+            equipment_kind("ItemInfinityTrident", "Item", &BTreeMap::new(), source),
+            Some(("item".to_owned(), None))
+        );
     }
 
     #[test]
