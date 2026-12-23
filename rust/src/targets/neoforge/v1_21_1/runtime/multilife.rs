@@ -146,6 +146,8 @@ public final class MultiLifeEvents {{
     }}).unwrap_or_default()));
     }
 
+    java.push_str("    }\n\n");
+
     if plan.entities.iter().any(|entry| entry.minion_protection.is_some()) {
         java.push_str(r#"
     /**
@@ -186,7 +188,7 @@ public final class MultiLifeEvents {{
         java.push_str("    }\n\n");
     }
 
-    java.push_str("    }\n}\n");
+    java.push_str("}\n");
     java
 }
 
