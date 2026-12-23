@@ -515,4 +515,4 @@ The official 1.12.2 source repository states that its source is provided for vie
 - [x] Preserve inherited hostile-player targeting when a hostile child defines an additional nearest-target selector for another species. Generated entities keep both the recovered prey selector and Player targeting; tameable/breedable entities remain excluded. Regression coverage uses a LIS-style deviant targeting Zombies.
 
 
-- [x] Recover Vycellia's compiled Easy/Hard stage schedules, deviant-spider wave cadence/cap, stealth/hover toggle, and Spider Blast/Gloom Spell firing cadences. Emit a dedicated NeoForge entity-tick runtime, retain registry-gated projectile/minion spawns, and leave hard-mode visual growth and custom sound playback as explicit follow-up items.
+- [x] Recover Vycellia's compiled Easy/Hard stage schedules, deviant-spider wave cadence/cap, no-gravity hover toggle (not invisibility), and Spider Blast/Gloom Spell firing cadences. Persist hard-mode scale progression so its setup phase advances; use the exclusive arena maximum and registry-gated projectile/minion spawns. Hard-mode visual growth and custom sound playback remain explicit follow-up items.

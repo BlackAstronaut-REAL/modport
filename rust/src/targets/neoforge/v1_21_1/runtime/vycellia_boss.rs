@@ -63,7 +63,7 @@ public final class VycelliaBossEvents {
     private static final String STAGE_KEY = "modport_vycellia_stage";
     private static final String SCALE_KEY = "modport_vycellia_scale";
     private static final AABB ARENA = new AABB(
-        @MIN_X@D, @MIN_Y@D, @MIN_Z@D, @MAX_X@D, @MAX_Y@D, @MAX_Z@D
+        @MIN_X@D, @MIN_Y@D, @MIN_Z@D, @MAX_X@D + 1.0D, @MAX_Y@D + 1.0D, @MAX_Z@D + 1.0D
     );
     private static final int EASY_WAVE = @EASY_WAVE@, EASY_WAVE_OFFSET = @EASY_WAVE_OFFSET@;
     private static final int EASY_STAGE = @EASY_STAGE@, EASY_BLAST = @EASY_BLAST@, EASY_GLOOM = @EASY_GLOOM@;
@@ -94,7 +94,6 @@ public final class VycelliaBossEvents {
         data.putBoolean(EASY_KEY, easy);
         data.putInt(STAGE_KEY, 0);
         data.putFloat(SCALE_KEY, 0.0F);
-        boss.setInvisible(false);
         boss.setNoGravity(false);
     }
 
@@ -212,7 +211,6 @@ public final class VycelliaBossEvents {
         if (tick % EASY_STAGE == 0) {
             int stage = data.getInt(STAGE_KEY) == 0 ? 1 : 0;
             data.putInt(STAGE_KEY, stage);
-            boss.setInvisible(stage == 1);
             boss.setNoGravity(stage == 1);
             return;
         }
@@ -355,8 +353,10 @@ mod tests {
         assert!(java.contains("spawnMinionWave(level, boss, true, true)"));
         assert!(java.contains("int count = WAVE_MIN + level.getRandom().nextInt(WAVE_RANDOM_BOUND)"));
         assert!(java.contains("active >= MINION_LIMIT"));
-        assert!(java.contains("boss.setInvisible(stage == 1)"));
+        assert!(!java.contains("setInvisible("), "Vycellia's source switches gravity, not invisibility");
         assert!(java.contains("boss.setNoGravity(stage == 1)"));
+        assert!(java.contains("data.putFloat(SCALE_KEY, scale);"));
+        assert!(java.contains("@MAX_X@D + 1.0D, @MAX_Y@D + 1.0D, @MAX_Z@D + 1.0D"));
         assert!(java.contains("fireBlast(level, boss, 2.5F, false)"));
         assert!(java.contains("fireGloom(level, boss, 1.0F, -0.1F)"));
         assert!(java.contains("setEasyMode(Mob boss, boolean easy)"));
