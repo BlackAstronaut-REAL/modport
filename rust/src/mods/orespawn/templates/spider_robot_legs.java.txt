@@ -1,0 +1,471 @@
+package {package}.modspecific;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
+
+/** Hand-converted leg planting of OreSpawn's giant robot spider (SpiderRobot.updateLegs / findNewFooting). */
+public final class SpiderRobotLegs {
+    public static final class Info {
+   public float[] ydisplayangle = new float[8];
+   public float[] ywantedangle = new float[8];
+   public float[] ycurrentangle = new float[8];
+   public float[] yvelocity = new float[8];
+   public float[] ymid = new float[8];
+   public float[] yoff = new float[8];
+   public float[] yrange = new float[8];
+   public float[] uddisplayangle = new float[8];
+   public float[] udwantedangle = new float[8];
+   public float[] udcurrentangle = new float[8];
+   public float[] udvelocity = new float[8];
+   public double[] p1xangle = new double[8];
+   public double[] p2xangle = new double[8];
+   public double[] p3xangle = new double[8];
+   public float[] pxvelocity = new float[8];
+   public float[] foot_xpos = new float[8];
+   public float[] foot_ypos = new float[8];
+   public float[] foot_zpos = new float[8];
+   public float[] legoff = new float[8];
+   public float[] realposx = new float[8];
+   public float[] realposy = new float[8];
+   public float[] realposz = new float[8];
+   public int[] footup = new int[8];
+   public float[] uppoint = new float[8];
+   public int[] footingticker = new int[8];
+   public int[] pairedwith = new int[8];
+   public int gpcounter;
+}
+
+    private final Entity e;
+    public final Info renderdata = new Info();
+    private int didonce = 0;
+
+    public SpiderRobotLegs(Entity e) { this.e = e; }
+
+    private float yaw() {
+        float y = e.getYRot() % 360.0F;
+        if (y < 0.0F) y += 360.0F;
+        return y;
+    }
+
+    private boolean solidAt(int x, int y, int z) {
+        var state = e.level().getBlockState(new BlockPos(x, y, z));
+        return !state.isAir() && state.blocksMotion();
+    }
+
+   void initLegData() {
+      for(int i = 0; i < 8; ++i) {
+         this.renderdata.ycurrentangle[i] = 0.0F;
+         this.renderdata.ywantedangle[i] = 0.0F;
+         this.renderdata.ydisplayangle[i] = 0.0F;
+         this.renderdata.yvelocity[i] = 0.0F;
+         this.renderdata.ymid[i] = 0.0F;
+         this.renderdata.yoff[i] = 0.0F;
+         this.renderdata.yrange[i] = 0.0F;
+         this.renderdata.udcurrentangle[i] = 0.0F;
+         this.renderdata.udwantedangle[i] = 0.0F;
+         this.renderdata.uddisplayangle[i] = 0.0F;
+         this.renderdata.udvelocity[i] = 0.0F;
+         this.renderdata.p1xangle[i] = (Math.PI / 4D);
+         this.renderdata.p2xangle[i] = (double)0.0F;
+         this.renderdata.p3xangle[i] = (-Math.PI / 4D);
+         this.renderdata.pxvelocity[i] = 0.0F;
+         this.renderdata.foot_xpos[i] = (float)e.getX();
+         this.renderdata.foot_ypos[i] = (float)e.getY();
+         this.renderdata.foot_zpos[i] = (float)e.getZ();
+         this.renderdata.realposx[i] = 0.0F;
+         this.renderdata.realposy[i] = 0.0F;
+         this.renderdata.realposz[i] = 0.0F;
+         this.renderdata.legoff[i] = 0.0F;
+         this.renderdata.footup[i] = 1;
+         this.renderdata.uppoint[i] = 0.0F;
+         this.renderdata.footingticker[i] = 0;
+         this.renderdata.gpcounter = 0;
+         if (i == 0) {
+            this.renderdata.legoff[i] = 1.25F;
+            this.renderdata.ymid[i] = -0.32F;
+            this.renderdata.yrange[i] = 0.2617994F;
+            this.renderdata.pairedwith[i] = 1;
+            this.renderdata.yoff[i] = -0.3F;
+         }
+
+         if (i == 1) {
+            this.renderdata.legoff[i] = 1.25F;
+            this.renderdata.ymid[i] = 3.4615927F;
+            this.renderdata.yrange[i] = -0.2617994F;
+            this.renderdata.pairedwith[i] = 0;
+            this.renderdata.yoff[i] = -0.3F;
+         }
+
+         if (i == 2) {
+            this.renderdata.legoff[i] = 2.0F;
+            this.renderdata.ymid[i] = -1.0F;
+            this.renderdata.yrange[i] = 0.2617994F;
+            this.renderdata.pairedwith[i] = 3;
+            this.renderdata.yoff[i] = -0.1F;
+         }
+
+         if (i == 3) {
+            this.renderdata.legoff[i] = 2.0F;
+            this.renderdata.ymid[i] = 4.1415925F;
+            this.renderdata.yrange[i] = -0.2617994F;
+            this.renderdata.pairedwith[i] = 2;
+            this.renderdata.yoff[i] = -0.1F;
+         }
+
+         if (i == 4) {
+            this.renderdata.legoff[i] = 1.75F;
+            this.renderdata.ymid[i] = ((float)Math.PI / 5F);
+            this.renderdata.yrange[i] = 0.2617994F;
+            this.renderdata.pairedwith[i] = 5;
+            this.renderdata.yoff[i] = -0.3F;
+         }
+
+         if (i == 5) {
+            this.renderdata.legoff[i] = 1.75F;
+            this.renderdata.ymid[i] = 2.5132742F;
+            this.renderdata.yrange[i] = -0.2617994F;
+            this.renderdata.pairedwith[i] = 4;
+            this.renderdata.yoff[i] = -0.3F;
+         }
+
+         if (i == 6) {
+            this.renderdata.legoff[i] = 3.4F;
+            this.renderdata.ymid[i] = 1.05F;
+            this.renderdata.yrange[i] = 0.2617994F;
+            this.renderdata.pairedwith[i] = 7;
+            this.renderdata.yoff[i] = -0.1F;
+         }
+
+         if (i == 7) {
+            this.renderdata.legoff[i] = 3.4F;
+            this.renderdata.ymid[i] = 2.0915928F;
+            this.renderdata.yrange[i] = -0.2617994F;
+            this.renderdata.pairedwith[i] = 6;
+            this.renderdata.yoff[i] = -0.1F;
+         }
+      }
+
+   }
+
+    private float getNewVelocity(float v, float diff, float curval) {
+      float tv = v * 8.0F;
+      if (tv < 1.0F) {
+         tv = 1.0F;
+      }
+
+      if (tv > 4.0F) {
+         tv = 4.0F;
+      }
+
+      if (diff > 0.0F) {
+         if ((double)diff < 0.008726646259971648 * (double)tv) {
+            curval = 0.0F;
+         } else {
+            curval = (float)((double)curval + 0.004363323129985824 * (double)tv);
+            if ((double)diff < 0.06981317007977318 * (double)tv) {
+               curval = (float)((Math.PI / 180D) * (double)tv);
+            }
+
+            if ((double)diff < 0.03490658503988659 * (double)tv) {
+               curval = (float)(0.008726646259971648 * (double)tv);
+            }
+
+            if ((double)curval > 0.06981317007977318 * (double)tv) {
+               curval = (float)(0.06981317007977318 * (double)tv);
+            }
+         }
+      } else if ((double)diff > -0.008726646259971648 * (double)tv) {
+         curval = 0.0F;
+      } else {
+         curval = (float)((double)curval - 0.004363323129985824 * (double)tv);
+         if ((double)diff > -0.06981317007977318 * (double)tv) {
+            curval = -((float)((Math.PI / 180D) * (double)tv));
+         }
+
+         if ((double)diff > -0.03490658503988659 * (double)tv) {
+            curval = -((float)(0.008726646259971648 * (double)tv));
+         }
+
+         if ((double)curval < -0.06981317007977318 * (double)tv) {
+            curval = -((float)(0.06981317007977318 * (double)tv));
+         }
+      }
+
+      return curval;
+   }
+    public void updateLegs() {
+      if (this.e.level().isClientSide()) {
+         
+         ++this.renderdata.gpcounter;
+         if (this.didonce == 0) {
+            this.didonce = 1;
+            this.initLegData();
+         }
+
+         float d1 = (float)(e.xo - e.getX());
+         float d2 = (float)(e.yo - e.getY());
+         float d3 = (float)(e.zo - e.getZ());
+         float realv = (float)Math.sqrt((double)(d1 * d1 + d2 * d2 + d3 * d3));
+         int i = 0;
+
+         for(int var22 = 0; var22 < 8; ++var22) {
+            int fcount = 0;
+            int var10002 = this.renderdata.footingticker[var22]++;
+            this.renderdata.realposx[var22] = (float)(e.getX() - (double)this.renderdata.legoff[var22] * Math.sin(Math.toRadians(Mth.wrapDegrees((double)(yaw() + 90.0F))) + (double)this.renderdata.ymid[var22]));
+            this.renderdata.realposz[var22] = (float)(e.getZ() + (double)this.renderdata.legoff[var22] * Math.cos(Math.toRadians(Mth.wrapDegrees((double)(yaw() + 90.0F))) + (double)this.renderdata.ymid[var22]));
+            this.renderdata.realposy[var22] = (float)e.getY() + this.renderdata.yoff[var22];
+            int it = this.renderdata.footingticker[var22] + this.renderdata.footingticker[this.renderdata.pairedwith[var22]];
+            if (it > 50 && this.renderdata.footingticker[var22] > this.renderdata.footingticker[this.renderdata.pairedwith[var22]]) {
+               this.renderdata.footingticker[var22] = 0;
+            }
+
+            d1 = this.renderdata.realposx[var22] - this.renderdata.foot_xpos[var22];
+            d2 = this.renderdata.realposy[var22] - this.renderdata.foot_ypos[var22];
+            d3 = this.renderdata.realposz[var22] - this.renderdata.foot_zpos[var22];
+            float dd = (float)Math.sqrt((double)(d1 * d1 + d2 * d2 + d3 * d3));
+            dd *= 16.0F;
+            float da = (float)(Math.abs((double)this.renderdata.ycurrentangle[var22] - (Math.toRadians(Mth.wrapDegrees((double)yaw())) + (double)this.renderdata.ymid[var22])) % (Math.PI * 2D));
+            if ((double)da > Math.PI) {
+               da = (float)((double)da - (Math.PI * 2D));
+            }
+
+            if ((double)da < -Math.PI) {
+               da = (float)((double)da + (Math.PI * 2D));
+            }
+
+            da = Math.abs(da);
+            if (dd > 294.0F || dd < 32.0F || da > Math.abs(this.renderdata.yrange[var22]) * 8.0F / 7.0F || (double)Math.abs(this.renderdata.udcurrentangle[var22]) > (double)1.25F || this.renderdata.footingticker[var22] == 0) {
+               this.findNewFooting(var22);
+               d1 = this.renderdata.realposx[var22] - this.renderdata.foot_xpos[var22];
+               d2 = this.renderdata.realposy[var22] - this.renderdata.foot_ypos[var22];
+               d3 = this.renderdata.realposz[var22] - this.renderdata.foot_zpos[var22];
+               dd = (float)Math.sqrt((double)(d1 * d1 + d2 * d2 + d3 * d3));
+               dd *= 16.0F;
+            }
+
+            float c1 = (float)((double)99.0F * Math.cos(this.renderdata.p2xangle[var22] - this.renderdata.p1xangle[var22]));
+            float c2 = 99.0F;
+            float c3 = (float)((double)99.0F * Math.cos(this.renderdata.p2xangle[var22] - this.renderdata.p3xangle[var22]));
+            float cc = c1 + c2 + c3;
+            float diff = cc - dd;
+            this.renderdata.pxvelocity[var22] = this.getNewVelocity(realv, (float)((double)diff * Math.PI / (double)360.0F), this.renderdata.pxvelocity[var22]);
+            if (this.renderdata.pxvelocity[var22] == 0.0F || Math.abs(diff) < 8.0F) {
+               ++fcount;
+            }
+
+            double[] var45 = this.renderdata.p1xangle;
+            var45[var22] += (double)this.renderdata.pxvelocity[var22];
+            this.renderdata.p2xangle[var22] = (double)0.0F;
+            this.renderdata.p3xangle[var22] = -this.renderdata.p1xangle[var22];
+            if (this.renderdata.uppoint[var22] != 0.0F) {
+               dd = (float)Math.atan2((double)dd, (double)(this.renderdata.realposy[var22] - this.renderdata.uppoint[var22]) * (double)16.0F);
+            } else {
+               dd = (float)Math.atan2((double)dd, (double)(this.renderdata.realposy[var22] - this.renderdata.foot_ypos[var22]) * (double)16.0F);
+            }
+
+            for(this.renderdata.udwantedangle[var22] = (float)((double)dd - (Math.PI / 2D)); (double)this.renderdata.udwantedangle[var22] > Math.PI; var46[var22] = (float)((double)var46[var22] - (Math.PI * 2D))) {
+               var46 = this.renderdata.udwantedangle;
+            }
+
+            while((double)this.renderdata.udwantedangle[var22] < -Math.PI) {
+               float[] var47 = this.renderdata.udwantedangle;
+               var47[var22] = (float)((double)var47[var22] + (Math.PI * 2D));
+            }
+
+            double rhm = (double)this.renderdata.udwantedangle[var22];
+            double rhdir = (double)this.renderdata.udcurrentangle[var22];
+
+            double rdv;
+            for(rdv = (rhm - rhdir) % (Math.PI * 2D); rdv > Math.PI; rdv -= (Math.PI * 2D)) {
+            }
+
+            while(rdv < -Math.PI) {
+               rdv += (Math.PI * 2D);
+            }
+
+            diff = (float)rdv;
+            this.renderdata.udvelocity[var22] = this.getNewVelocity(realv * 2.0F, diff, this.renderdata.udvelocity[var22]);
+            if (this.renderdata.udvelocity[var22] == 0.0F || (double)Math.abs(diff) < 0.03490658503988659) {
+               this.renderdata.uppoint[var22] = 0.0F;
+               ++fcount;
+            }
+
+            for(rhdir += (double)this.renderdata.udvelocity[var22]; rhdir > Math.PI; rhdir -= (Math.PI * 2D)) {
+            }
+
+            while(rhdir < -Math.PI) {
+               rhdir += (Math.PI * 2D);
+            }
+
+            dd = this.renderdata.udcurrentangle[var22] = (float)rhdir;
+            this.renderdata.uddisplayangle[var22] = dd;
+            d1 = this.renderdata.realposx[var22] - this.renderdata.foot_xpos[var22];
+            d3 = this.renderdata.realposz[var22] - this.renderdata.foot_zpos[var22];
+            dd = (float)Math.atan2((double)d3, (double)d1);
+            rhm = (double)(this.renderdata.ywantedangle[var22] = dd);
+            rhdir = (double)this.renderdata.ycurrentangle[var22];
+            rdv = (rhm - rhdir) % (Math.PI * 2D);
+            if (rdv > Math.PI) {
+               rdv -= (Math.PI * 2D);
+            }
+
+            if (rdv < -Math.PI) {
+               rdv += (Math.PI * 2D);
+            }
+
+            diff = (float)rdv;
+            this.renderdata.yvelocity[var22] = this.getNewVelocity(realv, diff, this.renderdata.yvelocity[var22]);
+            if (this.renderdata.yvelocity[var22] == 0.0F || (double)Math.abs(diff) < 0.03490658503988659) {
+               ++fcount;
+            }
+
+            float[] var48 = this.renderdata.ycurrentangle;
+
+            for(var48[var22] += this.renderdata.yvelocity[var22]; (double)this.renderdata.ycurrentangle[var22] > Math.PI; var48[var22] = (float)((double)var48[var22] - (Math.PI * 2D))) {
+               var48 = this.renderdata.ycurrentangle;
+            }
+
+            while((double)this.renderdata.ycurrentangle[var22] < -Math.PI) {
+               var48 = this.renderdata.ycurrentangle;
+               var48[var22] = (float)((double)var48[var22] + (Math.PI * 2D));
+            }
+
+            for(dd = (float)((double)this.renderdata.ycurrentangle[var22] - Math.toRadians(Mth.wrapDegrees((double)yaw())) - (Math.PI / 2D)); (double)dd > Math.PI; dd = (float)((double)dd - (Math.PI * 2D))) {
+            }
+
+            while((double)dd < -Math.PI) {
+               dd = (float)((double)dd + (Math.PI * 2D));
+            }
+
+            this.renderdata.ydisplayangle[var22] = dd;
+            if (fcount == 3) { this.renderdata.footup[var22] = 0; }
+         }
+
+      }
+   }
+    private void findNewFooting(int i) {
+      float f = 16.0F;
+      int found = 0;
+      float range = 0.0F;
+      double rhdir = Math.toRadians((double)((yaw() + 90.0F) % 360.0F));
+      double pi = 3.1415926545;
+      this.renderdata.footingticker[i] = 0;
+      float d1 = (float)(e.getX() - e.xo);
+      float d3 = (float)(e.getZ() - e.zo);
+      double rhm = Math.atan2((double)d3, (double)d1);
+      double velocity = Math.sqrt((double)(d1 * d1 + d3 * d3));
+      double rdv = Math.abs(rhm - rhdir) % (pi * (double)2.0F);
+      if (rdv > pi) {
+         rdv -= pi * (double)2.0F;
+      }
+
+      rdv = Math.abs(rdv);
+      if (Math.abs(velocity) < 0.01) {
+         rdv = (double)0.0F;
+      }
+
+      range = this.renderdata.yrange[i];
+      range *= 0.875F;
+      if (Math.abs((e.yRotO - yaw()) % 360.0F) > 0.75F) {
+         range = 0.0F;
+      }
+
+      if (i >= 4) {
+         f = 10.0F;
+      }
+
+      if (rdv > (double)1.5F) {
+         range = -range;
+         f = 10.0F;
+         if (i >= 4) {
+            f = 16.0F;
+         }
+      }
+
+      float fx;
+      float deffx = fx = (float)((double)this.renderdata.realposx[i] - (double)(f / 2.0F) * Math.sin(Math.toRadians(Mth.wrapDegrees((double)(yaw() + 90.0F))) + (double)this.renderdata.ymid[i]));
+      float fz;
+      float deffz = fz = (float)((double)this.renderdata.realposz[i] + (double)(f / 2.0F) * Math.cos(Math.toRadians(Mth.wrapDegrees((double)(yaw() + 90.0F))) + (double)this.renderdata.ymid[i]));
+      float fy;
+      float deffy = fy = this.renderdata.realposy[i] - 1.0F;
+      float oldf = f;
+      int span = 1;
+
+      while(found == 0 && f > 3.5F) {
+         fx = (float)((double)this.renderdata.realposx[i] - (double)f * Math.sin(Math.toRadians(Mth.wrapDegrees((double)(yaw() + 90.0F))) + (double)this.renderdata.ymid[i] - (double)range));
+         fz = (float)((double)this.renderdata.realposz[i] + (double)f * Math.cos(Math.toRadians(Mth.wrapDegrees((double)(yaw() + 90.0F))) + (double)this.renderdata.ymid[i] - (double)range));
+         fy = this.renderdata.realposy[i];
+
+         for(int j = 11; found == 0 && j > -14; --j) {
+            for(int m = -span; found == 0 && m <= span; ++m) {
+               for(int n = -span; found == 0 && n <= span; ++n) {
+                  boolean solid = this.solidAt((int)fx + m, (int)fy + j, (int)fz + n);
+                  if (solid) {
+                     fy += (float)(j + 1);
+                     fx += (float)m;
+                     fz += (float)n;
+                     found = 1;
+                     break;
+                  }
+               }
+            }
+         }
+
+         if (found == 1) {
+            d1 = this.renderdata.realposx[i] - fx;
+            float d2 = this.renderdata.realposy[i] - fy;
+            d3 = this.renderdata.realposz[i] - fz;
+            float dd = (float)Math.sqrt((double)(d1 * d1 + d2 * d2 + d3 * d3));
+            dd *= 16.0F;
+            if (dd > 294.0F) {
+               found = 0;
+            }
+         }
+
+         --f;
+         if (f < 3.5F && range != 0.0F) {
+            range = 0.0F;
+            span = 3;
+            f = oldf;
+         }
+      }
+
+      if (found == 0) {
+         fx = deffx;
+         fy = deffy;
+         fz = deffz;
+      }
+
+      float sfx = this.renderdata.foot_xpos[i];
+      float sfy = this.renderdata.foot_ypos[i];
+      float sfz = this.renderdata.foot_zpos[i];
+      this.renderdata.foot_xpos[i] = fx;
+      this.renderdata.foot_ypos[i] = fy;
+      this.renderdata.foot_zpos[i] = fz;
+      if (this.renderdata.footup[i] == 0) {
+         this.renderdata.footup[i] = 1;
+         d1 = sfx - fx;
+         float d2 = sfy - fy;
+         d3 = sfz - fz;
+         float dd = (float)Math.sqrt((double)(d1 * d1 + d2 * d2 + d3 * d3));
+         dd *= 16.0F;
+         d1 = (sfy + fy) / 2.0F;
+         if (dd > 3.0F) {
+            ++d1;
+         }
+
+         if (dd > 48.0F) {
+            ++d1;
+         }
+
+         if (dd > 100.0F) {
+            ++d1;
+         }
+
+         this.renderdata.uppoint[i] = d1;
+      }
+
+   }
+
+}

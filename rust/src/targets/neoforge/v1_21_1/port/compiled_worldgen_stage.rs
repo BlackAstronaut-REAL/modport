@@ -446,6 +446,11 @@ match crate::mods::orespawn::entities::stats::write(output_root, &target_package
                     Ok(done) => warnings.push(format!("Mod-specific: OreSpawn boss combat rules (attack scaling, damage cap, large-attacker punishment, knockback, dragon damage) added to {done} boss mob(s).")),
                     Err(error) => warnings.push(format!("Could not add boss combat rules: {error:#}")),
                 }
+                match crate::mods::orespawn::entities::spider_robot::write(output_root, &target_package, &target_mod_id) {
+                    Ok(0) => {}
+                    Ok(_) => warnings.push("Mod-specific: OreSpawn giant robot spider legs, mounting and driving added.".to_owned()),
+                    Err(error) => warnings.push(format!("Could not add robot spider behaviour: {error:#}")),
+                }
                 match crate::mods::orespawn::miners_dream::write_royal_drop_blacklist(output_root, &target_package, &target_mod_id) {
                     Ok(0) => {}
                     Ok(_) => warnings.push("Mod-specific: OreSpawn /royaldrops blacklist command to keep chosen items out of the King's random drops.".to_owned()),

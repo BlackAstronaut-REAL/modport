@@ -573,6 +573,18 @@ fn legacy_name_constant(name: &str) -> Option<String> {
             "successful_hit" => "ENTITY_ARROW_HIT_PLAYER", "swim" => "ENTITY_GENERIC_SWIM", "bite" => "ENTITY_SPIDER_AMBIENT",
             _ => return None,
         }.to_owned()),
+        ["damage", what] => Some(match *what {
+            "fallsmall" => "ENTITY_GENERIC_SMALL_FALL", "fallbig" => "ENTITY_GENERIC_BIG_FALL", "hit" => "ENTITY_PLAYER_HURT",
+            _ => return None,
+        }.to_owned()),
+        ["fireworks", what] => Some(match *what {
+            "launch" => "ENTITY_FIREWORK_LAUNCH", "blast" | "blast_far" => "ENTITY_FIREWORK_BLAST",
+            "largeBlast" | "largeBlast_far" => "ENTITY_FIREWORK_LARGE_BLAST", "twinkle" | "twinkle_far" => "ENTITY_FIREWORK_TWINKLE",
+            _ => return None,
+        }.to_owned()),
+        ["game", "neutral", what] | ["game", "hostile", what] => Some(match *what {
+            "hurt" => "ENTITY_GENERIC_HURT", "die" => "ENTITY_GENERIC_DEATH", _ => return None,
+        }.to_owned()),
         ["mob", mob, action] => {
             let entity = match *mob {
                 "endermen" => "ENDERMAN", "zombiepig" => "ZOMBIFIED_PIGLIN", "irongolem" => "IRON_GOLEM",
@@ -622,7 +634,7 @@ pub fn vanilla_sound_constant(raw: &str) -> Option<String> {
     }
     let (namespace, name) = value.split_once(':').unwrap_or(("minecraft", value));
     if namespace != "minecraft" { return None; }
-    if name.starts_with("mob.") || name.starts_with("random.") {
+    if name.starts_with("mob.") || name.starts_with("random.") || name.starts_with("damage.") || name.starts_with("fireworks.") || name.starts_with("game.") {
         return legacy_name_constant(name).map(|constant| modernize(&constant));
     }
     if raw.contains(':') && name.contains('.') && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_')) {
