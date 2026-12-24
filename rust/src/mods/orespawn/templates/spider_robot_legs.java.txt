@@ -264,8 +264,9 @@ public final class SpiderRobotLegs {
                dd = (float)Math.atan2((double)dd, (double)(this.renderdata.realposy[var22] - this.renderdata.foot_ypos[var22]) * (double)16.0F);
             }
 
+            float[] var46 = this.renderdata.udwantedangle;
             for(this.renderdata.udwantedangle[var22] = (float)((double)dd - (Math.PI / 2D)); (double)this.renderdata.udwantedangle[var22] > Math.PI; var46[var22] = (float)((double)var46[var22] - (Math.PI * 2D))) {
-               var46 = this.renderdata.udwantedangle;
+
             }
 
             while((double)this.renderdata.udwantedangle[var22] < -Math.PI) {
