@@ -275,7 +275,7 @@ pub fn write_dimension_content(
                 "temperature": 0.2, "downfall": 0.3, "has_precipitation": true,
                 "effects": { "sky_color": 8103167, "fog_color": 12638463, "water_color": 4159204, "water_fog_color": 329011 },
                 "spawners": plains_spawners(explicit_spawns.contains(&dim.slug)), "spawn_costs": {},
-                "carvers": ["minecraft:cave", "minecraft:cave_extra_underground", "minecraft:canyon"],
+                "carvers": extreme_biome_carvers(),
                 "features": [
                     step(&[]),
                     step(&["lake_lava_underground", "lake_lava_surface"]),
@@ -432,6 +432,11 @@ pub fn scan_dimension_spawns(index: &CompiledRegistryIndex, dims: &[LegacyDimens
     rules
 }
 
+/// Vanilla air carvers used by the legacy Extreme biome. Biome carvers are keyed by carving step.
+fn extreme_biome_carvers() -> serde_json::Value {
+    json!({ "air": ["minecraft:cave", "minecraft:cave_extra_underground", "minecraft:canyon"] })
+}
+
 /// Vanilla plains spawns, for dimensions whose provider defers to the biome's own list.
 /// Dimensions with an explicit provider list (Extreme) get theirs from `add_spawns` modifiers instead.
 fn plains_spawners(explicit: bool) -> serde_json::Value {
@@ -508,4 +513,19 @@ pub fn scan_biome_class_spawns(index: &CompiledRegistryIndex, dims: &[LegacyDime
         }
     }
     rules
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::extreme_biome_carvers;
+    use serde_json::json;
+
+    #[test]
+    fn extreme_biome_carvers_are_grouped_under_air_step() {
+        assert_eq!(
+            extreme_biome_carvers(),
+            json!({ "air": ["minecraft:cave", "minecraft:cave_extra_underground", "minecraft:canyon"] })
+        );
+    }
 }
