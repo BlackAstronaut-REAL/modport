@@ -669,6 +669,13 @@ fn compiled_sound_call(
     method: &crate::bytecode::MemberInfo,
 ) -> Option<(String, String, f32, f32)> {
     let instructions = decode_instructions(&method.code.as_ref()?.code).ok()?;
+    compiled_sound_call_instructions(class, &instructions)
+}
+
+fn compiled_sound_call_instructions(
+    class: &ClassFile,
+    instructions: &[Instruction],
+) -> Option<(String, String, f32, f32)> {
     let mut sound = None;
     let mut category = None;
     let mut floats = Vec::new();
@@ -1001,18 +1008,19 @@ fn compiled_held_plan_with_blocks(
                 requires_player: false,
             })
         });
-    let use_sound = use_method.and_then(|method| compiled_sound_call(class, method));
+    let use_sound = use_method.and_then(|method| compiled_sound_call(class, method))
+        .or_else(|| use_helper_bodies.iter().find_map(|body| compiled_sound_call_instructions(class, body)));
     let finish_method = compiled_method(class, &["onItemUseFinish", "func_77654_b", "finishUsingItem"]);
-    let finish_names = finish_method.map(|method| compiled_method_names(class, method)).unwrap_or_default();
-    let finish_instructions = finish_method.and_then(|method| method.code.as_ref())
-        .and_then(|code| decode_instructions(&code.code).ok()).unwrap_or_default();
-    let finish_effect_field = finish_instructions.iter().find_map(|instruction| {
+    let finish_helper_bodies = compiled_item_method_call_graph(
+        class, &["onItemUseFinish", "func_77654_b", "finishUsingItem"]
+    );
+    let finish_effect_field = finish_helper_bodies.iter().flatten().find_map(|instruction| {
         let (owner, field) = static_field_reference(class, instruction)?;
         (owner.ends_with("/PotionInit") || owner.ends_with(".PotionInit"))
             .then_some(field)
             .filter(|field| effect_fields.contains(field))
     });
-    let finish_ints = finish_instructions.iter()
+    let finish_ints = finish_helper_bodies.iter().flatten()
         .filter_map(|instruction| int_constant(class, instruction))
         .collect::<Vec<_>>();
     let finish_effect_duration_ticks = if finish_effect_field.is_some() {
@@ -1023,8 +1031,11 @@ fn compiled_held_plan_with_blocks(
         finish_ints.iter().copied().rev().find(|value| (0..=255).contains(value))
             .unwrap_or(0).max(0) as u32
     } else { 0 };
-    let finish_consumes_item = finish_names.iter()
-        .any(|name| matches!(name.as_str(), "func_190918_g" | "shrink"));
+    let finish_consumes_item = finish_helper_bodies.iter().flatten().any(|instruction| {
+        compiled_item_member_ref(class, instruction).is_some_and(|(_, name, _)| {
+            matches!(name.as_str(), "func_190918_g" | "shrink")
+        })
+    });
     let held_instructions = held_method.and_then(|method| method.code.as_ref())
         .and_then(|code| decode_instructions(&code.code).ok()).unwrap_or_default();
     let held_effect_field = held_instructions.iter().find_map(|instruction| {
@@ -1046,23 +1057,21 @@ fn compiled_held_plan_with_blocks(
     let mut effect_field = None;
     let mut effect_duration_ticks = 0;
     let mut effect_amplifier = 0;
-    if let Some(method) = use_method {
-        if let Some(instructions) = method.code.as_ref().and_then(|code| decode_instructions(&code.code).ok()) {
-            let mut ints = Vec::new();
-            for instruction in &instructions {
-                if let Some((owner, name)) = static_field_reference(class, instruction) {
-                    if owner.ends_with("/PotionInit") || owner.ends_with(".PotionInit") {
-                        if effect_fields.contains(&name) { effect_field = Some(name); }
-                    }
-                }
-                if let Some(value) = int_constant(class, instruction) { ints.push(value); }
-            }
-            if effect_field.is_some() {
-                effect_duration_ticks = ints.iter().copied().find(|value| (20..=12000).contains(value)).unwrap_or(0) as u32;
-                effect_amplifier = ints.iter().copied().filter(|value| (0..=9).contains(value))
-                    .last().unwrap_or(0) as u32;
+    for instruction in use_helper_bodies.iter().flatten() {
+        if let Some((owner, name)) = static_field_reference(class, instruction) {
+            if owner.ends_with("/PotionInit") || owner.ends_with(".PotionInit") {
+                if effect_fields.contains(&name) { effect_field = Some(name); }
             }
         }
+    }
+    if effect_field.is_some() {
+        let ints = use_helper_bodies.iter().flatten()
+            .filter_map(|instruction| int_constant(class, instruction))
+            .collect::<Vec<_>>();
+        effect_duration_ticks = ints.iter().copied()
+            .find(|value| (20..=12000).contains(value)).unwrap_or(0) as u32;
+        effect_amplifier = ints.iter().copied()
+            .filter(|value| (0..=9).contains(value)).last().unwrap_or(0) as u32;
     }
     let cooldown_ticks = compiled_method(class, &["getCooldown"])
         .and_then(|method| method.code.as_ref().and_then(|code| decode_instructions(&code.code).ok())
@@ -1074,24 +1083,21 @@ fn compiled_held_plan_with_blocks(
     if held_method.is_some() && held_sound.is_none() {
         warnings.push("Compiled IHeldTick implementation was found, but its heldTick SoundInit reference was not recovered.".to_owned());
     }
-    let use_names = use_method.map(|method| compiled_method_names(class, method)).unwrap_or_default();
-    let use_consumes_item = use_names.iter().any(|name| matches!(name.as_str(), "func_190918_g" | "shrink"))
-        || helper_consumes_item;
-    let use_damage_amount = use_method.and_then(|method| method.code.as_ref())
-        .and_then(|code| decode_instructions(&code.code).ok())
-        .and_then(|instructions| instructions.iter().enumerate().find_map(|(index, instruction)| {
-            let called = if matches!(instruction.opcode, 0xb6..=0xb9) {
-                let cp = u16::from_be_bytes([*instruction.operands.first()?, *instruction.operands.get(1)?]);
-                class.member_reference(cp).map(|(_, name, _)| name)
-            } else { None };
-            if !called.as_deref().is_some_and(|name| matches!(name, "damageItem" | "func_77972_a" | "attemptDamageItem")) {
+    let use_consumes_item = helper_consumes_item;
+    let use_damage_amount = use_helper_bodies.iter().find_map(|instructions| {
+        instructions.iter().enumerate().find_map(|(index, instruction)| {
+            let called = compiled_item_member_ref(class, instruction).map(|(_, name, _)| name);
+            if !called.as_deref().is_some_and(|name| {
+                matches!(name, "damageItem" | "func_77972_a" | "attemptDamageItem")
+            }) {
                 return None;
             }
             instructions[..index].iter().rev().take(8)
                 .find_map(|candidate| int_constant(class, candidate))
                 .filter(|value| (1..=10_000).contains(value))
                 .map(|value| value as u32)
-        })).unwrap_or(0);
+        })
+    }).unwrap_or(0);
     if held_method.is_none() && (
         use_sound.is_none() && effect_field.is_none() && held_effect_tag.is_none()
             && cooldown_ticks == 0 && !use_consumes_item && !mode_requires_sneaking
