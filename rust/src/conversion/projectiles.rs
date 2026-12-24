@@ -2679,65 +2679,6 @@ pub(crate) fn recover_projectile_records(
 #[cfg(test)]
 mod child_projectile_spawn_tests {
     use super::*;
-    use std::path::PathBuf;
-
-    #[test]
-    fn recovers_source_child_projectile_spawn_from_parent_tick() {
-        let source = r#"
-            public class EntityParentAsteroid extends EntityThrowable {
-                public void onUpdate() {
-                    if (this.ticksExisted % 12 == 0) {
-                        for (int childIndex = 0; childIndex < 3; childIndex++) {
-                            EntityMeteor meteor = new EntityMeteor(this.world);
-                            meteor.setThrower(this.getThrower());
-                            meteor.setPosition(this.posX, this.posY + 80.0D, this.posZ);
-                            meteor.setThrowableHeading(this.motionX, this.motionY, this.motionZ, 2.8F, 0.0F);
-                            this.world.spawnEntityInWorld(meteor);
-                        }
-                    }
-                }
-            }
-        "#;
-        let children = BTreeMap::from([
-            ("entitymeteor".to_owned(), (
-                "EntityMeteor".to_owned(),
-                "entitymeteor".to_owned()
-            )),
-        ]);
-        let recovered = source_projectile_child_spawns(source, &children);
-        assert_eq!(recovered.len(), 1);
-        assert_eq!(recovered[0].child_class_name, "EntityMeteor");
-        assert_eq!(recovered[0].child_registry_name, "entitymeteor");
-        assert_eq!(recovered[0].interval_ticks, 12);
-        assert_eq!(recovered[0].child_count, 3);
-        assert!((recovered[0].child_velocity - 2.8).abs() < 0.001);
-        assert!((recovered[0].spawn_height_offset - 80.0).abs() < 0.001);
-    }
-
-    #[test]
-    fn recovers_compiled_lost_infinity_asteroid_meteor_child_spawn() {
-        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/lost-infinity-1.12.2/xol/lostinfinity/projectile/entity/EntityAsteroid.class");
-        let bytes = fs::read(&fixture).expect("compiled EntityAsteroid fixture");
-        let class = crate::bytecode::ClassFile::parse(&bytes).expect("parse EntityAsteroid");
-        let children = BTreeMap::from([
-            ("entitymeteor".to_owned(), (
-                "EntityMeteor".to_owned(),
-                "entitymeteor".to_owned()
-            )),
-        ]);
-        let recovered = compiled_projectile_child_spawns(&class, &children);
-        assert_eq!(recovered.len(), 1, "registered child projectile should be found");
-        assert_eq!(recovered[0].child_class_name, "EntityMeteor");
-        assert_eq!(recovered[0].child_registry_name, "entitymeteor");
-        assert!(recovered[0].child_velocity > 0.0);
-    }
-}
-
-
-#[cfg(test)]
-mod child_projectile_spawn_tests {
-    use super::*;
     use std::collections::BTreeMap;
     use std::fs;
     use std::path::PathBuf;
