@@ -152,6 +152,28 @@ for projectile in &native_projectile_records {
         "Recovered generic parent-tick child-projectile emission for '{}' from weapon item(s) [{}], spawning [{}].",
         projectile.id, launchers, children
     ));
+        if profile.direct_hit_damage.is_some() || profile.kill_target_on_direct_hit {
+            let item_ids = if projectile.bound_items.is_empty() {
+                "unlinked launcher".to_owned()
+            } else {
+                projectile.bound_items.join(", ")
+            };
+            warnings.push(format!(
+                "Generic direct-hit damage/kill adapter recovered for projectile '{}' from weapon item(s) [{}].",
+                projectile.id, item_ids
+            ));
+        }
+        if profile.area_radius.is_some() || !profile.area_effects.is_empty() {
+            let item_ids = if projectile.bound_items.is_empty() {
+                "unlinked launcher".to_owned()
+            } else {
+                projectile.bound_items.join(", ")
+            };
+            warnings.push(format!(
+                "Generic area-impact adapter recovered for projectile '{}' from weapon item(s) [{}].",
+                projectile.id, item_ids
+            ));
+        }
 }
 if let Some(ozor) = native_multi_life.as_mut().and_then(|plan| plan.ozor_boss.as_mut()) {
     if ozor.laser_projectile_registry_name.is_none() {

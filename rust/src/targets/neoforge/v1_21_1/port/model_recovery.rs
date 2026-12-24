@@ -651,12 +651,24 @@ pub(super) fn collect_native_projectile_models(
                 root.join(&relative),
             ]).find(|candidate| candidate.is_file())
         });
+        let used_renderer_texture = renderer_texture.is_some();
         let resolved_texture = renderer_texture.or(explicit_texture).or_else(|| {
             source_model.as_ref().and_then(|model_path| texture_index.as_ref()
                 .and_then(|index| index.resolve_set(model_path, &model_class, None, 16)
                     .ok().and_then(|textures| textures.primary))
             )
         });
+        if used_renderer_texture {
+            let item_ids = if projectile.bound_items.is_empty() {
+                "unlinked launcher".to_owned()
+            } else {
+                projectile.bound_items.join(", ")
+            };
+            warnings.push(format!(
+                "Renderer-bound texture selected for projectile '{}' from weapon item(s) [{}].",
+                projectile.id, item_ids
+            ));
+        }
 
         let generated_class = format!(
             "ConvertedProjectile{}Model", java_type_identifier(&projectile.class_name)
