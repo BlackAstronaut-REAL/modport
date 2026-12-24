@@ -259,8 +259,8 @@ fn source_item_block_placement(
 fn source_inventory_tick_plan(source: &str) -> Option<LegacyInventoryTickPlan> {
     let source = crate::source::java::strip_java_comments(source);
     let body = method_body(&source, &["onUpdate", "inventoryTick"])?;
-    let (boolean_tag, boolean_default, _) = recover_boolean_mode_toggle(&body);
-    let (integer_tag, integer_step, integer_wrap) = recover_integer_mode_step(&body);
+    let (boolean_tag, boolean_default, _) = crate::conversion::projectiles::recover_boolean_mode_toggle(&body);
+    let (integer_tag, integer_step, integer_wrap) = crate::conversion::projectiles::recover_integer_mode_step(&body);
     if boolean_tag.is_none() && integer_tag.is_none() { return None; }
 
     let mut interval_ticks = 1u32;

@@ -480,7 +480,7 @@ fn recover_projectile_area_effects(body: &str, effect_registry_names: &BTreeMap<
     effects
 }
 
-fn recover_boolean_mode_toggle(body: &str) -> (Option<String>, Option<bool>, bool) {
+pub(crate) fn recover_boolean_mode_toggle(body: &str) -> (Option<String>, Option<bool>, bool) {
     let Ok(setter) = Regex::new(r#"(?is)(?:func_74757_a|putBoolean|setBoolean)\s*\(\s*"([^"]+)"\s*,"#) else {
         return (None, None, false);
     };
@@ -502,7 +502,7 @@ fn recover_boolean_mode_toggle(body: &str) -> (Option<String>, Option<bool>, boo
     (None, None, false)
 }
 
-fn recover_integer_mode_step(body: &str) -> (Option<String>, i32, Option<(i32, bool)>) {
+pub(crate) fn recover_integer_mode_step(body: &str) -> (Option<String>, i32, Option<(i32, bool)>) {
     let Ok(setter) = Regex::new(r#"(?is)(?:func_74768_a|putInt|setInteger)\s*\(\s*"([^"]+)"\s*,"#) else {
         return (None, 0, None);
     };
