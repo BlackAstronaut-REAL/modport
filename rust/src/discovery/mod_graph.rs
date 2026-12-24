@@ -2561,6 +2561,11 @@ fn scan_mod_graph_uncached(root: &Path, source_roots: &[PathBuf]) -> Result<ModG
             if let (Some(hint), Some(entity)) = (hint, entities.get_mut(&registration.entity_class)) {
                 entity.behavior.texture_hint.get_or_insert(hint);
             }
+            if entities.get(&registration.entity_class).is_some_and(|e| e.width == default_width() && e.height == default_height()) {
+                let inherited = chain.iter().find_map(|c| entities.get(c).filter(|p| p.width != default_width() || p.height != default_height()).map(|p| (p.width, p.height)))
+                    .or_else(|| chain.last().filter(|last| !class_files.contains_key(*last)).and_then(|last| vanilla_entity_size(last)));
+                if let (Some((w, h)), Some(entity)) = (inherited, entities.get_mut(&registration.entity_class)) { entity.width = w; entity.height = h; }
+            }
             if let (Some(last), Some(entity)) = (chain.last(), entities.get_mut(&registration.entity_class)) {
                 if !class_files.contains_key(last) { entity.behavior.vanilla_ancestor.get_or_insert(last.clone()); }
             }
@@ -3560,4 +3565,27 @@ fn extract_sound_cues(text: &str) -> Vec<SoundCue> {
 
 fn cue_pitch(expr: &str) -> f32 {
     expr.trim().trim_end_matches(['F', 'f']).parse::<f32>().unwrap_or(1.0)
+}
+
+/// 1.7.10 default collision size of the vanilla mobs a mod entity may extend without calling `setSize` itself.
+fn vanilla_entity_size(class: &str) -> Option<(f64, f64)> {
+    Some(match class {
+        "EntityCow" | "EntityMooshroom" | "EntitySheep" => (0.9, 1.3),
+        "EntityPig" => (0.9, 0.9),
+        "EntityChicken" => (0.3, 0.7),
+        "EntitySpider" => (1.4, 0.9),
+        "EntityCaveSpider" => (0.7, 0.5),
+        "EntityHorse" => (1.4, 1.6),
+        "EntityWolf" | "EntityOcelot" => (0.6, 0.8),
+        "EntityBat" => (0.5, 0.9),
+        "EntitySquid" => (0.95, 0.95),
+        "EntityCreeper" => (0.6, 1.8),
+        "EntitySlime" | "EntityMagmaCube" => (0.6, 0.6),
+        "EntityGhast" => (4.0, 4.0),
+        "EntityBlaze" => (0.6, 1.8),
+        "EntityEnderman" => (0.6, 2.9),
+        "EntityWitch" | "EntityVillager" => (0.6, 1.8),
+        "EntitySilverfish" => (0.3, 0.7),
+        _ => return None,
+    })
 }
