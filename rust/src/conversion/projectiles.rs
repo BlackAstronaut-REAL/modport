@@ -701,14 +701,14 @@ fn source_projectile_child_spawns(
                 .filter(|value| value.is_finite() && *value <= 256.0)
         })).unwrap_or(0.0);
         let randomized_spawn_offset_radius = if Regex::new(
-            r"(?is)nextDouble\\s*\\(\\s*\\)\\s*\\*\\s*2(?:\\.0)?\\s*-\\s*1(?:\\.0)?"
+            r"(?is)nextDouble\s*\(\s*\)\s*\*\s*2(?:\.0)?\s*-\s*1(?:\.0)?"
         ).ok().is_some_and(|pattern| pattern.is_match(&body)) { 1.0 } else { 0.0 };
         let randomized_spawn_direction = [
             "rotatePitch", "rotateYaw", "xRot", "yRot"
         ].iter().any(|name| body.contains(name))
             && body.contains("nextDouble");
         let spawn_motion_offset_scale = Regex::new(
-            r"(?is)(?:motionX|motionZ|getDeltaMovement\\s*\\(\\s*\\)\\s*\\.\\s*[xz])\\s*\\*\\s*(\\d+(?:\\.\\d+)?)"
+            r"(?is)(?:motionX|motionZ|getDeltaMovement\s*\(\s*\)\s*\.\s*[xz])\s*\*\s*(\d+(?:\.\d+)?)"
         ).ok().and_then(|pattern| pattern.captures(&body))
             .and_then(|capture| capture.get(1))
             .and_then(|value| value.as_str().parse::<f32>().ok())
@@ -2284,10 +2284,11 @@ fn compiled_projectile_spawn_randomization(
         compiled_instruction_member(class, candidate)
             .is_some_and(|(_, name, _)| name == "nextDouble")
     }).count();
-    let has_two_minus_one = position_instructions.windows(4).any(|window| {
-        projectile_instruction_integer(class, &window[1]).is_some_and(|value| value == 2)
-            && projectile_instruction_integer(class, &window[3]).is_some_and(|value| value == 1)
-    });
+    let position_numbers = position_instructions.iter()
+        .filter_map(|instruction| compiled_instruction_number(class, instruction))
+        .collect::<Vec<_>>();
+    let has_two_minus_one = position_numbers.iter().any(|value| (*value - 2.0).abs() < 0.0001)
+        && position_numbers.iter().any(|value| (*value - 1.0).abs() < 0.0001);
     let random_radius = if random_calls >= 3 && has_two_minus_one { 1.0 } else { 0.0 };
 
     let mut motion_scale = 0.0f32;
@@ -2950,6 +2951,12 @@ mod child_projectile_spawn_tests {
         assert_eq!(recovered.len(), 1, "registered child projectile should be found");
         assert_eq!(recovered[0].child_class_name, "EntityMeteor");
         assert_eq!(recovered[0].child_registry_name, "entitymeteor");
-        assert!(recovered[0].child_velocity > 0.0);
+        assert_eq!(recovered[0].interval_ticks, 12);
+        assert_eq!(recovered[0].child_count, 2);
+        assert!((recovered[0].child_velocity - 2.8).abs() < 0.001);
+        assert!((recovered[0].child_inaccuracy - 1.0).abs() < 0.001);
+        assert!((recovered[0].randomized_spawn_offset_radius - 1.0).abs() < 0.001);
+        assert!((recovered[0].spawn_motion_offset_scale - 1.3).abs() < 0.001);
+        assert!(recovered[0].randomized_spawn_direction);
     }
 }
