@@ -2061,8 +2061,10 @@ mod tests {
         assert_eq!(plan.use_integer_mode_step, 1);
         assert_eq!(plan.use_integer_mode_wrap, Some((4, true)));
         assert!(plan.use_consumes_item);
+        assert!(plan.use_requires_sneaking);
         assert_eq!(plan.use_damage_amount, 2);
         let generated = generate_held_item_java("com.example", "HeldChargedWeapon", &plan, &[]);
+        assert!(generated.contains("&& player.isShiftKeyDown()"));
         assert!(generated.contains("customData.putBoolean(\"charged\", enabled)"));
         assert!(generated.contains("customData.putInt(\"mode\", modeValue)"));
         assert!(generated.contains("stack.shrink(1)"));
