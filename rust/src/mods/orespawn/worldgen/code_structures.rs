@@ -503,7 +503,35 @@ pub fn recover_huge_trees(index: &CompiledRegistryIndex, mod_id: &str) -> Vec<Co
             nbt: baked.into_iter().map(|b| b.0).collect(),
         })
     }).collect();
-    built.into_iter().flatten().collect()
+    let mut out: Vec<CodeStructure> = built.into_iter().flatten().collect();
+    // The gem trees: a 1% branch of the original roll (about one per 5000 chunks, so rare enough to be missed).
+    // They are built out of gold/emerald/diamond or obsidian/ruby/amethyst blocks with `tree_type` -1.
+    let gem_sets: [(&str, [&str; 3]); 2] = [
+        ("gem_gold", ["field_150340_R", "field_150475_bE", "field_150484_ah"]),
+        ("gem_ruby", ["field_150343_Z", "os:MyBlockRubyBlock", "os:MyBlockAmethystBlock"]),
+    ];
+    for (style, blocks) in gem_sets {
+        let runs: Vec<Recorded> = (0..2u64).into_par_iter().filter_map(|k| {
+            let ints = [0, 0, 0, -1, 6, 1];
+            crate::source::forge::common::worldgen::fixed_placements::record_tree_method(index, class, "MakeBigSquareTree", &ints, &blocks, 9100 + k * 7919)
+        }).collect();
+        // Recordings with tree_type -1 also carry stray far-away writes; a radius-6 tree stays inside this box.
+        let runs: Vec<Recorded> = runs.into_iter().map(|mut r| { r.blocks.retain(|(x, y, z), _| *y >= -4 && *y <= 90 && x.abs() <= 30 && z.abs() <= 30); r }).collect();
+        if std::env::var_os("MODPORT_STRUCT_DEBUG").is_some() { eprintln!("[gem] {style}: {} runs, blocks {:?} lo {:?} hi {:?}", runs.len(), runs.iter().map(|r| r.blocks.len()).collect::<Vec<_>>(), runs.iter().filter_map(kept_min).next(), runs.first().map(|r| (r.blocks.keys().map(|p| p.0).max(), r.blocks.keys().map(|p| p.1).max(), r.blocks.keys().map(|p| p.2).max()))); }
+        let Some(lo) = runs.iter().filter_map(kept_min).reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.min(b.2))) else { continue };
+        let baked: Vec<_> = runs.iter().filter_map(|r| bake(index, mod_id, r, Some(lo))).collect();
+        if std::env::var_os("MODPORT_STRUCT_DEBUG").is_some() { eprintln!("[gem] {style}: {} baked", baked.len()); }
+        if baked.is_empty() { continue; }
+        let size = baked.iter().fold((0, 0, 0), |a, b| (a.0.max(b.1.0), a.1.max(b.1.1), a.2.max(b.1.2)));
+        out.push(CodeStructure {
+            name: format!("huge_tree_{style}"), class: class.to_owned(), method: "MakeBigSquareTree".to_owned(),
+            // 1-in-3000 chunks each: findable without being common (the original odds were closer to 1-in-10000).
+            chance: 3000, biomes: Vec::new(), biome_tag: None, size, origin_offset: lo,
+            provider: None, dims: dims.iter().cloned().collect(), base_world: false, shared_with: Vec::new(), as_structure: false,
+            nbt: baked.into_iter().map(|b| b.0).collect(),
+        });
+    }
+    out
 }
 
 const TREE_PROVIDERS: [&str; 3] = ["ChunkProviderOreSpawn4", "ChunkProviderOreSpawn5", "ChunkProviderOreSpawn6"];
@@ -1045,7 +1073,7 @@ pub fn write_code_structures(
         let entries: Vec<serde_json::Value> = members.iter().map(|(name, chance)| json!({
             "structure": format!("{mod_id}:code_{name}"),
             "weight": if islands {
-                match name.as_str() { "enormous_castle" | "enormous_castle_q" => 15, "dungeon" => 40, "cloud_shark_dungeon" => 3, _ => 10 }
+                match name.as_str() { "enormous_castle" | "enormous_castle_q" => 8, "dungeon" => 20, "cloud_shark_dungeon" => 3, _ => 10 }
             } else { ((100000.0 / (*chance as f64)).round() as i64).max(1) },
         })).collect();
         let mut placement = json!({
