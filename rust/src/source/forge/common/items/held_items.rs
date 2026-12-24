@@ -2261,6 +2261,57 @@ mod tests {
     }
 
     #[test]
+    fn recovers_compiled_finish_consumption_delegated_to_private_helper() {
+        use crate::bytecode::{CodeAttribute, ConstantPoolEntry, MemberInfo};
+
+        let mut pool = vec![None; 13];
+        pool[1] = Some(ConstantPoolEntry::Utf8("test/ItemFinishHelper".into()));
+        pool[2] = Some(ConstantPoolEntry::Class { name_index: 1 });
+        pool[3] = Some(ConstantPoolEntry::Utf8("consumeFinish".into()));
+        pool[4] = Some(ConstantPoolEntry::Utf8("()V".into()));
+        pool[5] = Some(ConstantPoolEntry::NameAndType { name_index: 3, descriptor_index: 4 });
+        pool[6] = Some(ConstantPoolEntry::Methodref { class_index: 2, name_and_type_index: 5 });
+        pool[7] = Some(ConstantPoolEntry::Utf8("shrink".into()));
+        pool[8] = Some(ConstantPoolEntry::Utf8("(I)V".into()));
+        pool[9] = Some(ConstantPoolEntry::NameAndType { name_index: 7, descriptor_index: 8 });
+        pool[10] = Some(ConstantPoolEntry::Utf8("net/minecraft/item/ItemStack".into()));
+        pool[11] = Some(ConstantPoolEntry::Class { name_index: 10 });
+        pool[12] = Some(ConstantPoolEntry::Methodref { class_index: 11, name_and_type_index: 9 });
+
+        let method = |name: &str, code: Vec<u8>| MemberInfo {
+            name: name.to_owned(),
+            descriptor: "()V".to_owned(),
+            code: Some(CodeAttribute { code, ..CodeAttribute::default() }),
+            ..MemberInfo::default()
+        };
+        let class = ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 1,
+            this_class: 2,
+            super_class: 0,
+            interfaces: Vec::new(),
+            constant_pool: pool,
+            fields: Vec::new(),
+            methods: vec![
+                method("onItemUseFinish", vec![0x2a, 0xb7, 0x00, 0x06, 0xb1]),
+                method("consumeFinish", vec![0x2a, 0x04, 0xb6, 0x00, 0x0c, 0xb1]),
+            ],
+            attributes: Vec::new(),
+            bootstrap_methods: Vec::new(),
+        };
+        let plan = compiled_held_plan(
+            &class, "finish_helper", "ItemFinishHelper", &BTreeSet::new()
+        ).expect("compiled finish callback should preserve helper-delegated consumption");
+        assert!(plan.finish_consumes_item);
+        let generated = generate_held_item_java(
+            "com.example", "HeldFinishHelper", &plan, &[]
+        );
+        assert!(generated.contains("ItemStack finishUsingItem(ItemStack stack"));
+        assert!(generated.contains("stack.shrink(1)"));
+    }
+
+    #[test]
     fn recovers_item_custom_state_updates_delegated_to_private_helpers() {
         let source = r#"
             public class ItemStoredEssence extends Item {
