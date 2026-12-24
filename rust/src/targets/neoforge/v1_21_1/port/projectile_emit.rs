@@ -521,6 +521,15 @@ pub(super) fn generate_projectile_impact_methods(projectile: &ProjectileRecord) 
         effect.duration_ticks,
         effect.amplifier,
     )).collect::<String>();
+    let mut direct_hit_actions = String::new();
+    if let Some(amount) = profile.direct_hit_damage.filter(|value| value.is_finite() && *value > 0.0) {
+        direct_hit_actions.push_str(&format!(
+            "            target.hurt(this.damageSources().thrown(this, attacker), {amount:?}F);\n"
+        ));
+    }
+    if profile.kill_target_on_direct_hit {
+        direct_hit_actions.push_str("            target.kill();\n");
+    }
     let rules = profile.rules.iter().map(|rule| {
         let nullable = |value: Option<f32>| value.map(|number| format!("{number}F"))
             .unwrap_or_else(|| "null".to_owned());
@@ -663,9 +672,13 @@ pub(super) fn generate_projectile_impact_methods(projectile: &ProjectileRecord) 
             applyImpactRules(attacker, target, additionalTargets);
 {area_effect_calls}            {essence_increment}
         }}
+        if (result instanceof EntityHitResult entityHit
+            && entityHit.getEntity() instanceof LivingEntity target && target != attacker) {{
+{direct_hit_actions}        }}
         {finish}
     }}
-"#, finish=finish, essence_increment=essence_increment, target_filter=target_filter)
+"#, finish=finish, essence_increment=essence_increment, target_filter=target_filter,
+            direct_hit_actions=direct_hit_actions)
     } else {
         format!(r#"    @Override
     protected void onHit(HitResult result) {{
@@ -678,11 +691,12 @@ pub(super) fn generate_projectile_impact_methods(projectile: &ProjectileRecord) 
         if (result instanceof EntityHitResult entityHit
             && entityHit.getEntity() instanceof LivingEntity target && target != attacker) {{
             applyImpactRules(attacker, target, 0);
-{area_effect_calls}            {essence_increment}
+{area_effect_calls}{direct_hit_actions}            {essence_increment}
         }}
         {finish}
     }}
-"#, finish=finish, essence_increment=essence_increment)
+"#, finish=finish, essence_increment=essence_increment,
+            direct_hit_actions=direct_hit_actions)
     };
     let on_hit = if projectile.is_fireball {
         on_hit

@@ -288,6 +288,8 @@ mod tests {
             impact: Some(ProjectileImpactProfile {
                 area_radius: None,
                 area_effects: Vec::new(),
+                direct_hit_damage: None,
+                kill_target_on_direct_hit: false,
                 rules: Vec::new(),
                 boost_negative_effects_on_hit: false,
                 return_behavior: None,
@@ -3235,6 +3237,39 @@ mod projectile_impact_tests {
     }
 
     #[test]
+    fn recovers_standard_projectile_damage_and_explicit_target_kills() {
+        let source = r#"
+            public class EntityExecutionProjectile extends EntityThrowable {
+                protected void func_70184_a(RayTraceResult result) {
+                    if (result.entityHit != null && result.entityHit instanceof EntityLivingBase) {
+                        EntityLivingBase victim = (EntityLivingBase) result.entityHit;
+                        victim.attackEntityFrom(DamageSource.causeThrownDamage(this, this.getThrower()), 17.5F);
+                        victim.setDead();
+                    }
+                }
+            }
+        "#;
+        let profile = crate::conversion::projectiles::projectile_impact_profile(source)
+            .expect("ordinary collision damage must be recovered");
+        assert_eq!(profile.direct_hit_damage, Some(17.5));
+        assert!(profile.kill_target_on_direct_hit);
+        let projectile = ProjectileRecord {
+            id: "execution_projectile".to_owned(),
+            class_name: "EntityExecutionProjectile".to_owned(),
+            source_path: "EntityExecutionProjectile.java".to_owned(),
+            bound_item: Some("execution_weapon".to_owned()),
+            bound_items: vec!["execution_weapon".to_owned()],
+            primary_bound_items: Vec::new(),
+            is_arrow: false,
+            is_fireball: false,
+            impact: Some(profile),
+        };
+        let generated = generate_projectile_impact_methods(&projectile);
+        assert!(generated.contains("target.hurt(this.damageSources().thrown(this, attacker), 17.5F)"));
+        assert!(generated.contains("target.kill();"));
+    }
+
+    #[test]
     fn recovers_area_potion_effects_from_collision_helper_methods() {
         let source = r#"
             class EntityAreaPotionProjectile {
@@ -3552,6 +3587,8 @@ mod projectile_impact_tests {
             impact: Some(ProjectileImpactProfile {
                 area_radius: Some(4.0),
                 area_effects: Vec::new(),
+                direct_hit_damage: None,
+                kill_target_on_direct_hit: false,
                 boost_negative_effects_on_hit: false,
                 return_behavior: None,
                 rules: vec![ProjectileImpactRule {
@@ -3595,6 +3632,8 @@ mod projectile_impact_tests {
             impact: Some(ProjectileImpactProfile {
                 area_radius: Some(4.0),
                 area_effects: Vec::new(),
+                direct_hit_damage: None,
+                kill_target_on_direct_hit: false,
                 boost_negative_effects_on_hit: false,
                 return_behavior: None,
                 rules: vec![ProjectileImpactRule {
@@ -3642,6 +3681,8 @@ mod projectile_impact_tests {
         let profile = ProjectileImpactProfile {
             area_radius: None,
                 area_effects: Vec::new(),
+                direct_hit_damage: None,
+                kill_target_on_direct_hit: false,
             boost_negative_effects_on_hit: false,
                 return_behavior: None,
             rules: vec![

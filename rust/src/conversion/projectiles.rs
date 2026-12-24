@@ -68,6 +68,10 @@ pub(crate) struct ProjectileAreaEffect {
 pub(crate) struct ProjectileImpactProfile {
     pub(crate) area_radius: Option<f32>,
     pub(crate) area_effects: Vec<ProjectileAreaEffect>,
+    /// Ordinary hurt/attackEntityFrom amount recovered from a verified hit target.
+    pub(crate) direct_hit_damage: Option<f32>,
+    /// Legacy collision code explicitly kills the entity returned by the hit result.
+    pub(crate) kill_target_on_direct_hit: bool,
     pub(crate) rules: Vec<ProjectileImpactRule>,
     pub(crate) boost_negative_effects_on_hit: bool,
     pub(crate) return_behavior: Option<ProjectileReturnProfile>,
@@ -527,6 +531,62 @@ pub(crate) fn recover_integer_mode_step(body: &str) -> (Option<String>, i32, Opt
     (None, 0, None)
 }
 
+fn recover_direct_projectile_hit_behavior(body: &str) -> (Option<f32>, bool) {
+    let assignment = Regex::new(
+        r"(?is)\b(?:EntityLivingBase|LivingEntity|Entity)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:\(\s*(?:EntityLivingBase|LivingEntity|Entity)\s*\)\s*)?(?:result|rayTraceResult|movingObjectPosition|movingobjectposition)\s*\.\s*(?:entityHit|(?:getEntity)\s*\(\s*\))"
+    ).expect("static projectile hit-target alias regex");
+    let mut aliases = assignment.captures_iter(body)
+        .filter_map(|capture| capture.get(1).map(|value| value.as_str().to_owned()))
+        .collect::<BTreeSet<_>>();
+    // Some decompilers keep the hit-result chain inline instead of assigning it.
+    let direct_result = Regex::new(
+        r"(?is)\b(?:result|rayTraceResult|movingObjectPosition|movingobjectposition)\s*\.\s*(?:entityHit|(?:getEntity)\s*\(\s*\))"
+    ).expect("static projectile hit-result regex");
+    let mut damage = None;
+    let mut kill = false;
+    let mut targets = aliases.into_iter().collect::<Vec<_>>();
+    if direct_result.is_match(body) {
+        targets.extend(["result.entityHit".to_owned(), "rayTraceResult.entityHit".to_owned()]);
+    }
+    for target in targets {
+        let escaped = regex::escape(&target);
+        let kill_call = Regex::new(&format!(
+            r"(?is)\b{escaped}\s*\.\s*(?:setDead|kill)\s*\(\s*\)"
+        )).expect("static projectile target kill regex");
+        if kill_call.is_match(body) { kill = true; }
+        let damage_call = Regex::new(&format!(
+            r"(?is)\b{escaped}\s*\.\s*(?:func_70097_a|attackEntityFrom|hurt)\s*\("
+        )).expect("static projectile target damage regex");
+        for matched in damage_call.find_iter(body) {
+            let Some(open) = matched.end().checked_sub(1) else { continue; };
+            let Ok((arguments, _)) = crate::source::java::extract_balanced(body, open, '(', ')') else { continue; };
+            let arguments = crate::source::java::split_top_level(&arguments, ',');
+            let Some(source) = arguments.first() else { continue; };
+            let source_lower = source.to_ascii_lowercase();
+            if !source_lower.contains("damagesource")
+                && !source_lower.contains("causethrowndamage")
+                && !source_lower.contains("damagesources")
+                && !source_lower.contains("field_")
+            {
+                continue;
+            }
+            let Some(amount) = arguments.get(1) else { continue; };
+            if amount.contains("Float.MAX_VALUE") || amount.contains("Double.MAX_VALUE") {
+                kill = true;
+                continue;
+            }
+            let numeric = Regex::new(r"(?is)^\s*(?:\(float\)\s*)?(\d+(?:\.\d+)?)[fFdD]?\s*$")
+                .expect("static direct projectile damage number regex");
+            if let Some(value) = numeric.captures(amount).and_then(|capture| capture.get(1))
+                .and_then(|value| value.as_str().parse::<f32>().ok())
+                .filter(|value| value.is_finite() && *value > 0.0 && *value <= 1_000_000.0) {
+                damage = Some(damage.map_or(value, |current: f32| current.max(value)));
+            }
+        }
+    }
+    (damage, kill)
+}
+
 pub(crate) fn projectile_impact_profile(source_text: &str) -> Option<ProjectileImpactProfile> {
     projectile_impact_profile_with_effects(source_text, &BTreeMap::new())
 }
@@ -569,6 +629,8 @@ pub(crate) fn projectile_impact_profile_with_effects(
             .filter(|radius| radius.is_finite() && *radius > 0.0 && *radius <= 128.0)
     } else { None };
     let area_effects = recover_projectile_area_effects(&body, effect_registry_names);
+    let (direct_hit_damage, kill_target_on_direct_hit) =
+        recover_direct_projectile_hit_behavior(&body);
 
     let parse_damage_classes = |arguments: &[String], preferred: usize| -> Vec<String> {
         let candidate = arguments.get(preferred).or_else(|| arguments.get(preferred.saturating_sub(1)));
@@ -895,7 +957,11 @@ pub(crate) fn projectile_impact_profile_with_effects(
         }
         }
     }
-    if rules.is_empty() && return_behavior.is_none() && split_behavior.is_none() { return None; }
+    if rules.is_empty() && return_behavior.is_none() && split_behavior.is_none()
+        && area_radius.is_none() && area_effects.is_empty()
+        && direct_hit_damage.is_none() && !kill_target_on_direct_hit {
+        return None;
+    }
     rules.sort_by_key(|rule| rule.form);
     let block_impact_only = body.contains("Type.BLOCK") || body.contains(".BLOCK");
     let accumulate_pierced_targets = block_impact_only
@@ -911,6 +977,8 @@ pub(crate) fn projectile_impact_profile_with_effects(
     Some(ProjectileImpactProfile {
         area_radius,
         area_effects,
+        direct_hit_damage,
+        kill_target_on_direct_hit,
         rules,
         boost_negative_effects_on_hit,
         return_behavior,
@@ -2116,6 +2184,8 @@ pub(crate) fn compiled_projectile_impact_profile_with_effects(
     Some(ProjectileImpactProfile {
         area_radius,
         area_effects,
+        direct_hit_damage: None,
+        kill_target_on_direct_hit: false,
         rules,
         boost_negative_effects_on_hit: false,
         return_behavior: None,
@@ -2313,6 +2383,8 @@ pub(crate) fn recover_projectile_records(
             impact = Some(ProjectileImpactProfile {
                 area_radius: None,
                 area_effects: Vec::new(),
+                direct_hit_damage: None,
+                kill_target_on_direct_hit: false,
                 rules: vec![
                     ProjectileImpactRule {
                         form: 0, divisor: 1, multiplier: 1.0, additional_target_multiplier: 0.0,
@@ -2345,7 +2417,8 @@ pub(crate) fn recover_projectile_records(
         }
         if let Some(return_profile) = return_behavior {
             let profile = impact.get_or_insert_with(|| ProjectileImpactProfile {
-                area_radius: None, area_effects: Vec::new(), rules: Vec::new(),
+                area_radius: None, area_effects: Vec::new(),
+                direct_hit_damage: None, kill_target_on_direct_hit: false, rules: Vec::new(),
                 boost_negative_effects_on_hit: false, return_behavior: None,
                 block_impact_only: false, accumulate_pierced_targets: false,
                 excluded_entity_class: None, selection_patterns: Vec::new(),
