@@ -367,6 +367,7 @@ mod tests {
         assert!(generated.contains("this.tickCount % 12 == 0"));
         assert!(generated.contains("childMotion0 = this.getDeltaMovement().normalize()"));
         assert!(generated.contains(".xRot((float)(this.getRandom().nextDouble() * Math.PI"));
+        assert!(generated.contains(" * Math.PI / 2.0D - Math.PI / 4.0D"));
         assert!(generated.contains("childMotion0.x * 1.3D"));
         assert!(generated.contains("this.getRandom().nextDouble() * 2.0D - 1.0D"));
         assert!(generated.contains("ConvertedProjectileEntityMeteor child0"));
