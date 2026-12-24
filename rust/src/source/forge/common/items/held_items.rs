@@ -972,7 +972,7 @@ fn compiled_held_plan_with_blocks(
     let use_method = compiled_method(class, &["func_77659_a", "onItemRightClick", "use"]);
     let use_helper_bodies = compiled_item_method_call_graph(class, &["func_77659_a", "onItemRightClick", "use"]);
     let (use_toggle_boolean_tag, use_toggle_default_value, use_integer_mode_tag,
-        use_integer_mode_step, use_integer_mode_wrap, _mode_requires_sneaking, helper_consumes_item) =
+        use_integer_mode_step, use_integer_mode_wrap, mode_requires_sneaking, helper_consumes_item) =
         compiled_item_stack_mode_state(class, &use_helper_bodies);
     let use_on_block = compiled_item_block_placement(class, blocks);
     let inventory_tick = compiled_method(class, &["onUpdate", "func_77663_a"])
