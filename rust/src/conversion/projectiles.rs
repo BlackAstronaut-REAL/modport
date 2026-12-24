@@ -58,6 +58,17 @@ pub(crate) struct ProjectileSplitProfile {
 }
 
 #[derive(Debug, Clone)]
+pub(crate) struct ProjectileChildSpawnProfile {
+    pub(crate) child_class_name: String,
+    pub(crate) child_registry_name: String,
+    pub(crate) interval_ticks: u32,
+    pub(crate) child_count: u32,
+    pub(crate) child_velocity: f32,
+    pub(crate) child_inaccuracy: f32,
+    pub(crate) spawn_height_offset: f32,
+}
+
+#[derive(Debug, Clone)]
 pub(crate) struct ProjectileAreaEffect {
     pub(crate) effect_registry_name: String,
     pub(crate) duration_ticks: u32,
@@ -72,6 +83,8 @@ pub(crate) struct ProjectileImpactProfile {
     pub(crate) direct_hit_damage: Option<f32>,
     /// Legacy collision code explicitly kills the entity returned by the hit result.
     pub(crate) kill_target_on_direct_hit: bool,
+    /// Different registered projectiles created by this entity during its tick.
+    pub(crate) child_spawns: Vec<ProjectileChildSpawnProfile>,
     pub(crate) rules: Vec<ProjectileImpactRule>,
     pub(crate) boost_negative_effects_on_hit: bool,
     pub(crate) return_behavior: Option<ProjectileReturnProfile>,
@@ -587,6 +600,115 @@ fn recover_direct_projectile_hit_behavior(body: &str) -> (Option<f32>, bool) {
     (damage, kill)
 }
 
+fn source_projectile_child_spawns(
+    source_text: &str,
+    child_registry_names: &BTreeMap<String, (String, String)>,
+) -> Vec<ProjectileChildSpawnProfile> {
+    if source_text.trim().is_empty() || child_registry_names.is_empty() { return Vec::new(); }
+    let source = crate::source::java::strip_java_comments(source_text);
+    let tick_pattern = crate::parsing::regex_cache::cached_regex(
+        r"(?is)\b(?:func_70071_h_|onUpdate|tick)\s*\([^)]*\)\s*\{"
+    ).ok();
+    let Some(tick) = tick_pattern.and_then(|pattern| pattern.find(&source)) else {
+        return Vec::new();
+    };
+    let Some(open) = tick.end().checked_sub(1) else { return Vec::new(); };
+    let Ok((raw_body, _)) = crate::source::java::extract_balanced(&source, open, '{', '}') else {
+        return Vec::new();
+    };
+    let body = expand_projectile_impact_helpers(&source, &raw_body);
+    let has_spawn = crate::parsing::regex_cache::cached_regex(
+        r"(?is)\b(?:func_72838_d|spawnEntityInWorld|addFreshEntity|spawnEntity)\s*\("
+    ).ok().is_some_and(|pattern| pattern.is_match(&body));
+    if !has_spawn { return Vec::new(); }
+
+    let tick_interval = crate::parsing::regex_cache::cached_regex(
+        r"(?is)(?:field_70173_aa|ticksExisted|tickCount)\s*%\s*(\d+)"
+    ).ok().and_then(|pattern| pattern.captures(&body))
+        .and_then(|capture| capture.get(1))
+        .and_then(|value| value.as_str().parse::<u32>().ok())
+        .filter(|value| (1..=72_000).contains(value)).unwrap_or(1);
+    let for_loop = crate::parsing::regex_cache::cached_regex(
+        r"(?is)\bfor\s*\(\s*(?:int|var)\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*0\s*;\s*[A-Za-z_$][A-Za-z0-9_$]*\s*<\s*(\d+)"
+    ).ok();
+    let position_call = crate::parsing::regex_cache::cached_regex(
+        r"(?is)\b(?:func_70107_b|setPosition|setPos|moveTo)\s*\("
+    ).ok();
+    let mut found = Vec::new();
+    for (class_key, (child_class, registry_name)) in child_registry_names {
+        let simple = child_class.rsplit(['/', '.']).next().unwrap_or(child_class);
+        if compact_projectile_class(simple) != *class_key { continue; }
+        let declaration = crate::parsing::regex_cache::cached_regex(&format!(
+            r"(?is)\b[A-Za-z_$][A-Za-z0-9_$.<>?]*\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*new\s+{}\s*\(",
+            regex::escape(simple)
+        )).ok();
+        let Some(declaration) = declaration else { continue; };
+        let Some(variable) = declaration.captures(&body)
+            .and_then(|capture| capture.get(1)).map(|value| value.as_str().to_owned()) else {
+            continue;
+        };
+        let escaped = regex::escape(&variable);
+        let has_world_spawn = Regex::new(&format!(
+            r"(?is)\b[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*(?:func_72838_d|spawnEntityInWorld|addFreshEntity|spawnEntity)\s*\(\s*{escaped}\s*\)"
+        )).ok().is_some_and(|pattern| pattern.is_match(&body));
+        if !has_world_spawn { continue; }
+        let owner_call = Regex::new(&format!(
+            r"(?is)\b{escaped}\s*\.\s*(?:setThrower|setOwner)\s*\("
+        )).ok().is_some_and(|pattern| pattern.is_match(&body));
+        if !owner_call { continue; }
+        let heading_pattern = Regex::new(&format!(
+            r"(?is)\b{escaped}\s*\.\s*(?:func_70186_c|setThrowableHeading|shoot)\s*\("
+        )).ok();
+        let Some(heading) = heading_pattern.and_then(|pattern| pattern.find(&body)) else {
+            continue;
+        };
+        let Some(heading_open) = heading.end().checked_sub(1) else { continue; };
+        let Ok((arguments, _)) = crate::source::java::extract_balanced(
+            &body, heading_open, '(', ')'
+        ) else { continue; };
+        let arguments = crate::source::java::split_top_level(&arguments, ',');
+        let Some(child_velocity) = arguments.get(3).and_then(|value| parse_projectile_number(value))
+            .filter(|value| (0.05..=16.0).contains(value)) else { continue; };
+        let child_inaccuracy = arguments.get(4).and_then(|value| parse_projectile_number(value))
+            .filter(|value| value.is_finite() && (0.0..=64.0).contains(value)).unwrap_or(0.0);
+        let child_constructor = crate::parsing::regex_cache::cached_regex(&format!(
+            r"(?is)\bnew\s+{}\s*\(", regex::escape(simple)
+        )).ok();
+        let child_count = for_loop.as_ref().and_then(|pattern| pattern.captures_iter(&body).find_map(|capture| {
+            let matched = capture.get(0)?;
+            let open = matched.end() + body[matched.end()..].find('{')?;
+            let (loop_body, _) = crate::source::java::extract_balanced(&body, open, '{', '}').ok()?;
+            child_constructor.as_ref()?.is_match(&loop_body).then(|| {
+                capture.get(1)?.as_str().parse::<u32>().ok()
+            })?
+        })).filter(|count| (1..=256).contains(count)).unwrap_or(1);
+        let spawn_height_offset = position_call.as_ref().and_then(|pattern| pattern.find_iter(&body).find_map(|matched| {
+            let open = matched.end().checked_sub(1)?;
+            let (args, _) = crate::source::java::extract_balanced(&body, open, '(', ')').ok()?;
+            let args = crate::source::java::split_top_level(&args, ',');
+            let y = args.get(1)?;
+            let above = Regex::new(
+                r"(?is)(?:field_70163_u|posY|getY\s*\(\s*\))\s*\+\s*(\d+(?:\.\d+)?)[fFdD]?"
+            ).ok()?;
+            above.captures(y).and_then(|capture| capture.get(1))
+                .and_then(|value| value.as_str().parse::<f32>().ok())
+                .filter(|value| value.is_finite() && *value <= 256.0)
+        })).unwrap_or(0.0);
+        found.push(ProjectileChildSpawnProfile {
+            child_class_name: simple.to_owned(),
+            child_registry_name: registry_name.clone(),
+            interval_ticks: tick_interval,
+            child_count,
+            child_velocity,
+            child_inaccuracy,
+            spawn_height_offset,
+        });
+    }
+    found.sort_by(|left, right| left.child_registry_name.cmp(&right.child_registry_name));
+    found.dedup_by(|left, right| left.child_registry_name == right.child_registry_name);
+    found
+}
+
 pub(crate) fn projectile_impact_profile(source_text: &str) -> Option<ProjectileImpactProfile> {
     projectile_impact_profile_with_effects(source_text, &BTreeMap::new())
 }
@@ -979,6 +1101,7 @@ pub(crate) fn projectile_impact_profile_with_effects(
         area_effects,
         direct_hit_damage,
         kill_target_on_direct_hit,
+        child_spawns: Vec::new(),
         rules,
         boost_negative_effects_on_hit,
         return_behavior,
@@ -2051,6 +2174,90 @@ pub(crate) fn compiled_projectile_split_profile(
     })
 }
 
+fn compiled_projectile_child_spawns(
+    class: &crate::bytecode::ClassFile,
+    child_registry_names: &BTreeMap<String, (String, String)>,
+) -> Vec<ProjectileChildSpawnProfile> {
+    if child_registry_names.is_empty() { return Vec::new(); }
+    let Some(tick) = class.methods.iter().find(|method| {
+        matches!(method.name.as_str(), "func_70071_h_" | "onUpdate" | "tick")
+    }) else { return Vec::new(); };
+    let Some(code) = tick.code.as_ref() else { return Vec::new(); };
+    let Ok(instructions) = crate::bytecode::decode_instructions(&code.code) else {
+        return Vec::new();
+    };
+    let interval_ticks = instructions.iter().enumerate().find_map(|(index, instruction)| {
+        let (_, name, _) = compiled_instruction_member(class, instruction)?;
+        if !matches!(name.as_str(), "field_70173_aa" | "ticksExisted" | "tickCount") {
+            return None;
+        }
+        let rem_index = instructions.iter().enumerate().skip(index + 1).take(8)
+            .find_map(|(index, candidate)| (candidate.opcode == 0x70).then_some(index))?;
+        instructions[index + 1..rem_index].iter().rev().take(5)
+            .find_map(|candidate| projectile_instruction_integer(class, candidate))
+            .filter(|value| (1..=72_000).contains(value))
+            .map(|value| value as u32)
+    }).unwrap_or(1);
+
+    let mut found = Vec::new();
+    for (new_index, instruction) in instructions.iter().enumerate() {
+        if instruction.opcode != 0xbb || instruction.operands.len() < 2 { continue; }
+        let cp = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+        let Some(child_class) = class.class_name(cp) else { continue; };
+        let simple = child_class.rsplit('/').next().unwrap_or(child_class);
+        let Some((child_class_name, child_registry_name)) =
+            child_registry_names.get(&compact_projectile_class(simple)).cloned() else {
+            continue;
+        };
+        if class.this_name().is_some_and(|name| {
+            compact_projectile_class(name.rsplit('/').next().unwrap_or(name))
+                == compact_projectile_class(simple)
+        }) {
+            continue;
+        }
+
+        let end_index = instructions.iter().enumerate().skip(new_index + 1)
+            .find_map(|(index, candidate)| {
+                let (_, name, _) = compiled_instruction_member(class, candidate)?;
+                matches!(name.as_str(), "func_72838_d" | "spawnEntityInWorld" | "addFreshEntity" | "spawnEntity")
+                    .then_some(index)
+            });
+        let Some(end_index) = end_index else { continue; };
+        let segment = &instructions[new_index..=end_index];
+        let has_owner = segment.iter().any(|candidate| {
+            compiled_instruction_member(class, candidate).is_some_and(|(_, name, _)| {
+                matches!(name.as_str(), "setThrower" | "setOwner")
+            })
+        });
+        let Some(heading_index) = segment.iter().position(|candidate| {
+            compiled_instruction_member(class, candidate).is_some_and(|(_, name, _)| {
+                matches!(name.as_str(), "func_70186_c" | "setThrowableHeading" | "shoot")
+            })
+        }) else { continue; };
+        if !has_owner { continue; }
+        let floats = segment[..=heading_index].iter()
+            .filter_map(|candidate| compiled_instruction_float(class, candidate))
+            .filter(|value| value.is_finite() && value.abs() <= 64.0)
+            .collect::<Vec<_>>();
+        let Some(child_velocity) = floats.iter().rev().nth(1).copied()
+            .filter(|value| (0.05..=16.0).contains(value)) else { continue; };
+        let child_inaccuracy = floats.iter().rev().next().copied()
+            .filter(|value| (0.0..=64.0).contains(value)).unwrap_or(0.0);
+        found.push(ProjectileChildSpawnProfile {
+            child_class_name,
+            child_registry_name,
+            interval_ticks,
+            child_count: 1,
+            child_velocity,
+            child_inaccuracy,
+            spawn_height_offset: 0.0,
+        });
+    }
+    found.sort_by(|left, right| left.child_registry_name.cmp(&right.child_registry_name));
+    found.dedup_by(|left, right| left.child_registry_name == right.child_registry_name);
+    found
+}
+
 fn compiled_projectile_impact_methods(
     class: &crate::bytecode::ClassFile,
 ) -> Vec<Vec<crate::bytecode::Instruction>> {
@@ -2186,6 +2393,7 @@ pub(crate) fn compiled_projectile_impact_profile_with_effects(
         area_effects,
         direct_hit_damage: None,
         kill_target_on_direct_hit: false,
+        child_spawns: Vec::new(),
         rules,
         boost_negative_effects_on_hit: false,
         return_behavior: None,
@@ -2256,6 +2464,13 @@ pub(crate) fn recover_projectile_records(
 ) -> Vec<ProjectileRecord> {
     let mut records = Vec::new();
     let mut seen = BTreeSet::new();
+    let child_registry_names = sources.iter().map(|source| {
+        let simple = source.class_name.rsplit(['/', '.']).next().unwrap_or(&source.class_name);
+        (compact_projectile_class(simple), (
+            simple.to_owned(),
+            normalize_projectile_registry_id(&source.registry_name)
+        ))
+    }).collect::<BTreeMap<_, _>>();
     let mut primary_targets = BTreeMap::<String, (usize, String)>::new();
     for item in equipment {
         for source in sources {
@@ -2365,6 +2580,7 @@ pub(crate) fn recover_projectile_records(
         let mut return_behavior = if !source.source_text.is_empty() {
             projectile_return_profile(&source.source_text)
         } else { None };
+        let mut child_spawns = source_projectile_child_spawns(&source.source_text, &child_registry_names);
         if let Some(path) = compiled_path {
             if let Ok(bytes) = fs::read(path) {
                 if let Ok(class) = crate::bytecode::ClassFile::parse(&bytes) {
@@ -2373,6 +2589,9 @@ pub(crate) fn recover_projectile_records(
                     }
                     if return_behavior.is_none() {
                         return_behavior = compiled_projectile_return_profile(&class);
+                    }
+                    if child_spawns.is_empty() {
+                        child_spawns = compiled_projectile_child_spawns(&class, &child_registry_names);
                     }
                 }
             }
@@ -2385,6 +2604,7 @@ pub(crate) fn recover_projectile_records(
                 area_effects: Vec::new(),
                 direct_hit_damage: None,
                 kill_target_on_direct_hit: false,
+                child_spawns: Vec::new(),
                 rules: vec![
                     ProjectileImpactRule {
                         form: 0, divisor: 1, multiplier: 1.0, additional_target_multiplier: 0.0,
@@ -2418,13 +2638,26 @@ pub(crate) fn recover_projectile_records(
         if let Some(return_profile) = return_behavior {
             let profile = impact.get_or_insert_with(|| ProjectileImpactProfile {
                 area_radius: None, area_effects: Vec::new(),
-                direct_hit_damage: None, kill_target_on_direct_hit: false, rules: Vec::new(),
+                direct_hit_damage: None, kill_target_on_direct_hit: false,
+                child_spawns: Vec::new(), rules: Vec::new(),
                 boost_negative_effects_on_hit: false, return_behavior: None,
                 block_impact_only: false, accumulate_pierced_targets: false,
                 excluded_entity_class: None, selection_patterns: Vec::new(),
                 zero_gravity: false, split_behavior: None,
             });
             profile.return_behavior = Some(return_profile);
+        }
+        if !child_spawns.is_empty() {
+            let profile = impact.get_or_insert_with(|| ProjectileImpactProfile {
+                area_radius: None, area_effects: Vec::new(),
+                direct_hit_damage: None, kill_target_on_direct_hit: false,
+                child_spawns: Vec::new(), rules: Vec::new(),
+                boost_negative_effects_on_hit: false, return_behavior: None,
+                block_impact_only: false, accumulate_pierced_targets: false,
+                excluded_entity_class: None, selection_patterns: Vec::new(),
+                zero_gravity: false, split_behavior: None,
+            });
+            profile.child_spawns = child_spawns;
         }
         records.push(ProjectileRecord {
             id,
@@ -2440,4 +2673,124 @@ pub(crate) fn recover_projectile_records(
     }
     records.sort_by(|left, right| left.id.cmp(&right.id).then(left.class_name.cmp(&right.class_name)));
     records
+}
+
+
+#[cfg(test)]
+mod child_projectile_spawn_tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn recovers_source_child_projectile_spawn_from_parent_tick() {
+        let source = r#"
+            public class EntityParentAsteroid extends EntityThrowable {
+                public void onUpdate() {
+                    if (this.ticksExisted % 12 == 0) {
+                        for (int childIndex = 0; childIndex < 3; childIndex++) {
+                            EntityMeteor meteor = new EntityMeteor(this.world);
+                            meteor.setThrower(this.getThrower());
+                            meteor.setPosition(this.posX, this.posY + 80.0D, this.posZ);
+                            meteor.setThrowableHeading(this.motionX, this.motionY, this.motionZ, 2.8F, 0.0F);
+                            this.world.spawnEntityInWorld(meteor);
+                        }
+                    }
+                }
+            }
+        "#;
+        let children = BTreeMap::from([
+            ("entitymeteor".to_owned(), (
+                "EntityMeteor".to_owned(),
+                "entitymeteor".to_owned()
+            )),
+        ]);
+        let recovered = source_projectile_child_spawns(source, &children);
+        assert_eq!(recovered.len(), 1);
+        assert_eq!(recovered[0].child_class_name, "EntityMeteor");
+        assert_eq!(recovered[0].child_registry_name, "entitymeteor");
+        assert_eq!(recovered[0].interval_ticks, 12);
+        assert_eq!(recovered[0].child_count, 3);
+        assert!((recovered[0].child_velocity - 2.8).abs() < 0.001);
+        assert!((recovered[0].spawn_height_offset - 80.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn recovers_compiled_lost_infinity_asteroid_meteor_child_spawn() {
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/lost-infinity-1.12.2/xol/lostinfinity/projectile/entity/EntityAsteroid.class");
+        let bytes = fs::read(&fixture).expect("compiled EntityAsteroid fixture");
+        let class = crate::bytecode::ClassFile::parse(&bytes).expect("parse EntityAsteroid");
+        let children = BTreeMap::from([
+            ("entitymeteor".to_owned(), (
+                "EntityMeteor".to_owned(),
+                "entitymeteor".to_owned()
+            )),
+        ]);
+        let recovered = compiled_projectile_child_spawns(&class, &children);
+        assert_eq!(recovered.len(), 1, "registered child projectile should be found");
+        assert_eq!(recovered[0].child_class_name, "EntityMeteor");
+        assert_eq!(recovered[0].child_registry_name, "entitymeteor");
+        assert!(recovered[0].child_velocity > 0.0);
+    }
+}
+
+
+#[cfg(test)]
+mod child_projectile_spawn_tests {
+    use super::*;
+    use std::collections::BTreeMap;
+    use std::fs;
+    use std::path::PathBuf;
+
+    #[test]
+    fn recovers_source_child_projectile_spawn_from_parent_tick() {
+        let source = r#"
+            public class EntityParentAsteroid extends EntityThrowable {
+                public void onUpdate() {
+                    if (this.ticksExisted % 12 == 0) {
+                        for (int childIndex = 0; childIndex < 3; childIndex++) {
+                            EntityMeteor meteor = new EntityMeteor(this.world);
+                            meteor.setThrower(this.getThrower());
+                            meteor.setPosition(this.posX, this.posY + 80.0D, this.posZ);
+                            meteor.setThrowableHeading(this.motionX, this.motionY, this.motionZ, 2.8F, 0.0F);
+                            this.world.spawnEntityInWorld(meteor);
+                        }
+                    }
+                }
+            }
+        "#;
+        let children = BTreeMap::from([
+            ("entitymeteor".to_owned(), (
+                "EntityMeteor".to_owned(),
+                "entitymeteor".to_owned()
+            )),
+        ]);
+        let recovered = source_projectile_child_spawns(source, &children);
+        assert_eq!(recovered.len(), 1);
+        assert_eq!(recovered[0].child_class_name, "EntityMeteor");
+        assert_eq!(recovered[0].child_registry_name, "entitymeteor");
+        assert_eq!(recovered[0].interval_ticks, 12);
+        assert_eq!(recovered[0].child_count, 3);
+        assert!((recovered[0].child_velocity - 2.8).abs() < 0.001);
+        assert!((recovered[0].spawn_height_offset - 80.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn recovers_compiled_lost_infinity_asteroid_meteor_child_spawn() {
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/lost-infinity-1.12.2/xol/lostinfinity/projectile/entity/EntityAsteroid.class");
+        let bytes = fs::read(&fixture).expect("compiled EntityAsteroid fixture");
+        let class = crate::bytecode::ClassFile::parse(&bytes).expect("parse EntityAsteroid");
+        let children = BTreeMap::from([
+            ("entitymeteor".to_owned(), (
+                "EntityMeteor".to_owned(),
+                "entitymeteor".to_owned()
+            )),
+        ]);
+        let recovered = compiled_projectile_child_spawns(&class, &children);
+        assert_eq!(recovered.len(), 1, "registered child projectile should be found");
+        assert_eq!(recovered[0].child_class_name, "EntityMeteor");
+        assert_eq!(recovered[0].child_registry_name, "entitymeteor");
+        assert!(recovered[0].child_velocity > 0.0);
+    }
 }

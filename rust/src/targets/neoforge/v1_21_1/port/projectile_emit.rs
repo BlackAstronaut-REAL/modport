@@ -772,43 +772,57 @@ pub(super) fn generate_projectile_split_methods(
     package: &str,
     projectile: &ProjectileRecord,
 ) -> String {
-    let Some(split) = projectile.impact.as_ref().and_then(|impact| impact.split_behavior.as_ref()) else {
-        return String::new();
-    };
-    let sound = split.sound_id.as_deref().map(|id| format!(
-        "        this.level().playSound(null, this.blockPosition(), {package}.registry.ModEntities.{}.get(), net.minecraft.sounds.SoundSource.NEUTRAL, {:?}F, {:?}F);\n",
-        entity_sound_field(id), split.sound_volume, split.sound_pitch
+    let Some(profile) = projectile.impact.as_ref() else { return String::new(); };
+    let split = profile.split_behavior.as_ref();
+    let child_spawns = &profile.child_spawns;
+    if split.is_none() && child_spawns.is_empty() { return String::new(); }
+
+    let mut child_spawn_calls = String::new();
+    for (spawn_index, child_spawn) in child_spawns.iter().enumerate() {
+        let child_class = format!(
+            "ConvertedProjectile{}",
+            java_type_identifier(&child_spawn.child_class_name)
+        );
+        let child_field = java_field_name(&child_spawn.child_registry_name, "PROJECTILE");
+        let offset = child_spawn.spawn_height_offset;
+        child_spawn_calls.push_str(&format!(
+            "        if (this.tickCount % {interval} == 0 && this.getOwner() != null) {{\n            for (int childIndex{index} = 0; childIndex{index} < {count}; childIndex{index}++) {{\n                {child_class} child{index} = new {child_class}(ModEntities.{child_field}.get(), this.level());\n                child{index}.setOwner(this.getOwner());\n                child{index}.setPos(this.getX(), this.getY() + {offset}D, this.getZ());\n                var childMotion{index} = this.getDeltaMovement();\n                child{index}.shoot(childMotion{index}.x, childMotion{index}.y, childMotion{index}.z, {velocity}F, {inaccuracy}F);\n                child{index}.hasImpulse = true;\n                this.level().addFreshEntity(child{index});\n            }}\n        }}\n",
+            interval=child_spawn.interval_ticks.max(1),
+            index=spawn_index,
+            count=child_spawn.child_count.max(1),
+            child_class=child_class,
+            child_field=child_field,
+            offset=child_spawn.spawn_height_offset,
+            velocity=child_spawn.child_velocity,
+            inaccuracy=child_spawn.child_inaccuracy
+        ));
+    }
+
+    let split_setter = split.map(|_| String::from(
+        "    public void setSplitting() {\n        this.getPersistentData().putBoolean(\"modport_splitting\", true);\n    }\n\n"
     )).unwrap_or_default();
-    format!(r#"    public void setSplitting() {{
-        this.getPersistentData().putBoolean("modport_splitting", true);
-    }}
+    let split_body = split.map(|split| {
+        let sound = split.sound_id.as_deref().map(|id| format!(
+            "            this.level().playSound(null, this.blockPosition(), {package}.registry.ModEntities.{}.get(), net.minecraft.sounds.SoundSource.NEUTRAL, {:?}F, {:?}F);\n",
+            entity_sound_field(id), split.sound_volume, split.sound_pitch
+        )).unwrap_or_default();
+        format!(
+            "        if (this.getPersistentData().getBoolean(\"modport_splitting\")\n                && this.tickCount >= {delay} && this.getOwner() != null) {{\n            var motion = this.getDeltaMovement();\n            for (int childIndex = 0; childIndex < {children}; childIndex++) {{\n                {class_name} child = new {class_name}(ModEntities.{entity_field}.get(), this.level());\n                child.setOwner(this.getOwner());\n                child.setPos(this.getX(), this.getY(), this.getZ());\n                child.shoot(motion.x, motion.y, motion.z, {velocity}F, {inaccuracy}F);\n                child.hasImpulse = true;\n                this.level().addFreshEntity(child);\n            }}\n{sound}            this.discard();\n        }}\n",
+            delay=split.delay_ticks,
+            children=split.child_count,
+            class_name=generated_projectile_class(projectile),
+            entity_field=projectile_entity_field(projectile),
+            velocity=split.child_velocity,
+            inaccuracy=split.child_inaccuracy,
+            sound=sound
+        )
+    }).unwrap_or_default();
 
-    @Override
-    public void tick() {{
-        super.tick();
-        if (this.level().isClientSide() || this.isRemoved()
-                || !this.getPersistentData().getBoolean("modport_splitting")
-                || this.tickCount < {delay} || this.getOwner() == null) return;
-        net.minecraft.world.phys.Vec3 motion = this.getDeltaMovement();
-        for (int childIndex = 0; childIndex < {children}; childIndex++) {{
-            {class_name} child = new {class_name}(ModEntities.{entity_field}.get(), this.level());
-            child.setOwner(this.getOwner());
-            child.setPos(this.getX(), this.getY(), this.getZ());
-            child.shoot(motion.x, motion.y, motion.z, {velocity}F, {inaccuracy}F);
-            child.hasImpulse = true;
-            this.level().addFreshEntity(child);
-        }}
-{sound}        this.discard();
-    }}
-
-"#,
-        delay = split.delay_ticks,
-        children = split.child_count,
-        class_name = generated_projectile_class(projectile),
-        entity_field = projectile_entity_field(projectile),
-        velocity = split.child_velocity,
-        inaccuracy = split.child_inaccuracy,
-        sound = sound,
+    format!(
+        "{split_setter}    @Override\n    public void tick() {{\n        super.tick();\n        if (this.level().isClientSide() || this.isRemoved()) return;\n{child_spawn_calls}{split_body}    }}\n\n",
+        split_setter=split_setter,
+        child_spawn_calls=child_spawn_calls,
+        split_body=split_body
     )
 }
 
@@ -836,9 +850,18 @@ pub(super) fn generate_projectile_java(package: &str, projectile: &ProjectileRec
         "Items.ENDER_PEARL".to_owned()
     };
     let item_import = String::new();
-    let has_split_behavior = projectile.impact.as_ref().is_some_and(|impact| impact.split_behavior.is_some());
-    let split_imports = if has_split_behavior {
-        format!("import {package}.registry.ModEntities;\nimport net.minecraft.sounds.SoundSource;\n")
+    let has_projectile_tick_behavior = projectile.impact.as_ref().is_some_and(|impact| {
+        impact.split_behavior.is_some() || !impact.child_spawns.is_empty()
+    });
+    let has_split_sound = projectile.impact.as_ref()
+        .and_then(|impact| impact.split_behavior.as_ref())
+        .is_some_and(|split| split.sound_id.is_some());
+    let split_imports = if has_projectile_tick_behavior {
+        let mut imports = format!("import {package}.registry.ModEntities;\n");
+        if has_split_sound {
+            imports.push_str("import net.minecraft.sounds.SoundSource;\n");
+        }
+        imports
     } else {
         String::new()
     };

@@ -137,6 +137,22 @@ let mut native_projectile_records = collect_native_projectiles(
     &projectile_sources, &equipment, &launchable_item_ids,
     &projectile_effect_registry_names, &graph.class_files
 );
+for projectile in &native_projectile_records {
+    let Some(profile) = projectile.impact.as_ref() else { continue; };
+    if profile.child_spawns.is_empty() { continue; }
+    let launchers = if projectile.bound_items.is_empty() {
+        "unlinked launcher".to_owned()
+    } else {
+        projectile.bound_items.join(", ")
+    };
+    let children = profile.child_spawns.iter()
+        .map(|child| child.child_registry_name.as_str())
+        .collect::<Vec<_>>().join(", ");
+    warnings.push(format!(
+        "Recovered generic parent-tick child-projectile emission for '{}' from weapon item(s) [{}], spawning [{}].",
+        projectile.id, launchers, children
+    ));
+}
 if let Some(ozor) = native_multi_life.as_mut().and_then(|plan| plan.ozor_boss.as_mut()) {
     if ozor.laser_projectile_registry_name.is_none() {
         ozor.laser_projectile_registry_name = native_projectile_records.iter()

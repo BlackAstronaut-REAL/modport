@@ -290,6 +290,7 @@ mod tests {
                 area_effects: Vec::new(),
                 direct_hit_damage: None,
                 kill_target_on_direct_hit: false,
+                child_spawns: Vec::new(),
                 rules: Vec::new(),
                 boost_negative_effects_on_hit: false,
                 return_behavior: None,
@@ -311,7 +312,7 @@ mod tests {
         };
         let java = generate_projectile_java("com.example", &projectile);
         assert!(java.contains("public void setSplitting()"));
-        assert!(java.contains("this.tickCount < 15"));
+        assert!(java.contains("this.tickCount >= 15"));
         assert!(java.contains("this.isRemoved()"));
         assert!(java.contains("childIndex < 12"));
         assert!(java.contains("child.setOwner(this.getOwner())"));
@@ -319,6 +320,54 @@ mod tests {
         assert!(java.contains("this.discard()"));
         assert!(java.contains("GENERIC_POP"));
         assert!(!java.contains("child.setSplitting()"));
+    }
+
+    #[test]
+    fn emits_registered_child_projectiles_from_a_parent_tick() {
+        let projectile = ProjectileRecord {
+            id: "asteroid".to_owned(),
+            class_name: "EntityAsteroid".to_owned(),
+            source_path: "EntityAsteroid.java".to_owned(),
+            bound_item: Some("asteroid_staff".to_owned()),
+            bound_items: vec!["asteroid_staff".to_owned()],
+            primary_bound_items: Vec::new(),
+            is_arrow: false,
+            is_fireball: false,
+            impact: Some(ProjectileImpactProfile {
+                area_radius: None,
+                area_effects: Vec::new(),
+                direct_hit_damage: None,
+                kill_target_on_direct_hit: false,
+                child_spawns: vec![ProjectileChildSpawnProfile {
+                    child_class_name: "EntityMeteor".to_owned(),
+                    child_registry_name: "entitymeteor".to_owned(),
+                    interval_ticks: 12,
+                    child_count: 1,
+                    child_velocity: 2.8,
+                    child_inaccuracy: 0.0,
+                    spawn_height_offset: 80.0,
+                }],
+                rules: Vec::new(),
+                boost_negative_effects_on_hit: false,
+                return_behavior: None,
+                block_impact_only: false,
+                accumulate_pierced_targets: false,
+                excluded_entity_class: None,
+                selection_patterns: Vec::new(),
+                zero_gravity: false,
+                split_behavior: None,
+            }),
+        };
+        let generated = generate_projectile_java("com.example", &projectile);
+        assert!(generated.contains("import com.example.registry.ModEntities;"));
+        assert!(generated.contains("@Override"));
+        assert!(generated.contains("this.tickCount % 12 == 0"));
+        assert!(generated.contains("ConvertedProjectileEntityMeteor child0"));
+        assert!(generated.contains("ModEntities.PROJECTILE_ENTITYMETEOR.get()"));
+        assert!(generated.contains("child0.setOwner(this.getOwner())"));
+        assert!(generated.contains("this.getY() + 80D"));
+        assert!(generated.contains("child0.shoot(childMotion0.x, childMotion0.y, childMotion0.z, 2.8F, 0F)"));
+        assert!(generated.contains("this.level().addFreshEntity(child0)"));
     }
 
     #[test]
@@ -3589,6 +3638,7 @@ mod projectile_impact_tests {
                 area_effects: Vec::new(),
                 direct_hit_damage: None,
                 kill_target_on_direct_hit: false,
+                child_spawns: Vec::new(),
                 boost_negative_effects_on_hit: false,
                 return_behavior: None,
                 rules: vec![ProjectileImpactRule {
@@ -3634,6 +3684,7 @@ mod projectile_impact_tests {
                 area_effects: Vec::new(),
                 direct_hit_damage: None,
                 kill_target_on_direct_hit: false,
+                child_spawns: Vec::new(),
                 boost_negative_effects_on_hit: false,
                 return_behavior: None,
                 rules: vec![ProjectileImpactRule {
@@ -3683,6 +3734,7 @@ mod projectile_impact_tests {
                 area_effects: Vec::new(),
                 direct_hit_damage: None,
                 kill_target_on_direct_hit: false,
+                child_spawns: Vec::new(),
             boost_negative_effects_on_hit: false,
                 return_behavior: None,
             rules: vec![
