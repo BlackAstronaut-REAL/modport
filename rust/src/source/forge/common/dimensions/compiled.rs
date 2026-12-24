@@ -250,13 +250,66 @@ pub fn write_dimension_content(
         let dim_path = resources_root.join(format!("data/{mod_id}/dimension/{}.json", dim.slug));
         let Ok(text) = fs::read_to_string(&dim_path) else { continue };
         let mut dim_json: serde_json::Value = serde_json::from_str(&text)?;
+        // A provider whose terrain is the extreme-hills shape (root height 1.0, variation 0.5) was a vanilla
+        // overworld-style dimension: caves, ravines, ores and (now) deepslate. Port it onto the overworld noise
+        // settings with a Windswept Hills-style biome instead of the bare octave-noise copy.
+        let profile = &dim_json["generator"]["profile"];
+        let extreme_hills = dim_json["generator"]["type"].as_str().is_some_and(|t| t.ends_with(":legacy_noise"))
+            && profile["biome_base_height"].as_f64() == Some(1.0) && profile["biome_height_variation"].as_f64() == Some(0.5);
+        if extreme_hills {
+            dim_json["generator"] = json!({
+                "type": "minecraft:noise", "settings": "minecraft:overworld",
+                "biome_source": { "type": "minecraft:fixed", "biome": biome }
+            });
+            let type_path = resources_root.join(format!("data/{mod_id}/dimension_type/{}.json", dim.slug));
+            if let Some(mut ty) = fs::read_to_string(&type_path).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) {
+                ty["min_y"] = json!(-64); ty["height"] = json!(384); ty["logical_height"] = json!(384);
+                fs::write(&type_path, serde_json::to_string_pretty(&ty)?)?;
+            }
+        }
         replace_plains(&mut dim_json["generator"], &biome);
         fs::write(&dim_path, serde_json::to_string_pretty(&dim_json)?)?;
+        if extreme_hills {
+            let step = |names: &[&str]| json!(names.iter().map(|n| format!("minecraft:{n}")).collect::<Vec<_>>());
+            put(format!("data/{mod_id}/worldgen/biome/dim_{}.json", dim.slug), json!({
+                "temperature": 0.2, "downfall": 0.3, "has_precipitation": true,
+                "effects": { "sky_color": 8103167, "fog_color": 12638463, "water_color": 4159204, "water_fog_color": 329011 },
+                "spawners": plains_spawners(explicit_spawns.contains(&dim.slug)), "spawn_costs": {},
+                "carvers": ["minecraft:cave", "minecraft:cave_extra_underground", "minecraft:canyon"],
+                "features": [
+                    step(&[]),
+                    step(&["lake_lava_underground", "lake_lava_surface"]),
+                    step(&["amethyst_geode"]),
+                    step(&["monster_room", "monster_room_deep"]),
+                    step(&[]), step(&[]),
+                    step(&["ore_dirt", "ore_gravel", "ore_granite_upper", "ore_granite_lower", "ore_diorite_upper", "ore_diorite_lower",
+                           "ore_andesite_upper", "ore_andesite_lower", "ore_tuff", "ore_coal_upper", "ore_coal_lower", "ore_iron_upper",
+                           "ore_iron_middle", "ore_iron_small", "ore_gold", "ore_gold_lower", "ore_redstone", "ore_redstone_lower",
+                           "ore_diamond", "ore_diamond_large", "ore_diamond_buried", "ore_lapis", "ore_lapis_buried", "ore_copper",
+                           "ore_emerald", "ore_infested", "ore_clay", "disk_sand", "disk_clay", "disk_gravel"]),
+                    step(&[]),
+                    step(&["spring_water", "spring_lava"]),
+                    step(&["trees_windswept_hills", "flower_default", "patch_grass_plain", "brown_mushroom_normal", "red_mushroom_normal", "patch_sugar_cane", "patch_pumpkin"]),
+                    step(&["freeze_top_layer"]),
+                ]
+            }))?;
+            // Other mods' ore and decoration rules target the overworld biome tags, so the dimension joins them.
+            for tag in ["minecraft:is_overworld", "c:is_overworld"] {
+                let (namespace, name) = tag.split_once(':').unwrap_or(("minecraft", tag));
+                let relative = format!("data/{namespace}/tags/worldgen/biome/{name}.json");
+                let mut values: Vec<serde_json::Value> = fs::read_to_string(resources_root.join(&relative)).ok()
+                    .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+                    .and_then(|v| v["values"].as_array().cloned()).unwrap_or_default();
+                if !values.iter().any(|v| v == &json!(biome)) { values.push(json!(biome)); }
+                put(relative, json!({ "replace": false, "values": values }))?;
+            }
+        } else {
         put(format!("data/{mod_id}/worldgen/biome/dim_{}.json", dim.slug), json!({
             "temperature": 0.7, "downfall": 0.5, "has_precipitation": true,
             "effects": { "sky_color": 7907327, "fog_color": 12638463, "water_color": 4159204, "water_fog_color": 329011 },
             "spawners": plains_spawners(explicit_spawns.contains(&dim.slug)), "spawn_costs": {}, "carvers": {}, "features": []
         }))?;
+        }
         let feature_type = format!("{mod_id}:code_structure");
         let flat_generator = dim_json["generator"]["type"] == "minecraft:flat";
         for tree in trees.iter().filter(|t| t.provider.as_deref() == Some(generator) || t.shared_with.iter().any(|p| p == generator)) {

@@ -94,10 +94,13 @@ public final class LegacyFlatTrees {
     private static final java.util.Queue<Pending> PENDING = new java.util.concurrent.ConcurrentLinkedQueue<>();
 
     private static void onTick(net.neoforged.neoforge.event.tick.ServerTickEvent.Post event) {
-        for (int budget = 0; budget < 3; budget++) {
+        // Keep up with exploration: always do a few, and keep going while the backlog is long (within a time slice).
+        long deadline = System.nanoTime() + 12_000_000L;
+        for (int budget = 0; budget < 24; budget++) {
             Pending next = PENDING.poll();
             if (next == null) return;
             place(next.level(), next.pos(), next.specs());
+            if (budget >= 2 && (PENDING.size() < 8 || System.nanoTime() > deadline)) return;
         }
     }
 
@@ -115,6 +118,9 @@ public final class LegacyFlatTrees {
                 int z = pos.getMinBlockZ() + 2 + random.nextInt(12);
                 int y = chunk.getHeight(Heightmap.Types.WORLD_SURFACE, x & 15, z & 15) + 1;
                 BlockPos ground = new BlockPos(x, y - 1, z);
+                var structures = level.structureManager();
+                if (structures.hasAnyStructureAt(ground) || structures.hasAnyStructureAt(ground.offset(4, 0, 4)) || structures.hasAnyStructureAt(ground.offset(-4, 0, -4))
+                    || structures.hasAnyStructureAt(ground.offset(4, 0, -4)) || structures.hasAnyStructureAt(ground.offset(-4, 0, 4))) continue;
                 if (!chunk.getBlockState(ground.above()).isAir() || chunk.getBlockState(ground).isAir()) continue;
                 String id = spec.variants() > 1 ? spec.template() + "_" + random.nextInt(spec.variants()) : spec.template();
                 var template = level.getServer().getStructureManager().get(ResourceLocation.parse(id)).orElse(null);

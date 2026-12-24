@@ -400,6 +400,29 @@ pub fn recover_code_structures(index: &CompiledRegistryIndex, mod_id: &str) -> V
             });
         }
     }
+    // The challenge dungeons (enormous castles) roll a random level 1-6 per build, which sets how many floors they
+    // get. One recording would freeze a single height, so record one per level and weight the low levels higher:
+    // level 1 appears six times as often as level 6.
+    for s in out.iter_mut().filter(|s| s.method == "makeEnormousCastle" || s.method == "makeEnormousCastleQ") {
+        use rayon::prelude::*;
+        let class = s.class.clone();
+        let method = s.method.clone();
+        let tries: Vec<(i32, Vec<u8>, (i32, i32, i32))> = (1u64..=48).into_par_iter().filter_map(|seed| {
+            let recorded = crate::source::forge::common::worldgen::fixed_placements::record_builder(index, &class, &method, seed * 7919, &[], false)?;
+            let (nbt, size, offset) = bake(index, mod_id, &recorded, None)?;
+            Some((size.1, nbt, offset))
+        }).collect();
+        let mut by_height: BTreeMap<i32, (Vec<u8>, (i32, i32, i32))> = BTreeMap::new();
+        for (height, nbt, offset) in tries { by_height.entry(height).or_insert((nbt, offset)); }
+        if by_height.len() < 2 { continue; }
+        let (heights, levels): (Vec<_>, Vec<_>) = by_height.into_iter().take(6).map(|(h, v)| (h, v)).unzip();
+        let count = levels.len();
+        let mut nbt = Vec::new();
+        for (rank, (bytes, _)) in levels.iter().enumerate() { for _ in 0..(count - rank) { nbt.push(bytes.clone()); } }
+        s.origin_offset = levels[0].1;
+        s.size = (s.size.0, *heights.last().unwrap(), s.size.2);
+        s.nbt = nbt;
+    }
     out
 }
 
@@ -1014,9 +1037,16 @@ pub fn write_code_structures(
         let spacing = ((1.0 / density).sqrt().round() as i32).max(3);
         let separation = ((spacing as f64 * 0.6).ceil() as i32).clamp(1, spacing - 1);
         let salt = dim.bytes().fold(0x811c9dc5u32, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193)) & 0x7fff_ffff;
+        // The Islands generator rolled 1-in-100 per chunk (with a long cooldown after each build) and then picked
+        // from a fixed table: challenge castles 3 of 19, the small dungeon 4 of 19, everything else 1 of 19 and the
+        // cloud shark dungeon on its own 1-in-300.
+        let islands = dim == "dim_islands";
+        let (spacing, separation) = if islands { (12, 7) } else { (spacing, separation) };
         let entries: Vec<serde_json::Value> = members.iter().map(|(name, chance)| json!({
             "structure": format!("{mod_id}:code_{name}"),
-            "weight": ((100000.0 / (*chance as f64)).round() as i64).max(1),
+            "weight": if islands {
+                match name.as_str() { "enormous_castle" | "enormous_castle_q" => 15, "dungeon" => 40, "cloud_shark_dungeon" => 3, _ => 10 }
+            } else { ((100000.0 / (*chance as f64)).round() as i64).max(1) },
         })).collect();
         let mut placement = json!({
             "type": "minecraft:random_spread", "spacing": spacing, "separation": separation, "salt": salt });
