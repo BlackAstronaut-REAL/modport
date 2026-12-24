@@ -787,7 +787,7 @@ pub(super) fn generate_projectile_split_methods(
         let offset = child_spawn.spawn_height_offset;
         let direction_setup = if child_spawn.randomized_spawn_direction {
             format!(
-                "                var childMotion{index} = this.getDeltaMovement().normalize()\n                    .xRot((float)(this.getRandom().nextDouble() * Math.PI * 2.0D - Math.PI / 4.0D))\n                    .yRot((float)(this.getRandom().nextDouble() * Math.PI * 2.0D - Math.PI / 4.0D));\n",
+                "                var childMotion{index} = this.getDeltaMovement().normalize()\n                    .xRot((float)(this.getRandom().nextDouble() * Math.PI / 2.0D - Math.PI / 4.0D))\n                    .yRot((float)(this.getRandom().nextDouble() * Math.PI / 2.0D - Math.PI / 4.0D));\n",
                 index=spawn_index
             )
         } else {
