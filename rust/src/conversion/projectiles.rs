@@ -433,7 +433,7 @@ pub(crate) fn projectile_selection_type_tag(source_text: &str) -> Option<String>
 }
 
 /// Include source-backed private/protected helpers reached from a collision callback.
-fn expand_projectile_impact_helpers(source: &str, initial_body: &str) -> String {
+pub(crate) fn expand_projectile_impact_helpers(source: &str, initial_body: &str) -> String {
     let Ok(declaration) = Regex::new(
         r"(?is)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\([^;{}]*\)\s*(?:throws\s+[^{}]+)?\{"
     ) else { return initial_body.to_owned(); };

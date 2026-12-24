@@ -200,7 +200,7 @@ fn source_item_block_placement(
     let source = crate::source::java::strip_java_comments(source);
     let calls = Regex::new(r"(?is)\b(?:setBlockState|func_180501_a)\s*\(").ok()?;
     let body = ["onItemUseFirst", "onItemUse"].iter()
-        .find_map(|name| method_body(&source, &[*name]).filter(|body| calls.is_match(body)))?;
+        .find_map(|name| expanded_method_body(&source, &[*name]).filter(|body| calls.is_match(body)))?;
     let state_ref = Regex::new(
         r"(?is)\b(?:BlockInit|BlocksInit)\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)"
     ).ok()?;
@@ -258,7 +258,7 @@ fn source_item_block_placement(
 
 fn source_inventory_tick_plan(source: &str) -> Option<LegacyInventoryTickPlan> {
     let source = crate::source::java::strip_java_comments(source);
-    let body = method_body(&source, &["onUpdate", "inventoryTick"])?;
+    let body = expanded_method_body(&source, &["onUpdate", "inventoryTick"])?;
     let (boolean_tag, boolean_default, _) = crate::conversion::projectiles::recover_boolean_mode_toggle(&body);
     let (integer_tag, integer_step, integer_wrap) = crate::conversion::projectiles::recover_integer_mode_step(&body);
     if boolean_tag.is_none() && integer_tag.is_none() { return None; }
@@ -320,7 +320,7 @@ fn source_held_plan_with_blocks(
     let use_on_block = source_item_block_placement(&source, blocks);
     let inventory_tick = source_inventory_tick_plan(&source);
     let has_held_tick = source.contains("IHeldTick") || source.contains("heldTick");
-    let held_body = method_body(&source, &["heldTick"]).unwrap_or_default();
+    let held_body = expanded_method_body(&source, &["heldTick"]).unwrap_or_default();
     let held_sound = sound_call(&held_body);
     let interval_match = Regex::new(
         r"(?is)(?:field_70173_aa|ticksExisted|tickCount)\s*%\s*(\d+)"
@@ -329,9 +329,9 @@ fn source_held_plan_with_blocks(
     });
     let interval = interval_match.unwrap_or(60);
 
-    let use_body = method_body(&source, &["func_77659_a", "onItemRightClick", "use"])
+    let use_body = expanded_method_body(&source, &["func_77659_a", "onItemRightClick", "use"])
         .unwrap_or_default();
-    let finish_body = method_body(&source, &["onItemUseFinish", "finishUsingItem"])
+    let finish_body = expanded_method_body(&source, &["onItemUseFinish", "finishUsingItem"])
         .unwrap_or_default();
     let finish_effect_field = Regex::new(r"(?is)\bPotionInit\s*\.\s*([A-Z0-9_]+)")
         .ok().and_then(|pattern| pattern.captures(&finish_body))
@@ -454,7 +454,7 @@ fn source_held_plan_with_blocks(
         )).ok()?;
         pattern.is_match(&use_body).then_some(true)
     });
-    let cooldown_ms = method_body(&source, &["getCooldown"])
+    let cooldown_ms = expanded_method_body(&source, &["getCooldown"])
         .as_deref().and_then(int_return).unwrap_or(0);
     let mut warnings = Vec::new();
     if has_held_tick && held_sound.is_none() {
@@ -519,6 +519,11 @@ fn source_held_plan(
     effect_fields: &BTreeSet<String>,
 ) -> Option<LegacyHeldItemPlan> {
     source_held_plan_with_blocks(registry_name, class_name, source, effect_fields, &[])
+}
+
+fn expanded_method_body(source: &str, names: &[&str]) -> Option<String> {
+    let body = method_body(source, names)?;
+    Some(crate::conversion::projectiles::expand_projectile_impact_helpers(source, &body))
 }
 
 fn simple_class_name(value: &str) -> &str {
@@ -1995,6 +2000,28 @@ mod tests {
         assert!(generated.contains("inventoryState.putInt(\"charge\", inventoryValue)"));
         assert!(generated.contains("stack.set(DataComponents.CUSTOM_DATA, CustomData.of(inventoryState))"));
         assert!(generated.contains("Mode: "));
+    }
+
+    #[test]
+    fn recovers_item_custom_state_updates_delegated_to_private_helpers() {
+        let source = r#"
+            public class ItemStoredEssence extends Item {
+                public ActionResult<ItemStack> onItemRightClick(World world, EntityPlayer player, EnumHand hand) {
+                    increaseEssence(player.getHeldItem(hand));
+                    return ActionResult.SUCCESS;
+                }
+                private void increaseEssence(ItemStack stack) {
+                    NBTTagCompound data = stack.getTagCompound();
+                    data.setInteger("essence", data.getInteger("essence") + 1);
+                    stack.setTagCompound(data);
+                }
+            }
+        "#;
+        let plan = source_held_plan_with_blocks(
+            "stored_essence", "ItemStoredEssence", source, &BTreeSet::new(), &[]
+        ).expect("the public item callback delegates its stack update to a private helper");
+        assert_eq!(plan.use_integer_mode_tag.as_deref(), Some("essence"));
+        assert_eq!(plan.use_integer_mode_step, 1);
     }
 
     #[test]
