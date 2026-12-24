@@ -63,8 +63,10 @@ pub fn generate_equipment_damage_reduction_java(
             .map(java_string_literal).unwrap_or_else(|| "null".to_owned());
         let true_damage_reduction = rule.true_damage_reduction
             .map(java_float_literal).unwrap_or_else(|| "-1.0F".to_owned());
+        let immunities = rule.damage_type_immunities.iter()
+            .map(|value| java_string_literal(value)).collect::<Vec<_>>().join(", ");
         format!(
-            "        new HeldRule({}, {}, {}, {}, {}, {}, {}F, {}, {}, {}, {}, {})",
+            "        new HeldRule({}, {}, {}, {}, {}, {}, {}F, {}, {}, {}, {}, {}, List.of({}))",
             item_location(&rule.registry_name),
             threshold,
             java_float_literal(rule.above_threshold_reduction),
@@ -76,7 +78,8 @@ pub fn generate_equipment_damage_reduction_java(
             rule.charge_player_target_divisor,
             rule.charge_other_target_divisor,
             rule.charge_multiplier_divisor,
-            true_damage_reduction
+            true_damage_reduction,
+            immunities
         )
     }).collect::<Vec<_>>().join(",\n");
     let aura_rules = plan.armor_set_auras.iter().filter_map(|rule| {
@@ -131,6 +134,8 @@ import net.minecraft.world.entity.projectile.Projectile;
 import {package}.NeoForgeMod;
 import {package}.entity.*;
 import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.bus.api.EventPriority;
+import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
@@ -174,7 +179,7 @@ public final class EquipmentDamageReduction {{
     private record HeldRule(ResourceLocation item, float healthThreshold, float aboveReduction, float belowReduction,
         String chargeTag, int chargeMaximum, float chargePerMaxHealthPercent, int chargeAttackThreshold,
         int chargePlayerTargetDivisor, int chargeOtherTargetDivisor, int chargeMultiplierDivisor,
-        float trueDamageReduction) {{}}
+        float trueDamageReduction, List<String> damageTypeImmunities) {{}}
     private record ReactionRule(ResourceLocation item, float radius, float trueDamageRadius) {{}}
     private record NullableProjectileRule(ResourceLocation item, ResourceLocation projectile,
         double radius, double velocityScale, double verticalVelocity, double angleStep,
@@ -186,6 +191,25 @@ public final class EquipmentDamageReduction {{
         float healPerTargetAbove, float healPerTargetBelow, float healCapAbove, float healCapBelow) {{}}
 
     private EquipmentDamageReduction() {{}}
+
+    /** Reject source-defined damage types before they enter the ordinary mitigation pipeline. */
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public static void onIncomingDamage(LivingIncomingDamageEvent event) {{
+        if (!(event.getEntity() instanceof Player player) || player.level().isClientSide) return;
+        ResourceLocation damageType = event.getSource().typeHolder().unwrapKey()
+            .map(key -> key.location()).orElse(null);
+        if (damageType == null) return;
+        for (ItemStack held : List.of(player.getMainHandItem(), player.getOffhandItem())) {{
+            if (held.isEmpty()) continue;
+            ResourceLocation heldId = BuiltInRegistries.ITEM.getKey(held.getItem());
+            for (HeldRule rule : HELD_ITEM_RULES) {{
+                if (heldId.equals(rule.item()) && rule.damageTypeImmunities().contains(damageType.toString())) {{
+                    event.setCanceled(true);
+                    return;
+                }}
+            }}
+        }}
+    }}
 
     @SubscribeEvent
     public static void onPlayerTick(PlayerTickEvent.Post event) {{

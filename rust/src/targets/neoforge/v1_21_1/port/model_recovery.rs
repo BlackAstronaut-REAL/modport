@@ -385,6 +385,102 @@ pub(super) fn write_projectile_placeholder_texture(path: &Path) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn legacy_projectile_renderer_rotations(source: &str) -> Vec<[f32; 4]> {
+    let source = crate::source::java::strip_java_comments(source);
+    let render_method = crate::parsing::regex_cache::cached_regex(
+        r"(?is)\b(?:doRender|func_76986_a|render)\s*\([^)]*\)\s*\{"
+    ).ok().and_then(|pattern| pattern.find(&source));
+    let render_body = render_method.and_then(|matched| {
+        let open = matched.end().checked_sub(1)?;
+        crate::source::java::extract_balanced(&source, open, '{', '}')
+            .ok().map(|(body, _)| body)
+    }).unwrap_or_else(|| source.clone());
+    let Ok(rotations) = regex::Regex::new(
+        r"(?is)(?:GL11\s*\.\s*glRotatef|GlStateManager\s*\.\s*rotatef?)\s*\(([^)]*)\)"
+    ) else { return Vec::new(); };
+    let mut result = Vec::new();
+    let numeric = regex::Regex::new(r"(?is)^[-+]?\d+(?:\.\d+)?$").expect("static rotation number regex");
+    for capture in rotations.captures_iter(&render_body) {
+        let Some(arguments) = capture.get(1) else { continue; };
+        let arguments = crate::source::java::split_top_level(arguments.as_str(), ',');
+        if arguments.len() < 4 { continue; }
+        let parse = |value: &str| -> Option<f32> {
+            let cleaned = value.trim()
+                .trim_start_matches("(float)").trim_start_matches("(double)")
+                .trim_end_matches(&['f', 'F', 'd', 'D'][..]).trim();
+            numeric.is_match(cleaned).then(|| cleaned.parse::<f32>().ok()).flatten()
+        };
+        let (Some(degrees), Some(x), Some(y), Some(z)) = (
+            parse(&arguments[0]), parse(&arguments[1]),
+            parse(&arguments[2]), parse(&arguments[3])
+        ) else { continue; };
+        let length = (x * x + y * y + z * z).sqrt();
+        if !degrees.is_finite() || degrees.abs() > 3600.0
+            || !length.is_finite() || !(0.99..=1.01).contains(&length)
+        { continue; }
+        result.push([degrees, x / length, y / length, z / length]);
+    }
+    result
+}
+
+#[cfg(test)]
+mod projectile_renderer_tests {
+    use super::legacy_projectile_renderer_rotations;
+
+    #[test]
+    fn recovers_static_projectile_model_rotations_from_renderer_code() {
+        let source = r#"
+            public void doRender(EntityProjectile projectile, double x, double y, double z,
+                    float yaw, float partialTicks) {
+                GlStateManager.pushMatrix();
+                GlStateManager.rotate(90.0F, 1.0F, 0.0F, 0.0F);
+                GL11.glRotatef(-45.0F, 0.0F, 1.0F, 0.0F);
+                GlStateManager.popMatrix();
+            }
+        "#;
+        assert_eq!(
+            legacy_projectile_renderer_rotations(source),
+            vec![[90.0, 1.0, 0.0, 0.0], [-45.0, 0.0, 1.0, 0.0]]
+        );
+    }
+}
+
+pub(super) fn compiled_legacy_projectile_renderer_rotations(
+    class: &crate::bytecode::ClassFile,
+) -> Vec<[f32; 4]> {
+    let mut result = Vec::new();
+    for method in class.methods.iter().filter(|method| {
+        matches!(method.name.as_str(), "doRender" | "func_76986_a" | "render")
+    }) {
+        let Some(code) = method.code.as_ref() else { continue; };
+        let Ok(instructions) = crate::bytecode::decode_instructions(&code.code) else { continue; };
+        for (index, instruction) in instructions.iter().enumerate() {
+            let Some((owner, name, _)) =
+                crate::conversion::projectiles::compiled_instruction_member(class, instruction)
+            else { continue; };
+            if !matches!(name.as_str(), "glRotatef" | "rotate" | "rotatef")
+                || !(owner.contains("GL11") || owner.contains("GlStateManager") || owner.contains("PoseStack"))
+            {
+                continue;
+            }
+            let start = index.saturating_sub(16);
+            let values = instructions[start..index].iter()
+                .filter_map(|candidate| crate::conversion::projectiles::compiled_instruction_number(class, candidate))
+                .filter(|value| value.is_finite() && value.abs() <= 3600.0)
+                .collect::<Vec<_>>();
+            if values.len() < 4 { continue; }
+            let values = &values[values.len() - 4..];
+            let (degrees, x, y, z) = (values[0] as f32, values[1] as f32, values[2] as f32, values[3] as f32);
+            let length = (x * x + y * y + z * z).sqrt();
+            if !degrees.is_finite() || !length.is_finite() || !(0.99..=1.01).contains(&length) {
+                continue;
+            }
+            result.push([degrees, x / length, y / length, z / length]);
+        }
+    }
+    result
+}
+
 pub(super) fn collect_native_projectile_models(
     graph: &crate::discovery::mod_graph::ModGraph,
     projectiles: &[ProjectileRecord],
@@ -407,20 +503,34 @@ pub(super) fn collect_native_projectile_models(
                 )
             });
         let Some(registration) = registration else { continue; };
+        let renderer_source = graph.java_files.iter()
+            .find(|(name, _)| compact(name) == compact(&registration.renderer_class))
+            .and_then(|(_, path)| fs::read_to_string(path).ok())
+            .unwrap_or_default();
+        let mut renderer_rotations = legacy_projectile_renderer_rotations(&renderer_source);
+        let compiled_renderer = graph.class_files.iter()
+            .find(|(name, _)| compact(name) == compact(&registration.renderer_class))
+            .and_then(|(_, path)| fs::read(path).ok())
+            .and_then(|bytes| crate::bytecode::ClassFile::parse(&bytes).ok());
+        if renderer_rotations.is_empty() {
+            if let Some(class) = compiled_renderer.as_ref() {
+                renderer_rotations = compiled_legacy_projectile_renderer_rotations(class);
+            }
+        }
         let mut model_class = registration.model_class.clone();
+        if model_class.is_empty() && !renderer_source.is_empty() {
+            let regex = crate::parsing::regex_cache::cached_regex(
+                r"(?i)\bnew\s+([A-Za-z_$][A-Za-z0-9_$.]*Model[A-Za-z0-9_$]*)\s*\("
+            ).expect("static projectile renderer model regex");
+            if let Some(capture) = regex.captures(&renderer_source).and_then(|capture| capture.get(1)) {
+                model_class = capture.as_str().rsplit('.').next().unwrap_or(capture.as_str()).to_owned();
+            }
+        }
         if model_class.is_empty() {
-            let renderer_path = graph.java_files.iter()
-                .find(|(name, _)| compact(name) == compact(&registration.renderer_class))
-                .map(|(_, path)| path);
-            if let Some(path) = renderer_path {
-                if let Ok(source) = fs::read_to_string(path) {
-                    let regex = crate::parsing::regex_cache::cached_regex(
-                        r"(?i)\bnew\s+([A-Za-z_$][A-Za-z0-9_$.]*Model[A-Za-z0-9_$]*)\s*\("
-                    ).expect("static projectile renderer model regex");
-                    if let Some(capture) = regex.captures(&source).and_then(|capture| capture.get(1)) {
-                        model_class = capture.as_str().rsplit('.').next().unwrap_or(capture.as_str()).to_owned();
-                    }
-                }
+            let compiled_info = compiled_renderer.as_ref()
+                .map(|class| crate::discovery::mod_graph::renderer_model_info(class));
+            if let Some((Some(model), _)) = compiled_info {
+                model_class = model.rsplit(['/', '.']).next().unwrap_or(&model).to_owned();
             }
         }
         let source_model = if model_class.is_empty() {
@@ -549,6 +659,7 @@ pub(super) fn collect_native_projectile_models(
             registry_name: projectile.id.clone(),
             generated_class: generated.class_name,
             texture_path: texture_relative,
+            renderer_rotations,
             model_java: generated.source,
             animation_java: generated.animation_source,
         });

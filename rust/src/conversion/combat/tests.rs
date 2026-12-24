@@ -791,6 +791,7 @@ mod tests {
         assert!((quantum.at_or_below_threshold_reduction - 0.5).abs() < 0.00001);
         let sonic = rules.iter().find(|rule| rule.registry_name == "sonic_shield").unwrap();
         assert!((sonic.health_threshold_fraction.unwrap() - (1.0 / 3.0)).abs() < 0.00001);
+        assert_eq!(sonic.damage_type_immunities, vec!["minecraft:sonic_boom"]);
         let tower = rules.iter().find(|rule| rule.registry_name == "iron_tower").unwrap();
         assert!(tower.health_threshold_fraction.is_none());
         assert!((tower.above_threshold_reduction - 0.3).abs() < 0.00001);

@@ -100,17 +100,66 @@ pub(super) fn generate_projectile_launcher_java_with_profile_and_parent(
         .flat_map(|line| lore_component_expressions(line))
         .collect();
     let has_ammo = profile.ammo_tag.is_some() && profile.maximum_ammo.is_some();
+    let has_boolean_mode = profile.boolean_mode_tag.is_some();
+    let has_integer_mode = profile.integer_mode_tag.is_some();
+    let has_mode_state = has_boolean_mode || has_integer_mode;
     let selection_type_tag = projectile_selection_type_tag(&item.source_text);
     let has_selection_type = selection_type_tag.is_some();
     let return_behavior = projectile.impact.as_ref().and_then(|impact| impact.return_behavior.as_ref());
     let has_return_state = return_behavior.is_some();
-    let ammo_import = if has_ammo || has_return_state || has_selection_type {
+    let ammo_import = if has_ammo || has_return_state || has_selection_type || has_mode_state {
         let mut imports = "import net.minecraft.nbt.CompoundTag;\nimport net.minecraft.core.component.DataComponents;\nimport net.minecraft.world.item.component.CustomData;\n".to_owned();
-        if has_return_state {
+        if has_return_state || has_mode_state {
             imports.push_str("import net.minecraft.world.item.component.CustomModelData;\n");
         }
         imports
     } else { String::new() };
+    let mut mode_state_setup = String::new();
+    if let Some(tag) = profile.boolean_mode_tag.as_deref() {
+        let default_value = if profile.boolean_mode_default.unwrap_or(false) { "true" } else { "false" };
+        mode_state_setup.push_str(&format!(
+            "            boolean modeEnabled = modeData.contains({tag}) ? !modeData.getBoolean({tag}) : {default_value};\n            modeData.putBoolean({tag}, modeEnabled);\n            stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(modeEnabled ? 1 : 0));\n",
+            tag=java_string_literal(tag), default_value=default_value
+        ));
+    }
+    if let Some(tag) = profile.integer_mode_tag.as_deref() {
+        let wrap_code = profile.integer_mode_wrap.map(|(bound, inclusive)| {
+            let upper = if inclusive { bound.saturating_sub(1) } else { bound };
+            let op = if inclusive { ">=" } else { ">" };
+            format!("            if (modeValue {op} {bound}) modeValue = 0;\n            if (modeValue < 0) modeValue = {upper};\n",
+                op=op, bound=bound, upper=upper)
+        }).unwrap_or_default();
+        mode_state_setup.push_str(&format!(
+            "            int modeValue = modeData.getInt({tag}) + ({step});\n{wrap_code}            modeData.putInt({tag}, modeValue);\n            stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(modeValue));\n",
+            tag=java_string_literal(tag), step=profile.integer_mode_step, wrap_code=wrap_code
+        ));
+    }
+    let mode_toggle_before_launch = if profile.mode_requires_sneaking && has_mode_state {
+        format!(
+            "        if (player.isShiftKeyDown()) {{\n            if (!level.isClientSide) {{\n                CompoundTag modeData = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();\n{mode_state_setup}                stack.set(DataComponents.CUSTOM_DATA, CustomData.of(modeData));\n            }}\n            return InteractionResultHolder.sidedSuccess(stack, level.isClientSide());\n        }}\n",
+            mode_state_setup=mode_state_setup
+        )
+    } else { String::new() };
+    let mode_state_in_launch = if has_mode_state && !profile.mode_requires_sneaking {
+        format!(
+            "            CompoundTag modeData = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();\n{mode_state_setup}            stack.set(DataComponents.CUSTOM_DATA, CustomData.of(modeData));\n",
+            mode_state_setup=mode_state_setup
+        )
+    } else { String::new() };
+    let activation_guard = if profile.requires_bar_hidden {
+        "        if (this.isBarVisible(stack)) return InteractionResultHolder.fail(stack);\n"
+    } else { "" };
+    let consume_one = if profile.consume_one_on_use && !has_ammo {
+        "            stack.shrink(1);\n"
+    } else { "" };
+    let boolean_mode_hover = profile.boolean_mode_tag.as_deref().map(|tag| format!(
+        "        tooltipComponents.add(Component.literal(\"Mode: \" + (modeTooltipData.getBoolean({}) ? \"Enabled\" : \"Disabled\")));\n",
+        java_string_literal(tag)
+    )).unwrap_or_default();
+    let integer_mode_hover = profile.integer_mode_tag.as_deref().map(|tag| format!(
+        "        tooltipComponents.add(Component.literal(\"Mode: \" + modeTooltipData.getInt({})));\n",
+        java_string_literal(tag)
+    )).unwrap_or_default();
     let (return_state_setup, essence_setup) = if let Some(return_profile) = return_behavior {
         let tag = java_string_literal(&return_profile.item_lock_tag);
         let lock = format!(r#"            CompoundTag weaponState = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
@@ -193,6 +242,10 @@ public class {class_name} extends {parent_class} {{
             "projectile.setWeaponForm(stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().getInt({}));",
             java_string_literal(tag)
         )))
+        .or_else(|| profile.integer_mode_tag.as_deref().map(|tag| format!(
+            "projectile.setWeaponForm(stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().getInt({}));",
+            java_string_literal(tag)
+        )))
         .unwrap_or_default();
     source.push_str(&format!(r#"
     public {class_name}({constructor_parameters}) {{
@@ -202,10 +255,11 @@ public class {class_name} extends {parent_class} {{
     @Override
     public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {{
         ItemStack stack = player.getItemInHand(hand);
-        if ({cooldown_ticks} > 0 && player.getCooldowns().isOnCooldown(this)) {{
+{activation_guard}        if ({cooldown_ticks} > 0 && player.getCooldowns().isOnCooldown(this)) {{
             return InteractionResultHolder.fail(stack);
         }}
-        if (!level.isClientSide) {{
+{mode_toggle_before_launch}        if (!level.isClientSide) {{
+{mode_state_in_launch}
 {return_state_setup}{ammo_setup}            for (int shot = 0; shot < {shot_count}; shot++) {{
                 {projectile_class} projectile = new {projectile_class}(
                     ModEntities.{entity_field}.get(), player, level
@@ -220,7 +274,7 @@ public class {class_name} extends {parent_class} {{
                 projectile.hasImpulse = true;
                 level.addFreshEntity(projectile);
             }}
-{ammo_consume}            if ({cooldown_ticks} > 0) {{
+{ammo_consume}{consume_one}            if ({cooldown_ticks} > 0) {{
                 player.getCooldowns().addCooldown(this, {cooldown_ticks});
             }}
         }}
@@ -235,11 +289,15 @@ public class {class_name} extends {parent_class} {{
         ammo_setup=ammo_setup,
         essence_setup=essence_setup,
         ammo_consume=ammo_consume,
+        activation_guard=activation_guard,
+        mode_toggle_before_launch=mode_toggle_before_launch,
+        mode_state_in_launch=mode_state_in_launch,
+        consume_one=consume_one,
         form_setup=form_setup,
         split_setup=split_setup,
         upgrade_setup=if profile.upgraded { "projectile.setUpgraded();".to_owned() } else { String::new() }
     ));
-    if !components.is_empty() || has_ammo {
+    if !components.is_empty() || has_ammo || has_mode_state {
         source.push_str(r#"
     @Override
     public void appendHoverText(
@@ -254,6 +312,11 @@ public class {class_name} extends {parent_class} {{
             source.push_str("        tooltipComponents.addAll(LEGACY_LORE);\n");
         }
         source.push_str(&ammo_hover);
+        if has_mode_state {
+            source.push_str("        CompoundTag modeTooltipData = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();\n");
+            source.push_str(&boolean_mode_hover);
+            source.push_str(&integer_mode_hover);
+        }
         source.push_str("    }\n");
     }
     source.push_str("}\n");
@@ -446,6 +509,12 @@ pub(super) fn generate_projectile_impact_methods(projectile: &ProjectileRecord) 
     let selection_patterns = profile.selection_patterns.iter()
         .map(|pattern| java_string_literal(pattern))
         .collect::<Vec<_>>().join(", ");
+    let area_effect_calls = profile.area_effects.iter().map(|effect| format!(
+        "            target.addEffect(new net.minecraft.world.effect.MobEffectInstance(\n                net.minecraft.core.registries.BuiltInRegistries.MOB_EFFECT.getHolderOrThrow(net.minecraft.resources.ResourceLocation.parse({})),\n                {}, {}));\n",
+        java_string_literal(&effect.effect_registry_name),
+        effect.duration_ticks,
+        effect.amplifier,
+    )).collect::<String>();
     let rules = profile.rules.iter().map(|rule| {
         let nullable = |value: Option<f32>| value.map(|number| format!("{number}F"))
             .unwrap_or_else(|| "null".to_owned());
@@ -586,7 +655,7 @@ pub(super) fn generate_projectile_impact_methods(projectile: &ProjectileRecord) 
         int additionalTargets = Math.max(0, targets.size() - 1);
         for (LivingEntity target : targets) {{
             applyImpactRules(attacker, target, additionalTargets);
-            {essence_increment}
+{area_effect_calls}            {essence_increment}
         }}
         {finish}
     }}
@@ -603,7 +672,7 @@ pub(super) fn generate_projectile_impact_methods(projectile: &ProjectileRecord) 
         if (result instanceof EntityHitResult entityHit
             && entityHit.getEntity() instanceof LivingEntity target && target != attacker) {{
             applyImpactRules(attacker, target, 0);
-            {essence_increment}
+{area_effect_calls}            {essence_increment}
         }}
         {finish}
     }}
@@ -672,6 +741,7 @@ pub(super) fn generate_projectile_impact_methods(projectile: &ProjectileRecord) 
 {boost_method}
 {on_hit}"#,
         rules=if rules.is_empty() { "        // No source-backed form rules were recovered.".to_owned() } else { rules },
+        area_effect_calls=area_effect_calls,
         true_damage_call=true_damage_call,
         max_health_call=max_health_call,
         boost_method=boost_method,

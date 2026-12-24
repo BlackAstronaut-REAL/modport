@@ -607,6 +607,9 @@ pub struct NativeHeldItemReductionRule {
     /// Additional reduction applied only on the IMaxAttack true-damage pass.
     #[serde(default)]
     pub true_damage_reduction: Option<f32>,
+    /// Damage type ids rejected by this held item, independent of max-health combat hooks.
+    #[serde(default)]
+    pub damage_type_immunities: Vec<String>,
 }
 
 #[derive(Debug, Clone)]

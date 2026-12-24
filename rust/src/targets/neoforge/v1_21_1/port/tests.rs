@@ -287,6 +287,7 @@ mod tests {
             is_fireball: false,
             impact: Some(ProjectileImpactProfile {
                 area_radius: None,
+                area_effects: Vec::new(),
                 rules: Vec::new(),
                 boost_negative_effects_on_hit: false,
                 return_behavior: None,
@@ -3234,6 +3235,49 @@ mod projectile_impact_tests {
     }
 
     #[test]
+    fn recovers_area_potion_effects_from_collision_helper_methods() {
+        let source = r#"
+            class EntityAreaPotionProjectile {
+                protected void func_70184_a(RayTraceResult result) {
+                    if (this.getThrower() != null) applyAreaPayload(this.getThrower());
+                }
+                private void applyAreaPayload(EntityLivingBase attacker) {
+                    for (EntityLivingBase target : this.world.getEntitiesOfClass(
+                        EntityLivingBase.class, this.getBoundingBox().inflate(6.0D))) {
+                        target.func_70690_d(new PotionEffect(PotionInit.SLOWED, 200, 1));
+                    }
+                }
+            }
+        "#;
+        let effects = std::collections::BTreeMap::from([
+            ("SLOWED".to_owned(), "lis:slowed".to_owned()),
+        ]);
+        let profile = projectile_impact_profile_with_effects(source, &effects)
+            .expect("collision helper behavior should be followed");
+        assert_eq!(profile.area_radius, Some(6.0));
+        assert_eq!(profile.area_effects.len(), 1);
+        assert_eq!(profile.area_effects[0].effect_registry_name, "lis:slowed");
+        assert_eq!(profile.area_effects[0].duration_ticks, 200);
+        assert_eq!(profile.area_effects[0].amplifier, 1);
+
+        let projectile = ProjectileRecord {
+            id: "area_potion".into(),
+            class_name: "EntityAreaPotionProjectile".into(),
+            source_path: "EntityAreaPotionProjectile.java".into(),
+            bound_item: Some("area_potion_staff".into()),
+            bound_items: vec!["area_potion_staff".into()],
+            primary_bound_items: Vec::new(),
+            is_arrow: false,
+            is_fireball: false,
+            impact: Some(profile),
+        };
+        let generated = generate_projectile_impact_methods(&projectile);
+        assert!(generated.contains("BuiltInRegistries.MOB_EFFECT.getHolderOrThrow"));
+        assert!(generated.contains("ResourceLocation.parse(\"lis:slowed\")"));
+        assert!(generated.contains("new net.minecraft.world.effect.MobEffectInstance"));
+    }
+
+    #[test]
     fn recovers_compiled_four_color_lost_infinity_bomb_and_knife_impacts() {
         let fixture_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/lost-infinity-1.12.2/xol/lostinfinity/projectile/entity");
@@ -3507,6 +3551,7 @@ mod projectile_impact_tests {
             is_fireball: false,
             impact: Some(ProjectileImpactProfile {
                 area_radius: Some(4.0),
+                area_effects: Vec::new(),
                 boost_negative_effects_on_hit: false,
                 return_behavior: None,
                 rules: vec![ProjectileImpactRule {
@@ -3549,6 +3594,7 @@ mod projectile_impact_tests {
             is_fireball: true,
             impact: Some(ProjectileImpactProfile {
                 area_radius: Some(4.0),
+                area_effects: Vec::new(),
                 boost_negative_effects_on_hit: false,
                 return_behavior: None,
                 rules: vec![ProjectileImpactRule {
@@ -3595,6 +3641,7 @@ mod projectile_impact_tests {
     fn generates_projectile_impact_runtime_for_color_forms() {
         let profile = ProjectileImpactProfile {
             area_radius: None,
+                area_effects: Vec::new(),
             boost_negative_effects_on_hit: false,
                 return_behavior: None,
             rules: vec![
@@ -4206,6 +4253,77 @@ mod projectile_launcher_profile_tests {
         assert!(java.contains("public boolean getUpgraded()"));
     }
 
+    #[test]
+    fn recovers_generic_item_mode_switches_consumption_and_bar_gated_use() {
+        let source = r#"
+            public class ItemModeLauncher extends Item {
+                public ActionResult func_77659_a(World world, EntityPlayer player, EnumHand hand) {
+                    ItemStack stack = player.getHeldItem(hand);
+                    NBTTagCompound data = stack.getTagCompound();
+                    if (player.isSneaking()) {
+                        data.setBoolean("enabled", !data.getBoolean("enabled"));
+                        data.setInteger("mode", data.getInteger("mode") + 1);
+                        if (data.getInteger("mode") >= 4) data.setInteger("mode", 0);
+                        stack.setTagCompound(data);
+                        return ActionResult.SUCCESS;
+                    }
+                    if (this.showDurabilityBar(stack)) return ActionResult.FAIL;
+                    stack.stackSize--;
+                    return ActionResult.SUCCESS;
+                }
+            }
+        "#;
+        let profile = projectile_launch_profile("mode_launcher", source);
+        assert_eq!(profile.boolean_mode_tag.as_deref(), Some("enabled"));
+        assert_eq!(profile.boolean_mode_default, None);
+        assert_eq!(profile.integer_mode_tag.as_deref(), Some("mode"));
+        assert_eq!(profile.integer_mode_step, 1);
+        assert_eq!(profile.integer_mode_wrap, Some((4, true)));
+        assert!(profile.mode_requires_sneaking);
+        assert!(profile.requires_bar_hidden);
+        assert!(profile.consume_one_on_use);
+    }
+
+    #[test]
+    fn discovers_custom_entity_projectiles_from_registered_item_impact_callbacks() {
+        let sources = vec![ProjectileSourceInput {
+            class_name: "xol.lostinfinity.projectile.EntitySkyAttack".to_owned(),
+            superclass: "net.minecraft.entity.Entity".to_owned(),
+            registry_name: "lostinfinity:sky_attack".to_owned(),
+            source_path: "EntitySkyAttack.java".to_owned(),
+            source_text: r#"
+                public class EntitySkyAttack extends Entity {
+                    protected void onImpact(RayTraceResult result) {
+                        this.world.spawnEntityInWorld(new EntitySkyMinion(this.world));
+                    }
+                }
+            "#.to_owned(),
+        }];
+        let equipment = vec![ProjectileLauncherInput {
+            class_name: "ItemSkyCaster".to_owned(),
+            registry_name: "lostinfinity:sky_caster".to_owned(),
+            source_text: r#"
+                public class ItemSkyCaster extends Item {
+                    public ActionResult func_77659_a(World world, EntityPlayer player, EnumHand hand) {
+                        EntitySkyAttack attack = new EntitySkyAttack(world, player);
+                        return ActionResult.SUCCESS;
+                    }
+                }
+            "#.to_owned(),
+            is_tool: false,
+        }];
+        let launchable = std::collections::BTreeSet::from(["sky_caster".to_owned()]);
+        let records = recover_projectile_records(
+            &sources, &equipment, &launchable, &std::collections::BTreeMap::new(),
+            &std::collections::BTreeMap::new()
+        );
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].id, "sky_attack");
+        assert!(!records[0].is_arrow);
+        assert!(!records[0].is_fireball);
+        assert_eq!(records[0].bound_items, vec!["sky_caster".to_owned()]);
+    }
+
 }
 #[cfg(test)]
 mod legacy_mob_attack_event_regression_tests {
@@ -4750,6 +4868,7 @@ mod native_projectile_visual_tests {
             registry_name: projectile.id.clone(),
             generated_class: "ConvertedProjectileEntityCustomBoltModel".to_owned(),
             texture_path: "textures/entity/projectiles/custom_bolt.png".to_owned(),
+            renderer_rotations: Vec::new(),
             model_java: String::new(),
             animation_java: None,
         };

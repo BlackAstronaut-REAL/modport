@@ -3,7 +3,8 @@
 use anyhow::Result;
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use walkdir::WalkDir;
 
 use crate::conversion::combat::plan::NativeLegacyPotionEffect;
 
@@ -135,54 +136,137 @@ fn decode_png_rgba(path: &Path) -> Result<(u32, u32, Vec<u8>)> {
     Ok((frame.width, frame.height, rgba))
 }
 
+fn locate_legacy_potion_icon_atlas(resources_root: &Path, textures: &Path, page: usize) -> Option<PathBuf> {
+    let exact = if page == 0 {
+        textures.join("gui/potion_icons.png")
+    } else {
+        textures.join("gui/potion_icons2.png")
+    };
+    if exact.is_file() { return Some(exact); }
+
+    let assets = resources_root.join("assets");
+    if !assets.is_dir() { return None; }
+    let mut candidates = WalkDir::new(&assets).follow_links(false).into_iter()
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.file_type().is_file()
+            && entry.path().extension().is_some_and(|extension| extension.eq_ignore_ascii_case("png")))
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            let compact = name.chars().filter(|ch| ch.is_ascii_alphanumeric()).collect::<String>();
+            compact.contains("potionicon").then(|| entry.into_path())
+        })
+        .collect::<Vec<_>>();
+    candidates.sort();
+    if page == 0 {
+        candidates.iter().find(|path| {
+            let name = path.file_stem().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
+            !name.ends_with('2') && !name.ends_with("_02")
+        }).cloned().or_else(|| candidates.first().cloned())
+    } else {
+        candidates.iter().find(|path| {
+            let name = path.file_stem().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
+            name.ends_with('2') || name.ends_with("_02")
+        }).cloned()
+    }
+}
+
+fn write_effect_fallback_icon(path: &Path, liquid_color: i32) -> Result<()> {
+    let width = 18u32;
+    let height = 18u32;
+    let color = liquid_color as u32;
+    let (red, green, blue) = (((color >> 16) & 0xff) as u8, ((color >> 8) & 0xff) as u8, (color & 0xff) as u8);
+    let mut pixels = vec![0u8; (width * height * 4) as usize];
+    let inside = |x: i32, y: i32| {
+        (2..=5).contains(&y) && (7..=10).contains(&x)
+            || y == 6 && (6..=11).contains(&x)
+            || (7..=15).contains(&y) && (4..=13).contains(&x)
+            || y == 16 && (5..=12).contains(&x)
+    };
+    for y in 0..height as i32 {
+        for x in 0..width as i32 {
+            if !inside(x, y) { continue; }
+            let edge = !inside(x - 1, y) || !inside(x + 1, y)
+                || !inside(x, y - 1) || !inside(x, y + 1);
+            let highlight = x == 5 && (9..=13).contains(&y);
+            let shade = if edge { 70u8 } else if highlight { 1u8 } else { 0u8 };
+            let offset = ((y as u32 * width + x as u32) * 4) as usize;
+            pixels[offset] = red.saturating_sub(shade);
+            pixels[offset + 1] = green.saturating_sub(shade);
+            pixels[offset + 2] = blue.saturating_sub(shade);
+            pixels[offset + 3] = if edge { 255 } else { 235 };
+        }
+    }
+    // A narrow pale glass rim and neck make the fallback legible at inventory size.
+    for x in 6..=11 {
+        let offset = ((6 * width + x) * 4) as usize;
+        pixels[offset..offset + 4].copy_from_slice(&[210, 225, 235, 255]);
+    }
+    for y in 2..=4 {
+        let offset = ((y * width + 8) * 4) as usize;
+        pixels[offset..offset + 4].copy_from_slice(&[220, 235, 245, 255]);
+    }
+    if let Some(parent) = path.parent() { fs::create_dir_all(parent)?; }
+    let file = fs::File::create(path)?;
+    let mut encoder = png::Encoder::new(file, width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header()?;
+    writer.write_image_data(&pixels)?;
+    Ok(())
+}
+
 pub fn write_legacy_potion_effect_icons(
     resources_root: &Path,
     mod_id: &str,
     effects: &[NativeLegacyPotionEffect],
 ) -> Result<Vec<String>> {
     let textures = resources_root.join("assets").join(mod_id).join("textures");
-    let atlases = [
-        textures.join("gui/potion_icons.png"),
-        textures.join("gui/potion_icons2.png"),
-    ];
     let mut decoded = BTreeMap::<usize, (u32, u32, Vec<u8>)>::new();
     let mut generated = Vec::new();
 
     for effect in effects {
         let page = effect.icon_x.div_euclid(24);
-        if !(0..=1).contains(&page) { continue; }
-        let page = page as usize;
-        if !decoded.contains_key(&page) && atlases[page].is_file() {
-            if let Ok(atlas) = decode_png_rgba(&atlases[page]) {
-                decoded.insert(page, atlas);
+        let page = if (0..=1).contains(&page) { page as usize } else { 0 };
+        if !decoded.contains_key(&page) {
+            if let Some(atlas_path) = locate_legacy_potion_icon_atlas(resources_root, &textures, page) {
+                if let Ok(atlas) = decode_png_rgba(&atlas_path) {
+                    decoded.insert(page, atlas);
+                }
             }
-        }
-        let Some((width, height, pixels)) = decoded.get(&page) else { continue; };
-
-        // Legacy Potion stores the icon index in an eight-column, 18px sprite
-        // grid. PotionBasic selects a separate atlas every 24 entries.
-        let local_x = effect.icon_x.rem_euclid(24);
-        let sprite_column = local_x.rem_euclid(8) as u32;
-        let sprite_row = (local_x.div_euclid(8) + effect.icon_y) as u32;
-        let source_x = sprite_column * 18;
-        let source_y = sprite_row * 18;
-        if source_x + 18 > *width || source_y + 18 > *height { continue; }
-
-        let mut icon = Vec::with_capacity(18 * 18 * 4);
-        for row in 0..18u32 {
-            let start = (((source_y + row) * *width + source_x) * 4) as usize;
-            let end = start + 18 * 4;
-            icon.extend_from_slice(&pixels[start..end]);
         }
 
         let destination = textures.join("mob_effect").join(format!("{}.png", effect.registry_name));
-        if let Some(parent) = destination.parent() { fs::create_dir_all(parent)?; }
-        let file = fs::File::create(&destination)?;
-        let mut encoder = png::Encoder::new(file, 18, 18);
-        encoder.set_color(png::ColorType::Rgba);
-        encoder.set_depth(png::BitDepth::Eight);
-        let mut writer = encoder.write_header()?;
-        writer.write_image_data(&icon)?;
+        let mut wrote_atlas_icon = false;
+        if let Some((width, height, pixels)) = decoded.get(&page) {
+            // Legacy Potion stores the icon index in an eight-column, 18px sprite
+            // grid. PotionBasic selects a separate atlas every 24 entries.
+            let local_x = effect.icon_x.rem_euclid(24);
+            let sprite_column = local_x.rem_euclid(8) as u32;
+            let sprite_row = (local_x.div_euclid(8) + effect.icon_y) as u32;
+            let source_x = sprite_column * 18;
+            let source_y = sprite_row * 18;
+            if source_x + 18 <= *width && source_y + 18 <= *height {
+                let mut icon = Vec::with_capacity(18 * 18 * 4);
+                for row in 0..18u32 {
+                    let start = (((source_y + row) * *width + source_x) * 4) as usize;
+                    let end = start + 18 * 4;
+                    icon.extend_from_slice(&pixels[start..end]);
+                }
+                if let Some(parent) = destination.parent() { fs::create_dir_all(parent)?; }
+                let file = fs::File::create(&destination)?;
+                let mut encoder = png::Encoder::new(file, 18, 18);
+                encoder.set_color(png::ColorType::Rgba);
+                encoder.set_depth(png::BitDepth::Eight);
+                let mut writer = encoder.write_header()?;
+                writer.write_image_data(&icon)?;
+                wrote_atlas_icon = true;
+            }
+        }
+        if !wrote_atlas_icon {
+            // Missing/misplaced legacy atlases must not leave registered effects
+            // with a missing texture in the status-effect HUD.
+            write_effect_fallback_icon(&destination, effect.liquid_color)?;
+        }
         generated.push(format!(
             "assets/{mod_id}/textures/mob_effect/{}.png", effect.registry_name
         ));
@@ -259,6 +343,40 @@ mod tests {
         writer.write_image_data(&pixels).unwrap();
     }
 
+
+    #[test]
+    fn creates_effect_icons_when_the_legacy_atlas_is_missing_or_misplaced() {
+        let temp = tempdir().unwrap();
+        let resources_root = temp.path().join("src/main/resources");
+        let relocated = resources_root.join("assets/source_mod/textures/effects/potionIcons.png");
+        write_test_icon_atlas(&relocated, 55);
+        let effects = vec![
+            NativeLegacyPotionEffect {
+                field_name: "UNMAPPED".to_owned(),
+                registry_name: "unmapped_effect".to_owned(),
+                negative_lost_effect: true,
+                liquid_color: 0x36a8d9,
+                icon_x: 0,
+                icon_y: 0,
+            },
+            NativeLegacyPotionEffect {
+                field_name: "OUT_OF_ATLAS".to_owned(),
+                registry_name: "out_of_atlas".to_owned(),
+                negative_lost_effect: false,
+                liquid_color: 0x36a8d9,
+                icon_x: 24,
+                icon_y: 20,
+            },
+        ];
+        let generated = write_legacy_potion_effect_icons(&resources_root, "ported", &effects).unwrap();
+        assert_eq!(generated.len(), 2);
+        let (_, _, pixels) = decode_png_rgba(
+            &resources_root.join("assets/ported/textures/mob_effect/unmapped_effect.png")
+        ).unwrap();
+        assert_eq!(&pixels[0..4], &[0, 0, 0, 0]);
+        assert!(pixels.chunks_exact(4).any(|pixel| pixel[3] != 0));
+        assert!(resources_root.join("assets/ported/textures/mob_effect/out_of_atlas.png").is_file());
+    }
 
     #[test]
     fn writes_legacy_potion_registry_and_hooks_neoforge_entrypoint_idempotently() {

@@ -1664,11 +1664,10 @@ public final class ModEntityRenderers {
         let class_name = generated_projectile_class(projectile);
         if let Some(model) = projectile_models.iter()
             .find(|model| model.registry_name == projectile.id) {
-            let energy_burst_axis_fix = if compact(&projectile.class_name).contains("energyburst") {
-                "                poseStack.mulPose(com.mojang.math.Axis.XP.rotationDegrees(90.0F));\n"
-            } else {
-                ""
-            };
+            let renderer_rotations = model.renderer_rotations.iter().map(|rotation| format!(
+                "                poseStack.mulPose(new org.joml.Quaternionf().rotateAxis((float)Math.toRadians({}F), {}F, {}F, {}F));\n",
+                rotation[0], rotation[1], rotation[2], rotation[3]
+            )).collect::<String>();
             body.push_str(&format!(
                 r#"        event.registerEntityRenderer(ModEntities.{field}.get(), context -> new net.minecraft.client.renderer.entity.EntityRenderer<{class_name}>(context) {{
             private final {model_class}<{class_name}> model = new {model_class}<>(context.bakeLayer({model_class}.LAYER_LOCATION));
@@ -1679,7 +1678,7 @@ public final class ModEntityRenderers {
                 poseStack.pushPose();
                 poseStack.mulPose(com.mojang.math.Axis.YP.rotationDegrees(net.minecraft.util.Mth.rotLerp(partialTicks, entity.yRotO, entity.getYRot()) - 90.0F));
                 poseStack.mulPose(com.mojang.math.Axis.ZP.rotationDegrees(net.minecraft.util.Mth.lerp(partialTicks, entity.xRotO, entity.getXRot())));
-{energy_burst_axis_fix}                this.model.setupAnim(entity, 0.0F, 0.0F, entity.tickCount + partialTicks, 0.0F, 0.0F);
+{renderer_rotations}                this.model.setupAnim(entity, 0.0F, 0.0F, entity.tickCount + partialTicks, 0.0F, 0.0F);
                 this.model.renderToBuffer(poseStack, bufferSource.getBuffer(this.model.renderType(this.texture)), packedLight, net.minecraft.client.renderer.texture.OverlayTexture.NO_OVERLAY, -1);
                 poseStack.popPose();
                 super.render(entity, entityYaw, partialTicks, poseStack, bufferSource, packedLight);
@@ -1693,7 +1692,7 @@ public final class ModEntityRenderers {
 "#,
                 model_class = model.generated_class,
                 texture_path = model.texture_path,
-                energy_burst_axis_fix = energy_burst_axis_fix,
+                renderer_rotations = renderer_rotations,
             ));
         } else if projectile.is_arrow {
             body.push_str(&format!(

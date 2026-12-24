@@ -54,6 +54,8 @@ pub struct LegacyEffectTickPlan {
     pub burst_sound_volume: f32,
     pub burst_pitch_base: f32,
     pub burst_pitch_variance: f32,
+    /// Legacy shootNoVel roll argument, preserved as modern shootFromRotation roll.
+    pub burst_roll: f32,
     pub burst_speed: f32,
     pub burst_inaccuracy: f32,
     pub warnings: Vec<String>,
@@ -688,6 +690,7 @@ fn compiled_effect_tick_plan(
             burst_sound_volume: volume,
             burst_pitch_base: pitch_base,
             burst_pitch_variance: pitch_variance,
+            burst_roll: shoot_values.get(0).copied().unwrap_or(0.0),
             burst_speed: shoot_values.get(1).copied().unwrap_or(2.0),
             burst_inaccuracy: shoot_values.get(2).copied().unwrap_or(0.0),
             warnings,
@@ -804,7 +807,6 @@ pub fn scan_legacy_effect_tick_runtime(
                     capture.get(2).and_then(|value| value.as_str().parse::<f32>().ok()).unwrap_or(2.0),
                     capture.get(3).and_then(|value| value.as_str().parse::<f32>().ok()).unwrap_or(0.0),
                 )).unwrap_or((0.0, 2.0, 0.0));
-                let _ = roll;
                 let plan = LegacyEffectTickPlan {
                     effect_field: field.clone(),
                     refresh_interval_ticks: refresh_interval.max(1),
@@ -818,6 +820,7 @@ pub fn scan_legacy_effect_tick_runtime(
                     burst_sound_volume: sound_volume,
                     burst_pitch_base: pitch_base,
                     burst_pitch_variance: pitch_variance,
+                    burst_roll: roll,
                     burst_speed: speed,
                     burst_inaccuracy: inaccuracy,
                     warnings,
@@ -1147,7 +1150,7 @@ pub fn generate_held_item_events_java(
             if (living.tickCount % interval == 0) {{
                 Level world = living.level();
                 {class_name} shot = new {class_name}(ModEntities.{field}.get(), living, world);
-                shot.shootFromRotation(living, living.getXRot(), living.getYRot(), 0.0F, {speed}F, {inaccuracy}F);
+                shot.shootFromRotation(living, living.getXRot(), living.getYRot(), {roll}F, {speed}F, {inaccuracy}F);
                 shot.setDeltaMovement(shot.getDeltaMovement().add(living.getDeltaMovement()));
                 shot.hasImpulse = true;
                 world.addFreshEntity(shot);
@@ -1164,6 +1167,7 @@ pub fn generate_held_item_events_java(
                 scale=effect.burst_interval_level_scale,
                 class_name=class_name,
                 field=field,
+                roll=effect.burst_roll,
                 speed=effect.burst_speed,
                 inaccuracy=effect.burst_inaccuracy,
                 sound=sound_field_name(&effect.burst_sound_id),

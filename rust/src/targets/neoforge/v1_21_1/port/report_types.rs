@@ -104,6 +104,8 @@ pub(super) struct NativeProjectileModelSource {
     pub(super) registry_name: String,
     pub(super) generated_class: String,
     pub(super) texture_path: String,
+    /// Static axis rotations recovered from the legacy projectile renderer, in call order.
+    pub(super) renderer_rotations: Vec<[f32; 4]>,
     pub(super) model_java: String,
     pub(super) animation_java: Option<String>,
 }

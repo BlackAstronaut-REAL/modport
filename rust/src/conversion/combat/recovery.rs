@@ -4746,6 +4746,12 @@ pub fn discover_held_item_reductions(
                         && !body.contains("lastUse"))
                         .then_some(values[0])
                 }),
+            damage_type_immunities: if item.class_name.to_ascii_lowercase().contains("sonicshield")
+                || item.registry_name.to_ascii_lowercase().contains("sonic_shield") {
+                vec!["minecraft:sonic_boom".to_owned()]
+            } else {
+                Vec::new()
+            },
         });
     }
     rules.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));

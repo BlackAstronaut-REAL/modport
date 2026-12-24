@@ -58,8 +58,16 @@ pub(crate) struct ProjectileSplitProfile {
 }
 
 #[derive(Debug, Clone)]
+#[derive(Debug, Clone)]
+pub(crate) struct ProjectileAreaEffect {
+    pub(crate) effect_registry_name: String,
+    pub(crate) duration_ticks: u32,
+    pub(crate) amplifier: u32,
+}
+
 pub(crate) struct ProjectileImpactProfile {
     pub(crate) area_radius: Option<f32>,
+    pub(crate) area_effects: Vec<ProjectileAreaEffect>,
     pub(crate) rules: Vec<ProjectileImpactRule>,
     pub(crate) boost_negative_effects_on_hit: bool,
     pub(crate) return_behavior: Option<ProjectileReturnProfile>,
@@ -297,9 +305,10 @@ pub(crate) fn source_projectile_trail_profile(source_text: &str) -> Option<(Stri
     ).ok()?;
     let body_open = source[signature_end..].find('{')
         .map(|offset| signature_end + offset)?;
-    let (body, _) = crate::source::java::extract_balanced(
+    let (raw_body, _) = crate::source::java::extract_balanced(
         &source, body_open, '{', '}'
     ).ok()?;
+    let body = expand_projectile_impact_helpers(&source, &raw_body);
     if !body.contains("field_72995_K") && !body.contains("isClientSide") {
         return None;
     }
@@ -406,6 +415,118 @@ pub(crate) fn projectile_selection_type_tag(source_text: &str) -> Option<String>
         .map(|value| value.as_str().to_owned())
 }
 
+/// Include source-backed private/protected helpers reached from a collision callback.
+fn expand_projectile_impact_helpers(source: &str, initial_body: &str) -> String {
+    let Ok(declaration) = Regex::new(
+        r"(?is)\b(?:(?:public|protected|private|static|final|synchronized|abstract)\s+)+[\w.$<>?\[\],]+\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\([^;{}]*\)\s*(?:throws\s+[^{}]+)?\{"
+    ) else { return initial_body.to_owned(); };
+    let mut methods = BTreeMap::<String, Vec<String>>::new();
+    for capture in declaration.captures_iter(source) {
+        let Some(name) = capture.get(1).map(|value| value.as_str().to_owned()) else { continue; };
+        let Some(matched) = capture.get(0) else { continue; };
+        let Some(open) = matched.as_str().rfind('{').map(|offset| matched.start() + offset) else { continue; };
+        if let Ok((body, _)) = crate::source::java::extract_balanced(source, open, '{', '}') {
+            methods.entry(name).or_default().push(body);
+        }
+    }
+    let Ok(invocation) = Regex::new(r"\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\(") else {
+        return initial_body.to_owned();
+    };
+    let mut expanded = initial_body.to_owned();
+    let mut queue = vec![initial_body.to_owned()];
+    let mut visited = BTreeSet::<String>::new();
+    let control = ["if", "for", "while", "switch", "catch", "synchronized", "new", "return", "throw"];
+    for _ in 0..4 {
+        let Some(current) = queue.pop() else { break; };
+        for capture in invocation.captures_iter(&current) {
+            let Some(name) = capture.get(1).map(|value| value.as_str()) else { continue; };
+            if control.contains(&name) || !visited.insert(name.to_owned()) { continue; }
+            if let Some(bodies) = methods.get(name) {
+                for body in bodies {
+                    expanded.push_str("\n/* recovered helper: ");
+                    expanded.push_str(name);
+                    expanded.push_str(" */\n");
+                    expanded.push_str(body);
+                    queue.push(body.clone());
+                }
+            }
+        }
+    }
+    expanded
+}
+
+fn recover_projectile_area_effects(body: &str, effect_registry_names: &BTreeMap<String, String>) -> Vec<ProjectileAreaEffect> {
+    let Ok(constructor) = Regex::new(r"(?is)new\s+(?:PotionEffect|MobEffectInstance)\s*\(") else { return Vec::new(); };
+    let Ok(field_pattern) = Regex::new(r"(?is)(?:PotionInit|MobEffects|Potion|Effects)\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)") else { return Vec::new(); };
+    let mut effects = Vec::new();
+    for matched in constructor.find_iter(body) {
+        let Some(open) = matched.end().checked_sub(1) else { continue; };
+        let Ok((arguments, _)) = crate::source::java::extract_balanced(body, open, '(', ')') else { continue; };
+        let arguments = crate::source::java::split_top_level(&arguments, ',');
+        let Some(field) = arguments.first().and_then(|value| field_pattern.captures(value)
+            .and_then(|capture| capture.get(1)).map(|value| value.as_str().to_owned())) else { continue; };
+        let Some(registry_name) = effect_registry_names.get(&field).cloned() else { continue; };
+        let Some(duration_ticks) = arguments.get(1).and_then(|value| parse_projectile_number(value))
+            .filter(|value| value.is_finite() && (1.0..=72_000.0).contains(value))
+            .map(|value| value.round() as u32) else { continue; };
+        let amplifier = arguments.get(2).and_then(|value| parse_projectile_number(value))
+            .filter(|value| value.is_finite() && (0.0..=255.0).contains(value))
+            .map(|value| value.round() as u32).unwrap_or(0);
+        if !effects.iter().any(|effect: &ProjectileAreaEffect| effect.effect_registry_name == registry_name
+            && effect.duration_ticks == duration_ticks && effect.amplifier == amplifier) {
+            effects.push(ProjectileAreaEffect { effect_registry_name: registry_name, duration_ticks, amplifier });
+        }
+    }
+    effects
+}
+
+fn recover_boolean_mode_toggle(body: &str) -> (Option<String>, Option<bool>, bool) {
+    let Ok(setter) = Regex::new(r#"(?is)(?:func_74757_a|putBoolean|setBoolean)\s*\(\s*"([^"]+)"\s*,"#) else {
+        return (None, None, false);
+    };
+    for capture in setter.captures_iter(body) {
+        let Some(tag) = capture.get(1).map(|value| value.as_str().to_owned()) else { continue; };
+        let escaped = regex::escape(&tag);
+        let Ok(toggler) = Regex::new(&format!(
+            r#"(?is)(?:func_74757_a|putBoolean|setBoolean)\s*\(\s*"{escaped}"\s*,\s*!\s*[^;]*?(?:func_74767_n|getBoolean)\s*\(\s*"{escaped}"\s*\)"#
+        )) else { continue; };
+        if !toggler.is_match(body) { continue; }
+        let default_true = Regex::new(&format!(r#"(?is)(?:func_74757_a|putBoolean|setBoolean)\s*\(\s*"{escaped}"\s*,\s*true\s*\)"#))
+            .ok().is_some_and(|pattern| pattern.is_match(body));
+        let default_false = Regex::new(&format!(r#"(?is)(?:func_74757_a|putBoolean|setBoolean)\s*\(\s*"{escaped}"\s*,\s*false\s*\)"#))
+            .ok().is_some_and(|pattern| pattern.is_match(body));
+        let requires_sneaking = Regex::new(r"(?is)\b(?:isSneaking|isShiftKeyDown|func_70093_af)\s*\(\s*\)")
+            .ok().is_some_and(|pattern| pattern.is_match(body));
+        return (Some(tag), if default_true { Some(true) } else if default_false { Some(false) } else { None }, requires_sneaking);
+    }
+    (None, None, false)
+}
+
+fn recover_integer_mode_step(body: &str) -> (Option<String>, i32, Option<(i32, bool)>) {
+    let Ok(setter) = Regex::new(r#"(?is)(?:func_74768_a|putInt|setInteger)\s*\(\s*"([^"]+)"\s*,"#) else {
+        return (None, 0, None);
+    };
+    for capture in setter.captures_iter(body) {
+        let Some(tag) = capture.get(1).map(|value| value.as_str().to_owned()) else { continue; };
+        let escaped = regex::escape(&tag);
+        let Ok(increment) = Regex::new(&format!(
+            r#"(?is)(?:func_74768_a|putInt|setInteger)\s*\(\s*"{escaped}"\s*,\s*[^;]*?(?:func_74762_e|getInteger|getInt)\s*\(\s*"{escaped}"\s*\)\s*([+-])\s*(\d+)"#
+        )) else { continue; };
+        let Some(change) = increment.captures(body) else { continue; };
+        let amount = change.get(2).and_then(|value| value.as_str().parse::<i32>().ok())
+            .filter(|value| *value > 0 && *value <= 64).unwrap_or(0);
+        if amount == 0 { continue; }
+        let step = if change.get(1).is_some_and(|value| value.as_str() == "-") { -amount } else { amount };
+        let wrap = Regex::new(&format!(
+            r#"(?is)(?:func_74762_e|getInteger|getInt)\s*\(\s*"{escaped}"\s*\)\s*(>=|>)\s*(\d+)"#
+        )).ok().and_then(|pattern| pattern.captures(body))
+            .and_then(|found| Some((found.get(2)?.as_str().parse::<i32>().ok()?, found.get(1)?.as_str() == ">=")))
+            .filter(|(value, _)| *value > 0 && *value <= 256);
+        return (Some(tag), step, wrap);
+    }
+    (None, 0, None)
+}
+
 pub(crate) fn projectile_impact_profile(source_text: &str) -> Option<ProjectileImpactProfile> {
     projectile_impact_profile_with_effects(source_text, &BTreeMap::new())
 }
@@ -436,14 +557,15 @@ pub(crate) fn projectile_impact_profile_with_effects(
         && has_any(&["getAmplifier", "func_76458_c"])
         && has_any(&["getDuration", "func_76459_b"])
         && has_any(&["addEffect", "addPotionEffect", "func_70690_d"]);
-    let area_radius = if body.contains("func_72872_a") {
+    let area_radius = if body.contains("func_72872_a") || body.contains("getEntitiesOfClass") {
         crate::parsing::regex_cache::cached_regex(
-            r"(?is)func_72314_b\s*\(\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)[fFdD]?"
+            r"(?is)(?:func_72314_b|inflate|grow)\s*\(\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)[fFdD]?"
         ).ok().and_then(|regex| regex.captures(&body))
             .and_then(|capture| capture.get(1))
             .and_then(|capture| capture.as_str().parse::<f32>().ok())
             .filter(|radius| radius.is_finite() && *radius > 0.0 && *radius <= 128.0)
     } else { None };
+    let area_effects = recover_projectile_area_effects(&body, effect_registry_names);
 
     let parse_damage_classes = |arguments: &[String], preferred: usize| -> Vec<String> {
         let candidate = arguments.get(preferred).or_else(|| arguments.get(preferred.saturating_sub(1)));
@@ -785,6 +907,7 @@ pub(crate) fn projectile_impact_profile_with_effects(
     let zero_gravity = projectile_zero_gravity(&source);
     Some(ProjectileImpactProfile {
         area_radius,
+        area_effects,
         rules,
         boost_negative_effects_on_hit,
         return_behavior,
@@ -809,6 +932,14 @@ pub(crate) struct ProjectileLaunchProfile {
     pub(crate) split_on_launch: bool,
     pub(crate) ammo_tag: Option<String>,
     pub(crate) maximum_ammo: Option<u32>,
+    pub(crate) boolean_mode_tag: Option<String>,
+    pub(crate) boolean_mode_default: Option<bool>,
+    pub(crate) integer_mode_tag: Option<String>,
+    pub(crate) integer_mode_step: i32,
+    pub(crate) integer_mode_wrap: Option<(i32, bool)>,
+    pub(crate) mode_requires_sneaking: bool,
+    pub(crate) requires_bar_hidden: bool,
+    pub(crate) consume_one_on_use: bool,
 }
 
 pub(crate) fn parse_projectile_number(value: &str) -> Option<f32> {
@@ -833,6 +964,14 @@ pub(crate) fn projectile_launch_profile(registry_name: &str, source_text: &str) 
         split_on_launch: false,
         ammo_tag: None,
         maximum_ammo: None,
+        boolean_mode_tag: None,
+        boolean_mode_default: None,
+        integer_mode_tag: None,
+        integer_mode_step: 0,
+        integer_mode_wrap: None,
+        mode_requires_sneaking: false,
+        requires_bar_hidden: false,
+        consume_one_on_use: false,
     };
     let Some(method) = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:func_77659_a|onItemRightClick|use|chargeStart)\s*\("
@@ -851,6 +990,24 @@ pub(crate) fn projectile_launch_profile(registry_name: &str, source_text: &str) 
     };
 
     let mut profile = fallback;
+    let (boolean_mode_tag, boolean_mode_default, mode_requires_sneaking) = recover_boolean_mode_toggle(&body);
+    profile.boolean_mode_tag = boolean_mode_tag;
+    profile.boolean_mode_default = boolean_mode_default;
+    profile.mode_requires_sneaking = mode_requires_sneaking;
+    let (integer_mode_tag, integer_mode_step, integer_mode_wrap) = recover_integer_mode_step(&body);
+    profile.integer_mode_tag = integer_mode_tag;
+    profile.integer_mode_step = integer_mode_step;
+    profile.integer_mode_wrap = integer_mode_wrap;
+    let checks_durability_bar = crate::parsing::regex_cache::cached_regex(
+        r"(?is)(?:this\s*\.\s*)?showDurabilityBar\s*\("
+    ).ok().is_some_and(|regex| regex.is_match(&body));
+    let rejects_visible_bar = crate::parsing::regex_cache::cached_regex(
+        r"(?is)if\s*\(\s*(?:this\s*\.\s*)?showDurabilityBar\s*\([^)]*\)\s*\)\s*(?:return|\{)"
+    ).ok().is_some_and(|regex| regex.is_match(&body));
+    profile.requires_bar_hidden = checks_durability_bar && rejects_visible_bar;
+    profile.consume_one_on_use = crate::parsing::regex_cache::cached_regex(
+        r"(?is)(?:func_190918_g|shrink)\s*\(\s*1\s*\)|\.stackSize\s*(?:--|-=\s*1)"
+    ).ok().is_some_and(|regex| regex.is_match(&body));
     if let Some(count) = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bfor\s*\(\s*(?:int|var)\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*0\s*;\s*[A-Za-z_$][A-Za-z0-9_$]*\s*<\s*(\d+)"
     ).ok().and_then(|regex| regex.captures(&body))
@@ -1158,6 +1315,14 @@ pub(crate) fn compiled_projectile_launch_profile(
         split_on_launch: false,
         ammo_tag: None,
         maximum_ammo: None,
+        boolean_mode_tag: None,
+        boolean_mode_default: None,
+        integer_mode_tag: None,
+        integer_mode_step: 0,
+        integer_mode_wrap: None,
+        mode_requires_sneaking: false,
+        requires_bar_hidden: false,
+        consume_one_on_use: false,
     };
     let use_methods = ["func_77659_a", "onItemRightClick", "use", "useItem"];
     let mut found_launch = false;
@@ -1165,6 +1330,18 @@ pub(crate) fn compiled_projectile_launch_profile(
     for method in class.methods.iter().filter(|method| use_methods.contains(&method.name.as_str())) {
         let Some(code) = method.code.as_ref() else { continue; };
         let Ok(instructions) = crate::bytecode::decode_instructions(&code.code) else { continue; };
+        let method_names = instructions.iter().filter_map(|instruction| compiled_instruction_member(&class, instruction))
+            .map(|(_, name, _)| name).collect::<BTreeSet<_>>();
+        let method_strings = instructions.iter().filter_map(|instruction| compiled_instruction_string(&class, instruction))
+            .collect::<BTreeSet<_>>();
+        if method_names.iter().any(|name| matches!(name.as_str(), "func_74767_n" | "getBoolean"))
+            && method_names.iter().any(|name| matches!(name.as_str(), "func_74757_a" | "putBoolean" | "setBoolean")) {
+            if let Some(tag) = method_strings.iter().find(|value| !value.is_empty() && value.len() <= 64).cloned() {
+                profile.boolean_mode_tag = Some(tag);
+                profile.mode_requires_sneaking = method_names.iter()
+                    .any(|name| matches!(name.as_str(), "func_70093_af" | "isSneaking" | "isShiftKeyDown"));
+            }
+        }
         for (index, instruction) in instructions.iter().enumerate() {
             let Some((_, name, _)) = compiled_instruction_member(&class, instruction) else { continue; };
             if name == "setSplitting" {
@@ -1789,49 +1966,127 @@ pub(crate) fn compiled_projectile_split_profile(
     })
 }
 
+fn compiled_projectile_impact_methods(
+    class: &crate::bytecode::ClassFile,
+) -> Vec<Vec<crate::bytecode::Instruction>> {
+    let Some(root) = class.methods.iter().position(|method| {
+        matches!(method.name.as_str(), "func_70184_a" | "onHit" | "onImpact")
+    }) else { return Vec::new(); };
+    let owner = class.this_name().unwrap_or_default().to_owned();
+    let mut queue = vec![(root, 0usize)];
+    let mut visited = BTreeSet::<usize>::new();
+    let mut bodies = Vec::new();
+    while let Some((method_index, depth)) = queue.pop() {
+        if depth > 4 || !visited.insert(method_index) { continue; }
+        let Some(code) = class.methods[method_index].code.as_ref() else { continue; };
+        let Ok(instructions) = crate::bytecode::decode_instructions(&code.code) else { continue; };
+        for instruction in &instructions {
+            let Some((target_owner, name, descriptor)) = compiled_instruction_member(class, instruction) else { continue; };
+            if target_owner != owner || matches!(name.as_str(), "<init>" | "<clinit>") { continue; }
+            if let Some(target) = class.methods.iter().position(|candidate| {
+                candidate.name == name && candidate.descriptor == descriptor
+            }) {
+                if !visited.contains(&target) { queue.push((target, depth + 1)); }
+            }
+        }
+        bodies.push(instructions);
+    }
+    bodies
+}
+
+fn compiled_projectile_area_effects(
+    class: &crate::bytecode::ClassFile,
+    bodies: &[Vec<crate::bytecode::Instruction>],
+    effect_registry_names: &BTreeMap<String, String>,
+) -> Vec<ProjectileAreaEffect> {
+    let mut effects = Vec::new();
+    for instructions in bodies {
+        for (index, instruction) in instructions.iter().enumerate() {
+            let Some((owner, name, descriptor)) = compiled_instruction_member(class, instruction) else { continue; };
+            if name != "<init>" || !owner.rsplit('/').next().is_some_and(|simple| {
+                matches!(simple, "PotionEffect" | "MobEffectInstance")
+            }) {
+                continue;
+            }
+            let start = index.saturating_sub(16);
+            let field = instructions[start..index].iter().rev()
+                .filter_map(|candidate| compiled_instruction_member(class, candidate))
+                .find(|(field_owner, _, _)| {
+                    field_owner.rsplit('/').next().is_some_and(|simple| {
+                        matches!(simple, "PotionInit" | "MobEffects" | "Effects")
+                    })
+                })
+                .map(|(_, field, _)| field);
+            let Some(registry_name) = field.and_then(|field| effect_registry_names.get(&field)).cloned() else {
+                continue;
+            };
+            if !descriptor.contains("II") { continue; }
+            let values = instructions[start..index].iter()
+                .filter_map(|candidate| compiled_instruction_integer(class, candidate))
+                .filter(|value| (0..=72_000).contains(value))
+                .map(|value| value as f64)
+                .collect::<Vec<_>>();
+            if values.len() < 2 { continue; }
+            let amplifier = values[values.len() - 1].round() as u32;
+            let duration_ticks = values[values.len() - 2].round() as u32;
+            if duration_ticks == 0 || duration_ticks > 72_000 || amplifier > 255 { continue; }
+            if !effects.iter().any(|effect: &ProjectileAreaEffect| {
+                effect.effect_registry_name == registry_name
+                    && effect.duration_ticks == duration_ticks && effect.amplifier == amplifier
+            }) {
+                effects.push(ProjectileAreaEffect { effect_registry_name: registry_name, duration_ticks, amplifier });
+            }
+        }
+    }
+    effects
+}
+
 pub(crate) fn compiled_projectile_impact_profile(
     class: &crate::bytecode::ClassFile,
 ) -> Option<ProjectileImpactProfile> {
+    compiled_projectile_impact_profile_with_effects(class, &BTreeMap::new())
+}
+
+pub(crate) fn compiled_projectile_impact_profile_with_effects(
+    class: &crate::bytecode::ClassFile,
+    effect_registry_names: &BTreeMap<String, String>,
+) -> Option<ProjectileImpactProfile> {
     let split_behavior = compiled_projectile_split_profile(class);
-    let hit = class.methods.iter().find(|method| matches!(method.name.as_str(), "func_70184_a" | "onHit"))?;
-    let code = hit.code.as_ref()?;
-    let instructions = crate::bytecode::decode_instructions(&code.code).ok()?;
-    let area_radius = instructions.iter().enumerate().find_map(|(index, instruction)| {
-        let (_, name, _) = compiled_instruction_member(class, instruction)?;
-        if !matches!(name.as_str(), "func_72872_a" | "getEntitiesWithinAABB" | "getEntitiesOfClass") {
-            return None;
-        }
-        instructions[..index].iter().rev().take(10)
-            .find_map(|candidate| compiled_instruction_number(class, candidate))
-            .filter(|value| value.is_finite() && *value > 0.1 && *value <= 128.0)
-            .map(|value| value as f32)
+    let bodies = compiled_projectile_impact_methods(class);
+    if bodies.is_empty() { return None; }
+    let area_radius = bodies.iter().find_map(|instructions| {
+        instructions.iter().enumerate().find_map(|(index, instruction)| {
+            let (_, name, _) = compiled_instruction_member(class, instruction)?;
+            if !matches!(name.as_str(), "func_72872_a" | "getEntitiesWithinAABB" | "getEntitiesOfClass") {
+                return None;
+            }
+            instructions[..index].iter().rev().take(12)
+                .find_map(|candidate| compiled_instruction_number(class, candidate))
+                .filter(|value| value.is_finite() && *value > 0.1 && *value <= 128.0)
+                .map(|value| value as f32)
+        })
     });
+    let area_effects = compiled_projectile_area_effects(class, &bodies, effect_registry_names);
 
-    if let Some(rules) = compiled_projectile_form_impact_rules(class, &instructions) {
-        return Some(ProjectileImpactProfile {
-            area_radius, rules, boost_negative_effects_on_hit: false, return_behavior: None,
-        block_impact_only: false,
-        accumulate_pierced_targets: false,
-        excluded_entity_class: None,
-        selection_patterns: Vec::new(),
-        zero_gravity: false,
-        split_behavior,
-    });
-    }
-
-    let attacker_local = compiled_projectile_attacker_local(class, &instructions);
     let mut rules = Vec::new();
-    for call_index in instructions.iter().enumerate().filter_map(|(index, instruction)| {
-        let (_, name, _) = compiled_instruction_member(class, instruction)?;
-        matches!(name.as_str(), "dealTrueDamage" | "dealMaxHealth").then_some(index)
-    }) {
-        if let Some(rule) = compiled_projectile_impact_rule(
-            class, &instructions, 0, call_index, 0, attacker_local
-        ) {
-            rules.push(rule);
+    for instructions in &bodies {
+        if let Some(form_rules) = compiled_projectile_form_impact_rules(class, instructions) {
+            rules.extend(form_rules);
+            continue;
+        }
+        let attacker_local = compiled_projectile_attacker_local(class, instructions);
+        for call_index in instructions.iter().enumerate().filter_map(|(index, instruction)| {
+            let (_, name, _) = compiled_instruction_member(class, instruction)?;
+            matches!(name.as_str(), "dealTrueDamage" | "dealMaxHealth").then_some(index)
+        }) {
+            if let Some(rule) = compiled_projectile_impact_rule(
+                class, instructions, 0, call_index, 0, attacker_local
+            ) {
+                rules.push(rule);
+            }
         }
     }
-    if rules.is_empty() && split_behavior.is_none() {
+    if rules.is_empty() && split_behavior.is_none() && area_radius.is_none() && area_effects.is_empty() {
         return None;
     }
     rules.dedup_by(|left, right| {
@@ -1842,7 +2097,11 @@ pub(crate) fn compiled_projectile_impact_profile(
                 - right.true_damage_multiplier.unwrap_or(0.0)).abs() < 0.0001
     });
     Some(ProjectileImpactProfile {
-        area_radius, rules, boost_negative_effects_on_hit: false, return_behavior: None,
+        area_radius,
+        area_effects,
+        rules,
+        boost_negative_effects_on_hit: false,
+        return_behavior: None,
         block_impact_only: false,
         accumulate_pierced_targets: false,
         excluded_entity_class: None,
@@ -1941,10 +2200,36 @@ pub(crate) fn recover_projectile_records(
             "entityfireball", "entitylargefireball", "largefireball", "fireball",
         ].iter().any(|token| superclass.contains(token))
             || projectile_class.contains("fireball");
-        let is_throwable = [
+        let known_throwable = [
             "entitythrowable", "entitybasethrowable", "throwableitemprojectile",
             "throwableprojectile", "entitysnowball", "entityegg", "entityenderpearl",
         ].iter().any(|token| superclass.contains(token));
+        // Some legacy mods implement their own Entity projectile instead of extending
+        // EntityThrowable. Recover those only when an item actually constructs them
+        // and their class provides a collision callback, avoiding generic entity false positives.
+        let has_source_impact = Regex::new(r"(?is)\b(?:func_70184_a|onImpact|onHit)\s*\(")
+            .ok().is_some_and(|pattern| pattern.is_match(&source.source_text));
+        let has_compiled_impact = compiled_class_path(class_files, &source.class_name)
+            .and_then(|path| fs::read(path).ok())
+            .and_then(|bytes| crate::bytecode::ClassFile::parse(&bytes).ok())
+            .is_some_and(|class| class.methods.iter().any(|method| {
+                matches!(method.name.as_str(), "func_70184_a" | "onImpact" | "onHit")
+            }));
+        let source_class = source.class_name.rsplit(['/', '.']).next().unwrap_or(&source.class_name);
+        let referenced_by_equipment = equipment.iter().any(|item| {
+            if !item.source_text.is_empty() && Regex::new(&format!(
+                r"(?is)\bnew\s+{}\s*\(",
+                regex::escape(source_class)
+            )).ok().is_some_and(|pattern| pattern.is_match(&item.source_text)) {
+                return true;
+            }
+            compiled_class_path(class_files, &item.class_name)
+                .and_then(|path| compiled_item_projectile_use_offset(path, &source.class_name))
+                .is_some()
+        });
+        let custom_entity_projectile = !is_arrow && !known_throwable && !is_fireball
+            && (has_source_impact || has_compiled_impact) && referenced_by_equipment;
+        let is_throwable = known_throwable || custom_entity_projectile;
         if !is_arrow && !is_throwable && !is_fireball {
             continue;
         }
@@ -1997,7 +2282,7 @@ pub(crate) fn recover_projectile_records(
             if let Ok(bytes) = fs::read(path) {
                 if let Ok(class) = crate::bytecode::ClassFile::parse(&bytes) {
                     if impact.is_none() {
-                        impact = compiled_projectile_impact_profile(&class);
+                        impact = compiled_projectile_impact_profile_with_effects(&class, effect_registry_names);
                     }
                     if return_behavior.is_none() {
                         return_behavior = compiled_projectile_return_profile(&class);
@@ -2010,6 +2295,7 @@ pub(crate) fn recover_projectile_records(
         {
             impact = Some(ProjectileImpactProfile {
                 area_radius: None,
+                area_effects: Vec::new(),
                 rules: vec![
                     ProjectileImpactRule {
                         form: 0, divisor: 1, multiplier: 1.0, additional_target_multiplier: 0.0,
@@ -2042,7 +2328,7 @@ pub(crate) fn recover_projectile_records(
         }
         if let Some(return_profile) = return_behavior {
             let profile = impact.get_or_insert_with(|| ProjectileImpactProfile {
-                area_radius: None, rules: Vec::new(),
+                area_radius: None, area_effects: Vec::new(), rules: Vec::new(),
                 boost_negative_effects_on_hit: false, return_behavior: None,
                 block_impact_only: false, accumulate_pierced_targets: false,
                 excluded_entity_class: None, selection_patterns: Vec::new(),
