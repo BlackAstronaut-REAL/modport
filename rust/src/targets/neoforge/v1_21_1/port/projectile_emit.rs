@@ -742,7 +742,6 @@ pub(super) fn generate_projectile_impact_methods(projectile: &ProjectileRecord) 
 {boost_method}
 {on_hit}"#,
         rules=if rules.is_empty() { "        // No source-backed form rules were recovered.".to_owned() } else { rules },
-        area_effect_calls=area_effect_calls,
         true_damage_call=true_damage_call,
         max_health_call=max_health_call,
         boost_method=boost_method,
