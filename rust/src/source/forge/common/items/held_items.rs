@@ -976,7 +976,22 @@ fn compiled_held_plan_with_blocks(
         compiled_item_stack_mode_state(class, &use_helper_bodies);
     let use_on_block = compiled_item_block_placement(class, blocks);
     let inventory_tick = compiled_method(class, &["onUpdate", "func_77663_a"])
-        .and_then(|method| compiled_inventory_tick_plan(class, method));
+        .and_then(|method| compiled_inventory_tick_plan(class, method))
+        .or_else(|| {
+            let update_helpers = compiled_item_method_call_graph(class, &["onUpdate", "func_77663_a"]);
+            let (boolean_tag, boolean_default, integer_tag, integer_step, integer_wrap, _, _) =
+                compiled_item_stack_mode_state(class, &update_helpers);
+            if boolean_tag.is_none() && integer_tag.is_none() { return None; }
+            Some(LegacyInventoryTickPlan {
+                boolean_tag,
+                boolean_default,
+                integer_tag,
+                integer_step,
+                integer_wrap,
+                interval_ticks: 1,
+                requires_player: false,
+            })
+        });
     let use_sound = use_method.and_then(|method| compiled_sound_call(class, method));
     let finish_method = compiled_method(class, &["onItemUseFinish", "func_77654_b", "finishUsingItem"]);
     let finish_names = finish_method.map(|method| compiled_method_names(class, method)).unwrap_or_default();
