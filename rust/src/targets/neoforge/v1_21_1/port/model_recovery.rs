@@ -425,7 +425,7 @@ pub(super) fn legacy_projectile_renderer_rotations(source: &str) -> Vec<[f32; 4]
 
 #[cfg(test)]
 mod projectile_renderer_tests {
-    use super::legacy_projectile_renderer_rotations;
+    use super::{legacy_projectile_renderer_rotations, legacy_projectile_renderer_texture_refs};
 
     #[test]
     fn recovers_static_projectile_model_rotations_from_renderer_code() {
