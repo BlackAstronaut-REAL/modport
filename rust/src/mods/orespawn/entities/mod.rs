@@ -7,3 +7,4 @@ pub mod spawn_rules;
 pub mod stats;
 pub mod bosses;
 pub mod spider_robot;
+pub mod zoo_items;

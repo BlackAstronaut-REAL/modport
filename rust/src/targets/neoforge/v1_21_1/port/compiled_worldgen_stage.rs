@@ -451,6 +451,11 @@ match crate::mods::orespawn::entities::stats::write(output_root, &target_package
                     Ok(_) => warnings.push("Mod-specific: OreSpawn giant robot spider legs, mounting and driving added.".to_owned()),
                     Err(error) => warnings.push(format!("Could not add robot spider behaviour: {error:#}")),
                 }
+                match crate::mods::orespawn::entities::zoo_items::write(output_root, &target_package, &target_mod_id) {
+                    Ok(0) => {}
+                    Ok(_) => warnings.push("Mod-specific: OreSpawn Zoo Keeper and Zoo Cage items now do their original jobs.".to_owned()),
+                    Err(error) => warnings.push(format!("Could not add zoo items: {error:#}")),
+                }
                 match crate::mods::orespawn::miners_dream::write_royal_drop_blacklist(output_root, &target_package, &target_mod_id) {
                     Ok(0) => {}
                     Ok(_) => warnings.push("Mod-specific: OreSpawn /royaldrops blacklist command to keep chosen items out of the King's random drops.".to_owned()),
