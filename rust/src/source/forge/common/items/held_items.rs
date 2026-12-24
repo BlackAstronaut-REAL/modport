@@ -497,7 +497,7 @@ fn source_held_plan_with_blocks(
         held_effect_interval_ticks: interval.max(1),
         use_toggle_boolean_tag,
         use_toggle_default_value,
-        use_consumes_item,
+        use_consumes_item: use_consumes_item || helper_consumes_item,
         use_damage_amount,
         use_integer_mode_tag,
         use_integer_mode_step,
@@ -830,6 +830,134 @@ fn compiled_inventory_tick_plan(
     })
 }
 
+fn compiled_item_member_ref(
+    class: &ClassFile,
+    instruction: &crate::bytecode::Instruction,
+) -> Option<(String, String, String)> {
+    if !matches!(instruction.opcode, 0xb6..=0xb9) || instruction.operands.len() < 2 {
+        return None;
+    }
+    let cp_index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+    let (owner, name, descriptor) = class.member_reference(cp_index)?;
+    Some((owner.to_owned(), name.to_owned(), descriptor.to_owned()))
+}
+
+fn compiled_item_method_call_graph(
+    class: &ClassFile,
+    root_names: &[&str],
+) -> Vec<Vec<crate::bytecode::Instruction>> {
+    let Some(class_owner) = class.this_name() else { return Vec::new(); };
+    let mut pending = class.methods.iter().enumerate()
+        .filter(|(_, method)| root_names.contains(&method.name.as_str()))
+        .map(|(index, _)| (index, 0usize)).collect::<Vec<_>>();
+    let mut visited = BTreeSet::<usize>::new();
+    let mut bodies = Vec::new();
+    while let Some((method_index, depth)) = pending.pop() {
+        if depth > 4 || !visited.insert(method_index) { continue; }
+        let Some(code) = class.methods[method_index].code.as_ref() else { continue; };
+        let Ok(instructions) = decode_instructions(&code.code) else { continue; };
+        for instruction in &instructions {
+            let Some((owner, name, descriptor)) = compiled_item_member_ref(class, instruction) else { continue; };
+            let same_class = owner == class_owner
+                || owner.rsplit('/').next() == class_owner.rsplit('/').next();
+            if !same_class || matches!(name.as_str(), "<init>" | "<clinit>") { continue; }
+            if let Some(target) = class.methods.iter().position(|candidate| {
+                candidate.name == name && candidate.descriptor == descriptor
+            }) {
+                if !visited.contains(&target) { pending.push((target, depth + 1)); }
+            }
+        }
+        bodies.push(instructions);
+    }
+    bodies
+}
+
+fn compiled_item_string_constant_before(
+    class: &ClassFile,
+    instructions: &[crate::bytecode::Instruction],
+    index: usize,
+) -> Option<String> {
+    instructions[..index].iter().rev().take(14).find_map(|instruction| {
+        if !matches!(instruction.opcode, 0x12 | 0x13) { return None; }
+        let cp_index = if instruction.opcode == 0x12 {
+            *instruction.operands.first()? as u16
+        } else {
+            u16::from_be_bytes([*instruction.operands.first()?, *instruction.operands.get(1)?])
+        };
+        class.string_constant(cp_index).map(str::to_owned)
+    })
+}
+
+fn compiled_item_stack_mode_state(
+    class: &ClassFile,
+    bodies: &[Vec<crate::bytecode::Instruction>],
+) -> (Option<String>, Option<bool>, Option<String>, i32, Option<(i32, bool)>, bool, bool) {
+    let mut boolean_writes = BTreeSet::<String>::new();
+    let mut boolean_reads = BTreeSet::<String>::new();
+    let mut integer_writes = BTreeSet::<String>::new();
+    let mut integer_reads = BTreeSet::<String>::new();
+    let mut integer_steps = BTreeMap::<String, i32>::new();
+    let mut default_true = BTreeSet::<String>::new();
+    let mut default_false = BTreeSet::<String>::new();
+    let mut requires_sneaking = false;
+    let mut consumes_item = false;
+
+    for instructions in bodies {
+        for (index, instruction) in instructions.iter().enumerate() {
+            let Some((_, name, _)) = compiled_item_member_ref(class, instruction) else { continue; };
+            if matches!(name.as_str(), "func_70093_af" | "isSneaking" | "isShiftKeyDown") {
+                requires_sneaking = true;
+            }
+            if matches!(name.as_str(), "func_190918_g" | "shrink") {
+                consumes_item = true;
+            }
+            if matches!(name.as_str(), "func_74757_a" | "putBoolean" | "setBoolean") {
+                if let Some(tag) = compiled_item_string_constant_before(class, instructions, index) {
+                    boolean_writes.insert(tag.clone());
+                    if instructions[..index].iter().rev().take(6).any(|candidate| candidate.opcode == 0x04) {
+                        default_true.insert(tag.clone());
+                    } else if instructions[..index].iter().rev().take(6).any(|candidate| candidate.opcode == 0x03) {
+                        default_false.insert(tag.clone());
+                    }
+                }
+            }
+            if matches!(name.as_str(), "func_74767_n" | "getBoolean") {
+                if let Some(tag) = compiled_item_string_constant_before(class, instructions, index) {
+                    boolean_reads.insert(tag);
+                }
+            }
+            if matches!(name.as_str(), "func_74768_a" | "putInt" | "setInteger") {
+                if let Some(tag) = compiled_item_string_constant_before(class, instructions, index) {
+                    integer_writes.insert(tag.clone());
+                    if let Some((math_index, math)) = instructions[..index].iter().enumerate().rev()
+                        .find(|(_, candidate)| matches!(candidate.opcode, 0x60 | 0x64)) {
+                        let amount = instructions[..math_index].iter().rev().take(5)
+                            .find_map(|candidate| int_constant(class, candidate))
+                            .filter(|value| (1..=64).contains(&value.abs()))
+                            .map(|value| if math.opcode == 0x64 { -value.abs() } else { value.abs() });
+                        if let Some(amount) = amount { integer_steps.insert(tag, amount); }
+                    }
+                }
+            }
+            if matches!(name.as_str(), "func_74762_e" | "getInteger" | "getInt") {
+                if let Some(tag) = compiled_item_string_constant_before(class, instructions, index) {
+                    integer_reads.insert(tag);
+                }
+            }
+        }
+    }
+    let boolean_tag = boolean_writes.intersection(&boolean_reads).next().cloned();
+    let integer_tag = integer_writes.intersection(&integer_reads).next().cloned();
+    let boolean_default = boolean_tag.as_ref().and_then(|tag| {
+        if default_true.contains(tag) { Some(true) }
+        else if default_false.contains(tag) { Some(false) }
+        else { None }
+    });
+    let integer_step = integer_tag.as_ref()
+        .and_then(|tag| integer_steps.get(tag).copied()).unwrap_or(0);
+    (boolean_tag, boolean_default, integer_tag, integer_step, None, requires_sneaking, consumes_item)
+}
+
 fn compiled_held_plan_with_blocks(
     class: &ClassFile,
     registry_name: &str,
@@ -842,6 +970,10 @@ fn compiled_held_plan_with_blocks(
     let interval = held_method.map(|method| compiled_interval(class, method)).unwrap_or(60);
 
     let use_method = compiled_method(class, &["func_77659_a", "onItemRightClick", "use"]);
+    let use_helper_bodies = compiled_item_method_call_graph(class, &["func_77659_a", "onItemRightClick", "use"]);
+    let (use_toggle_boolean_tag, use_toggle_default_value, use_integer_mode_tag,
+        use_integer_mode_step, use_integer_mode_wrap, _mode_requires_sneaking, helper_consumes_item) =
+        compiled_item_stack_mode_state(class, &use_helper_bodies);
     let use_on_block = compiled_item_block_placement(class, blocks);
     let inventory_tick = compiled_method(class, &["onUpdate", "func_77663_a"])
         .and_then(|method| compiled_inventory_tick_plan(class, method));
@@ -939,6 +1071,7 @@ fn compiled_held_plan_with_blocks(
         use_sound.is_none() && effect_field.is_none() && held_effect_tag.is_none()
             && cooldown_ticks == 0 && !use_consumes_item && use_damage_amount == 0
             && use_on_block.is_none() && inventory_tick.is_none()
+            && use_toggle_boolean_tag.is_none() && use_integer_mode_tag.is_none()
             && finish_effect_field.is_none() && !finish_consumes_item
     ) {
         return None;
@@ -969,9 +1102,9 @@ fn compiled_held_plan_with_blocks(
         use_toggle_default_value: None,
         use_consumes_item,
         use_damage_amount,
-        use_integer_mode_tag: None,
-        use_integer_mode_step: 0,
-        use_integer_mode_wrap: None,
+        use_integer_mode_tag,
+        use_integer_mode_step,
+        use_integer_mode_wrap,
         use_on_block,
         inventory_tick,
         finish_effect_field,
