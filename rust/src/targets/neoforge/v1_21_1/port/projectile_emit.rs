@@ -235,6 +235,11 @@ public class {class_name} extends {parent_class} {{
     } else {
         ""
     };
+    // Keep zero-degree values as 0.0F to preserve readable generated Java, and
+    // format nonzero offsets with the same numeric literal helper as other emitters.
+    let pitch_offset = crate::targets::neoforge::v1_21_1::runtime::java::java_float_literal(
+        profile.pitch_offset
+    );
     let form_setup = profile.random_weapon_form_bound
         .map(|bound| format!("projectile.setWeaponForm(level.getRandom().nextInt({bound}));"))
         .or_else(|| profile.weapon_form.map(|form| format!("projectile.setWeaponForm({form});")))
@@ -268,7 +273,7 @@ public class {class_name} extends {parent_class} {{
                 {upgrade_setup}
                 {split_setup}
                 {essence_setup}projectile.shootFromRotation(
-                    player, player.getXRot(), player.getYRot(), {pitch_offset}F, {velocity}F, {inaccuracy}F
+                    player, player.getXRot(), player.getYRot(), {pitch_offset}, {velocity}F, {inaccuracy}F
                 );
                 projectile.setDeltaMovement(projectile.getDeltaMovement().add(player.getDeltaMovement()));
                 projectile.hasImpulse = true;
@@ -283,7 +288,7 @@ public class {class_name} extends {parent_class} {{
 "#,
         shot_count=profile.shot_count,
         velocity=profile.velocity,
-        pitch_offset=profile.pitch_offset,
+        pitch_offset=pitch_offset,
         inaccuracy=profile.inaccuracy,
         cooldown_ticks=profile.cooldown_ticks,
         return_state_setup=return_state_setup,

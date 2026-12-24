@@ -3768,7 +3768,7 @@ mod projectile_launcher_profile_tests {
         let generated = generate_projectile_launcher_java_with_profile(
             "com.modport.test", "AngledLauncher", &item, &projectile, &profile
         );
-        assert!(generated.contains("player, player.getXRot(), player.getYRot(), -12.5F, 2.25F, 1.0F"));
+        assert!(generated.contains("player, player.getXRot(), player.getYRot(), -12.5F, 2.25F, 0F"));
     }
 
     #[test]

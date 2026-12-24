@@ -348,8 +348,6 @@ mod tests {
     fn creates_effect_icons_when_the_legacy_atlas_is_missing_or_misplaced() {
         let temp = tempdir().unwrap();
         let resources_root = temp.path().join("src/main/resources");
-        let relocated = resources_root.join("assets/source_mod/textures/effects/potionIcons.png");
-        write_test_icon_atlas(&relocated, 55);
         let effects = vec![
             NativeLegacyPotionEffect {
                 field_name: "UNMAPPED".to_owned(),

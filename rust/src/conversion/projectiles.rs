@@ -547,9 +547,12 @@ pub(crate) fn projectile_impact_profile_with_effects(
     ).ok()?;
     let body_open = source[signature_end..].find('{')
         .map(|offset| signature_end + offset)?;
-    let (body, _) = crate::source::java::extract_balanced(
+    let (raw_body, _) = crate::source::java::extract_balanced(
         &source, body_open, '{', '}'
     ).ok()?;
+    // Many projectile classes delegate their impact logic to private helpers.
+    // Follow those calls before recovering area checks and effects.
+    let body = expand_projectile_impact_helpers(&source, &raw_body);
 
     let has_any = |needles: &[&str]| needles.iter().any(|needle| body.contains(*needle));
     let boost_negative_effects_on_hit = has_any(&["getActiveEffects", "func_70651_bq"])
