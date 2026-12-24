@@ -98,16 +98,19 @@ let legacy_effect_fields: BTreeSet<String> = legacy_potion_effects.iter()
     .filter(|effect| !effect.field_name.trim().is_empty())
     .map(|effect| effect.field_name.clone())
     .collect();
-let mut legacy_held_items = crate::source::forge::common::items::held_items::scan_legacy_held_items(
-    roots, &equipment, &legacy_effect_fields
+let mut legacy_held_items = crate::source::forge::common::items::held_items::scan_legacy_held_items_with_blocks(
+    roots, &equipment, &legacy_effect_fields, &block_sources
 );
 legacy_held_items.retain(|plan| item_records.iter().any(|item| item.id == plan.registry_name));
 if !legacy_held_items.is_empty() {
     warnings.push(format!(
-        "Recovered {} registered IHeldTick item behavior(s), including {} held-item sound(s) and {} use-triggered sound/effect action(s).",
+        "Recovered {} registered item interaction/lifecycle adapter(s), including {} held-tick sound(s), {} right-click action(s), and {} block-placement hook(s).",
         legacy_held_items.len(),
         legacy_held_items.iter().filter(|plan| plan.held_sound_id.is_some()).count(),
-        legacy_held_items.iter().filter(|plan| plan.use_sound_id.is_some() || plan.effect_field.is_some()).count()
+        legacy_held_items.iter().filter(|plan| plan.use_sound_id.is_some() || plan.effect_field.is_some()
+            || plan.use_toggle_boolean_tag.is_some() || plan.use_integer_mode_tag.is_some()
+            || plan.use_consumes_item || plan.use_damage_amount > 0).count(),
+        legacy_held_items.iter().filter(|plan| plan.use_on_block.is_some()).count()
     ));
     warnings.extend(legacy_held_items.iter().flat_map(|plan| plan.warnings.iter().cloned()));
 }

@@ -44,7 +44,17 @@ pub struct LegacyHeldItemPlan {
     pub use_integer_mode_tag: Option<String>,
     pub use_integer_mode_step: i32,
     pub use_integer_mode_wrap: Option<(i32, bool)>,
+    pub use_on_block: Option<LegacyItemBlockPlacement>,
     pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LegacyItemBlockPlacement {
+    pub block_registry_name: String,
+    pub place_adjacent_to_clicked_face: bool,
+    pub require_air: bool,
+    pub consumes_item: bool,
+    pub damage_amount: u32,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -142,13 +152,101 @@ fn legacy_vanilla_effect_id(field: &str) -> Option<&'static str> {
     }
 }
 
-fn source_held_plan(
+
+fn compact_item_source_name(value: &str) -> String {
+    value.chars().filter(|ch| ch.is_ascii_alphanumeric())
+        .flat_map(char::to_lowercase).collect()
+}
+
+fn legacy_registered_block_for_field<'a>(
+    field: &str,
+    blocks: &'a [crate::source::forge::common::blocks::source::BlockSource],
+) -> Option<&'a crate::source::forge::common::blocks::source::BlockSource> {
+    let field = field.strip_prefix("BLOCK_").unwrap_or(field);
+    let wanted = compact_item_source_name(field);
+    blocks.iter().find(|block| {
+        let registry = block.registry_name.rsplit(':').next().unwrap_or(&block.registry_name);
+        let class = block.class_name.rsplit(['/', '.']).next().unwrap_or(&block.class_name);
+        let class = class.strip_prefix("Block").unwrap_or(class);
+        compact_item_source_name(registry) == wanted
+            || compact_item_source_name(class) == wanted
+            || compact_item_source_name(&block.class_name) == compact_item_source_name(field)
+    })
+}
+
+fn source_item_block_placement(
+    source: &str,
+    blocks: &[crate::source::forge::common::blocks::source::BlockSource],
+) -> Option<LegacyItemBlockPlacement> {
+    if blocks.is_empty() { return None; }
+    let source = crate::source::java::strip_java_comments(source);
+    let calls = Regex::new(r"(?is)\b(?:setBlockState|func_180501_a)\s*\(").ok()?;
+    let body = ["onItemUseFirst", "onItemUse"].iter()
+        .find_map(|name| method_body(&source, &[*name]).filter(|body| calls.is_match(body)))?;
+    let state_ref = Regex::new(
+        r"(?is)\b(?:BlockInit|BlocksInit)\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)"
+    ).ok()?;
+    for matched in calls.find_iter(&body) {
+        let open = matched.end().checked_sub(1)?;
+        let Ok((arguments, _)) = crate::source::java::extract_balanced(&body, open, '(', ')') else { continue; };
+        let arguments = crate::source::java::split_top_level(&arguments, ',');
+        let Some(state) = arguments.get(1) else { continue; };
+        let Some(field) = state_ref.captures(state)
+            .and_then(|capture| capture.get(1))
+            .map(|value| value.as_str()) else { continue; };
+        let Some(block) = legacy_registered_block_for_field(field, blocks) else { continue; };
+        let position = arguments.first().map(String::as_str).unwrap_or_default();
+        let place_adjacent_to_clicked_face = position.contains(".offset(")
+            || position.contains(".relative(")
+            || position.contains("func_177972_a")
+            || body.contains(".offset(")
+            || body.contains(".relative(")
+            || body.contains("func_177972_a");
+        let require_air = Regex::new(r"(?is)\b(?:isAirBlock|isEmptyBlock|isAir)\s*\(")
+            .ok().is_some_and(|pattern| pattern.is_match(&body));
+        let consumes_item = Regex::new(
+            r"(?is)(?:func_190918_g|shrink)\s*\(\s*1\s*\)|\.stackSize\s*(?:--|-=\s*1)"
+        ).ok().is_some_and(|pattern| pattern.is_match(&body));
+        let damage_amount = Regex::new(
+            r"(?is)(?:damageItem|func_77972_a|attemptDamageItem)\s*\(\s*(\d+)"
+        ).ok().and_then(|pattern| pattern.captures(&body))
+            .and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<u32>().ok())
+            .filter(|value| (1..=10_000).contains(value)).unwrap_or(0);
+        let conditions = Regex::new(r"(?is)\bif\s*\(").ok()?;
+        let unsupported_condition = conditions.find_iter(&body).any(|condition| {
+            let Some(open) = condition.end().checked_sub(1) else { return true; };
+            let Ok((expression, _)) = crate::source::java::extract_balanced(&body, open, '(', ')') else {
+                return true;
+            };
+            let lower = expression.to_ascii_lowercase();
+            let supported_side = lower.contains("isremote") || lower.contains("isclientside")
+                || lower.contains("field_72995_k");
+            let supported_air = lower.contains("isairblock") || lower.contains("isemptyblock")
+                || lower.contains("isair");
+            !(supported_side || supported_air)
+        });
+        if unsupported_condition { continue; }
+        return Some(LegacyItemBlockPlacement {
+            block_registry_name: block.registry_name.clone(),
+            place_adjacent_to_clicked_face,
+            require_air,
+            consumes_item,
+            damage_amount,
+        });
+    }
+    None
+}
+
+fn source_held_plan_with_blocks(
     registry_name: &str,
     class_name: &str,
     source: &str,
     effect_fields: &BTreeSet<String>,
+    blocks: &[crate::source::forge::common::blocks::source::BlockSource],
 ) -> Option<LegacyHeldItemPlan> {
     let source = crate::source::java::strip_java_comments(source);
+    let use_on_block = source_item_block_placement(&source, blocks);
     let has_held_tick = source.contains("IHeldTick") || source.contains("heldTick");
     let held_body = method_body(&source, &["heldTick"]).unwrap_or_default();
     let held_sound = sound_call(&held_body);
@@ -254,7 +352,7 @@ fn source_held_plan(
     let has_use_behavior = !use_body.is_empty() && (
         use_sound.is_some() || effect_field.is_some() || use_requires_bar_hidden
             || use_toggle_boolean_tag.is_some() || use_consumes_item || use_damage_amount > 0
-            || use_integer_mode_tag.is_some()
+            || use_integer_mode_tag.is_some() || use_on_block.is_some()
     );
     if !has_held_tick && !has_use_behavior {
         return None;
@@ -314,8 +412,18 @@ fn source_held_plan(
         use_integer_mode_tag,
         use_integer_mode_step,
         use_integer_mode_wrap,
+        use_on_block,
         warnings,
     })
+}
+
+fn source_held_plan(
+    registry_name: &str,
+    class_name: &str,
+    source: &str,
+    effect_fields: &BTreeSet<String>,
+) -> Option<LegacyHeldItemPlan> {
+    source_held_plan_with_blocks(registry_name, class_name, source, effect_fields, &[])
 }
 
 fn simple_class_name(value: &str) -> &str {
@@ -605,6 +713,7 @@ fn compiled_held_plan(
         use_integer_mode_tag: None,
         use_integer_mode_step: 0,
         use_integer_mode_wrap: None,
+        use_on_block: None,
         warnings,
     })
 }
@@ -614,13 +723,22 @@ pub fn scan_legacy_held_items(
     equipment: &[EquipmentSource],
     effect_fields: &BTreeSet<String>,
 ) -> Vec<LegacyHeldItemPlan> {
+    scan_legacy_held_items_with_blocks(roots, equipment, effect_fields, &[])
+}
+
+pub fn scan_legacy_held_items_with_blocks(
+    roots: &[PathBuf],
+    equipment: &[EquipmentSource],
+    effect_fields: &BTreeSet<String>,
+    blocks: &[crate::source::forge::common::blocks::source::BlockSource],
+) -> Vec<LegacyHeldItemPlan> {
     let compiled = crate::discovery::compiled_registry::scan_compiled_registrations(roots).ok();
     let classes = compiled.as_ref().map(|index| class_index(&index.parsed_classes)).unwrap_or_default();
     let mut found = BTreeMap::<String, LegacyHeldItemPlan>::new();
 
     for item in equipment.iter().filter(|source| source.element_type == "item") {
-        if let Some(plan) = source_held_plan(
-            &item.registry_name, &item.class_name, &item.source_text, effect_fields
+        if let Some(plan) = source_held_plan_with_blocks(
+            &item.registry_name, &item.class_name, &item.source_text, effect_fields, blocks
         ) {
             found.entry(item.registry_name.clone()).or_insert(plan);
             continue;
@@ -1047,10 +1165,15 @@ pub fn generate_held_item_java(
     if plan.held_effect_registry_id.is_some() {
         imports.push_str("import net.minecraft.world.effect.MobEffects;\nimport net.minecraft.world.effect.MobEffectInstance;\n");
     }
+    if plan.use_on_block.is_some() {
+        imports.push_str(&format!("import {package}.registry.ModBlocks;\n"));
+        imports.push_str("import net.minecraft.core.BlockPos;\nimport net.minecraft.world.InteractionResult;\nimport net.minecraft.world.item.context.UseOnContext;\n");
+    }
     if dynamic_lore_tag.is_some() || plan.use_integer_mode_tag.is_some() {
         imports.push_str("import net.minecraft.core.component.DataComponents;\nimport net.minecraft.nbt.CompoundTag;\nimport net.minecraft.world.item.component.CustomData;\nimport net.minecraft.world.item.component.CustomModelData;\n");
     }
-    if plan.use_damage_amount > 0 {
+    if plan.use_damage_amount > 0
+        || plan.use_on_block.as_ref().is_some_and(|placement| placement.damage_amount > 0) {
         imports.push_str("import net.minecraft.world.entity.LivingEntity;\n");
     }
     if !lore.is_empty() || plan.use_integer_mode_tag.is_some() {
@@ -1168,6 +1291,40 @@ pub fn generate_held_item_java(
         damage_call=damage_call, consume_call=consume_call)
     } else { String::new() };
 
+    let use_on_block_method = plan.use_on_block.as_ref().map(|placement| {
+        let block_id = placement.block_registry_name.rsplit(':').next()
+            .unwrap_or(&placement.block_registry_name);
+        let block_field = java_field_name(block_id, "BLOCK");
+        let target = if placement.place_adjacent_to_clicked_face {
+            "context.getClickedPos().relative(context.getClickedFace())"
+        } else {
+            "context.getClickedPos()"
+        };
+        let air_guard = if placement.require_air {
+            "if (!level.isEmptyBlock(target)) return InteractionResult.PASS;\n"
+        } else { "" };
+        let consume = if placement.consumes_item { "            stack.shrink(1);\n" } else { "" };
+        let damage = if placement.damage_amount > 0 {
+            format!(
+                "            if (player == null) return InteractionResult.PASS;\n            stack.hurtAndBreak({}, player, LivingEntity.getSlotForHand(context.getHand()));\n",
+                placement.damage_amount
+            )
+        } else { String::new() };
+        format!(r#"
+    @Override
+    public InteractionResult useOn(UseOnContext context) {{
+        Level level = context.getLevel();
+        if (level.isClientSide()) return InteractionResult.SUCCESS;
+        Player player = context.getPlayer();
+        ItemStack stack = context.getItemInHand();
+        BlockPos target = {target};
+{air_guard}        if (!level.setBlock(target, ModBlocks.{block_field}.get().defaultBlockState(), 3)) return InteractionResult.PASS;
+{damage}{consume}        return InteractionResult.SUCCESS;
+    }}
+"#, target=target, air_guard=air_guard, block_field=block_field,
+            damage=damage, consume=consume)
+    }).unwrap_or_default();
+
     let dynamic_lore = dynamic_lore_tag.and_then(|tag| {
         dynamic_lore_state_pair(lore).map(|(active, inactive)| (tag.clone(), active, inactive))
     });
@@ -1217,7 +1374,7 @@ public class {class_name} extends Item implements LegacyHeldItem {{
     public {class_name}(Item.Properties properties) {{
         super(properties);
     }}
-{held_method}{use_method}{lore_method}}}
+{held_method}{use_method}{use_on_block_method}{lore_method}}}
 "#)
 }
 
@@ -1400,6 +1557,49 @@ mod tests {
         assert!(generated.contains("stack.shrink(1)"));
         assert!(generated.contains("stack.hurtAndBreak(2, player, LivingEntity.getSlotForHand(hand))"));
         assert!(generated.contains("Mode: "));
+    }
+
+    #[test]
+    fn recovers_generic_on_item_use_block_placement_and_emits_use_on() {
+        let item_source = r#"
+            public class ItemStoneCrafter extends Item {
+                public boolean onItemUse(EntityPlayer player, World world, BlockPos pos,
+                        EnumHand hand, EnumFacing facing, float hitX, float hitY, float hitZ) {
+                    BlockPos target = pos.offset(facing);
+                    ItemStack stack = player.getHeldItem(hand);
+                    if (world.isAirBlock(target)) {
+                        world.setBlockState(target, BlockInit.REINFORCED_BLOCK.getDefaultState());
+                        stack.stackSize--;
+                        return true;
+                    }
+                    return false;
+                }
+            }
+        "#;
+        let blocks = vec![crate::source::forge::common::blocks::source::BlockSource {
+            class_name: "BlockReinforcedBlock".to_owned(),
+            superclass: "Block".to_owned(),
+            registry_name: "lostinfinity:reinforced_block".to_owned(),
+            source_path: "BlockReinforcedBlock.java".to_owned(),
+            source_text: String::new(),
+        }];
+        let plan = source_held_plan_with_blocks(
+            "stone_crafter", "ItemStoneCrafter", item_source, &BTreeSet::new(), &blocks
+        ).expect("onItemUse placement adapter");
+        let placement = plan.use_on_block.expect("registered block placement");
+        assert_eq!(placement.block_registry_name, "lostinfinity:reinforced_block");
+        assert!(placement.place_adjacent_to_clicked_face);
+        assert!(placement.require_air);
+        assert!(placement.consumes_item);
+
+        let generated = generate_held_item_java(
+            "com.example", "HeldStoneCrafter", &plan, &[]
+        );
+        assert!(generated.contains("InteractionResult useOn(UseOnContext context)"));
+        assert!(generated.contains("context.getClickedPos().relative(context.getClickedFace())"));
+        assert!(generated.contains("ModBlocks.BLOCK_REINFORCED_BLOCK.get().defaultBlockState()"));
+        assert!(generated.contains("if (!level.isEmptyBlock(target)) return InteractionResult.PASS;"));
+        assert!(generated.contains("stack.shrink(1)"));
     }
 
     #[test]
