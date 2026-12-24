@@ -2198,7 +2198,7 @@ mod tests {
 
     #[test]
     fn wires_compiled_sneak_guard_and_helper_stack_consumption_into_use_adapter() {
-        use crate::bytecode::{AttributeInfo, CodeAttribute, ConstantPoolEntry, MemberInfo};
+        use crate::bytecode::{CodeAttribute, ConstantPoolEntry, MemberInfo};
 
         let mut pool = vec![None; 19];
         pool[1] = Some(ConstantPoolEntry::Utf8("test/ItemCompiledHelper".into()));
@@ -2245,7 +2245,7 @@ mod tests {
                     0x2a, 0x04, 0xb6, 0x00, 0x12, 0xb1, // stack.shrink(1)
                 ]),
             ],
-            attributes: Vec::<AttributeInfo>::new(),
+            attributes: Vec::new(),
             bootstrap_methods: Vec::new(),
         };
         let plan = compiled_held_plan(
