@@ -787,17 +787,17 @@ pub(super) fn generate_projectile_split_methods(
         let offset = child_spawn.spawn_height_offset;
         let direction_setup = if child_spawn.randomized_spawn_direction {
             format!(
-                "                var childMotion{index} = this.getDeltaMovement().normalize()\\n                    .xRot((float)(this.getRandom().nextDouble() * Math.PI * 2.0D - Math.PI / 4.0D))\\n                    .yRot((float)(this.getRandom().nextDouble() * Math.PI * 2.0D - Math.PI / 4.0D));\\n",
+                "                var childMotion{index} = this.getDeltaMovement().normalize()\n                    .xRot((float)(this.getRandom().nextDouble() * Math.PI * 2.0D - Math.PI / 4.0D))\n                    .yRot((float)(this.getRandom().nextDouble() * Math.PI * 2.0D - Math.PI / 4.0D));\n",
                 index=spawn_index
             )
         } else {
-            format!("                var childMotion{index} = this.getDeltaMovement();\\n", index=spawn_index)
+            format!("                var childMotion{index} = this.getDeltaMovement();\n", index=spawn_index)
         };
         let radius = child_spawn.randomized_spawn_offset_radius;
         let motion_scale = child_spawn.spawn_motion_offset_scale;
         let position = if radius > 0.0 {
             format!(
-                "                child{index}.setPos(this.getX() + childMotion{index}.x * {motion_scale}D + (this.getRandom().nextDouble() * 2.0D - 1.0D) * {radius}D,\\n                    this.getY() + {offset}D + (this.getRandom().nextDouble() * 2.0D - 1.0D) * {radius}D,\\n                    this.getZ() + childMotion{index}.z * {motion_scale}D + (this.getRandom().nextDouble() * 2.0D - 1.0D) * {radius}D);\\n",
+                "                child{index}.setPos(this.getX() + childMotion{index}.x * {motion_scale}D + (this.getRandom().nextDouble() * 2.0D - 1.0D) * {radius}D,\n                    this.getY() + {offset}D + (this.getRandom().nextDouble() * 2.0D - 1.0D) * {radius}D,\n                    this.getZ() + childMotion{index}.z * {motion_scale}D + (this.getRandom().nextDouble() * 2.0D - 1.0D) * {radius}D);\n",
                 index=spawn_index,
                 motion_scale=motion_scale,
                 offset=offset,
@@ -805,14 +805,14 @@ pub(super) fn generate_projectile_split_methods(
             )
         } else {
             format!(
-                "                child{index}.setPos(this.getX() + childMotion{index}.x * {motion_scale}D, this.getY() + {offset}D, this.getZ() + childMotion{index}.z * {motion_scale}D);\\n",
+                "                child{index}.setPos(this.getX() + childMotion{index}.x * {motion_scale}D, this.getY() + {offset}D, this.getZ() + childMotion{index}.z * {motion_scale}D);\n",
                 index=spawn_index,
                 motion_scale=motion_scale,
                 offset=offset
             )
         };
         child_spawn_calls.push_str(&format!(
-            "        if (this.tickCount % {interval} == 0 && this.getOwner() != null) {{\\n            for (int childIndex{index} = 0; childIndex{index} < {count}; childIndex{index}++) {{\\n                {child_class} child{index} = new {child_class}(ModEntities.{child_field}.get(), this.level());\\n                child{index}.setOwner(this.getOwner());\\n{direction_setup}{position}                child{index}.shoot(childMotion{index}.x, childMotion{index}.y, childMotion{index}.z, {velocity}F, {inaccuracy}F);\\n                child{index}.hasImpulse = true;\\n                this.level().addFreshEntity(child{index});\\n            }}\\n        }}\\n",
+            "        if (this.tickCount % {interval} == 0 && this.getOwner() != null) {{\n            for (int childIndex{index} = 0; childIndex{index} < {count}; childIndex{index}++) {{\n                {child_class} child{index} = new {child_class}(ModEntities.{child_field}.get(), this.level());\n                child{index}.setOwner(this.getOwner());\n{direction_setup}{position}                child{index}.shoot(childMotion{index}.x, childMotion{index}.y, childMotion{index}.z, {velocity}F, {inaccuracy}F);\n                child{index}.hasImpulse = true;\n                this.level().addFreshEntity(child{index});\n            }}\n        }}\n",
             interval=child_spawn.interval_ticks.max(1),
             index=spawn_index,
             count=child_spawn.child_count.max(1),
