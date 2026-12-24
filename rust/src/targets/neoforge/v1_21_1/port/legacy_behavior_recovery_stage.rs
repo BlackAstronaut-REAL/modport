@@ -104,14 +104,15 @@ let mut legacy_held_items = crate::source::forge::common::items::held_items::sca
 legacy_held_items.retain(|plan| item_records.iter().any(|item| item.id == plan.registry_name));
 if !legacy_held_items.is_empty() {
     warnings.push(format!(
-        "Recovered {} registered item interaction/lifecycle adapter(s), including {} held-tick sound(s), {} use-action adapter(s), {} block-placement hook(s), and {} finish-use adapter(s).",
+        "Recovered {} registered item interaction/lifecycle adapter(s), including {} held-tick sound(s), {} use-action adapter(s), {} block-placement hook(s), {} finish-use adapter(s), and {} inventory-state tick adapter(s).",
         legacy_held_items.len(),
         legacy_held_items.iter().filter(|plan| plan.held_sound_id.is_some()).count(),
         legacy_held_items.iter().filter(|plan| plan.use_sound_id.is_some() || plan.effect_field.is_some()
             || plan.use_toggle_boolean_tag.is_some() || plan.use_integer_mode_tag.is_some()
             || plan.use_consumes_item || plan.use_damage_amount > 0).count(),
         legacy_held_items.iter().filter(|plan| plan.use_on_block.is_some()).count(),
-        legacy_held_items.iter().filter(|plan| plan.finish_effect_field.is_some() || plan.finish_consumes_item).count()
+        legacy_held_items.iter().filter(|plan| plan.finish_effect_field.is_some() || plan.finish_consumes_item).count(),
+        legacy_held_items.iter().filter(|plan| plan.inventory_tick.is_some()).count()
     ));
     let placement_items = legacy_held_items.iter()
         .filter(|plan| plan.use_on_block.is_some())
@@ -131,6 +132,16 @@ if !legacy_held_items.is_empty() {
         warnings.push(format!(
             "Generic Item#finishUsingItem effect/consumption adapter emitted for: {}.",
             finish_items.join(", ")
+        ));
+    }
+    let inventory_tick_items = legacy_held_items.iter()
+        .filter(|plan| plan.inventory_tick.is_some())
+        .map(|plan| plan.registry_name.clone())
+        .collect::<Vec<_>>();
+    if !inventory_tick_items.is_empty() {
+        warnings.push(format!(
+            "Generic Item#inventoryTick stack-state adapter emitted for: {}.",
+            inventory_tick_items.join(", ")
         ));
     }
     warnings.extend(legacy_held_items.iter().flat_map(|plan| plan.warnings.iter().cloned()));

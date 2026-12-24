@@ -45,6 +45,8 @@ pub struct LegacyHeldItemPlan {
     pub use_integer_mode_step: i32,
     pub use_integer_mode_wrap: Option<(i32, bool)>,
     pub use_on_block: Option<LegacyItemBlockPlacement>,
+    /// Per-stack state advanced by a source-backed legacy inventory update hook.
+    pub inventory_tick: Option<LegacyInventoryTickPlan>,
     /// Effect and stack mutation performed when a legacy item use completes.
     pub finish_effect_field: Option<String>,
     pub finish_effect_duration_ticks: u32,
@@ -60,6 +62,17 @@ pub struct LegacyItemBlockPlacement {
     pub require_air: bool,
     pub consumes_item: bool,
     pub damage_amount: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LegacyInventoryTickPlan {
+    pub boolean_tag: Option<String>,
+    pub boolean_default: Option<bool>,
+    pub integer_tag: Option<String>,
+    pub integer_step: i32,
+    pub integer_wrap: Option<(i32, bool)>,
+    pub interval_ticks: u32,
+    pub requires_player: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -243,6 +256,59 @@ fn source_item_block_placement(
     None
 }
 
+fn source_inventory_tick_plan(source: &str) -> Option<LegacyInventoryTickPlan> {
+    let source = crate::source::java::strip_java_comments(source);
+    let body = method_body(&source, &["onUpdate", "inventoryTick"])?;
+    let (boolean_tag, boolean_default, _) = recover_boolean_mode_toggle(&body);
+    let (integer_tag, integer_step, integer_wrap) = recover_integer_mode_step(&body);
+    if boolean_tag.is_none() && integer_tag.is_none() { return None; }
+
+    let mut interval_ticks = 1u32;
+    let mut requires_player = false;
+    let if_pattern = Regex::new(r"(?is)\bif\s*\(").ok()?;
+    let tick_pattern = Regex::new(
+        r"(?is)(?:field_70173_aa|ticksExisted|tickCount)\s*%\s*(\d+)\s*==\s*0"
+    ).ok()?;
+    for found in if_pattern.find_iter(&body) {
+        let open = found.end().checked_sub(1)?;
+        let (condition, condition_end) = crate::source::java::extract_balanced(&body, open, '(', ')').ok()?;
+        let lower = condition.to_ascii_lowercase();
+        if lower.contains("||") { return None; }
+        let mut recognized = false;
+        if let Some(capture) = tick_pattern.captures(&condition) {
+            let value = capture.get(1)?.as_str().parse::<u32>().ok()?;
+            if !(1..=72_000).contains(&value) { return None; }
+            if interval_ticks > 1 && interval_ticks != value { return None; }
+            interval_ticks = value;
+            recognized = true;
+        }
+        let checks_side = lower.contains("isremote") || lower.contains("isclientside")
+            || lower.contains("field_72995_k");
+        if checks_side {
+            let excludes_client = Regex::new(
+                r"(?is)!\s*(?:[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*)?(?:isRemote|isClientSide|field_72995_K)"
+            ).ok()?.is_match(&condition);
+            let returns_for_client = body[condition_end..].trim_start().starts_with("return");
+            if !excludes_client && !returns_for_client { return None; }
+            recognized = true;
+        }
+        if lower.contains("instanceof entityplayer") || lower.contains("instanceof player") {
+            requires_player = true;
+            recognized = true;
+        }
+        if !recognized { return None; }
+    }
+    Some(LegacyInventoryTickPlan {
+        boolean_tag,
+        boolean_default,
+        integer_tag,
+        integer_step,
+        integer_wrap,
+        interval_ticks,
+        requires_player,
+    })
+}
+
 fn source_held_plan_with_blocks(
     registry_name: &str,
     class_name: &str,
@@ -252,6 +318,7 @@ fn source_held_plan_with_blocks(
 ) -> Option<LegacyHeldItemPlan> {
     let source = crate::source::java::strip_java_comments(source);
     let use_on_block = source_item_block_placement(&source, blocks);
+    let inventory_tick = source_inventory_tick_plan(&source);
     let has_held_tick = source.contains("IHeldTick") || source.contains("heldTick");
     let held_body = method_body(&source, &["heldTick"]).unwrap_or_default();
     let held_sound = sound_call(&held_body);
@@ -371,7 +438,7 @@ fn source_held_plan_with_blocks(
             break;
         }
     }
-    let has_use_behavior = finish_behavior || use_on_block.is_some()
+    let has_use_behavior = finish_behavior || use_on_block.is_some() || inventory_tick.is_some()
         || (!use_body.is_empty() && (
             use_sound.is_some() || effect_field.is_some() || use_requires_bar_hidden
                 || use_toggle_boolean_tag.is_some() || use_consumes_item || use_damage_amount > 0
@@ -436,6 +503,7 @@ fn source_held_plan_with_blocks(
         use_integer_mode_step,
         use_integer_mode_wrap,
         use_on_block,
+        inventory_tick,
         finish_effect_field,
         finish_effect_duration_ticks,
         finish_effect_amplifier,
@@ -680,6 +748,83 @@ fn compiled_item_block_placement(
     })
 }
 
+fn compiled_inventory_tick_plan(
+    class: &ClassFile,
+    method: &crate::bytecode::MemberInfo,
+) -> Option<LegacyInventoryTickPlan> {
+    let instructions = method.code.as_ref()
+        .and_then(|code| decode_instructions(&code.code).ok())?;
+    let string_constant = |instruction: &Instruction| -> Option<String> {
+        if !matches!(instruction.opcode, 0x12 | 0x13) { return None; }
+        let index = if instruction.opcode == 0x12 {
+            *instruction.operands.first()? as u16
+        } else {
+            u16::from_be_bytes([*instruction.operands.first()?, *instruction.operands.get(1)?])
+        };
+        match class.constant(index)? {
+            ConstantValue::String(value) => Some(value),
+            _ => class.string_constant(index).map(str::to_owned),
+        }
+    };
+    let mut written = BTreeSet::new();
+    let mut read = BTreeSet::new();
+    for (index, instruction) in instructions.iter().enumerate() {
+        if !matches!(instruction.opcode, 0xb6..=0xb9) || instruction.operands.len() < 2 { continue; }
+        let cp = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+        let Some((_, name, _)) = class.member_reference(cp) else { continue; };
+        let is_writer = match name.as_str() {
+            "func_74768_a" | "putInt" | "setInteger" => Some(true),
+            "func_74762_e" | "getInteger" | "getInt" => Some(false),
+            _ => None,
+        };
+        let Some(is_writer) = is_writer else { continue; };
+        if let Some(tag) = instructions[..index].iter().rev().take(12)
+            .find_map(|candidate| string_constant(candidate))
+            .filter(|tag| !tag.is_empty() && tag.len() <= 64) {
+            if is_writer { written.insert(tag); } else { read.insert(tag); }
+        }
+    }
+    let integer_tag = written.intersection(&read).next().cloned();
+    let boolean_tag = compiled_boolean_tag(class, method, method);
+    if integer_tag.is_none() && boolean_tag.is_none() { return None; }
+
+    let arithmetic = instructions.iter().enumerate().find(|(_, instruction)| {
+        matches!(instruction.opcode, 0x60 | 0x64)
+    });
+    let (integer_step, integer_tag) = if let Some(tag) = integer_tag {
+        let step = arithmetic.and_then(|(index, instruction)| {
+            instructions[..index].iter().rev().take(5)
+                .find_map(|candidate| int_constant(class, candidate))
+                .filter(|value| (1..=64).contains(&value.abs()))
+                .map(|value| if instruction.opcode == 0x64 { -value.abs() } else { value.abs() })
+        }).unwrap_or(1);
+        (step, Some(tag))
+    } else { (0, None) };
+    let interval_ticks = instructions.iter().enumerate().find_map(|(index, instruction)| {
+        if instruction.opcode != 0x70 { return None; }
+        instructions[..index].iter().rev().take(5)
+            .find_map(|candidate| int_constant(class, candidate))
+            .filter(|value| (2..=72_000).contains(value))
+            .map(|value| value as u32)
+    }).unwrap_or(1);
+    let requires_player = instructions.iter().any(|instruction| {
+        if !matches!(instruction.opcode, 0xb6..=0xb9) || instruction.operands.len() < 2 { return false; }
+        let cp = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+        class.member_reference(cp).is_some_and(|(owner, name, _)| {
+            owner.contains("EntityPlayer") || name.contains("isEntityPlayer")
+        })
+    });
+    Some(LegacyInventoryTickPlan {
+        boolean_tag,
+        boolean_default: None,
+        integer_tag,
+        integer_step,
+        integer_wrap: None,
+        interval_ticks,
+        requires_player,
+    })
+}
+
 fn compiled_held_plan_with_blocks(
     class: &ClassFile,
     registry_name: &str,
@@ -693,6 +838,8 @@ fn compiled_held_plan_with_blocks(
 
     let use_method = compiled_method(class, &["func_77659_a", "onItemRightClick", "use"]);
     let use_on_block = compiled_item_block_placement(class, blocks);
+    let inventory_tick = compiled_method(class, &["onUpdate", "func_77663_a"])
+        .and_then(|method| compiled_inventory_tick_plan(class, method));
     let use_sound = use_method.and_then(|method| compiled_sound_call(class, method));
     let finish_method = compiled_method(class, &["onItemUseFinish", "func_77654_b", "finishUsingItem"]);
     let finish_names = finish_method.map(|method| compiled_method_names(class, method)).unwrap_or_default();
@@ -786,7 +933,8 @@ fn compiled_held_plan_with_blocks(
     if held_method.is_none() && (
         use_sound.is_none() && effect_field.is_none() && held_effect_tag.is_none()
             && cooldown_ticks == 0 && !use_consumes_item && use_damage_amount == 0
-            && use_on_block.is_none() && finish_effect_field.is_none() && !finish_consumes_item
+            && use_on_block.is_none() && inventory_tick.is_none()
+            && finish_effect_field.is_none() && !finish_consumes_item
     ) {
         return None;
     }
@@ -820,6 +968,7 @@ fn compiled_held_plan_with_blocks(
         use_integer_mode_step: 0,
         use_integer_mode_wrap: None,
         use_on_block,
+        inventory_tick,
         finish_effect_field,
         finish_effect_duration_ticks,
         finish_effect_amplifier,
@@ -1291,18 +1440,22 @@ pub fn generate_held_item_java(
     if plan.finish_effect_field.is_some() || plan.finish_consumes_item {
         imports.push_str("import net.minecraft.world.entity.LivingEntity;\n");
     }
+    if plan.inventory_tick.is_some() {
+        imports.push_str("import net.minecraft.world.entity.Entity;\n");
+    }
     if plan.finish_effect_field.is_some() {
         imports.push_str(&format!("import {package}.registry.ModEffects;\n"));
         imports.push_str("import net.minecraft.world.effect.MobEffectInstance;\n");
     }
-    if dynamic_lore_tag.is_some() || plan.use_integer_mode_tag.is_some() {
+    if dynamic_lore_tag.is_some() || plan.use_integer_mode_tag.is_some() || plan.inventory_tick.is_some() {
         imports.push_str("import net.minecraft.core.component.DataComponents;\nimport net.minecraft.nbt.CompoundTag;\nimport net.minecraft.world.item.component.CustomData;\nimport net.minecraft.world.item.component.CustomModelData;\n");
     }
     if plan.use_damage_amount > 0
         || plan.use_on_block.as_ref().is_some_and(|placement| placement.damage_amount > 0) {
         imports.push_str("import net.minecraft.world.entity.LivingEntity;\n");
     }
-    if !lore.is_empty() || plan.use_integer_mode_tag.is_some() {
+    if !lore.is_empty() || plan.use_integer_mode_tag.is_some()
+        || plan.inventory_tick.as_ref().is_some_and(|tick| tick.integer_tag.is_some()) {
         imports.push_str("import java.util.List;\nimport net.minecraft.ChatFormatting;\nimport net.minecraft.network.chat.Component;\nimport net.minecraft.world.item.TooltipFlag;\n");
     }
     let held_effect_call = plan.held_effect_registry_id.as_ref().filter(|_| plan.held_effect_duration_ticks > 0).map(|effect_id| {
@@ -1473,10 +1626,50 @@ pub fn generate_held_item_java(
 "#, finish_effect_call=finish_effect_call, finish_consume_call=finish_consume_call)
     } else { String::new() };
 
+    let inventory_tick_method = plan.inventory_tick.as_ref().map(|tick| {
+        let mut actions = String::new();
+        if let Some(tag) = tick.boolean_tag.as_deref() {
+            actions.push_str(&format!(
+                "        boolean inventoryEnabled = inventoryState.contains({tag}) ? !inventoryState.getBoolean({tag}) : {default_value};\n        inventoryState.putBoolean({tag}, inventoryEnabled);\n        stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(inventoryEnabled ? 1 : 0));\n",
+                tag=java_string(tag),
+                default_value=if tick.boolean_default.unwrap_or(false) { "true" } else { "false" }
+            ));
+        }
+        if let Some(tag) = tick.integer_tag.as_deref() {
+            let wrap = tick.integer_wrap.map(|(bound, inclusive)| {
+                let upper = if inclusive { bound.saturating_sub(1) } else { bound };
+                format!(
+                    "        if (inventoryValue {} {}) inventoryValue = 0;\n        if (inventoryValue < 0) inventoryValue = {};\n",
+                    if inclusive { ">=" } else { ">" }, bound, upper
+                )
+            }).unwrap_or_default();
+            actions.push_str(&format!(
+                "        int inventoryValue = inventoryState.getInt({tag}) + ({step});\n{wrap}        inventoryState.putInt({tag}, inventoryValue);\n        stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(inventoryValue));\n",
+                tag=java_string(tag), step=tick.integer_step, wrap=wrap
+            ));
+        }
+        let player_guard = if tick.requires_player {
+            "        if (!(entity instanceof Player)) return;\n"
+        } else { "" };
+        let interval_guard = if tick.interval_ticks > 1 {
+            format!("        if (entity.tickCount % {} != 0) return;\n", tick.interval_ticks)
+        } else { String::new() };
+        format!(r#"
+    @Override
+    public void inventoryTick(ItemStack stack, Level level, Entity entity, int slot, boolean selected) {{
+        super.inventoryTick(stack, level, entity, slot, selected);
+        if (level.isClientSide()) return;
+{player_guard}{interval_guard}        CompoundTag inventoryState = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+{actions}        stack.set(DataComponents.CUSTOM_DATA, CustomData.of(inventoryState));
+    }}
+"#, player_guard=player_guard, interval_guard=interval_guard, actions=actions)
+    }).unwrap_or_default();
+
     let dynamic_lore = dynamic_lore_tag.and_then(|tag| {
         dynamic_lore_state_pair(lore).map(|(active, inactive)| (tag.clone(), active, inactive))
     });
-    let lore_method = if lore.is_empty() && plan.use_integer_mode_tag.is_none() {
+    let lore_method = if lore.is_empty() && plan.use_integer_mode_tag.is_none()
+        && !plan.inventory_tick.as_ref().is_some_and(|tick| tick.integer_tag.is_some()) {
         String::new()
     } else {
         let dynamic_indices = dynamic_lore.as_ref().map(|(_, active, inactive)| [*active, *inactive]);
@@ -1496,7 +1689,9 @@ pub fn generate_held_item_java(
                 java_string(tag), active_components, inactive_components
             )
         }).unwrap_or_default();
-        let mode_line = plan.use_integer_mode_tag.as_deref().map(|tag| format!(
+        let tooltip_mode_tag = plan.use_integer_mode_tag.as_deref()
+            .or_else(|| plan.inventory_tick.as_ref().and_then(|tick| tick.integer_tag.as_deref()));
+        let mode_line = tooltip_mode_tag.map(|tag| format!(
             "        CompoundTag modeTooltipData = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();\n        tooltip.add(Component.literal(\"Mode: \" + modeTooltipData.getInt({}))); \n",
             java_string(tag)
         )).unwrap_or_default();
@@ -1522,7 +1717,7 @@ public class {class_name} extends Item implements LegacyHeldItem {{
     public {class_name}(Item.Properties properties) {{
         super(properties);
     }}
-{held_method}{use_method}{use_on_block_method}{finish_using_item_method}{lore_method}}}
+{held_method}{use_method}{use_on_block_method}{finish_using_item_method}{inventory_tick_method}{lore_method}}}
 "#)
 }
 
@@ -1734,7 +1929,7 @@ mod tests {
         let plan = source_held_plan_with_blocks(
             "stone_crafter", "ItemStoneCrafter", item_source, &BTreeSet::new(), &blocks
         ).expect("onItemUse placement adapter");
-        let placement = plan.use_on_block.expect("registered block placement");
+        let placement = plan.use_on_block.as_ref().expect("registered block placement");
         assert_eq!(placement.block_registry_name, "lostinfinity:reinforced_block");
         assert!(placement.place_adjacent_to_clicked_face);
         assert!(placement.require_air);
@@ -1772,6 +1967,34 @@ mod tests {
         assert!(generated.contains("ItemStack finishUsingItem(ItemStack stack, Level level, LivingEntity entity)"));
         assert!(generated.contains("entity.addEffect(new MobEffectInstance(ModEffects.EFFECT_UNLEASHING, 200, 2))"));
         assert!(generated.contains("stack.shrink(1)"));
+    }
+
+    #[test]
+    fn recovers_generic_inventory_tick_charge_state_for_unheld_stacks() {
+        let source = r#"
+            public class ItemInventoryCharger extends Item {
+                public void onUpdate(ItemStack stack, World world, Entity entity, int slot, boolean selected) {
+                    if (!world.isRemote && entity.ticksExisted % 5 == 0) {
+                        NBTTagCompound data = stack.getTagCompound();
+                        data.setInteger("charge", data.getInteger("charge") + 1);
+                    }
+                }
+            }
+        "#;
+        let plan = source_held_plan_with_blocks(
+            "inventory_charger", "ItemInventoryCharger", source, &BTreeSet::new(), &[]
+        ).expect("onUpdate inventory state should receive a generic adapter");
+        let tick = plan.inventory_tick.as_ref().expect("inventory tick plan");
+        assert_eq!(tick.integer_tag.as_deref(), Some("charge"));
+        assert_eq!(tick.integer_step, 1);
+        assert_eq!(tick.interval_ticks, 5);
+        assert!(!tick.requires_player);
+        let generated = generate_held_item_java("com.example", "HeldInventoryCharger", &plan, &[]);
+        assert!(generated.contains("void inventoryTick(ItemStack stack, Level level, Entity entity, int slot, boolean selected)"));
+        assert!(generated.contains("if (entity.tickCount % 5 != 0) return;"));
+        assert!(generated.contains("inventoryState.putInt(\"charge\", inventoryValue)"));
+        assert!(generated.contains("stack.set(DataComponents.CUSTOM_DATA, CustomData.of(inventoryState))"));
+        assert!(generated.contains("Mode: "));
     }
 
     #[test]
