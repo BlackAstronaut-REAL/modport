@@ -66,6 +66,12 @@ pub(crate) struct ProjectileChildSpawnProfile {
     pub(crate) child_velocity: f32,
     pub(crate) child_inaccuracy: f32,
     pub(crate) spawn_height_offset: f32,
+    /// Symmetric random scatter added independently to each spawn coordinate.
+    pub(crate) randomized_spawn_offset_radius: f32,
+    /// Horizontal displacement along the rotated parent trajectory.
+    pub(crate) spawn_motion_offset_scale: f32,
+    /// The original tick method randomizes its inherited trajectory direction.
+    pub(crate) randomized_spawn_direction: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -694,6 +700,20 @@ fn source_projectile_child_spawns(
                 .and_then(|value| value.as_str().parse::<f32>().ok())
                 .filter(|value| value.is_finite() && *value <= 256.0)
         })).unwrap_or(0.0);
+        let randomized_spawn_offset_radius = if Regex::new(
+            r"(?is)nextDouble\\s*\\(\\s*\\)\\s*\\*\\s*2(?:\\.0)?\\s*-\\s*1(?:\\.0)?"
+        ).ok().is_some_and(|pattern| pattern.is_match(&body)) { 1.0 } else { 0.0 };
+        let randomized_spawn_direction = [
+            "rotatePitch", "rotateYaw", "xRot", "yRot"
+        ].iter().any(|name| body.contains(name))
+            && body.contains("nextDouble");
+        let spawn_motion_offset_scale = Regex::new(
+            r"(?is)(?:motionX|motionZ|getDeltaMovement\\s*\\(\\s*\\)\\s*\\.\\s*[xz])\\s*\\*\\s*(\\d+(?:\\.\\d+)?)"
+        ).ok().and_then(|pattern| pattern.captures(&body))
+            .and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<f32>().ok())
+            .filter(|value| value.is_finite() && *value >= 0.0 && *value <= 16.0)
+            .unwrap_or(0.0);
         found.push(ProjectileChildSpawnProfile {
             child_class_name: simple.to_owned(),
             child_registry_name: registry_name.clone(),
@@ -702,6 +722,9 @@ fn source_projectile_child_spawns(
             child_velocity,
             child_inaccuracy,
             spawn_height_offset,
+            randomized_spawn_offset_radius,
+            spawn_motion_offset_scale,
+            randomized_spawn_direction,
         });
     }
     found.sort_by(|left, right| left.child_registry_name.cmp(&right.child_registry_name));
@@ -2174,6 +2197,125 @@ pub(crate) fn compiled_projectile_split_profile(
     })
 }
 
+fn compiled_projectile_branch_target(instruction: &crate::bytecode::Instruction) -> Option<usize> {
+    match instruction.opcode {
+        0x99..=0xa8 if instruction.operands.len() >= 2 => {
+            let displacement = i16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+            instruction.offset.checked_add_signed(displacement as isize)
+        }
+        0xc8 if instruction.operands.len() >= 4 => {
+            let displacement = i32::from_be_bytes([
+                instruction.operands[0], instruction.operands[1],
+                instruction.operands[2], instruction.operands[3],
+            ]);
+            instruction.offset.checked_add_signed(displacement as isize)
+        }
+        _ => None,
+    }
+}
+
+fn compiled_integer_local(instruction: &crate::bytecode::Instruction) -> Option<u8> {
+    match instruction.opcode {
+        0x1a..=0x1d => Some(instruction.opcode - 0x1a),
+        0x15 if !instruction.operands.is_empty() => Some(instruction.operands[0]),
+        _ => None,
+    }
+}
+
+/// Recover a counted child-construction loop by tying its exit comparison to a
+/// matching iinc and backward branch. Numeric constants elsewhere in the tick
+/// method are intentionally ignored.
+fn compiled_projectile_child_loop_count(
+    class: &crate::bytecode::ClassFile,
+    instructions: &[crate::bytecode::Instruction],
+    new_index: usize,
+    spawn_index: usize,
+) -> Option<u32> {
+    let spawn_offset = instructions.get(spawn_index)?.offset;
+    for branch_index in (2..new_index).rev() {
+        let branch = &instructions[branch_index];
+        if !(0x9f..=0xa4).contains(&branch.opcode) { continue; }
+        let Some(exit_offset) = compiled_projectile_branch_target(branch) else { continue; };
+        if exit_offset <= spawn_offset { continue; }
+
+        let load = &instructions[branch_index - 2];
+        let Some(local) = compiled_integer_local(load) else { continue; };
+        let Some(limit) = projectile_instruction_integer(class, &instructions[branch_index - 1])
+            .filter(|value| (1..=256).contains(value)) else { continue; };
+
+        let increments_local = instructions.iter().any(|candidate| {
+            candidate.opcode == 0x84
+                && candidate.operands.len() >= 2
+                && candidate.operands[0] == local
+                && candidate.offset > spawn_offset
+                && candidate.offset < exit_offset
+        });
+        if !increments_local { continue; }
+
+        let has_back_edge = instructions.iter().any(|candidate| {
+            matches!(candidate.opcode, 0xa7 | 0xc8)
+                && candidate.offset > spawn_offset
+                && candidate.offset < exit_offset
+                && compiled_projectile_branch_target(candidate)
+                    .is_some_and(|target| target <= load.offset)
+        });
+        if has_back_edge { return Some(limit as u32); }
+    }
+    None
+}
+
+fn compiled_projectile_spawn_randomization(
+    class: &crate::bytecode::ClassFile,
+    instructions: &[crate::bytecode::Instruction],
+    new_index: usize,
+    spawn_index: usize,
+) -> (f32, f32, bool) {
+    let position_index = instructions.iter().enumerate()
+        .skip(new_index + 1).take(spawn_index.saturating_sub(new_index))
+        .find_map(|(index, candidate)| {
+            let (_, name, _) = compiled_instruction_member(class, candidate)?;
+            matches!(name.as_str(), "func_70107_b" | "setPosition" | "setPos" | "moveTo")
+                .then_some(index)
+        });
+    let Some(position_index) = position_index else { return (0.0, 0.0, false); };
+    let position_start = new_index + 1;
+    let position_instructions = &instructions[position_start..position_index];
+    let random_calls = position_instructions.iter().filter(|candidate| {
+        compiled_instruction_member(class, candidate)
+            .is_some_and(|(_, name, _)| name == "nextDouble")
+    }).count();
+    let has_two_minus_one = position_instructions.windows(4).any(|window| {
+        projectile_instruction_integer(class, &window[1]).is_some_and(|value| value == 2)
+            && projectile_instruction_integer(class, &window[3]).is_some_and(|value| value == 1)
+    });
+    let random_radius = if random_calls >= 3 && has_two_minus_one { 1.0 } else { 0.0 };
+
+    let mut motion_scale = 0.0f32;
+    for (index, candidate) in position_instructions.iter().enumerate() {
+        if candidate.opcode != 0xb4 { continue; }
+        let Some((owner, field, _)) = compiled_instruction_member(class, candidate) else { continue; };
+        let is_horizontal_motion = owner.contains("Vec3d")
+            && matches!(field.as_str(), "field_72450_a" | "field_72449_c" | "x" | "z");
+        if !is_horizontal_motion { continue; }
+        if let Some(value) = position_instructions.iter().skip(index + 1).take(3)
+            .find_map(|instruction| compiled_instruction_number(class, instruction))
+            .filter(|value| value.is_finite() && *value > 0.0 && *value <= 16.0)
+        {
+            motion_scale = value as f32;
+            break;
+        }
+    }
+
+    let randomized_direction = instructions[..new_index].iter().any(|candidate| {
+        compiled_instruction_member(class, candidate)
+            .is_some_and(|(_, name, _)| matches!(name.as_str(), "func_178789_a" | "func_178785_b" | "rotatePitch" | "rotateYaw"))
+    }) && instructions[..new_index].iter().filter(|candidate| {
+        compiled_instruction_member(class, candidate)
+            .is_some_and(|(_, name, _)| name == "nextDouble")
+    }).count() >= 2;
+    (random_radius, motion_scale, randomized_direction)
+}
+
 fn compiled_projectile_child_spawns(
     class: &crate::bytecode::ClassFile,
     child_registry_names: &BTreeMap<String, (String, String)>,
@@ -2243,14 +2385,24 @@ fn compiled_projectile_child_spawns(
             .filter(|value| (0.05..=16.0).contains(value)) else { continue; };
         let child_inaccuracy = floats.iter().rev().next().copied()
             .filter(|value| (0.0..=64.0).contains(value)).unwrap_or(0.0);
+        let child_count = compiled_projectile_child_loop_count(
+            class, &instructions, new_index, end_index
+        ).unwrap_or(1);
+        let (randomized_spawn_offset_radius, spawn_motion_offset_scale,
+            randomized_spawn_direction) = compiled_projectile_spawn_randomization(
+                class, &instructions, new_index, end_index
+            );
         found.push(ProjectileChildSpawnProfile {
             child_class_name,
             child_registry_name,
             interval_ticks,
-            child_count: 1,
+            child_count,
             child_velocity,
             child_inaccuracy,
             spawn_height_offset: 0.0,
+            randomized_spawn_offset_radius,
+            spawn_motion_offset_scale,
+            randomized_spawn_direction,
         });
     }
     found.sort_by(|left, right| left.child_registry_name.cmp(&right.child_registry_name));
