@@ -497,7 +497,7 @@ fn source_held_plan_with_blocks(
         held_effect_interval_ticks: interval.max(1),
         use_toggle_boolean_tag,
         use_toggle_default_value,
-        use_consumes_item: use_consumes_item || helper_consumes_item,
+        use_consumes_item,
         use_damage_amount,
         use_integer_mode_tag,
         use_integer_mode_step,
@@ -2148,6 +2148,29 @@ mod tests {
         assert!(generated.contains("inventoryState.putInt(\"charge\", inventoryValue)"));
         assert!(generated.contains("stack.set(DataComponents.CUSTOM_DATA, CustomData.of(inventoryState))"));
         assert!(generated.contains("Mode: "));
+    }
+
+    #[test]
+    fn recovers_stack_consumption_delegated_to_private_helper() {
+        let source = r#"
+            public class ItemHelperConsumable extends Item {
+                public ActionResult<ItemStack> onItemRightClick(World world, EntityPlayer player, EnumHand hand) {
+                    consumeOne(player.getHeldItem(hand));
+                    return ActionResult.SUCCESS;
+                }
+                private void consumeOne(ItemStack stack) {
+                    stack.stackSize--;
+                }
+            }
+        "#;
+        let plan = source_held_plan(
+            "helper_consumable", "ItemHelperConsumable", source, &BTreeSet::new()
+        ).expect("delegated use action should still recover an adapter");
+        assert!(plan.use_consumes_item);
+        let generated = generate_held_item_java(
+            "com.example", "HeldHelperConsumable", &plan, &[]
+        );
+        assert!(generated.contains("stack.shrink(1)"));
     }
 
     #[test]
