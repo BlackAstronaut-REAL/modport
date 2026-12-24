@@ -37,6 +37,13 @@ pub struct LegacyHeldItemPlan {
     /// Boolean NBT flag toggled by the item's right-click action.
     pub use_toggle_boolean_tag: Option<String>,
     pub use_toggle_default_value: Option<bool>,
+    /// Right-click interactions that consume or damage the held stack.
+    pub use_consumes_item: bool,
+    pub use_damage_amount: u32,
+    /// Integer mode state stored on the held stack and shown in its tooltip.
+    pub use_integer_mode_tag: Option<String>,
+    pub use_integer_mode_step: i32,
+    pub use_integer_mode_wrap: Option<(i32, bool)>,
     pub warnings: Vec<String>,
 }
 
@@ -142,10 +149,8 @@ fn source_held_plan(
     effect_fields: &BTreeSet<String>,
 ) -> Option<LegacyHeldItemPlan> {
     let source = crate::source::java::strip_java_comments(source);
-    if !source.contains("IHeldTick") && !source.contains("heldTick") {
-        return None;
-    }
-    let held_body = method_body(&source, &["heldTick"])?;
+    let has_held_tick = source.contains("IHeldTick") || source.contains("heldTick");
+    let held_body = method_body(&source, &["heldTick"]).unwrap_or_default();
     let held_sound = sound_call(&held_body);
     let interval_match = Regex::new(
         r"(?is)(?:field_70173_aa|ticksExisted|tickCount)\s*%\s*(\d+)"
@@ -192,13 +197,68 @@ fn source_held_plan(
         r#"(?is)(?:func_74767_n|getBoolean)\s*\(\s*"([^"]+)"\s*\)"#
     ).ok()?.captures(&held_body).and_then(|capture| capture.get(1))
         .map(|capture| capture.as_str().to_owned());
-    let use_toggle_boolean_tag = held_effect_tag.as_deref().and_then(|tag| {
-        let pattern = Regex::new(&format!(
-            r#"(?is)(?:func_74757_a|putBoolean|setBoolean)\s*\(\s*"{}"\s*,\s*!\s*[^;]*?(?:func_74767_n|getBoolean)\s*\(\s*"{}"\s*\)"#,
-            regex::escape(tag), regex::escape(tag)
+    let use_toggle_boolean_tag = Regex::new(
+        r#"(?is)(?:func_74757_a|putBoolean|setBoolean)\s*\(\s*"([^"]+)"\s*,"#
+    ).ok().and_then(|setter| setter.captures_iter(&use_body).find_map(|capture| {
+        let tag = capture.get(1)?.as_str();
+        let toggle = Regex::new(&format!(
+            r#"(?is)(?:func_74757_a|putBoolean|setBoolean)\s*\(\s*"{0}"\s*,\s*!\s*[^;]*?(?:func_74767_n|getBoolean)\s*\(\s*"{0}"\s*\)"#,
+            regex::escape(tag)
         )).ok()?;
-        pattern.is_match(&use_body).then_some(tag.to_owned())
-    });
+        toggle.is_match(&use_body).then_some(tag.to_owned())
+    })).or_else(|| held_effect_tag.as_deref().and_then(|tag| {
+        let toggle = Regex::new(&format!(
+            r#"(?is)(?:func_74757_a|putBoolean|setBoolean)\s*\(\s*"{0}"\s*,\s*!\s*[^;]*?(?:func_74767_n|getBoolean)\s*\(\s*"{0}"\s*\)"#,
+            regex::escape(tag)
+        )).ok()?;
+        toggle.is_match(&use_body).then_some(tag.to_owned())
+    }));
+    let use_consumes_item = Regex::new(
+        r"(?is)(?:func_190918_g|shrink)\s*\(\s*1\s*\)|\.stackSize\s*(?:--|-=\\s*1)"
+    ).ok().is_some_and(|pattern| pattern.is_match(&use_body));
+    let use_damage_amount = Regex::new(
+        r"(?is)(?:damageItem|func_77972_a|attemptDamageItem)\s*\(\s*(\d+)"
+    ).ok().and_then(|pattern| pattern.captures(&use_body))
+        .and_then(|capture| capture.get(1))
+        .and_then(|value| value.as_str().parse::<u32>().ok())
+        .filter(|value| (1..=10_000).contains(value)).unwrap_or(0);
+    let integer_mode_setter = Regex::new(
+        r#"(?is)(?:func_74768_a|putInt|setInteger)\s*\(\s*"([^"]+)"\s*,"#
+    ).ok();
+    let mut use_integer_mode_tag = None;
+    let mut use_integer_mode_step = 0;
+    let mut use_integer_mode_wrap = None;
+    if let Some(setter) = integer_mode_setter {
+        for capture in setter.captures_iter(&use_body) {
+            let Some(tag) = capture.get(1).map(|value| value.as_str()) else { continue; };
+            let escaped = regex::escape(tag);
+            let Some(increment) = Regex::new(&format!(
+                r#"(?is)(?:func_74768_a|putInt|setInteger)\s*\(\s*"{escaped}"\s*,\s*[^;]*?(?:func_74762_e|getInteger|getInt)\s*\(\s*"{escaped}"\s*\)\s*([+-])\s*(\d+)"#
+            )).ok() else { continue; };
+            let Some(change) = increment.captures(&use_body) else { continue; };
+            let Some(amount) = change.get(2).and_then(|value| value.as_str().parse::<i32>().ok())
+                .filter(|value| (1..=64).contains(value)) else { continue; };
+            use_integer_mode_step = if change.get(1).is_some_and(|value| value.as_str() == "-") { -amount } else { amount };
+            use_integer_mode_wrap = Regex::new(&format!(
+                r#"(?is)(?:func_74762_e|getInteger|getInt)\s*\(\s*"{escaped}"\s*\)\s*(>=|>)\s*(\d+)"#
+            )).ok().and_then(|pattern| pattern.captures(&use_body))
+                .and_then(|found| Some((
+                    found.get(2)?.as_str().parse::<i32>().ok()?,
+                    found.get(1)?.as_str() == ">="
+                )))
+                .filter(|(value, _)| (1..=256).contains(value));
+            use_integer_mode_tag = Some(tag.to_owned());
+            break;
+        }
+    }
+    let has_use_behavior = !use_body.is_empty() && (
+        use_sound.is_some() || effect_field.is_some() || use_requires_bar_hidden
+            || use_toggle_boolean_tag.is_some() || use_consumes_item || use_damage_amount > 0
+            || use_integer_mode_tag.is_some()
+    );
+    if !has_held_tick && !has_use_behavior {
+        return None;
+    }
     let use_toggle_default_value = use_toggle_boolean_tag.as_deref().and_then(|tag| {
         let pattern = Regex::new(&format!(
             r#"(?is)(?:func_74757_a|putBoolean|setBoolean)\s*\(\s*"{}"\s*,\s*true\s*\)"#,
@@ -209,10 +269,10 @@ fn source_held_plan(
     let cooldown_ms = method_body(&source, &["getCooldown"])
         .as_deref().and_then(int_return).unwrap_or(0);
     let mut warnings = Vec::new();
-    if held_sound.is_none() {
+    if has_held_tick && held_sound.is_none() {
         warnings.push("IHeldTick was detected, but its heldTick sound call was not recovered.".to_owned());
     }
-    if interval_match.is_none() {
+    if has_held_tick && interval_match.is_none() {
         warnings.push("The heldTick sound interval was not recovered; a conservative 60-tick interval is used.".to_owned());
     }
     if effect_field.is_some() && effect_duration_ticks == 0 {
@@ -249,6 +309,11 @@ fn source_held_plan(
         held_effect_interval_ticks: interval.max(1),
         use_toggle_boolean_tag,
         use_toggle_default_value,
+        use_consumes_item,
+        use_damage_amount,
+        use_integer_mode_tag,
+        use_integer_mode_step,
+        use_integer_mode_wrap,
         warnings,
     })
 }
@@ -433,13 +498,13 @@ fn compiled_held_plan(
     class_name: &str,
     effect_fields: &BTreeSet<String>,
 ) -> Option<LegacyHeldItemPlan> {
-    let held_method = compiled_method(class, &["heldTick"])?;
-    let held_sound = compiled_sound_call(class, held_method);
-    let interval = compiled_interval(class, held_method);
+    let held_method = compiled_method(class, &["heldTick"]);
+    let held_sound = held_method.and_then(|method| compiled_sound_call(class, method));
+    let interval = held_method.map(|method| compiled_interval(class, method)).unwrap_or(60);
 
     let use_method = compiled_method(class, &["func_77659_a", "onItemRightClick", "use"]);
     let use_sound = use_method.and_then(|method| compiled_sound_call(class, method));
-    let held_instructions = held_method.code.as_ref()
+    let held_instructions = held_method.and_then(|method| method.code.as_ref())
         .and_then(|code| decode_instructions(&code.code).ok()).unwrap_or_default();
     let held_effect_field = held_instructions.iter().find_map(|instruction| {
         let (owner, field) = static_field_reference(class, instruction)?;
@@ -485,8 +550,31 @@ fn compiled_held_plan(
         .map(|value| ((value as u32 + 49) / 50).min(72_000))
         .unwrap_or(0);
     let mut warnings = Vec::new();
-    if held_sound.is_none() {
+    if held_method.is_some() && held_sound.is_none() {
         warnings.push("Compiled IHeldTick implementation was found, but its heldTick SoundInit reference was not recovered.".to_owned());
+    }
+    let use_names = use_method.map(|method| compiled_method_names(class, method)).unwrap_or_default();
+    let use_consumes_item = use_names.iter().any(|name| matches!(name.as_str(), "func_190918_g" | "shrink"));
+    let use_damage_amount = use_method.and_then(|method| method.code.as_ref())
+        .and_then(|code| decode_instructions(&code.code).ok())
+        .and_then(|instructions| instructions.iter().enumerate().find_map(|(index, instruction)| {
+            let called = if matches!(instruction.opcode, 0xb6..=0xb9) {
+                let cp = u16::from_be_bytes([*instruction.operands.first()?, *instruction.operands.get(1)?]);
+                class.member_reference(cp).map(|(_, name, _)| name)
+            } else { None };
+            if !called.as_deref().is_some_and(|name| matches!(name, "damageItem" | "func_77972_a" | "attemptDamageItem")) {
+                return None;
+            }
+            instructions[..index].iter().rev().take(8)
+                .find_map(|candidate| int_constant(class, candidate))
+                .filter(|value| (1..=10_000).contains(value))
+                .map(|value| value as u32)
+        })).unwrap_or(0);
+    if held_method.is_none() && (
+        use_sound.is_none() && effect_field.is_none() && held_effect_tag.is_none()
+            && cooldown_ticks == 0 && !use_consumes_item && use_damage_amount == 0
+    ) {
+        return None;
     }
     Some(LegacyHeldItemPlan {
         registry_name: registry_name.to_owned(),
@@ -512,6 +600,11 @@ fn compiled_held_plan(
         held_effect_interval_ticks: interval.max(1),
         use_toggle_boolean_tag: held_effect_tag,
         use_toggle_default_value: None,
+        use_consumes_item,
+        use_damage_amount,
+        use_integer_mode_tag: None,
+        use_integer_mode_step: 0,
+        use_integer_mode_wrap: None,
         warnings,
     })
 }
@@ -533,7 +626,6 @@ pub fn scan_legacy_held_items(
             continue;
         }
         let Some(class) = classes.get(&item.class_name) else { continue };
-        if !has_held_tick_interface(class, &classes) { continue; }
         if let Some(plan) = compiled_held_plan(
             class, &item.registry_name, &item.class_name, effect_fields
         ) {
@@ -955,10 +1047,13 @@ pub fn generate_held_item_java(
     if plan.held_effect_registry_id.is_some() {
         imports.push_str("import net.minecraft.world.effect.MobEffects;\nimport net.minecraft.world.effect.MobEffectInstance;\n");
     }
-    if dynamic_lore_tag.is_some() {
+    if dynamic_lore_tag.is_some() || plan.use_integer_mode_tag.is_some() {
         imports.push_str("import net.minecraft.core.component.DataComponents;\nimport net.minecraft.nbt.CompoundTag;\nimport net.minecraft.world.item.component.CustomData;\nimport net.minecraft.world.item.component.CustomModelData;\n");
     }
-    if !lore.is_empty() {
+    if plan.use_damage_amount > 0 {
+        imports.push_str("import net.minecraft.world.entity.LivingEntity;\n");
+    }
+    if !lore.is_empty() || plan.use_integer_mode_tag.is_some() {
         imports.push_str("import java.util.List;\nimport net.minecraft.ChatFormatting;\nimport net.minecraft.network.chat.Component;\nimport net.minecraft.world.item.TooltipFlag;\n");
     }
     let held_effect_call = plan.held_effect_registry_id.as_ref().filter(|_| plan.held_effect_duration_ticks > 0).map(|effect_id| {
@@ -1004,7 +1099,8 @@ pub fn generate_held_item_java(
 
     let has_use = plan.use_sound_id.is_some() || plan.effect_field.is_some()
         || plan.cooldown_ticks > 0 || plan.use_requires_bar_hidden
-        || plan.use_toggle_boolean_tag.is_some();
+        || plan.use_toggle_boolean_tag.is_some() || plan.use_consumes_item
+        || plan.use_damage_amount > 0 || plan.use_integer_mode_tag.is_some();
     let use_method = if has_use {
         let activation_guard = if plan.use_requires_bar_hidden {
             " && !this.isBarVisible(stack)"
@@ -1019,11 +1115,43 @@ pub fn generate_held_item_java(
             "            player.addEffect(new MobEffectInstance(ModEffects.{}, {}, {}));\n",
             java_field_name(field, "EFFECT"), plan.effect_duration_ticks, plan.effect_amplifier
         )).unwrap_or_default();
-        let toggle_call = plan.use_toggle_boolean_tag.as_ref().map(|tag| format!(
-            "            CompoundTag customData = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();\n            boolean enabled = customData.contains({tag}) ? !customData.getBoolean({tag}) : {default_value};\n            customData.putBoolean({tag}, enabled);\n            stack.set(DataComponents.CUSTOM_DATA, CustomData.of(customData));\n            stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(enabled ? 1 : 0));\n",
-            tag=java_string(tag),
-            default_value=if plan.use_toggle_default_value.unwrap_or(false) { "true" } else { "false" }
-        )).unwrap_or_default();
+        let has_custom_state = plan.use_toggle_boolean_tag.is_some()
+            || plan.use_integer_mode_tag.is_some();
+        let mut use_state_call = if has_custom_state {
+            "            CompoundTag customData = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();\n".to_owned()
+        } else { String::new() };
+        if let Some(tag) = plan.use_toggle_boolean_tag.as_deref() {
+            use_state_call.push_str(&format!(
+                "            boolean enabled = customData.contains({tag}) ? !customData.getBoolean({tag}) : {default_value};\n            customData.putBoolean({tag}, enabled);\n            stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(enabled ? 1 : 0));\n",
+                tag=java_string(tag),
+                default_value=if plan.use_toggle_default_value.unwrap_or(false) { "true" } else { "false" }
+            ));
+        }
+        if let Some(tag) = plan.use_integer_mode_tag.as_deref() {
+            let wrap = plan.use_integer_mode_wrap.map(|(bound, inclusive)| {
+                let upper = if inclusive { bound.saturating_sub(1) } else { bound };
+                format!(
+                    "            if (modeValue {} {}) modeValue = 0;\n            if (modeValue < 0) modeValue = {};\n",
+                    if inclusive { ">=" } else { ">" }, bound, upper
+                )
+            }).unwrap_or_default();
+            use_state_call.push_str(&format!(
+                "            int modeValue = customData.getInt({tag}) + ({step});\n{wrap}            customData.putInt({tag}, modeValue);\n            stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(modeValue));\n",
+                tag=java_string(tag), step=plan.use_integer_mode_step, wrap=wrap
+            ));
+        }
+        if has_custom_state {
+            use_state_call.push_str("            stack.set(DataComponents.CUSTOM_DATA, CustomData.of(customData));\n");
+        }
+        let consume_call = if plan.use_consumes_item {
+            "                stack.shrink(1);\n"
+        } else { "" };
+        let damage_call = if plan.use_damage_amount > 0 {
+            format!(
+                "                stack.hurtAndBreak({}, player, LivingEntity.getSlotForHand(hand));\n",
+                plan.use_damage_amount
+            )
+        } else { String::new() };
         format!(r#"
     @Override
     public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {{
@@ -1031,18 +1159,19 @@ pub fn generate_held_item_java(
         if (!player.getCooldowns().isOnCooldown(this){activation_guard}) {{
             player.getCooldowns().addCooldown(this, {cooldown});
             if (!level.isClientSide()) {{
-{toggle_call}{sound_call}{effect_call}            }}
+{use_state_call}{sound_call}{effect_call}{damage_call}{consume_call}            }}
         }}
         return InteractionResultHolder.sidedSuccess(stack, level.isClientSide());
     }}
 "#, cooldown=plan.cooldown_ticks, activation_guard=activation_guard,
-        toggle_call=toggle_call, sound_call=sound_call, effect_call=effect_call)
+        use_state_call=use_state_call, sound_call=sound_call, effect_call=effect_call,
+        damage_call=damage_call, consume_call=consume_call)
     } else { String::new() };
 
     let dynamic_lore = dynamic_lore_tag.and_then(|tag| {
         dynamic_lore_state_pair(lore).map(|(active, inactive)| (tag.clone(), active, inactive))
     });
-    let lore_method = if lore.is_empty() {
+    let lore_method = if lore.is_empty() && plan.use_integer_mode_tag.is_none() {
         String::new()
     } else {
         let dynamic_indices = dynamic_lore.as_ref().map(|(_, active, inactive)| [*active, *inactive]);
@@ -1062,12 +1191,16 @@ pub fn generate_held_item_java(
                 java_string(tag), active_components, inactive_components
             )
         }).unwrap_or_default();
+        let mode_line = plan.use_integer_mode_tag.as_deref().map(|tag| format!(
+            "        CompoundTag modeTooltipData = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();\n        tooltip.add(Component.literal(\"Mode: \" + modeTooltipData.getInt({}))); \n",
+            java_string(tag)
+        )).unwrap_or_default();
         format!(r#"
     @Override
     public void appendHoverText(ItemStack stack, Item.TooltipContext context, List<Component> tooltip, TooltipFlag flag) {{
         super.appendHoverText(stack, context, tooltip, flag);
-{lines}{dynamic_lines}    }}
-"#, lines=lines, dynamic_lines=dynamic_lines)
+{lines}{dynamic_lines}{mode_line}    }}
+"#, lines=lines, dynamic_lines=dynamic_lines, mode_line=mode_line)
     };
 
     format!(r#"package {package}.item;
@@ -1232,6 +1365,41 @@ mod tests {
         assert!(generated.contains("import com.example.registry.ModEntities;"));
         assert!(generated.contains("ModEntities.SND_MAGIC_WEAPON_20.get()"));
         assert!(generated.contains("ModEntities.SND_HEART_BEAT.get()"));
+    }
+
+    #[test]
+    fn discovers_generic_use_only_weapon_state_and_stack_interactions() {
+        let source = r#"
+            public class ItemChargedWeapon extends Item {
+                public ActionResult<ItemStack> func_77659_a(World world, EntityPlayer player, EnumHand hand) {
+                    ItemStack stack = player.getHeldItem(hand);
+                    NBTTagCompound data = stack.getTagCompound();
+                    if (player.isSneaking()) {
+                        data.setBoolean("charged", !data.getBoolean("charged"));
+                        data.setInteger("mode", data.getInteger("mode") + 1);
+                        if (data.getInteger("mode") >= 4) data.setInteger("mode", 0);
+                        stack.setTagCompound(data);
+                    }
+                    stack.damageItem(2, player);
+                    stack.stackSize--;
+                    return ActionResult.SUCCESS;
+                }
+            }
+        "#;
+        let plan = source_held_plan("charged_weapon", "ItemChargedWeapon", source, &BTreeSet::new())
+            .expect("ordinary item use handler should be recovered without IHeldTick");
+        assert_eq!(plan.use_toggle_boolean_tag.as_deref(), Some("charged"));
+        assert_eq!(plan.use_integer_mode_tag.as_deref(), Some("mode"));
+        assert_eq!(plan.use_integer_mode_step, 1);
+        assert_eq!(plan.use_integer_mode_wrap, Some((4, true)));
+        assert!(plan.use_consumes_item);
+        assert_eq!(plan.use_damage_amount, 2);
+        let generated = generate_held_item_java("com.example", "HeldChargedWeapon", &plan, &[]);
+        assert!(generated.contains("customData.putBoolean(\"charged\", enabled)"));
+        assert!(generated.contains("modeData.putInt(\"mode\", modeValue)"));
+        assert!(generated.contains("stack.shrink(1)"));
+        assert!(generated.contains("stack.hurtAndBreak(2, player, LivingEntity.getSlotForHand(hand))"));
+        assert!(generated.contains("Mode: "));
     }
 
     #[test]
