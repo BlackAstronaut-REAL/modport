@@ -58,13 +58,13 @@ pub(crate) struct ProjectileSplitProfile {
 }
 
 #[derive(Debug, Clone)]
-#[derive(Debug, Clone)]
 pub(crate) struct ProjectileAreaEffect {
     pub(crate) effect_registry_name: String,
     pub(crate) duration_ticks: u32,
     pub(crate) amplifier: u32,
 }
 
+#[derive(Debug, Clone)]
 pub(crate) struct ProjectileImpactProfile {
     pub(crate) area_radius: Option<f32>,
     pub(crate) area_effects: Vec<ProjectileAreaEffect>,
@@ -924,6 +924,8 @@ pub(crate) fn projectile_impact_profile_with_effects(
 pub(crate) struct ProjectileLaunchProfile {
     pub(crate) shot_count: u32,
     pub(crate) velocity: f32,
+    /// Legacy shootFromRotation pitch offset between yaw and velocity.
+    pub(crate) pitch_offset: f32,
     pub(crate) inaccuracy: f32,
     pub(crate) cooldown_ticks: u32,
     pub(crate) weapon_form: Option<u8>,
@@ -956,6 +958,7 @@ pub(crate) fn projectile_launch_profile(registry_name: &str, source_text: &str) 
     let fallback = ProjectileLaunchProfile {
         shot_count: 1,
         velocity: 1.5,
+        pitch_offset: 0.0,
         inaccuracy: 1.0,
         cooldown_ticks: 0,
         weapon_form: None,
@@ -1025,6 +1028,13 @@ pub(crate) fn projectile_launch_profile(registry_name: &str, source_text: &str) 
                 &body, open, '(', ')'
             ) {
                 let arguments = crate::source::java::split_top_level(&arguments, ',');
+                if let Some(value) = arguments.get(3).and_then(|value| {
+                    value.trim().trim_end_matches(|ch: char| matches!(ch, 'f' | 'F' | 'd' | 'D'))
+                        .parse::<f32>().ok()
+                        .filter(|number| number.is_finite() && number.abs() <= 90.0)
+                }) {
+                    profile.pitch_offset = value;
+                }
                 if let Some(value) = arguments.get(4).and_then(|value| parse_projectile_number(value)) {
                     profile.velocity = value.clamp(0.05, 16.0);
                 }
@@ -1307,6 +1317,7 @@ pub(crate) fn compiled_projectile_launch_profile(
     let mut profile = ProjectileLaunchProfile {
         shot_count: 1,
         velocity: 1.5,
+        pitch_offset: 0.0,
         inaccuracy: 1.0,
         cooldown_ticks: 0,
         weapon_form: None,
@@ -1354,9 +1365,8 @@ pub(crate) fn compiled_projectile_launch_profile(
                 continue;
             }
 
-            // The last two float constants pushed before the launch call are
-            // velocity and inaccuracy. Earlier constants are rotation/offset
-            // values and are deliberately ignored.
+            // Arguments are pushed in source order. In reverse stack order the
+            // first three float constants are inaccuracy, velocity and pitch offset.
             let launch_floats = instructions[..index].iter().rev().take(24)
                 .filter_map(|candidate| compiled_instruction_float(&class, candidate))
                 .take(3)
@@ -1371,6 +1381,10 @@ pub(crate) fn compiled_projectile_launch_profile(
                     } else {
                         profile.inaccuracy
                     };
+                    if launch_floats.len() >= 3 && launch_floats[2].is_finite()
+                        && launch_floats[2].abs() <= 90.0 {
+                        profile.pitch_offset = launch_floats[2];
+                    }
                     found_launch = true;
                 }
             }

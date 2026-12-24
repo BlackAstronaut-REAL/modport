@@ -3725,6 +3725,53 @@ mod projectile_launcher_profile_tests {
     }
 
     #[test]
+    fn keeps_source_projectile_pitch_offset_in_the_generated_launcher() {
+        let source = r#"
+            public class ItemAngledLauncher extends Item {
+                public ActionResult func_77659_a(World world, EntityPlayer player, EnumHand hand) {
+                    EntityAngledShot shot = new EntityAngledShot(world, player);
+                    shot.func_184538_a(player, player.rotationPitch, player.rotationYaw, -12.5F, 2.25F, 0.0F);
+                    return ActionResult.SUCCESS;
+                }
+            }
+        "#;
+        let profile = projectile_launch_profile("angled_launcher", source);
+        assert_eq!(profile.pitch_offset, -12.5);
+        let item = ItemRecord {
+            id: "angled_launcher".to_owned(),
+            class_name: "ItemAngledLauncher".to_owned(),
+            source_path: "ItemAngledLauncher.java".to_owned(),
+            source_text: source.to_owned(),
+            stack_size: 1,
+            kind: "item".to_owned(),
+            lore: Vec::new(),
+            projectile_entity: Some("angled_shot".to_owned()),
+            food: None,
+            durability: None,
+            rarity: None,
+            fire_resistant: false,
+            craft_remainder: None,
+            no_repair: false,
+            warnings: Vec::new(),
+        };
+        let projectile = ProjectileRecord {
+            id: "angled_shot".to_owned(),
+            class_name: "EntityAngledShot".to_owned(),
+            source_path: "EntityAngledShot.java".to_owned(),
+            bound_item: Some("angled_launcher".to_owned()),
+            bound_items: vec!["angled_launcher".to_owned()],
+            primary_bound_items: Vec::new(),
+            is_arrow: false,
+            is_fireball: false,
+            impact: None,
+        };
+        let generated = generate_projectile_launcher_java_with_profile(
+            "com.modport.test", "AngledLauncher", &item, &projectile, &profile
+        );
+        assert!(generated.contains("player, player.getXRot(), player.getYRot(), -12.5F, 2.25F, 1.0F"));
+    }
+
+    #[test]
     fn extracts_single_and_multishot_projectile_profiles() {
         let ink_gun = r#"
             public class ItemInkGun extends ItemCooldown {

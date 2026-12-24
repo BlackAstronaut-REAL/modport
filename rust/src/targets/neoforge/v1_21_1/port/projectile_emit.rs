@@ -268,7 +268,7 @@ public class {class_name} extends {parent_class} {{
                 {upgrade_setup}
                 {split_setup}
                 {essence_setup}projectile.shootFromRotation(
-                    player, player.getXRot(), player.getYRot(), 0.0F, {velocity}F, {inaccuracy}F
+                    player, player.getXRot(), player.getYRot(), {pitch_offset}F, {velocity}F, {inaccuracy}F
                 );
                 projectile.setDeltaMovement(projectile.getDeltaMovement().add(player.getDeltaMovement()));
                 projectile.hasImpulse = true;
@@ -283,6 +283,7 @@ public class {class_name} extends {parent_class} {{
 "#,
         shot_count=profile.shot_count,
         velocity=profile.velocity,
+        pitch_offset=profile.pitch_offset,
         inaccuracy=profile.inaccuracy,
         cooldown_ticks=profile.cooldown_ticks,
         return_state_setup=return_state_setup,

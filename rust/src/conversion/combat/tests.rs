@@ -2212,6 +2212,7 @@ mod tests {
             charge_other_target_divisor: 0,
             charge_multiplier_divisor: 0,
             true_damage_reduction: Some(0.15),
+            damage_type_immunities: Vec::new(),
         };
         let plan = merge_held_item_reductions(None, vec![rule])
             .expect("held-item mitigation must create an equipment adapter by itself");
