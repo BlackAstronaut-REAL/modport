@@ -22,6 +22,15 @@ pub(super) fn entity_category(entity: &EntityMetadata) -> &'static str {
     if entity.behavior.tameable || entity.behavior.breedable {
         return "CREATURE";
     }
+    // Direct or inherited vanilla passive parents (EntityCow, EntityPig, ...) are never monsters.
+    let ancestor = entity.behavior.vanilla_ancestor.as_deref().unwrap_or(&entity.superclass);
+    match ancestor.rsplit(['.', '/']).next().unwrap_or(ancestor) {
+        "EntityCow" | "EntityMooshroom" | "EntityPig" | "EntitySheep" | "EntityChicken" | "EntityHorse" | "EntityOcelot"
+        | "EntityWolf" | "EntityAnimal" | "EntityVillager" | "EntityAgeable" | "EntityGolem" | "EntitySnowman" | "EntityIronGolem" => return "CREATURE",
+        "EntityBat" => return "AMBIENT",
+        "EntitySquid" => return "WATER_CREATURE",
+        _ => {}
+    }
     if ["animal", "passive", "creature", "ambient", "wateranimal", "fish"]
         .iter().any(|token| combined.contains(token)) {
         if combined.contains("ambient") { "AMBIENT" }

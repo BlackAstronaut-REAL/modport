@@ -558,6 +558,38 @@ pub(super) fn write_native_resources(
             }
         }
 
+        // A cube whose recovered texture is one of a `<name>_top/_bottom/_side` set (the legacy block registered
+        // them as separate icons and picked one per face) becomes a bottom/top/side cube.
+        if block_model.is_file() {
+            let loaded = fs::read_to_string(&block_model).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok());
+            if let Some(mut model) = loaded {
+                let all = (model.get("parent").and_then(Value::as_str) == Some("minecraft:block/cube_all"))
+                    .then(|| model["textures"]["all"].as_str().map(str::to_owned)).flatten();
+                if let Some(all) = all {
+                    let (ns, path) = all.split_once(':').unwrap_or((mod_id, all.as_str()));
+                    let name = path.rsplit('/').next().unwrap_or(path);
+                    if let Some(stem) = ["_top", "_bottom", "_side"].iter().find_map(|suffix| name.strip_suffix(suffix)) {
+                        let block_dir = textures_root.join("block");
+                        let have = |part: &str| {
+                            let file = format!("{stem}_{part}.png");
+                            if block_dir.join(&file).is_file() { return true; }
+                            let legacy = textures_root.join("blocks").join(&file);
+                            if legacy.is_file() { let _ = fs::create_dir_all(&block_dir); return fs::copy(&legacy, block_dir.join(&file)).is_ok(); }
+                            false
+                        };
+                        if have("top") && have("bottom") && have("side") {
+                            let face = |part: &str| format!("{ns}:block/{stem}_{part}");
+                            let mut cube = json!({"parent":"minecraft:block/cube_bottom_top","textures":{
+                                "top":face("top"),"bottom":face("bottom"),"side":face("side"),"particle":face("side")}});
+                            if let Some(kind) = model.get("render_type") { cube["render_type"] = kind.clone(); }
+                            model = cube;
+                            write_json_file(&block_model, &model)?;
+                        }
+                    }
+                }
+            }
+        }
+
         if super::tint_block::tint_of(block).is_some() && block_model.is_file() {
             if let Some(tinted) = fs::read_to_string(&block_model).ok()
                 .and_then(|text| serde_json::from_str::<Value>(&text).ok())

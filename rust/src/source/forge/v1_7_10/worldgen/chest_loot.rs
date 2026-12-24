@@ -33,6 +33,8 @@ pub struct LootEntry {
 #[derive(Debug, Clone)]
 pub struct LootTable {
     pub entries: Vec<LootEntry>,
+    /// Stacks the builder drops straight into a chest slot (`chest.func_70299_a(slot, stack)`): always present.
+    pub guaranteed: Vec<LootEntry>,
     pub rolls: (i32, i32),
 }
 
@@ -41,6 +43,7 @@ pub struct LootIndex {
     lists: BTreeMap<String, Vec<LootEntry>>,
     sites: BTreeMap<(String, String), Vec<(String, (i32, i32))>>,
     calls: BTreeMap<(String, String), BTreeSet<(String, String)>>,
+    fixed: BTreeMap<(String, String), Vec<LootEntry>>,
     /// Vanilla `ChestGenHooks` category -> added entries.
     pub hooks: BTreeMap<String, Vec<LootEntry>>,
 }
@@ -93,6 +96,7 @@ impl LootIndex {
                 let mut category: Option<String> = None;
                 let mut list_field: Option<String> = None;
                 let mut prev_string: Option<String> = None;
+                let mut pending_stack: Option<LootEntry> = None;
                 for (n, i) in ins.iter().enumerate() {
                     if let Some(v) = int_of(i) { ints.push(v); continue; }
                     match i.opcode {
@@ -145,6 +149,13 @@ impl LootIndex {
                                 ints.clear();
                                 last_item = None;
                             } else if owner.ends_with("ItemStack") && name == "<init>" {
+                                if let Some(item) = last_item.clone().filter(|s| !s.starts_with('?')) {
+                                    let count = if desc.starts_with("(Lnet/minecraft/item/Item;I") || desc.starts_with("(Lnet/minecraft/block/Block;I") { ints.last().copied().unwrap_or(1).max(1) } else { 1 };
+                                    pending_stack = Some(LootEntry { item, min: count, max: count, weight: 1 });
+                                }
+                                ints.clear();
+                            } else if name == "func_70299_a" {
+                                if let Some(stack) = pending_stack.take() { out.fixed.entry(mkey.clone()).or_default().push(stack); }
                                 ints.clear();
                             } else if name == "func_150898_a" {
                                 ints.clear();
@@ -187,11 +198,15 @@ impl LootIndex {
         let mut queue = VecDeque::from([(class.to_owned(), method.to_owned())]);
         let mut keys: Vec<String> = Vec::new();
         let mut rolls = None;
+        let mut guaranteed: Vec<LootEntry> = Vec::new();
         while let Some(node) = queue.pop_front() {
             if !seen.insert(node.clone()) || seen.len() > 300 { continue; }
             for (key, r) in self.sites.get(&node).into_iter().flatten() {
                 if !keys.contains(key) { keys.push(key.clone()); }
                 rolls.get_or_insert(*r);
+            }
+            for e in self.fixed.get(&node).into_iter().flatten() {
+                if !guaranteed.contains(e) { guaranteed.push(e.clone()); }
             }
             for next in self.calls.get(&node).into_iter().flatten() { queue.push_back(next.clone()); }
         }
@@ -201,8 +216,8 @@ impl LootIndex {
                 if !entries.iter().any(|x| x.item == e.item) { entries.push(e.clone()); }
             }
         }
-        if entries.is_empty() { return None; }
-        Some(LootTable { entries, rolls: rolls.unwrap_or((2, 5)) })
+        if entries.is_empty() && guaranteed.is_empty() { return None; }
+        Some(LootTable { entries, guaranteed, rolls: rolls.unwrap_or((2, 5)) })
     }
 }
 
@@ -211,10 +226,21 @@ pub fn table_json(table: &LootTable) -> serde_json::Value {
         "type": "minecraft:item", "name": e.item, "weight": e.weight,
         "functions": [{ "function": "minecraft:set_count", "count": { "type": "minecraft:uniform", "min": e.min.max(1), "max": e.max.max(1) } }],
     })).collect();
-    json!({ "type": "minecraft:chest", "pools": [{
-        "rolls": { "type": "minecraft:uniform", "min": table.rolls.0, "max": table.rolls.1.max(table.rolls.0) },
-        "entries": entries,
-    }]})
+    let mut pools = Vec::new();
+    if !entries.is_empty() {
+        pools.push(json!({
+            "rolls": { "type": "minecraft:uniform", "min": table.rolls.0, "max": table.rolls.1.max(table.rolls.0) },
+            "entries": entries,
+        }));
+    }
+    for g in &table.guaranteed {
+        pools.push(json!({
+            "rolls": 1,
+            "entries": [{ "type": "minecraft:item", "name": g.item,
+                "functions": [{ "function": "minecraft:set_count", "count": g.min.max(1) }] }],
+        }));
+    }
+    json!({ "type": "minecraft:chest", "pools": pools })
 }
 
 /// Writes the vanilla-category hook handler (`LootTableLoadEvent`). Returns the files it touched.
