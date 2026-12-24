@@ -679,7 +679,7 @@ fn compiled_sound_call_instructions(
     let mut sound = None;
     let mut category = None;
     let mut floats = Vec::new();
-    for instruction in &instructions {
+    for instruction in instructions {
         if let Some((owner, name)) = static_field_reference(class, instruction) {
             if owner.ends_with("/SoundInit") || owner.ends_with(".SoundInit") {
                 sound = Some(name.to_ascii_lowercase());
@@ -1010,7 +1010,6 @@ fn compiled_held_plan_with_blocks(
         });
     let use_sound = use_method.and_then(|method| compiled_sound_call(class, method))
         .or_else(|| use_helper_bodies.iter().find_map(|body| compiled_sound_call_instructions(class, body)));
-    let finish_method = compiled_method(class, &["onItemUseFinish", "func_77654_b", "finishUsingItem"]);
     let finish_helper_bodies = compiled_item_method_call_graph(
         class, &["onItemUseFinish", "func_77654_b", "finishUsingItem"]
     );
