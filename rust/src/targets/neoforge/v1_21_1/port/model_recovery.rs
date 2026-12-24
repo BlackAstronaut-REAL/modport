@@ -481,6 +481,73 @@ pub(super) fn compiled_legacy_projectile_renderer_rotations(
     result
 }
 
+pub(super) fn legacy_projectile_renderer_texture_refs(source: &str, default_namespace: &str) -> Vec<String> {
+    let source = crate::source::java::strip_java_comments(source);
+    let mut references = Vec::new();
+    let two = crate::parsing::regex_cache::cached_regex(r#"(?is)new\s+(?:ResourceLocation|ResourceLocationAccessor)\s*\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*\)"#).ok();
+    if let Some(pattern) = two {
+        for capture in pattern.captures_iter(&source) {
+            let namespace = capture.get(1).map(|v| v.as_str()).unwrap_or(default_namespace);
+            let path = capture.get(2).map(|v| v.as_str()).unwrap_or_default();
+            if path.to_ascii_lowercase().contains("textures/") || path.to_ascii_lowercase().ends_with(".png") {
+                references.push(format!("{}:{}", namespace.trim_matches('/'), path.trim_start_matches('/')));
+            }
+        }
+    }
+    let single = crate::parsing::regex_cache::cached_regex(r#"(?is)new\s+(?:ResourceLocation|ResourceLocationAccessor)\s*\(\s*"([^"]+)"\s*\)"#).ok();
+    if let Some(pattern) = single {
+        for capture in pattern.captures_iter(&source) {
+            let raw = capture.get(1).map(|v| v.as_str()).unwrap_or_default();
+            if raw.to_ascii_lowercase().contains("textures/") || raw.to_ascii_lowercase().ends_with(".png") {
+                references.push(if raw.contains(':') { raw.to_owned() } else {
+                    format!("{}:{}", default_namespace, raw.trim_start_matches('/'))
+                });
+            }
+        }
+    }
+    let literal = crate::parsing::regex_cache::cached_regex(r#"(?is)"([^"]*(?:textures/)[^"]+\.png)"#).ok();
+    if let Some(pattern) = literal {
+        for capture in pattern.captures_iter(&source) {
+            let raw = capture.get(1).map(|v| v.as_str()).unwrap_or_default();
+            references.push(if raw.contains(':') { raw.to_owned() } else {
+                format!("{}:{}", default_namespace, raw.trim_start_matches('/'))
+            });
+        }
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    references.retain(|value| seen.insert(value.clone()));
+    references
+}
+
+pub(super) fn compiled_projectile_renderer_texture_refs(class: &crate::bytecode::ClassFile, default_namespace: &str) -> Vec<String> {
+    let mut references = Vec::new();
+    for method in class.methods.iter().filter(|method| matches!(
+        method.name.as_str(), "getEntityTexture" | "func_110775_a" | "getTextureLocation" | "getTexture" | "<clinit>" | "<init>"
+    )) {
+        let Some(code) = method.code.as_ref() else { continue; };
+        let Ok(instructions) = crate::bytecode::decode_instructions(&code.code) else { continue; };
+        for instruction in instructions {
+            if !matches!(instruction.opcode, 0x12 | 0x13) { continue; }
+            let index = if instruction.opcode == 0x12 {
+                let Some(value) = instruction.operands.first() else { continue; };
+                *value as u16
+            } else {
+                if instruction.operands.len() < 2 { continue; }
+                u16::from_be_bytes([instruction.operands[0], instruction.operands[1]])
+            };
+            let Some(raw) = class.string_constant(index) else { continue; };
+            let lower = raw.to_ascii_lowercase();
+            if !lower.contains("textures/") && !lower.ends_with(".png") { continue; }
+            references.push(if raw.contains(':') { raw.to_owned() } else {
+                format!("{}:{}", default_namespace, raw.trim_start_matches('/'))
+            });
+        }
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    references.retain(|value| seen.insert(value.clone()));
+    references
+}
+
 pub(super) fn collect_native_projectile_models(
     graph: &crate::discovery::mod_graph::ModGraph,
     projectiles: &[ProjectileRecord],
@@ -562,14 +629,33 @@ pub(super) fn collect_native_projectile_models(
                 root.join(&relative),
             ]).find(|candidate| candidate.is_file())
         });
-        let resolved_texture = explicit_texture.or_else(|| {
-            source_model.as_ref().and_then(|model_path| {
-                texture_index.as_ref().and_then(|index| {
-                    index.resolve_set(
-                        model_path, &model_class, None, 16
-                    ).ok().and_then(|textures| textures.primary)
-                })
-            })
+        let mut renderer_texture_refs = legacy_projectile_renderer_texture_refs(&renderer_source, source_modid);
+        if let Some(class) = compiled_renderer.as_ref() {
+            renderer_texture_refs.extend(compiled_projectile_renderer_texture_refs(class, source_modid));
+            let mut seen = std::collections::BTreeSet::new();
+            renderer_texture_refs.retain(|reference| seen.insert(reference.clone()));
+        }
+        let renderer_texture = renderer_texture_refs.iter().find_map(|reference| {
+            let (namespace, raw) = reference.split_once(':')
+                .map(|(namespace, value)| (namespace, value))
+                .unwrap_or((source_modid, reference.as_str()));
+            let mut relative = raw.replace('\\', "/");
+            while relative.starts_with("./") { relative = relative[2..].to_owned(); }
+            if let Some(rest) = relative.strip_prefix("assets/") {
+                relative = rest.split_once('/').map(|(_, tail)| tail).unwrap_or(rest).to_owned();
+            }
+            if Path::new(&relative).extension().is_none() { relative.push_str(".png"); }
+            roots.iter().flat_map(|root| [
+                root.join("assets").join(namespace).join(&relative),
+                root.join("src/main/resources/assets").join(namespace).join(&relative),
+                root.join(&relative),
+            ]).find(|candidate| candidate.is_file())
+        });
+        let resolved_texture = renderer_texture.or(explicit_texture).or_else(|| {
+            source_model.as_ref().and_then(|model_path| texture_index.as_ref()
+                .and_then(|index| index.resolve_set(model_path, &model_class, None, 16)
+                    .ok().and_then(|textures| textures.primary))
+            )
         });
 
         let generated_class = format!(
