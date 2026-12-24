@@ -45,6 +45,11 @@ pub struct LegacyHeldItemPlan {
     pub use_integer_mode_step: i32,
     pub use_integer_mode_wrap: Option<(i32, bool)>,
     pub use_on_block: Option<LegacyItemBlockPlacement>,
+    /// Effect and stack mutation performed when a legacy item use completes.
+    pub finish_effect_field: Option<String>,
+    pub finish_effect_duration_ticks: u32,
+    pub finish_effect_amplifier: u32,
+    pub finish_consumes_item: bool,
     pub warnings: Vec<String>,
 }
 
@@ -259,6 +264,23 @@ fn source_held_plan_with_blocks(
 
     let use_body = method_body(&source, &["func_77659_a", "onItemRightClick", "use"])
         .unwrap_or_default();
+    let finish_body = method_body(&source, &["onItemUseFinish", "finishUsingItem"])
+        .unwrap_or_default();
+    let finish_effect_field = Regex::new(r"(?is)\bPotionInit\s*\.\s*([A-Z0-9_]+)")
+        .ok().and_then(|pattern| pattern.captures(&finish_body))
+        .and_then(|capture| capture.get(1).map(|value| value.as_str().to_owned()))
+        .filter(|field| effect_fields.contains(field));
+    let finish_effect_values = Regex::new(
+        r"(?is)new\s+PotionEffect\s*\(\s*PotionInit\s*\.\s*[A-Z0-9_]+\s*,\s*(\d+)\s*,\s*(\d+)"
+    ).ok().and_then(|pattern| pattern.captures(&finish_body));
+    let finish_effect_duration_ticks = finish_effect_values.as_ref()
+        .and_then(|capture| capture.get(1)).and_then(|value| value.as_str().parse().ok()).unwrap_or(0);
+    let finish_effect_amplifier = finish_effect_values.as_ref()
+        .and_then(|capture| capture.get(2)).and_then(|value| value.as_str().parse().ok()).unwrap_or(0);
+    let finish_consumes_item = Regex::new(
+        r"(?is)(?:func_190918_g|shrink)\s*\(\s*1\s*\)|\.stackSize\s*(?:--|-=\s*1)"
+    ).ok().is_some_and(|pattern| pattern.is_match(&finish_body));
+    let finish_behavior = finish_effect_field.is_some() || finish_consumes_item;
     let use_sound = sound_call(&use_body);
     let use_requires_bar_hidden = Regex::new(
         r"(?is)!\s*(?:this\s*\.\s*)?showDurabilityBar\s*\("
@@ -349,11 +371,12 @@ fn source_held_plan_with_blocks(
             break;
         }
     }
-    let has_use_behavior = !use_body.is_empty() && (
-        use_sound.is_some() || effect_field.is_some() || use_requires_bar_hidden
-            || use_toggle_boolean_tag.is_some() || use_consumes_item || use_damage_amount > 0
-            || use_integer_mode_tag.is_some() || use_on_block.is_some()
-    );
+    let has_use_behavior = finish_behavior || use_on_block.is_some()
+        || (!use_body.is_empty() && (
+            use_sound.is_some() || effect_field.is_some() || use_requires_bar_hidden
+                || use_toggle_boolean_tag.is_some() || use_consumes_item || use_damage_amount > 0
+                || use_integer_mode_tag.is_some()
+        ));
     if !has_held_tick && !has_use_behavior {
         return None;
     }
@@ -413,6 +436,10 @@ fn source_held_plan_with_blocks(
         use_integer_mode_step,
         use_integer_mode_wrap,
         use_on_block,
+        finish_effect_field,
+        finish_effect_duration_ticks,
+        finish_effect_amplifier,
+        finish_consumes_item,
         warnings,
     })
 }
@@ -600,18 +627,96 @@ fn compiled_interval(class: &ClassFile, method: &crate::bytecode::MemberInfo) ->
     60
 }
 
-fn compiled_held_plan(
+fn compiled_item_block_placement(
+    class: &ClassFile,
+    blocks: &[crate::source::forge::common::blocks::source::BlockSource],
+) -> Option<LegacyItemBlockPlacement> {
+    let method = compiled_method(class, &[
+        "onItemUseFirst", "func_179221_a", "onItemUse", "func_180614_a"
+    ])?;
+    let instructions = method.code.as_ref()
+        .and_then(|code| decode_instructions(&code.code).ok())?;
+    let mut set_block_state = false;
+    let mut block = None;
+    let mut adjacent = false;
+    let mut require_air = false;
+    let mut consumes_item = false;
+    let mut damage_amount = 0u32;
+    for (index, instruction) in instructions.iter().enumerate() {
+        if let Some((owner, field)) = static_field_reference(class, instruction) {
+            let simple = owner.rsplit(['/', '.']).next().unwrap_or(&owner);
+            if matches!(simple, "BlockInit" | "BlocksInit") {
+                if let Some(found) = legacy_registered_block_for_field(&field, blocks) {
+                    block = Some(found.registry_name.clone());
+                }
+            }
+        }
+        if !matches!(instruction.opcode, 0xb6..=0xb9) || instruction.operands.len() < 2 {
+            continue;
+        }
+        let cp = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+        let Some((_, name, _)) = class.member_reference(cp) else { continue; };
+        match name.as_str() {
+            "setBlockState" | "func_180501_a" => set_block_state = true,
+            "offset" | "relative" | "func_177972_a" => adjacent = true,
+            "isAirBlock" | "isEmptyBlock" => require_air = true,
+            "func_190918_g" | "shrink" => consumes_item = true,
+            "damageItem" | "func_77972_a" | "attemptDamageItem" => {
+                damage_amount = instructions[..index].iter().rev().take(8)
+                    .find_map(|candidate| int_constant(class, candidate))
+                    .filter(|value| (1..=10_000).contains(value))
+                    .map(|value| value as u32).unwrap_or(damage_amount);
+            }
+            _ => {}
+        }
+    }
+    if !set_block_state { return None; }
+    Some(LegacyItemBlockPlacement {
+        block_registry_name: block?,
+        place_adjacent_to_clicked_face: adjacent,
+        require_air,
+        consumes_item,
+        damage_amount,
+    })
+}
+
+fn compiled_held_plan_with_blocks(
     class: &ClassFile,
     registry_name: &str,
     class_name: &str,
     effect_fields: &BTreeSet<String>,
+    blocks: &[crate::source::forge::common::blocks::source::BlockSource],
 ) -> Option<LegacyHeldItemPlan> {
     let held_method = compiled_method(class, &["heldTick"]);
     let held_sound = held_method.and_then(|method| compiled_sound_call(class, method));
     let interval = held_method.map(|method| compiled_interval(class, method)).unwrap_or(60);
 
     let use_method = compiled_method(class, &["func_77659_a", "onItemRightClick", "use"]);
+    let use_on_block = compiled_item_block_placement(class, blocks);
     let use_sound = use_method.and_then(|method| compiled_sound_call(class, method));
+    let finish_method = compiled_method(class, &["onItemUseFinish", "func_77654_b", "finishUsingItem"]);
+    let finish_names = finish_method.map(|method| compiled_method_names(class, method)).unwrap_or_default();
+    let finish_instructions = finish_method.and_then(|method| method.code.as_ref())
+        .and_then(|code| decode_instructions(&code.code).ok()).unwrap_or_default();
+    let finish_effect_field = finish_instructions.iter().find_map(|instruction| {
+        let (owner, field) = static_field_reference(class, instruction)?;
+        (owner.ends_with("/PotionInit") || owner.ends_with(".PotionInit"))
+            .then_some(field)
+            .filter(|field| effect_fields.contains(field))
+    });
+    let finish_ints = finish_instructions.iter()
+        .filter_map(|instruction| int_constant(class, instruction))
+        .collect::<Vec<_>>();
+    let finish_effect_duration_ticks = if finish_effect_field.is_some() {
+        finish_ints.iter().copied().find(|value| (20..=72_000).contains(value))
+            .unwrap_or(0).max(0) as u32
+    } else { 0 };
+    let finish_effect_amplifier = if finish_effect_field.is_some() {
+        finish_ints.iter().copied().rev().find(|value| (0..=255).contains(value))
+            .unwrap_or(0).max(0) as u32
+    } else { 0 };
+    let finish_consumes_item = finish_names.iter()
+        .any(|name| matches!(name.as_str(), "func_190918_g" | "shrink"));
     let held_instructions = held_method.and_then(|method| method.code.as_ref())
         .and_then(|code| decode_instructions(&code.code).ok()).unwrap_or_default();
     let held_effect_field = held_instructions.iter().find_map(|instruction| {
@@ -681,6 +786,7 @@ fn compiled_held_plan(
     if held_method.is_none() && (
         use_sound.is_none() && effect_field.is_none() && held_effect_tag.is_none()
             && cooldown_ticks == 0 && !use_consumes_item && use_damage_amount == 0
+            && use_on_block.is_none() && finish_effect_field.is_none() && !finish_consumes_item
     ) {
         return None;
     }
@@ -713,9 +819,22 @@ fn compiled_held_plan(
         use_integer_mode_tag: None,
         use_integer_mode_step: 0,
         use_integer_mode_wrap: None,
-        use_on_block: None,
+        use_on_block,
+        finish_effect_field,
+        finish_effect_duration_ticks,
+        finish_effect_amplifier,
+        finish_consumes_item,
         warnings,
     })
+}
+
+fn compiled_held_plan(
+    class: &ClassFile,
+    registry_name: &str,
+    class_name: &str,
+    effect_fields: &BTreeSet<String>,
+) -> Option<LegacyHeldItemPlan> {
+    compiled_held_plan_with_blocks(class, registry_name, class_name, effect_fields, &[])
 }
 
 pub fn scan_legacy_held_items(
@@ -744,8 +863,8 @@ pub fn scan_legacy_held_items_with_blocks(
             continue;
         }
         let Some(class) = classes.get(&item.class_name) else { continue };
-        if let Some(plan) = compiled_held_plan(
-            class, &item.registry_name, &item.class_name, effect_fields
+        if let Some(plan) = compiled_held_plan_with_blocks(
+            class, &item.registry_name, &item.class_name, effect_fields, blocks
         ) {
             found.entry(item.registry_name.clone()).or_insert(plan);
         }
@@ -1169,6 +1288,13 @@ pub fn generate_held_item_java(
         imports.push_str(&format!("import {package}.registry.ModBlocks;\n"));
         imports.push_str("import net.minecraft.core.BlockPos;\nimport net.minecraft.world.InteractionResult;\nimport net.minecraft.world.item.context.UseOnContext;\n");
     }
+    if plan.finish_effect_field.is_some() || plan.finish_consumes_item {
+        imports.push_str("import net.minecraft.world.entity.LivingEntity;\n");
+    }
+    if plan.finish_effect_field.is_some() {
+        imports.push_str(&format!("import {package}.registry.ModEffects;\n"));
+        imports.push_str("import net.minecraft.world.effect.MobEffectInstance;\n");
+    }
     if dynamic_lore_tag.is_some() || plan.use_integer_mode_tag.is_some() {
         imports.push_str("import net.minecraft.core.component.DataComponents;\nimport net.minecraft.nbt.CompoundTag;\nimport net.minecraft.world.item.component.CustomData;\nimport net.minecraft.world.item.component.CustomModelData;\n");
     }
@@ -1325,6 +1451,28 @@ pub fn generate_held_item_java(
             damage=damage, consume=consume)
     }).unwrap_or_default();
 
+    let finish_effect_call = plan.finish_effect_field.as_deref()
+        .filter(|_| plan.finish_effect_duration_ticks > 0)
+        .map(|field| format!(
+            "            entity.addEffect(new MobEffectInstance(ModEffects.{}, {}, {}));\n",
+            java_field_name(field, "EFFECT"),
+            plan.finish_effect_duration_ticks,
+            plan.finish_effect_amplifier
+        )).unwrap_or_default();
+    let finish_consume_call = if plan.finish_consumes_item {
+        "            stack.shrink(1);\n"
+    } else { "" };
+    let finish_using_item_method = if !finish_effect_call.is_empty() || !finish_consume_call.is_empty() {
+        format!(r#"
+    @Override
+    public ItemStack finishUsingItem(ItemStack stack, Level level, LivingEntity entity) {{
+        if (!level.isClientSide()) {{
+{finish_effect_call}{finish_consume_call}        }}
+        return stack;
+    }}
+"#, finish_effect_call=finish_effect_call, finish_consume_call=finish_consume_call)
+    } else { String::new() };
+
     let dynamic_lore = dynamic_lore_tag.and_then(|tag| {
         dynamic_lore_state_pair(lore).map(|(active, inactive)| (tag.clone(), active, inactive))
     });
@@ -1374,7 +1522,7 @@ public class {class_name} extends Item implements LegacyHeldItem {{
     public {class_name}(Item.Properties properties) {{
         super(properties);
     }}
-{held_method}{use_method}{use_on_block_method}{lore_method}}}
+{held_method}{use_method}{use_on_block_method}{finish_using_item_method}{lore_method}}}
 "#)
 }
 
@@ -1553,7 +1701,7 @@ mod tests {
         assert_eq!(plan.use_damage_amount, 2);
         let generated = generate_held_item_java("com.example", "HeldChargedWeapon", &plan, &[]);
         assert!(generated.contains("customData.putBoolean(\"charged\", enabled)"));
-        assert!(generated.contains("modeData.putInt(\"mode\", modeValue)"));
+        assert!(generated.contains("customData.putInt(\"mode\", modeValue)"));
         assert!(generated.contains("stack.shrink(1)"));
         assert!(generated.contains("stack.hurtAndBreak(2, player, LivingEntity.getSlotForHand(hand))"));
         assert!(generated.contains("Mode: "));
@@ -1599,6 +1747,30 @@ mod tests {
         assert!(generated.contains("context.getClickedPos().relative(context.getClickedFace())"));
         assert!(generated.contains("ModBlocks.BLOCK_REINFORCED_BLOCK.get().defaultBlockState()"));
         assert!(generated.contains("if (!level.isEmptyBlock(target)) return InteractionResult.PASS;"));
+        assert!(generated.contains("stack.shrink(1)"));
+    }
+
+    #[test]
+    fn recovers_finish_using_item_effect_and_explicit_consumption() {
+        let source = r#"
+            public class ItemFinishPotion extends Item {
+                public ItemStack onItemUseFinish(ItemStack stack, World world, EntityLivingBase entity) {
+                    entity.addPotionEffect(new PotionEffect(PotionInit.UNLEASHING, 200, 2));
+                    stack.stackSize--;
+                    return stack;
+                }
+            }
+        "#;
+        let plan = source_held_plan_with_blocks(
+            "finish_potion", "ItemFinishPotion", source, &BTreeSet::from(["UNLEASHING".to_owned()]), &[]
+        ).expect("finish-use handler should be recovered without IHeldTick or right-click");
+        assert_eq!(plan.finish_effect_field.as_deref(), Some("UNLEASHING"));
+        assert_eq!(plan.finish_effect_duration_ticks, 200);
+        assert_eq!(plan.finish_effect_amplifier, 2);
+        assert!(plan.finish_consumes_item);
+        let generated = generate_held_item_java("com.example", "HeldFinishPotion", &plan, &[]);
+        assert!(generated.contains("ItemStack finishUsingItem(ItemStack stack, Level level, LivingEntity entity)"));
+        assert!(generated.contains("entity.addEffect(new MobEffectInstance(ModEffects.EFFECT_UNLEASHING, 200, 2))"));
         assert!(generated.contains("stack.shrink(1)"));
     }
 
