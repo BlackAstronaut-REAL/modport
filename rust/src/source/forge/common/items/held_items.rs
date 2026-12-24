@@ -2288,7 +2288,7 @@ mod tests {
 
         let placement = compiled_item_block_placement(&class, &blocks)
             .expect("delegated block-use callback should be recovered");
-        assert_eq!(placement.block_registry_name, "test_block");
+        assert_eq!(placement.block_registry_name, "lostinfinity:test_block");
         assert!(placement.place_adjacent_to_clicked_face);
         assert!(placement.require_air);
         assert!(placement.consumes_item);
