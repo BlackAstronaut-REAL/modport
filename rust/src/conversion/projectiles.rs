@@ -2333,6 +2333,69 @@ fn compiled_projectile_area_effects(
     effects
 }
 
+fn compiled_direct_projectile_hit_behavior(
+    class: &crate::bytecode::ClassFile,
+    bodies: &[Vec<crate::bytecode::Instruction>],
+) -> (Option<f32>, bool) {
+    let mut direct_damage = None::<f32>;
+    let mut kill_target = false;
+
+    for instructions in bodies {
+        let mut collision_target_locals = BTreeSet::<u8>::new();
+        let mut collision_result_indices = BTreeSet::<usize>::new();
+
+        for (index, instruction) in instructions.iter().enumerate() {
+            let Some((owner, name, _)) = compiled_instruction_member(class, instruction) else {
+                continue;
+            };
+            let is_collision_entity = matches!(name.as_str(), "entityHit" | "field_72308_g")
+                || (name == "getEntity" && (
+                    owner.contains("HitResult") || owner.contains("RayTrace")
+                        || owner.contains("MovingObjectPosition")
+                ));
+            if !is_collision_entity { continue; }
+            collision_result_indices.insert(index);
+            for candidate in instructions.iter().skip(index + 1).take(10) {
+                if let Some(local) = compiled_local_store_index(candidate) {
+                    collision_target_locals.insert(local);
+                    break;
+                }
+            }
+        }
+        if collision_result_indices.is_empty() { continue; }
+
+        for (index, instruction) in instructions.iter().enumerate() {
+            let Some((_, name, _)) = compiled_instruction_member(class, instruction) else {
+                continue;
+            };
+            let is_damage = matches!(name.as_str(), "func_70097_a" | "attackEntityFrom" | "hurt");
+            let is_kill = matches!(name.as_str(), "setDead" | "kill" | "func_70106_y");
+            if !is_damage && !is_kill { continue; }
+
+            let before = &instructions[index.saturating_sub(20)..index];
+            let receiver_is_collision_target = before.iter().rev().take(16).any(|candidate| {
+                compiled_local_load_index(candidate)
+                    .is_some_and(|local| collision_target_locals.contains(&local))
+            }) || instructions[..index].iter().enumerate().rev().take(3)
+                .any(|(candidate_index, _)| collision_result_indices.contains(&candidate_index));
+            if !receiver_is_collision_target { continue; }
+
+            if is_kill {
+                kill_target = true;
+            }
+            if is_damage {
+                let amount = before.iter().rev().take(12)
+                    .find_map(|candidate| compiled_instruction_float(class, candidate))
+                    .filter(|value| value.is_finite() && *value > 0.0 && *value <= 1_000_000.0);
+                if let Some(amount) = amount {
+                    direct_damage = Some(direct_damage.map_or(amount, |current| current.max(amount)));
+                }
+            }
+        }
+    }
+    (direct_damage, kill_target)
+}
+
 pub(crate) fn compiled_projectile_impact_profile(
     class: &crate::bytecode::ClassFile,
 ) -> Option<ProjectileImpactProfile> {
@@ -2359,6 +2422,8 @@ pub(crate) fn compiled_projectile_impact_profile_with_effects(
         })
     });
     let area_effects = compiled_projectile_area_effects(class, &bodies, effect_registry_names);
+    let (direct_hit_damage, kill_target_on_direct_hit) =
+        compiled_direct_projectile_hit_behavior(class, &bodies);
 
     let mut rules = Vec::new();
     for instructions in &bodies {
@@ -2378,7 +2443,8 @@ pub(crate) fn compiled_projectile_impact_profile_with_effects(
             }
         }
     }
-    if rules.is_empty() && split_behavior.is_none() && area_radius.is_none() && area_effects.is_empty() {
+    if rules.is_empty() && split_behavior.is_none() && area_radius.is_none() && area_effects.is_empty()
+        && direct_hit_damage.is_none() && !kill_target_on_direct_hit {
         return None;
     }
     rules.dedup_by(|left, right| {
@@ -2391,8 +2457,8 @@ pub(crate) fn compiled_projectile_impact_profile_with_effects(
     Some(ProjectileImpactProfile {
         area_radius,
         area_effects,
-        direct_hit_damage: None,
-        kill_target_on_direct_hit: false,
+        direct_hit_damage,
+        kill_target_on_direct_hit,
         child_spawns: Vec::new(),
         rules,
         boost_negative_effects_on_hit: false,
