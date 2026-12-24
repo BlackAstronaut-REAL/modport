@@ -346,6 +346,9 @@ mod tests {
                     child_velocity: 2.8,
                     child_inaccuracy: 0.0,
                     spawn_height_offset: 80.0,
+                    randomized_spawn_offset_radius: 1.0,
+                    spawn_motion_offset_scale: 1.3,
+                    randomized_spawn_direction: true,
                 }],
                 rules: Vec::new(),
                 boost_negative_effects_on_hit: false,
@@ -362,6 +365,10 @@ mod tests {
         assert!(generated.contains("import com.example.registry.ModEntities;"));
         assert!(generated.contains("@Override"));
         assert!(generated.contains("this.tickCount % 12 == 0"));
+        assert!(generated.contains("childMotion0 = this.getDeltaMovement().normalize()"));
+        assert!(generated.contains(".xRot((float)(this.getRandom().nextDouble() * Math.PI"));
+        assert!(generated.contains("childMotion0.x * 1.3D"));
+        assert!(generated.contains("this.getRandom().nextDouble() * 2.0D - 1.0D"));
         assert!(generated.contains("ConvertedProjectileEntityMeteor child0"));
         assert!(generated.contains("ModEntities.PROJECTILE_ENTITYMETEOR.get()"));
         assert!(generated.contains("child0.setOwner(this.getOwner())"));
