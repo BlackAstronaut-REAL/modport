@@ -922,7 +922,12 @@ fn compiled_item_stack_mode_state(
         for (index, instruction) in instructions.iter().enumerate() {
             let Some((_, name, _)) = compiled_item_member_ref(class, instruction) else { continue; };
             if matches!(name.as_str(), "func_70093_af" | "isSneaking" | "isShiftKeyDown") {
-                requires_sneaking = true;
+                // JVM IFEQ immediately following the boolean getter skips the action
+                // when the player is not sneaking. IFNE commonly represents the
+                // inverse condition (action only while not sneaking), so do not
+                // classify it as a sneak requirement.
+                requires_sneaking |= instructions.get(index + 1)
+                    .is_some_and(|next| next.opcode == 0x99);
             }
             if matches!(name.as_str(), "func_190918_g" | "shrink") {
                 consumes_item = true;
@@ -2334,7 +2339,8 @@ mod tests {
             methods: vec![
                 method("onItemRightClick", vec![0x2a, 0xb7, 0x00, 0x06, 0xb1]),
                 method("consumeMode", vec![
-                    0x2a, 0xb6, 0x00, 0x0c, 0x57, // player.isSneaking()
+                    0x2a, 0xb6, 0x00, 0x0c, // player.isSneaking()
+                    0x99, 0x00, 0x08,       // false skips the use action
                     0x2a, 0x04, 0xb6, 0x00, 0x12, 0xb1, // stack.shrink(1)
                 ]),
             ],
@@ -2351,6 +2357,13 @@ mod tests {
         );
         assert!(generated.contains("&& player.isShiftKeyDown()"));
         assert!(generated.contains("stack.shrink(1)"));
+
+        let mut non_sneak_gated = class.clone();
+        non_sneak_gated.methods[1].code.as_mut().unwrap().code[4] = 0x9a;
+        let inverse_plan = compiled_held_plan(
+            &non_sneak_gated, "compiled_helper_inverse", "ItemCompiledHelper", &BTreeSet::new()
+        ).expect("inverse-branch item should still preserve its helper behavior");
+        assert!(!inverse_plan.use_requires_sneaking);
     }
 
     #[test]
