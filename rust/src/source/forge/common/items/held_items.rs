@@ -2196,6 +2196,100 @@ mod tests {
     }
 
     #[test]
+    fn recovers_compiled_block_use_delegated_to_private_helper() {
+        use crate::bytecode::{CodeAttribute, ConstantPoolEntry, MemberInfo};
+        use crate::source::forge::common::blocks::source::BlockSource;
+
+        let mut pool = vec![None; 39];
+        pool[1] = Some(ConstantPoolEntry::Utf8("test/ItemBlockDelegated".into()));
+        pool[2] = Some(ConstantPoolEntry::Class { name_index: 1 });
+        pool[3] = Some(ConstantPoolEntry::Utf8("onItemUse".into()));
+        pool[4] = Some(ConstantPoolEntry::Utf8("()V".into()));
+        pool[5] = Some(ConstantPoolEntry::NameAndType { name_index: 3, descriptor_index: 4 });
+        pool[6] = Some(ConstantPoolEntry::Methodref { class_index: 2, name_and_type_index: 5 });
+        pool[7] = Some(ConstantPoolEntry::Utf8("placeBlock".into()));
+        pool[8] = Some(ConstantPoolEntry::Utf8("()V".into()));
+        pool[9] = Some(ConstantPoolEntry::NameAndType { name_index: 7, descriptor_index: 8 });
+        pool[10] = Some(ConstantPoolEntry::Methodref { class_index: 2, name_and_type_index: 9 });
+        pool[11] = Some(ConstantPoolEntry::Utf8("xol/lostinfinity/init/BlockInit".into()));
+        pool[12] = Some(ConstantPoolEntry::Class { name_index: 11 });
+        pool[13] = Some(ConstantPoolEntry::Utf8("TEST_BLOCK".into()));
+        pool[14] = Some(ConstantPoolEntry::Utf8("Lnet/minecraft/block/Block;".into()));
+        pool[15] = Some(ConstantPoolEntry::NameAndType { name_index: 13, descriptor_index: 14 });
+        pool[16] = Some(ConstantPoolEntry::Fieldref { class_index: 12, name_and_type_index: 15 });
+        pool[17] = Some(ConstantPoolEntry::Utf8("net/minecraft/world/World".into()));
+        pool[18] = Some(ConstantPoolEntry::Class { name_index: 17 });
+        pool[19] = Some(ConstantPoolEntry::Utf8("setBlockState".into()));
+        pool[20] = Some(ConstantPoolEntry::Utf8(
+            "(Lnet/minecraft/util/math/BlockPos;Lnet/minecraft/block/state/IBlockState;I)Z".into()
+        ));
+        pool[21] = Some(ConstantPoolEntry::NameAndType { name_index: 19, descriptor_index: 20 });
+        pool[22] = Some(ConstantPoolEntry::Methodref { class_index: 18, name_and_type_index: 21 });
+        pool[23] = Some(ConstantPoolEntry::Utf8("net/minecraft/util/math/BlockPos".into()));
+        pool[24] = Some(ConstantPoolEntry::Class { name_index: 23 });
+        pool[25] = Some(ConstantPoolEntry::Utf8("offset".into()));
+        pool[26] = Some(ConstantPoolEntry::Utf8(
+            "(Lnet/minecraft/util/EnumFacing;)Lnet/minecraft/util/math/BlockPos;".into()
+        ));
+        pool[27] = Some(ConstantPoolEntry::NameAndType { name_index: 25, descriptor_index: 26 });
+        pool[28] = Some(ConstantPoolEntry::Methodref { class_index: 24, name_and_type_index: 27 });
+        pool[29] = Some(ConstantPoolEntry::Utf8("isAirBlock".into()));
+        pool[30] = Some(ConstantPoolEntry::Utf8("(Lnet/minecraft/util/math/BlockPos;)Z".into()));
+        pool[31] = Some(ConstantPoolEntry::NameAndType { name_index: 29, descriptor_index: 30 });
+        pool[32] = Some(ConstantPoolEntry::Methodref { class_index: 18, name_and_type_index: 31 });
+        pool[33] = Some(ConstantPoolEntry::Utf8("net/minecraft/item/ItemStack".into()));
+        pool[34] = Some(ConstantPoolEntry::Class { name_index: 33 });
+        pool[35] = Some(ConstantPoolEntry::Utf8("shrink".into()));
+        pool[36] = Some(ConstantPoolEntry::Utf8("(I)V".into()));
+        pool[37] = Some(ConstantPoolEntry::NameAndType { name_index: 35, descriptor_index: 36 });
+        pool[38] = Some(ConstantPoolEntry::Methodref { class_index: 34, name_and_type_index: 37 });
+
+        let method = |name: &str, code: Vec<u8>| MemberInfo {
+            name: name.to_owned(),
+            descriptor: "()V".to_owned(),
+            code: Some(CodeAttribute { code, ..CodeAttribute::default() }),
+            ..MemberInfo::default()
+        };
+        let class = ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 1,
+            this_class: 2,
+            super_class: 0,
+            interfaces: Vec::new(),
+            constant_pool: pool,
+            fields: Vec::new(),
+            methods: vec![
+                method("onItemUse", vec![0x2a, 0xb6, 0x00, 0x0a, 0xb1]),
+                method("placeBlock", vec![
+                    0x2b, 0x2c, 0xb2, 0x00, 0x10, // BlockInit.TEST_BLOCK
+                    0x2c, 0xb6, 0x00, 0x1c,       // BlockPos.offset
+                    0x2b, 0x2c, 0xb6, 0x00, 0x20, // World.isAirBlock
+                    0x2b, 0x2c, 0xb2, 0x00, 0x10, 0x04, 0xb6, 0x00, 0x16, // setBlockState
+                    0x2d, 0x04, 0xb6, 0x00, 0x26, // stack.shrink(1)
+                    0xb1,
+                ]),
+            ],
+            attributes: Vec::new(),
+            bootstrap_methods: Vec::new(),
+        };
+        let blocks = vec![BlockSource {
+            class_name: "xol/lostinfinity/block/BlockTestBlock".into(),
+            superclass: "Block".into(),
+            registry_name: "lostinfinity:test_block".into(),
+            source_path: "BlockTestBlock.java".into(),
+            source_text: String::new(),
+        }];
+
+        let placement = compiled_item_block_placement(&class, &blocks)
+            .expect("delegated block-use callback should be recovered");
+        assert_eq!(placement.block_registry_name, "test_block");
+        assert!(placement.place_adjacent_to_clicked_face);
+        assert!(placement.require_air);
+        assert!(placement.consumes_item);
+    }
+
+    #[test]
     fn wires_compiled_sneak_guard_and_helper_stack_consumption_into_use_adapter() {
         use crate::bytecode::{CodeAttribute, ConstantPoolEntry, MemberInfo};
 
