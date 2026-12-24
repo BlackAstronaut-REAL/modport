@@ -25,6 +25,8 @@ pub struct LegacyHeldItemPlan {
     pub cooldown_ticks: u32,
     /// The legacy use hook only activates while the durability bar is hidden.
     pub use_requires_bar_hidden: bool,
+    /// The legacy use action is only active while the player is sneaking.
+    pub use_requires_sneaking: bool,
     pub effect_field: Option<String>,
     pub effect_duration_ticks: u32,
     pub effect_amplifier: u32,
@@ -352,6 +354,9 @@ fn source_held_plan_with_blocks(
     let use_requires_bar_hidden = Regex::new(
         r"(?is)!\s*(?:this\s*\.\s*)?showDurabilityBar\s*\("
     ).ok()?.is_match(&use_body);
+    let use_requires_sneaking = Regex::new(
+        r"(?is)\b(?:isSneaking|isShiftKeyDown|func_70093_af)\s*\(\s*\)"
+    ).ok().is_some_and(|pattern| pattern.is_match(&use_body));
     let effect_field = Regex::new(r"(?is)\bPotionInit\s*\.\s*([A-Z0-9_]+)")
         .ok()?.captures(&use_body).and_then(|capture| {
             let field = capture.get(1)?.as_str().to_owned();
@@ -441,7 +446,8 @@ fn source_held_plan_with_blocks(
     let has_use_behavior = finish_behavior || use_on_block.is_some() || inventory_tick.is_some()
         || (!use_body.is_empty() && (
             use_sound.is_some() || effect_field.is_some() || use_requires_bar_hidden
-                || use_toggle_boolean_tag.is_some() || use_consumes_item || use_damage_amount > 0
+                || use_requires_sneaking || use_toggle_boolean_tag.is_some()
+                || use_consumes_item || use_damage_amount > 0
                 || use_integer_mode_tag.is_some()
         ));
     if !has_held_tick && !has_use_behavior {
@@ -487,6 +493,7 @@ fn source_held_plan_with_blocks(
         use_sound_pitch: use_sound.as_ref().map(|sound| sound.3).unwrap_or(1.0),
         cooldown_ticks: ((cooldown_ms + 49) / 50).min(72_000),
         use_requires_bar_hidden,
+        use_requires_sneaking,
         effect_field,
         effect_duration_ticks,
         effect_amplifier,
@@ -704,43 +711,45 @@ fn compiled_item_block_placement(
     class: &ClassFile,
     blocks: &[crate::source::forge::common::blocks::source::BlockSource],
 ) -> Option<LegacyItemBlockPlacement> {
-    let method = compiled_method(class, &[
+    let bodies = compiled_item_method_call_graph(class, &[
         "onItemUseFirst", "func_179221_a", "onItemUse", "func_180614_a"
-    ])?;
-    let instructions = method.code.as_ref()
-        .and_then(|code| decode_instructions(&code.code).ok())?;
+    ]);
+    if bodies.is_empty() { return None; }
+
     let mut set_block_state = false;
     let mut block = None;
     let mut adjacent = false;
     let mut require_air = false;
     let mut consumes_item = false;
     let mut damage_amount = 0u32;
-    for (index, instruction) in instructions.iter().enumerate() {
-        if let Some((owner, field)) = static_field_reference(class, instruction) {
-            let simple = owner.rsplit(['/', '.']).next().unwrap_or(&owner);
-            if matches!(simple, "BlockInit" | "BlocksInit") {
-                if let Some(found) = legacy_registered_block_for_field(&field, blocks) {
-                    block = Some(found.registry_name.clone());
+    for instructions in &bodies {
+        for (index, instruction) in instructions.iter().enumerate() {
+            if let Some((owner, field)) = static_field_reference(class, instruction) {
+                let simple = owner.rsplit(['/', '.']).next().unwrap_or(&owner);
+                if matches!(simple, "BlockInit" | "BlocksInit") && block.is_none() {
+                    if let Some(found) = legacy_registered_block_for_field(&field, blocks) {
+                        block = Some(found.registry_name.clone());
+                    }
                 }
             }
-        }
-        if !matches!(instruction.opcode, 0xb6..=0xb9) || instruction.operands.len() < 2 {
-            continue;
-        }
-        let cp = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
-        let Some((_, name, _)) = class.member_reference(cp) else { continue; };
-        match name.as_str() {
-            "setBlockState" | "func_180501_a" => set_block_state = true,
-            "offset" | "relative" | "func_177972_a" => adjacent = true,
-            "isAirBlock" | "isEmptyBlock" => require_air = true,
-            "func_190918_g" | "shrink" => consumes_item = true,
-            "damageItem" | "func_77972_a" | "attemptDamageItem" => {
-                damage_amount = instructions[..index].iter().rev().take(8)
-                    .find_map(|candidate| int_constant(class, candidate))
-                    .filter(|value| (1..=10_000).contains(value))
-                    .map(|value| value as u32).unwrap_or(damage_amount);
+            if !matches!(instruction.opcode, 0xb6..=0xb9) || instruction.operands.len() < 2 {
+                continue;
             }
-            _ => {}
+            let cp = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+            let Some((_, name, _)) = class.member_reference(cp) else { continue; };
+            match name.as_str() {
+                "setBlockState" | "func_180501_a" => set_block_state = true,
+                "offset" | "relative" | "func_177972_a" => adjacent = true,
+                "isAirBlock" | "isEmptyBlock" => require_air = true,
+                "func_190918_g" | "shrink" => consumes_item = true,
+                "damageItem" | "func_77972_a" | "attemptDamageItem" => {
+                    damage_amount = instructions[..index].iter().rev().take(8)
+                        .find_map(|candidate| int_constant(class, candidate))
+                        .filter(|value| (1..=10_000).contains(value))
+                        .map(|value| value as u32).unwrap_or(damage_amount);
+                }
+                _ => {}
+            }
         }
     }
     if !set_block_state { return None; }
@@ -1066,7 +1075,8 @@ fn compiled_held_plan_with_blocks(
         warnings.push("Compiled IHeldTick implementation was found, but its heldTick SoundInit reference was not recovered.".to_owned());
     }
     let use_names = use_method.map(|method| compiled_method_names(class, method)).unwrap_or_default();
-    let use_consumes_item = use_names.iter().any(|name| matches!(name.as_str(), "func_190918_g" | "shrink"));
+    let use_consumes_item = use_names.iter().any(|name| matches!(name.as_str(), "func_190918_g" | "shrink"))
+        || helper_consumes_item;
     let use_damage_amount = use_method.and_then(|method| method.code.as_ref())
         .and_then(|code| decode_instructions(&code.code).ok())
         .and_then(|instructions| instructions.iter().enumerate().find_map(|(index, instruction)| {
@@ -1084,7 +1094,8 @@ fn compiled_held_plan_with_blocks(
         })).unwrap_or(0);
     if held_method.is_none() && (
         use_sound.is_none() && effect_field.is_none() && held_effect_tag.is_none()
-            && cooldown_ticks == 0 && !use_consumes_item && use_damage_amount == 0
+            && cooldown_ticks == 0 && !use_consumes_item && !mode_requires_sneaking
+            && use_damage_amount == 0
             && use_on_block.is_none() && inventory_tick.is_none()
             && use_toggle_boolean_tag.is_none() && use_integer_mode_tag.is_none()
             && finish_effect_field.is_none() && !finish_consumes_item
@@ -1105,6 +1116,7 @@ fn compiled_held_plan_with_blocks(
         use_sound_pitch: use_sound.as_ref().map(|sound| sound.3).unwrap_or(1.0),
         cooldown_ticks,
         use_requires_bar_hidden: false,
+        use_requires_sneaking: mode_requires_sneaking,
         effect_field,
         effect_duration_ticks,
         effect_amplifier,
@@ -1654,14 +1666,17 @@ pub fn generate_held_item_java(
 
     let has_use = plan.use_sound_id.is_some() || plan.effect_field.is_some()
         || plan.cooldown_ticks > 0 || plan.use_requires_bar_hidden
+        || plan.use_requires_sneaking
         || plan.use_toggle_boolean_tag.is_some() || plan.use_consumes_item
         || plan.use_damage_amount > 0 || plan.use_integer_mode_tag.is_some();
     let use_method = if has_use {
-        let activation_guard = if plan.use_requires_bar_hidden {
-            " && !this.isBarVisible(stack)"
-        } else {
-            ""
-        };
+        let mut activation_guard = String::new();
+        if plan.use_requires_sneaking {
+            activation_guard.push_str(" && player.isShiftKeyDown()");
+        }
+        if plan.use_requires_bar_hidden {
+            activation_guard.push_str(" && !this.isBarVisible(stack)");
+        }
         let sound_call = plan.use_sound_id.as_ref().map(|sound| format!(
             "            level.playSound(null, player.blockPosition(), ModEntities.{}.get(), SoundSource.{}, {}F, {}F);\n",
             sound_field_name(sound), plan.use_sound_category, plan.use_sound_volume, plan.use_sound_pitch
@@ -2170,6 +2185,70 @@ mod tests {
         let generated = generate_held_item_java(
             "com.example", "HeldHelperConsumable", &plan, &[]
         );
+        assert!(generated.contains("stack.shrink(1)"));
+    }
+
+    #[test]
+    fn wires_compiled_sneak_guard_and_helper_stack_consumption_into_use_adapter() {
+        use crate::bytecode::{AttributeInfo, CodeAttribute, ConstantPoolEntry, MemberInfo};
+
+        let mut pool = vec![None; 19];
+        pool[1] = Some(ConstantPoolEntry::Utf8("test/ItemCompiledHelper".into()));
+        pool[2] = Some(ConstantPoolEntry::Class { name_index: 1 });
+        pool[3] = Some(ConstantPoolEntry::Utf8("consumeMode".into()));
+        pool[4] = Some(ConstantPoolEntry::Utf8("()V".into()));
+        pool[5] = Some(ConstantPoolEntry::NameAndType { name_index: 3, descriptor_index: 4 });
+        pool[6] = Some(ConstantPoolEntry::Methodref { class_index: 2, name_and_type_index: 5 });
+        pool[7] = Some(ConstantPoolEntry::Utf8("isSneaking".into()));
+        pool[8] = Some(ConstantPoolEntry::Utf8("()Z".into()));
+        pool[9] = Some(ConstantPoolEntry::NameAndType { name_index: 7, descriptor_index: 8 });
+        pool[10] = Some(ConstantPoolEntry::Utf8("net/minecraft/entity/player/EntityPlayer".into()));
+        pool[11] = Some(ConstantPoolEntry::Class { name_index: 10 });
+        pool[12] = Some(ConstantPoolEntry::Methodref { class_index: 11, name_and_type_index: 9 });
+        pool[13] = Some(ConstantPoolEntry::Utf8("shrink".into()));
+        pool[14] = Some(ConstantPoolEntry::Utf8("(I)V".into()));
+        pool[15] = Some(ConstantPoolEntry::NameAndType { name_index: 13, descriptor_index: 14 });
+        pool[16] = Some(ConstantPoolEntry::Utf8("net/minecraft/item/ItemStack".into()));
+        pool[17] = Some(ConstantPoolEntry::Class { name_index: 16 });
+        pool[18] = Some(ConstantPoolEntry::Methodref { class_index: 17, name_and_type_index: 15 });
+
+        let method = |name: &str, code: Vec<u8>| MemberInfo {
+            name: name.to_owned(),
+            descriptor: "()V".to_owned(),
+            code: Some(CodeAttribute {
+                code,
+                ..CodeAttribute::default()
+            }),
+            ..MemberInfo::default()
+        };
+        let class = ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 1,
+            this_class: 2,
+            super_class: 0,
+            interfaces: Vec::new(),
+            constant_pool: pool,
+            fields: Vec::new(),
+            methods: vec![
+                method("onItemRightClick", vec![0x2a, 0xb7, 0x00, 0x06, 0xb1]),
+                method("consumeMode", vec![
+                    0x2a, 0xb6, 0x00, 0x0c, 0x57, // player.isSneaking()
+                    0x2a, 0x04, 0xb6, 0x00, 0x12, 0xb1, // stack.shrink(1)
+                ]),
+            ],
+            attributes: Vec::<AttributeInfo>::new(),
+            bootstrap_methods: Vec::new(),
+        };
+        let plan = compiled_held_plan(
+            &class, "compiled_helper", "ItemCompiledHelper", &BTreeSet::new()
+        ).expect("compiled item use helper should produce a held-item plan");
+        assert!(plan.use_requires_sneaking);
+        assert!(plan.use_consumes_item);
+        let generated = generate_held_item_java(
+            "com.example", "HeldCompiledHelper", &plan, &[]
+        );
+        assert!(generated.contains("&& player.isShiftKeyDown()"));
         assert!(generated.contains("stack.shrink(1)"));
     }
 
