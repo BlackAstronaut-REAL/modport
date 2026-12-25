@@ -1953,7 +1953,7 @@ pub fn discover_potion_add_reactions(
         r"(?is)nextInt\s*\(\s*removed\s*\.\s*size\s*\(\s*\)\s*\)"
     ).unwrap();
     let remove_effect_pattern = Regex::new(
-        r"(?is)(?:func_184589_d|removePotionEffect|removeEffect)\s*\(\s*removed\s*\.\s*get\s*\("
+        r"(?is)(?:func_184589_d|removePotionEffect|removeEffect)\s*\(\s*(?:\([A-Za-z_$][A-Za-z0-9_$.]*\)\s*)?removed\s*\.\s*get\s*\("
     ).unwrap();
     let incoming_negative_pattern = Regex::new(
         r"(?is)isBadPotion\s*\(\s*newPotion\s*\)"

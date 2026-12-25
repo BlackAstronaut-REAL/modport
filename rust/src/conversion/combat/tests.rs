@@ -755,7 +755,7 @@ mod tests {
                                                 if (this.isBadPotion(potion)) removed.add(potion);
                                             }
                                             if (!removed.isEmpty()) {
-                                                player.removePotionEffect(removed.get(player.world.rand.nextInt(removed.size())));
+                                                player.func_184589_d((Potion)removed.get(player.field_70170_p.field_73012_v.nextInt(removed.size())));
                                             }
                                         }
                                     }
