@@ -1839,12 +1839,14 @@ fn compiled_held_plan_with_blocks(
         finish_ints.iter().copied().rev().find(|value| (0..=255).contains(value))
             .unwrap_or(0).max(0) as u32
     } else { 0 };
+    let finish_stack_consume_count =
+        compiled_stack_consume_count(class, &finish_helper_bodies);
     let finish_consumes_item = finish_helper_bodies.iter().flatten().any(|instruction| {
         compiled_item_member_ref(class, instruction).is_some_and(|(_, name, _)| {
             matches!(name.as_str(), "func_190918_g" | "shrink")
         })
-    });
-    let finish_consume_count = compiled_stack_consume_count(class, &finish_helper_bodies).unwrap_or(1);
+    }) || finish_stack_consume_count.is_some();
+    let finish_consume_count = finish_stack_consume_count.unwrap_or(1);
     let held_instructions = held_method.and_then(|method| method.code.as_ref())
         .and_then(|code| decode_instructions(&code.code).ok()).unwrap_or_default();
     let held_effect_field = held_instructions.iter().find_map(|instruction| {
@@ -1892,8 +1894,9 @@ fn compiled_held_plan_with_blocks(
     if held_method.is_some() && held_sound.is_none() {
         warnings.push("Compiled IHeldTick implementation was found, but its heldTick SoundInit reference was not recovered.".to_owned());
     }
-    let use_consumes_item = helper_consumes_item;
-    let use_consume_count = compiled_stack_consume_count(class, &use_helper_bodies).unwrap_or(1);
+    let use_stack_consume_count = compiled_stack_consume_count(class, &use_helper_bodies);
+    let use_consumes_item = helper_consumes_item || use_stack_consume_count.is_some();
+    let use_consume_count = use_stack_consume_count.unwrap_or(1);
     let use_damage_amount = use_helper_bodies.iter().find_map(|instructions| {
         instructions.iter().enumerate().find_map(|(index, instruction)| {
             let called = compiled_item_member_ref(class, instruction).map(|(_, name, _)| name);
@@ -3231,6 +3234,78 @@ mod tests {
         }];
         assert!(!compiled_state_tick_fallback_is_unconditional(&[switch_branch]));
         assert!(!compiled_state_tick_fallback_is_unconditional(&[]));
+    }
+
+    #[test]
+    fn compiled_delegated_stack_size_decrements_drive_use_and_finish_consumption() {
+        use crate::bytecode::{CodeAttribute, ConstantPoolEntry, MemberInfo};
+
+        let mut pool = vec![None; 15];
+        pool[1] = Some(ConstantPoolEntry::Utf8("test/ItemCompiledDecrementHelper".into()));
+        pool[2] = Some(ConstantPoolEntry::Class { name_index: 1 });
+        pool[3] = Some(ConstantPoolEntry::Utf8("consumeUse".into()));
+        pool[4] = Some(ConstantPoolEntry::Utf8("()V".into()));
+        pool[5] = Some(ConstantPoolEntry::NameAndType { name_index: 3, descriptor_index: 4 });
+        pool[6] = Some(ConstantPoolEntry::Methodref { class_index: 2, name_and_type_index: 5 });
+        pool[7] = Some(ConstantPoolEntry::Utf8("consumeFinish".into()));
+        pool[8] = Some(ConstantPoolEntry::NameAndType { name_index: 7, descriptor_index: 4 });
+        pool[9] = Some(ConstantPoolEntry::Methodref { class_index: 2, name_and_type_index: 8 });
+        pool[10] = Some(ConstantPoolEntry::Utf8("stackSize".into()));
+        pool[11] = Some(ConstantPoolEntry::Utf8("I".into()));
+        pool[12] = Some(ConstantPoolEntry::NameAndType { name_index: 10, descriptor_index: 11 });
+        pool[13] = Some(ConstantPoolEntry::Utf8("net/minecraft/item/ItemStack".into()));
+        pool[14] = Some(ConstantPoolEntry::Class { name_index: 13 });
+        pool.push(Some(ConstantPoolEntry::Fieldref { class_index: 14, name_and_type_index: 12 }));
+
+        let method = |name: &str, code: Vec<u8>| MemberInfo {
+            name: name.to_owned(),
+            descriptor: "()V".to_owned(),
+            code: Some(CodeAttribute { code, ..CodeAttribute::default() }),
+            ..MemberInfo::default()
+        };
+        let decrement_stack = vec![
+            0x2a,                   // aload_0
+            0x59,                   // dup
+            0xb4, 0x00, 0x0f,        // getfield ItemStack.stackSize
+            0x04,                   // iconst_1
+            0x64,                   // isub
+            0xb5, 0x00, 0x0f,        // putfield ItemStack.stackSize
+            0xb1,                   // return
+        ];
+        let class = ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 1,
+            this_class: 2,
+            super_class: 0,
+            interfaces: Vec::new(),
+            constant_pool: pool,
+            fields: Vec::new(),
+            methods: vec![
+                method("onItemRightClick", vec![0x2a, 0xb6, 0x00, 0x06, 0xb1]),
+                method("consumeUse", decrement_stack.clone()),
+                method("onItemUseFinish", vec![0x2a, 0xb6, 0x00, 0x09, 0xb1]),
+                method("consumeFinish", decrement_stack),
+            ],
+            attributes: Vec::new(),
+            bootstrap_methods: Vec::new(),
+        };
+
+        let plan = compiled_held_plan(
+            &class, "compiled_decrement_helper", "ItemCompiledDecrementHelper", &BTreeSet::new()
+        ).expect("delegated stack-size mutations should recover the held item plan");
+        assert!(plan.use_consumes_item);
+        assert_eq!(plan.use_consume_count, 1);
+        assert!(plan.finish_consumes_item);
+        assert_eq!(plan.finish_consume_count, 1);
+
+        let java = generate_held_item_java(
+            "com.example", "HeldCompiledDecrementHelper", &plan, &[]
+        );
+        assert!(java.contains("public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand)"));
+        assert!(java.contains("stack.shrink(1)"));
+        assert!(java.contains("public ItemStack finishUsingItem(ItemStack stack, Level level, LivingEntity entity)"));
+        assert_eq!(java.matches("stack.shrink(1)").count(), 2);
     }
 
     #[test]
