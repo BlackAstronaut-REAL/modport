@@ -1,6 +1,6 @@
 # Lost Infinity weapon parity inventory
 
-Last audited: 2026-12-13
+Last audited: 2026-12-24
 
 This is a source-recovery inventory, not an in-game certification. A weapon is only marked **implemented (source-backed)** when the Rust discovery/generation path and a focused regression test or committed fixture exist. All recovered abilities still require comparison in a generated NeoForge world.
 
@@ -134,3 +134,8 @@ Source and compiled item callbacks now preserve constant stack-consumption amoun
 ## Block-use activation guard follow-up
 
 Source and compiled `Item#useOn` recovery now retains the legacy requirement that the player be sneaking before a block-placement action is accepted. The generated NeoForge handler checks the player before setting the block, while preserving the recovered block identity, air guard, and literal stack-consumption count. Focused source and compiled fixtures cover the negative-sneak guard; unsupported inverse conditions remain unported rather than guessed.
+
+
+## Held-item state tick follow-up (2026-12-24)
+
+The shared source and compiled held-item scanners now recover per-stack integer/boolean state changes from heldTick, including interval scheduling and a read-only boolean activation gate. For the compiled Sniper of Selection fixture, the characters_data increment remains gated by cycling_style and runs on its recovered five-tick interval. A guard that uses an unsupported, ambiguous, or non-literal boolean read is rejected instead of emitting the state mutation unconditionally. Source regression fixtures cover ambiguous OR conditions and boolean reads that are not actually guards. These checks establish conservative discovery behavior; they do not certify the generated item's in-game behavior.
