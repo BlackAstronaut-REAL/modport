@@ -12,6 +12,21 @@ This checklist supersedes any assumption that a behavior is working merely becau
 - A passing Rust test or Java compile proves only that layer; it does not certify gameplay.
 - Do not mark an item functional until its complete behavior works in-game, including activation, state, visuals, effects, damage, cooldowns, and multiplayer behavior where applicable.
 
+## Universal decompiled weapon reference — applies to every weapon
+
+**Reference-only source:** [Complete decompiled `item/weapon` package](https://github.com/BlackAstronaut-REAL/modport-examples/tree/main/1.12.2/Lost%20Infinity/Decompiled/lostinfinity-1.16.4.jar_Decompiler.com/xol/lostinfinity/item/weapon) in `modport-examples`. This is the shared source baseline for **every Lost Infinity weapon**, including classes not yet named in this checklist or the older parity inventory. It is not an optional example or a reference for only the already-audited items. Keep `modport-examples` read-only.
+
+The package currently contains **156 top-level Java files**, plus `data/IonizerNode.java` and six files under `droid/` (**163 Java files total**). Some files may be support/data classes rather than standalone registered items, so map each class to its actual registry entry instead of assuming one file equals one weapon.
+
+For every weapon class, compare the port against the recovered source for:
+- Activation inputs and guards: right-click, held use/ticks, finish-use, block-use, attack/hit hooks, hand/offhand, sneaking, target/range/ray-trace checks, and cooldowns.
+- Stack and state behavior: consumption amounts, durability, NBT/custom data, charges/essence/modes/selections, defaults, persistence, synchronization, and state-dependent tooltip/model changes.
+- Combat and effects: damage type/formula, target filtering, healing/lifesteal, potion effects, area/radial behavior, lethal effects, sounds, and particles.
+- Projectile lifecycle: entity type, model/texture, launch offset/orientation/velocity/gravity, tick timing, child counts, collision/impact, return/ownership, item lock/reset, and cleanup.
+- Summons, block interactions, visuals, and multiplayer behavior: placement/harvest semantics, ownership/lifetime/AI, render state, and logical-side execution.
+
+The existing candidate table is only a progress index, **not the complete weapon scope**. Every registered weapon must eventually have a source-to-generated-behavior record and an explicit verification status.
+
 ## Status key
 
 - [ ] Open / not yet fixed
@@ -22,8 +37,8 @@ This checklist supersedes any assumption that a behavior is working merely becau
 
 ### 0. Establish the complete item inventory and baseline
 
-- [ ] Enumerate every Lost Infinity registered item and classify it by behavior: melee, ranged/projectile, summon, consumable, mode/selection, block interaction, shield/defense, passive/held, or multi-function.
-- [ ] Build a per-item behavior matrix from source/decompiled/compiled evidence. Record activation input, state tags/components, cooldown, projectile/entity, effects, sounds, particles, visuals, and block interactions.
+- [ ] Enumerate every Lost Infinity registered item and cross-reference it against every Java class in the universal decompiled weapon reference above (156 top-level files plus 7 nested files). Map classes to registry IDs and distinguish actual item classes from support/data classes; classify each registered item by behavior.
+- [ ] Build a per-item behavior matrix from source/decompiled/compiled evidence for the complete registry, not just the current ModPort fixtures or older parity candidates. Record activation input, state tags/components, cooldown, projectile/entity, effects, sounds, particles, visuals, and block interactions.
 - [ ] Re-test the previously working items listed below before making broad shared-pipeline changes. Record exact failures and working behavior.
 - [ ] Keep a separate **Verified functional items** list. It starts empty; source-backed or compile-only coverage is not enough.
 
