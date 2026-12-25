@@ -2560,13 +2560,16 @@ mod tests {
         let java = generate_name_selection_ability_java("com.example", "example", &rules);
         assert!(java.contains("PlayerInteractEvent.RightClickItem"));
         assert!(!java.contains("PlayerTickEvent.Post"));
-        assert!(java.contains("ServerTickEvent.Post"));
-        assert!(java.contains("player.tickCount % rule.interval() != 0"));
+        assert!(!java.contains("ServerTickEvent"));
+        assert!(!java.contains("cycleHeldStack"));
+        assert!(!java.contains("cyclingTag"));
         assert!(java.contains("int selected = Math.floorMod(data.getInt(rule.groupTag()) + 1, rule.patterns().size())"));
-        assert!(java.contains("if (!data.getBoolean(rule.cyclingTag())) return;"));
+        assert!(java.contains("data.putInt(rule.groupTag(), selected)"));
+        assert!(java.contains("event.setCanceled(true)"));
+        assert!(java.contains("player.level().playSound(null, player.blockPosition()"));
         assert!(java.contains("new CustomModelData(selected)"));
         // Attack filtering/damage is emitted by the max-health item adapter;
-        // this listener owns only the mode toggle and five-tick cycling.
+        // this listener owns one-step selection changes and their cycle sound.
         assert!(!java.contains("AttackEntityEvent"));
 
         let mut multiple_rules = rules.clone();
@@ -2787,7 +2790,7 @@ mod tests {
         assert!(java.contains("PENDING_LAUNCHES.put(directTarget.getUUID(), rule.launchY())"));
         assert!(java.contains("event.setCanceled(true)"));
         assert!(java.contains("ClientboundSetEntityMotionPacket(serverPlayer)"));
-        assert!(java.contains("ServerTickEvent.Post"));
+        assert!(!java.contains("ServerTickEvent"));
         assert!(java.contains("candidate.getY() > rule.targetYMin()"));
         assert!(java.contains("CombatDamage.dealMaxHealthDamage(player, target, rule.divisor(), 1.0F)"));
         assert!(java.contains("launch(directTarget, rule.launchY())"));
@@ -4097,7 +4100,7 @@ mod hotbar_death_save_regression_tests {
     }
 
     #[test]
-    fn name_selection_generator_cycles_groups_only_while_toggled() {
+    fn name_selection_generator_advances_once_per_sneak_right_click() {
         let rule = NativeNameSelectionRule {
             registry_name: "sniper_of_selection".into(),
             group_tag: "characters_data".into(),
@@ -4119,8 +4122,11 @@ mod hotbar_death_save_regression_tests {
         let java = generate_name_selection_ability_java("com.example", "lostinfinity", &[rule]);
         assert!(java.contains("PlayerInteractEvent.RightClickItem"));
         assert!(java.contains("player.isShiftKeyDown()"));
-        assert!(java.contains("ServerTickEvent.Post"));
-        assert!(java.contains("player.tickCount % rule.interval()"));
+        assert!(!java.contains("ServerTickEvent"));
+        assert!(java.contains("data.putInt(rule.groupTag(), selected)"));
+        assert!(java.contains("event.setCanceled(true)"));
+        assert!(!java.contains("cyclingTag"));
+        assert!(!java.contains("rule.interval()"));
         assert!(java.contains("Math.floorMod(data.getInt(rule.groupTag()) + 1"));
         assert!(java.contains("new CustomModelData(selected)"));
         assert!(java.contains("ResourceLocation.fromNamespaceAndPath(\"lostinfinity\", \"generic_weapon_3\")"));
