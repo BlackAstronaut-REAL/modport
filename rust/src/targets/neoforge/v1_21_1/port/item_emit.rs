@@ -71,6 +71,7 @@ fn stack_size_helper_java(name: &str) -> Option<&'static str> {
         "legacyStackPostIncrement" => "    private static int legacyStackPostIncrement(ItemStack stack) { int old = stack.getCount(); stack.setCount(old + 1); return old; }\n",
         "legacyStackPostDecrement" => "    private static int legacyStackPostDecrement(ItemStack stack) { int old = stack.getCount(); stack.setCount(old - 1); return old; }\n",
         "legacyStackSetItemDamage" => "    private static void legacyStackSetItemDamage(ItemStack stack, int damage) { stack.getItem().setDamage(stack, damage); }\n",
+        "legacyGetTagCompound" => "    private static net.minecraft.nbt.CompoundTag legacyGetTagCompound(ItemStack stack) { net.minecraft.world.item.component.CustomData customData = stack.get(net.minecraft.core.component.DataComponents.CUSTOM_DATA); return customData == null ? null : customData.copyTag(); }\n",
         _ => return None,
     })
 }
@@ -1015,6 +1016,14 @@ mod stack_size_helper_tests {
             .expect("legacy damage setter helper");
         assert!(helper.contains("stack.getItem().setDamage(stack, damage)"));
         assert!(!helper.contains("stack.setDamageValue"));
+    }
+
+    #[test]
+    fn emits_null_preserving_custom_tag_copy_helper() {
+        let helper = stack_size_helper_java("legacyGetTagCompound")
+            .expect("legacy nullable custom tag helper");
+        assert!(helper.contains("customData == null ? null : customData.copyTag()"));
+        assert!(!helper.contains("CustomData.EMPTY"));
     }
 
     #[test]
