@@ -105,7 +105,7 @@ fn stack_field_regex() -> &'static Regex {
 fn stack_method_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| Regex::new(
-        r"(?P<receiver>(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?P<name>getItemDamage|func_77960_j|hasTagCompound|func_77942_o|getTagCompound|func_77978_p|hasDisplayName|func_82837_s|clearCustomName|func_135074_t|isItemDamaged|func_77951_h|isItemStackDamageable|func_77984_f)\s*\(\s*\)"
+        r"(?P<receiver>(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?P<name>getItemDamage|func_77960_j|hasTagCompound|func_77942_o|getTagCompound|func_77978_p|hasDisplayName|func_82837_s|clearCustomName|getRepairCost|func_82838_A|func_135074_t|isItemDamaged|func_77951_h|isItemStackDamageable|func_77984_f)\s*\(\s*\)"
     ).expect("legacy ItemStack method-alias regex"))
 }
 
@@ -114,6 +114,13 @@ fn stack_copy_static_call_regex() -> &'static Regex {
     REGEX.get_or_init(|| Regex::new(
         r"\b(?:net\.minecraft\.item\.)?ItemStack\s*\.\s*copyItemStack\s*\("
     ).expect("legacy ItemStack static copy helper regex"))
+}
+
+fn stack_repair_cost_setter_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| Regex::new(
+        r"(?P<receiver>(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?P<name>setRepairCost|func_82841_c)\s*\("
+    ).expect("legacy ItemStack repair-cost setter regex"))
 }
 
 fn stack_damage_setter_regex() -> &'static Regex {
@@ -433,6 +440,10 @@ fn rewrite_item_stack_method_calls(source: &mut String, variables: &BTreeSet<Str
             "clearCustomName" | "func_135074_t" => {
                 format!("{}.resetHoverName()", receiver.as_str())
             }
+            "getRepairCost" | "func_82838_A" => format!(
+                "{}.getOrDefault(net.minecraft.core.component.DataComponents.REPAIR_COST, 0)",
+                receiver.as_str()
+            ),
             "isItemDamaged" | "func_77951_h" => {
                 format!("{}.isDamaged()", receiver.as_str())
             }
@@ -553,6 +564,47 @@ fn rewrite_item_stack_name_setters(source: &mut String, variables: &BTreeSet<Str
     rewritten
 }
 
+fn rewrite_item_stack_repair_cost_setters(source: &mut String, variables: &BTreeSet<String>) -> usize {
+    let mask = code_mask(source);
+    let mut rewrites = Vec::new();
+    for capture in stack_repair_cost_setter_regex().captures_iter(source) {
+        let Some(full) = capture.get(0) else { continue };
+        let Some(receiver) = capture.name("receiver") else { continue };
+        if !is_code_span(&mask, full.start(), full.end())
+            || !receiver_is_item_stack(receiver.as_str(), variables) {
+            continue;
+        }
+
+        let argument_start = full.end();
+        let argument_end = expression_end(source, argument_start);
+        if argument_end <= argument_start {
+            continue;
+        }
+        let close_paren = skip_space(source, argument_end);
+        if source.as_bytes().get(close_paren) != Some(&b')') {
+            continue;
+        }
+        let argument = source[argument_start..argument_end].trim();
+        if argument.is_empty() {
+            continue;
+        }
+        rewrites.push((
+            full.start(),
+            close_paren + 1,
+            format!(
+                "{}.set(net.minecraft.core.component.DataComponents.REPAIR_COST, ({argument}))",
+                receiver.as_str()
+            ),
+        ));
+    }
+
+    let rewritten = rewrites.len();
+    for (start, end, replacement) in rewrites.into_iter().rev() {
+        source.replace_range(start..end, &replacement);
+    }
+    rewritten
+}
+
 fn rewrite_item_stack_damage_setters(
     source: &mut String,
     variables: &BTreeSet<String>,
@@ -659,6 +711,7 @@ pub(crate) fn rewrite_legacy_item_stack_accesses(
     result.rewritten_methods += rewrite_item_stack_damage_setters(
         &mut result.source, &variables, &mut result.helper_methods
     );
+    result.rewritten_methods += rewrite_item_stack_repair_cost_setters(&mut result.source, &variables);
     result
 }
 
@@ -873,6 +926,34 @@ mod tests {
         assert!(rewritten.source.contains("stack.resetHoverName()"));
         assert!(rewritten.source.contains("other.hasDisplayName()"));
         assert_eq!(rewritten.rewritten_methods, 3);
+    }
+
+    #[test]
+    fn rewrites_legacy_repair_cost_getters_and_setters() {
+        let source = r#"
+            int getCost(ItemStack stack) { return stack.getRepairCost(); }
+            int getCostSrg(ItemStack stack) { return stack.func_82838_A(); }
+            void setCost(ItemStack stack, int value) { stack.setRepairCost(value); }
+            void setCostSrg(ItemStack stack, int value) { stack.func_82841_c(Math.max(0, value)); }
+            int unrelated(OtherStack other) { return other.getRepairCost(); }
+            void unrelatedSet(OtherStack other, int value) { other.setRepairCost(value); }
+        "#;
+        let rewritten = rewrite_legacy_item_stack_accesses(source, &[]);
+        assert_eq!(
+            rewritten.source.matches(
+                "stack.getOrDefault(net.minecraft.core.component.DataComponents.REPAIR_COST, 0)"
+            ).count(),
+            2
+        );
+        assert!(rewritten.source.contains(
+            "stack.set(net.minecraft.core.component.DataComponents.REPAIR_COST, (value))"
+        ));
+        assert!(rewritten.source.contains(
+            "stack.set(net.minecraft.core.component.DataComponents.REPAIR_COST, (Math.max(0, value)))"
+        ));
+        assert!(rewritten.source.contains("other.getRepairCost()"));
+        assert!(rewritten.source.contains("other.setRepairCost(value)"));
+        assert_eq!(rewritten.rewritten_methods, 4);
     }
 
     #[test]
