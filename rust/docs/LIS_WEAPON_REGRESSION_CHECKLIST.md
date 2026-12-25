@@ -1,0 +1,124 @@
+# LIS weapon and item regression checklist
+
+Last reopened: 2026-12-24
+
+This checklist supersedes any assumption that a behavior is working merely because it appears in the older source-recovery inventory. The user reports a broad gameplay regression: weapons and abilities that previously worked now do not. Treat every listed behavior as **unverified / suspected broken** until it has been exercised in a generated NeoForge 1.21.1 world.
+
+## Non-negotiable implementation rules
+
+- Fix shared discovery, state, interaction, projectile, effect, or render infrastructure. Do not add item-name-specific patches when a generic behavior adapter can cover the affected family.
+- Every completed fix must name the affected registry items/classes and include shared regression coverage plus generated-runtime verification.
+- Preserve behavior for unrelated items. Add regression tests for previously working families before changing shared code.
+- A passing Rust test or Java compile proves only that layer; it does not certify gameplay.
+- Do not mark an item functional until its complete behavior works in-game, including activation, state, visuals, effects, damage, cooldowns, and multiplayer behavior where applicable.
+
+## Status key
+
+- [ ] Open / not yet fixed
+- [~] In progress; not gameplay-certified
+- [x] Verified in a generated game world
+
+## Checklist
+
+### 0. Establish the complete item inventory and baseline
+
+- [ ] Enumerate every Lost Infinity registered item and classify it by behavior: melee, ranged/projectile, summon, consumable, mode/selection, block interaction, shield/defense, passive/held, or multi-function.
+- [ ] Build a per-item behavior matrix from source/decompiled/compiled evidence. Record activation input, state tags/components, cooldown, projectile/entity, effects, sounds, particles, visuals, and block interactions.
+- [ ] Re-test the previously working items listed below before making broad shared-pipeline changes. Record exact failures and working behavior.
+- [ ] Keep a separate **Verified functional items** list. It starts empty; source-backed or compile-only coverage is not enough.
+
+### 1. Item interaction and persistent state
+
+- [ ] Restore generic right-click, shift-right-click, use-while-held, left-click/hit, consume, inventory/shift-click, offhand, and block-use interactions.
+- [ ] Ensure interaction handlers preserve the original hand, stack, player, target, cancellation/result, sneaking gate, cooldown, and stack-consumption semantics.
+- [ ] Restore persistent custom item state (essence, charges, ammo, mode, selection, toggles, counters, timestamps, and other NBT/custom data) across use, reload, save/relog, and stack movement.
+- [ ] Ensure state-backed tooltips and visual state update from the same authoritative item data.
+- [ ] Audit event priority, logical-side guards, event cancellation, and duplicate execution so one physical action causes exactly one logical action.
+
+### 2. Projectile launch, simulation, and visuals
+
+- [ ] Restore all projectile launches, including Infinity Trident MK1/MK2 and weapons that currently behave like ordinary reskinned bows.
+- [ ] Correct projectile orientation and trajectory for every launch family; verify yaw/pitch, shooter-relative offsets, inherited velocity, gravity, and server/client synchronization.
+- [ ] Bind each projectile to the correct recovered entity type, model, texture, renderer, and animation. Do not substitute a generic or unrelated projectile appearance.
+- [ ] Restore projectile impact callbacks: entity hits, block hits, damage, potion effects, item return, stack locks, removal, and secondary effects.
+- [ ] Restore area-of-effect projectiles and radial effects, including potion effects applied to nearby valid entities.
+- [ ] Restore projectiles or effects that summon additional projectiles from above / the sky, including spawn positions, timing, counts, targeting, and trajectories.
+- [ ] Verify projectile return, ownership, stack handoff, and state reset for returning weapons.
+
+### 3. Effects, consumables, and ability activation
+
+- [ ] Restore the Unleashing effect's lethal behavior (it must kill as recovered from source).
+- [ ] Restore potion-effect icons and their atlas UVs/textures for every generated Lost Infinity effect.
+- [ ] Restore Calling the Cosmos and all other recovered ability activations, including required item state, target checks, cooldowns, and effects.
+- [ ] Verify effect application, duration, amplifier, stacking/refresh behavior, particles, sounds, and client-visible status icons.
+
+### 4. Summons, entities, and defenses
+
+- [ ] Fix Abyssal Crabulon so ordinary ground contact does not immediately kill it; verify spawn placement, ground collision, health, ownership, AI, and survival without flight.
+- [ ] Restore Sonic Shield's generic defensive behavior and add immunity to the Warden's sonic shriek / sonically charged attack, without granting unrelated blanket immunity.
+- [ ] Verify summon ownership, lifetime, target selection, pathing, attack behavior, and cleanup for all summon items.
+
+### 5. Selection and multi-form items
+
+- [ ] Stop unintended continuous selection cycling. Selection changes must occur once per intended user interaction, not repeatedly merely because the item remains held; preserve any genuinely source-required held-cycle mode only when it is explicitly enabled.
+- [ ] Restore all selectable groups/forms. Every recovered option (including five- or six-form sets) must be reachable and must display its matching model/texture.
+- [ ] Verify that selected state is stored once, used consistently by attacks/projectiles/tooltips, synchronized to clients, and preserved after relog or stack movement.
+
+### 6. Block placement and block interaction weapons
+
+- [ ] Restore generic placement of special blocks and block-targeted interactions.
+- [ ] Restore block ray traces, range/face/position semantics, placement validity, item consumption, block-entity/state initialization, and post-placement effects.
+- [ ] Verify that block-use weapons work both with and without sneaking exactly as the source specifies.
+
+### 7. Cross-cutting verification
+
+- [ ] Add a shared regression fixture for every repaired behavior family and include multiple distinct LIS items in each family where available.
+- [ ] Generate the full LIS NeoForge 1.21.1 project and pass Rust tests, formatting/lints, generated Java compilation, resource validation, and registry loading.
+- [ ] Run in-game tests for every item in the inventory; test survival/creative, main/offhand, singleplayer/multiplayer, death/relog, and relevant dimensions/targets.
+- [ ] Update the affected-item matrix and mark an item verified only when all its recovered behaviors pass.
+
+## Previously documented candidates — all require fresh runtime verification
+
+The older `rust/docs/LIS_WEAPON_PARITY.md` inventory names the following source-backed or partially recovered candidates. They are **not** a list of currently functional items:
+
+| Item / family | Known recovered behavior area | Current status |
+|---|---|---|
+| Avenger | Max-health melee damage, lifesteal, kill rewards | [ ] Re-test |
+| Life Reaver | Max-health melee damage and lifesteal | [ ] Re-test |
+| Abyssal Curse | Compiled max-health melee attack | [ ] Re-test |
+| Vitalitus | Health-percentage exchange | [ ] Re-test |
+| Multiversal Blade | Ghost-strike / true damage | [ ] Re-test |
+| Sword of Selection | Selection groups and timed selection | [ ] Re-test |
+| Blades of Duality / Convergence | Mode switching, melee damage, launch effects | [ ] Re-test |
+| Cane of Venoms / Chain of Venoms | Mode switching, potion-scaled melee, chain targeting | [ ] Re-test |
+| Phantom Blade | Teleport, targeting, potion/effect transfer | [ ] Re-test |
+| HeadHunter | Right-click damage and held-player tracking | [ ] Re-test |
+| Forgefire Pickaxe | Crystal charges, mining, lava interaction | [ ] Re-test |
+| Ranged launcher family | Bow/gun launch classification and projectile binding | [ ] Re-test every member |
+| Infinity Trident / Infinity Trident MKII | Projectile launch, impact, return, state | [ ] Re-test both |
+| Astral Bow and other bows/guns | Charge, ammo, launch, projectile visuals/effects | [ ] Re-test every member |
+| Ethereal Grasp | Non-bow ability behavior and projectile/action path | [ ] Re-test |
+| Razor of Infinity | True damage and returning projectile | [ ] Re-test |
+| Cluster Knives | Multi-knife volley and form selection | [ ] Re-test |
+| The Apex | Piercing targets and block-impact damage | [ ] Re-test |
+| Solar Spear | Shocked-effect consumption and damage | [ ] Re-test |
+| Hyper Knuckle | Melee damage and low-health execute | [ ] Re-test |
+| Fury of the Feared / Flurry of the Forbidden | Area damage, Fear Bomb split and child projectiles | [ ] Re-test both |
+| Sabre of the Pickle Lord | Death-save, Pickle Man summon/buff | [ ] Re-test |
+| World Splitter | Summon and periodic aura | [ ] Re-test |
+| Sniper of Selection | Selection cycling and multi-life shot | [ ] Re-test |
+| Ray of Selection | Selection-filtered laser projectile | [ ] Re-test |
+| Blade of the Forbidden | Two-mode area health/damage behavior | [ ] Re-test |
+| Rapier of Revenge | Death-save and timed damage state | [ ] Re-test |
+| Abyssal Crabulon summon item | Summon and ground survival | [ ] Re-test |
+| Sonic Shield | Defensive effects and sonic-shriek immunity | [ ] Re-test |
+
+## Verified functional items
+
+**None recorded yet.** Items are added here only after generated-world gameplay verification. A source adapter, fixture, Rust test, or successful compile alone does not qualify.
+
+## Fix log
+
+| Date | Shared fix / behavior family | Affected items | Tests and runtime verification |
+|---|---|---|---|
+| 2026-12-24 | Checklist reopened; selection cycling and visual option coverage identified as an initial investigation target | Sword of Selection, Sniper of Selection, Ray of Selection; exact item coverage to be confirmed | Investigation started; no gameplay verification yet |
