@@ -3201,7 +3201,7 @@ mod tests {
 
     #[test]
     fn preserves_compiled_finish_callback_empty_stack_result() {
-        use crate::bytecode::{ClassFile, CodeAttribute, MemberInfo};
+        use crate::bytecode::{ClassFile, CodeAttribute, ConstantPoolEntry, MemberInfo};
 
         let class = ClassFile {
             minor_version: 0,
