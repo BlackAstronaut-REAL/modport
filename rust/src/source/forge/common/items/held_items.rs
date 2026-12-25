@@ -2885,7 +2885,7 @@ mod tests {
         assert!(generated.contains("customData.contains(\"Cloaking\") ? !customData.getBoolean(\"Cloaking\")"));
         assert!(generated.contains("customData.putBoolean(\"Cloaking\", enabled)"));
         assert!(generated.contains("? !customData.getBoolean(\"Cloaking\") : true;"));
-        assert!(generated.contains("player.tickCount % 10 != 0"));
+        assert!(generated.contains("player.tickCount % 10 == 0"));
         assert!(generated.contains("if (loreState.getBoolean(\"Cloaking\"))"));
         assert!(generated.contains("Cloaking: Active"));
         assert!(generated.contains("Cloaking: Inactive"));
