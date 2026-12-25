@@ -24,6 +24,10 @@ pub struct LegacyHeldItemPlan {
     pub use_sound_category: String,
     pub use_sound_volume: f32,
     pub use_sound_pitch: f32,
+    /// Static animation used while the item is actively held for use.
+    pub use_animation: Option<String>,
+    /// Constant maximum duration for a held-use action.
+    pub use_duration_ticks: Option<u32>,
     pub cooldown_ticks: u32,
     /// The legacy use hook only activates while the durability bar is hidden.
     pub use_requires_bar_hidden: bool,
@@ -182,6 +186,65 @@ fn int_return(source: &str) -> Option<u32> {
     Regex::new(r"(?is)\breturn\s+(\d+)\s*;").ok()?
         .captures(source)?
         .get(1)?.as_str().parse().ok()
+}
+
+fn legacy_use_animation(value: &str) -> Option<String> {
+    let normalized = value.trim().to_ascii_uppercase();
+    match normalized.as_str() {
+        "NONE" | "EAT" | "DRINK" | "BLOCK" | "BOW" | "SPEAR" | "CROSSBOW" => {
+            Some(normalized)
+        }
+        _ => None,
+    }
+}
+
+fn source_item_use_animation(source: &str) -> Option<String> {
+    let body = expanded_method_body(
+        source,
+        &["getItemUseAction", "func_77661_b", "getUseAnimation"],
+    )?;
+    let returned = Regex::new(
+        r"(?is)\breturn\s+(?:EnumAction|UseAnim)\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*;"
+    ).ok()?.captures(&body)?.get(1)?.as_str();
+    legacy_use_animation(returned)
+}
+
+fn source_item_use_duration(source: &str) -> Option<u32> {
+    let body = expanded_method_body(
+        source,
+        &["getMaxItemUseDuration", "func_77626_a", "getUseDuration"],
+    )?;
+    int_return(&body).filter(|duration| (1..=72_000).contains(duration))
+}
+
+fn compiled_item_use_animation(
+    class: &ClassFile,
+    method: &crate::bytecode::MemberInfo,
+) -> Option<String> {
+    let instructions = method.code.as_ref()
+        .and_then(|code| decode_instructions(&code.code).ok())?;
+    instructions.iter().find_map(|instruction| {
+        let (owner, field) = static_field_reference(class, instruction)?;
+        let simple = owner.rsplit(['/', '.']).next().unwrap_or(&owner);
+        matches!(simple, "EnumAction" | "UseAnim")
+            .then(|| legacy_use_animation(&field))
+            .flatten()
+    })
+}
+
+fn compiled_item_use_duration(
+    class: &ClassFile,
+    method: &crate::bytecode::MemberInfo,
+) -> Option<u32> {
+    let instructions = method.code.as_ref()
+        .and_then(|code| decode_instructions(&code.code).ok())?;
+    instructions.windows(2).find_map(|pair| {
+        (pair[1].opcode == 0xac)
+            .then(|| int_constant(class, &pair[0]))
+            .flatten()
+            .and_then(|value| u32::try_from(value).ok())
+            .filter(|duration| (1..=72_000).contains(duration))
+    })
 }
 
 fn legacy_vanilla_effect_id(field: &str) -> Option<&'static str> {
@@ -645,6 +708,8 @@ fn source_held_plan_with_blocks(
     });
     let interval = interval_match.unwrap_or(60);
 
+    let use_animation = source_item_use_animation(&source);
+    let use_duration_ticks = source_item_use_duration(&source);
     let use_body = expanded_method_body(&source, &["func_77659_a", "onItemRightClick", "use"])
         .unwrap_or_default();
     let finish_body = expanded_method_body(&source, &["onItemUseFinish", "finishUsingItem"])
@@ -819,6 +884,8 @@ fn source_held_plan_with_blocks(
         use_sound_category: use_sound.as_ref().map(|sound| sound.1.clone()).unwrap_or_else(|| "PLAYERS".to_owned()),
         use_sound_volume: use_sound.as_ref().map(|sound| sound.2).unwrap_or(1.0),
         use_sound_pitch: use_sound.as_ref().map(|sound| sound.3).unwrap_or(1.0),
+        use_animation,
+        use_duration_ticks,
         cooldown_ticks: ((cooldown_ms + 49) / 50).min(72_000),
         use_requires_bar_hidden,
         use_requires_sneaking,
@@ -1627,6 +1694,12 @@ fn compiled_held_plan_with_blocks(
     let interval = held_method.map(|method| compiled_interval(class, method)).unwrap_or(60);
     let held_state_tick = held_method.and_then(|method| compiled_inventory_tick_plan(class, method));
 
+    let use_animation = compiled_method(
+        class, &["getItemUseAction", "func_77661_b", "getUseAnimation"]
+    ).and_then(|method| compiled_item_use_animation(class, method));
+    let use_duration_ticks = compiled_method(
+        class, &["getMaxItemUseDuration", "func_77626_a", "getUseDuration"]
+    ).and_then(|method| compiled_item_use_duration(class, method));
     let use_method = compiled_method(class, &["func_77659_a", "onItemRightClick", "use"]);
     let use_helper_bodies = compiled_item_method_call_graph(class, &["func_77659_a", "onItemRightClick", "use"]);
     let (use_toggle_boolean_tag, use_toggle_default_value, use_integer_mode_tag,
@@ -1763,6 +1836,7 @@ fn compiled_held_plan_with_blocks(
             && use_on_block.is_none() && inventory_tick.is_none()
             && use_toggle_boolean_tag.is_none() && use_integer_mode_tag.is_none()
             && finish_effect_field.is_none() && !finish_consumes_item && !finish_returns_empty
+            && use_animation.is_none() && use_duration_ticks.is_none()
     ) {
         return None;
     }
@@ -1779,6 +1853,8 @@ fn compiled_held_plan_with_blocks(
         use_sound_category: use_sound.as_ref().map(|sound| sound.1.clone()).unwrap_or_else(|| "PLAYERS".to_owned()),
         use_sound_volume: use_sound.as_ref().map(|sound| sound.2).unwrap_or(1.0),
         use_sound_pitch: use_sound.as_ref().map(|sound| sound.3).unwrap_or(1.0),
+        use_animation,
+        use_duration_ticks,
         cooldown_ticks,
         use_requires_bar_hidden: false,
         use_requires_sneaking: mode_requires_sneaking,
