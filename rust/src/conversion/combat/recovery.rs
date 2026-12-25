@@ -1996,6 +1996,46 @@ pub fn discover_potion_add_reactions(
             candidate.class_name.rsplit(['.', '/']).next().unwrap_or(&candidate.class_name) == class
         }));
         
+        let negative_helper = methods.iter().find(|(name, _)| name == "isBadPotion")
+            .map(|(_, helper)| helper.as_str()).unwrap_or("");
+        let recognizes_negative = negative_helper.contains("isBadEffect")
+            || negative_helper.contains("func_76398_f")
+            || negative_helper.contains("negativeLostEffect");
+        let filters_incoming = incoming_negative_pattern.is_match(body);
+        let collects_existing = active_effects_pattern.is_match(body)
+            && collected_negative_pattern.is_match(body)
+            && append_removed_pattern.is_match(body);
+        let removes_random = random_pick_pattern.is_match(body) && remove_effect_pattern.is_match(body);
+        let supported = mode_tag.is_some() && required_mode.is_some() && paired_item.is_some()
+            && recognizes_negative && filters_incoming && collects_existing && removes_random
+            && hand_off_pattern.is_match(body) && paired_main_pattern.is_match(body);
+        if !supported {
+            warnings.push(format!(
+                "{} implements IPotionReactive, but potionAddReaction is not the supported paired offhand random-negative-effect cleanup pattern.",
+                item.class_name
+            ));
+            continue;
+        }
+        let paired_item = paired_item.unwrap();
+        rules.push(NativePotionAddReactionRule {
+            registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
+                .trim().to_ascii_lowercase(),
+            paired_item_registry_name: paired_item.registry_name.rsplit(':').next()
+                .unwrap_or(&paired_item.registry_name).trim().to_ascii_lowercase(),
+            mode_tag: mode_tag.unwrap(),
+            required_mode: required_mode.unwrap(),
+            requires_offhand: true,
+            incoming_effect_must_be_negative: true,
+            remove_random_negative_effect: true,
+        });
+    }
+    rules.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
+    rules.dedup_by(|left, right| left.registry_name == right.registry_name);
+    warnings.sort();
+    warnings.dedup();
+    (rules, warnings)
+}
+
 /// This remains separate from max-health attacks because ordinary melee weapons
 /// can apply effects without calling the converter's IMaxAttack API.
 pub fn discover_melee_potion_effect_items(
