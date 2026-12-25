@@ -46,6 +46,7 @@ The existing candidate table is only a progress index, **not the complete weapon
 
 - [~] The generic source/compiled held-item use adapter now returns PASS when cooldown or activation guards reject an action, preserves true vs inverse sneaking gates, and keeps both hands bound to the active use. Remaining interaction shapes still need recovery and in-game verification.
 - [ ] Ensure interaction handlers preserve the original hand, stack, player, target, cancellation/result, sneaking gate, cooldown, and stack-consumption semantics.
+- [ ] Restore the complete active-use lifecycle as one shared path: start use, `onUsingTick` / NeoForge `onUseTick`, early release (`onPlayerStoppedUsing` / `onStopUsing`), `canContinueUsing`, and finish-use. Preserve remaining-duration countdown semantics, tick cadence, hand/stack identity, and server/client authority; do not substitute generic held-in-hand ticks for active-use ticks.
 - [~] Generic NBT boolean toggles now preserve explicit true/false initialization and default direct inversions from an absent false tag to true. Persistence across reload, relog, save, and stack movement remains open.
 - [ ] Ensure state-backed tooltips and visual state update from the same authoritative item data.
 - [ ] Audit event priority, logical-side guards, event cancellation, and duplicate execution so one physical action causes exactly one logical action.
