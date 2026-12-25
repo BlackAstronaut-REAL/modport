@@ -2879,13 +2879,13 @@ mod tests {
             .expect("decode null-guarded update");
         assert!(!compiled_state_tick_fallback_is_unconditional(&[null_branch]));
 
-        let switch_branch = decode_instructions(&[
-            0x1a, 0xaa, 0x00, 0x00, 0x00, 0x00, 0x00, 0x14,
-            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x14, 0xb1
-        ]);
-        if let Ok(switch_branch) = switch_branch {
-            assert!(!compiled_state_tick_fallback_is_unconditional(&[switch_branch]));
-        }
+        let switch_branch = vec![Instruction {
+            offset: 0,
+            opcode: 0xaa,
+            mnemonic: "tableswitch".to_owned(),
+            operands: Vec::new(),
+        }];
+        assert!(!compiled_state_tick_fallback_is_unconditional(&[switch_branch]));
         assert!(!compiled_state_tick_fallback_is_unconditional(&[]));
     }
 
