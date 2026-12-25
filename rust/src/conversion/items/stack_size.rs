@@ -856,9 +856,10 @@ fn has_unsupported_get_tag_compound_mutation(
     let mutator_pattern = Regex::new(
         r"\.\s*(?:setTag|func_74782_a|setTagList|setBoolean|func_74757_a|setByte|func_74774_a|setShort|func_74762_e|setInteger|func_74768_a|setInt|putInt|setLong|setFloat|setDouble|setString|func_74778_a|setByteArray|setIntArray|setLongArray|removeTag|func_82580_o|merge)\s*\("
     ).expect("legacy NBTTagCompound mutator regex");
-    mutator_pattern.find_iter(body).any(|found| {
+    let has_mutator = mutator_pattern.find_iter(body).any(|found| {
         is_code_span(&mask, found.start(), found.end())
-    })
+    });
+    has_mutator
 }
 
 fn has_unqualified_method_calls(body: &str) -> bool {
