@@ -2778,7 +2778,7 @@ mod tests {
         let plan = source_held_plan_with_blocks(
             "sneak_placer", "ItemSneakPlacer", source, &BTreeSet::new(), &blocks
         ).expect("source block interaction should be recovered");
-        let placement = plan.use_on_block.expect("source placement adapter");
+        let placement = plan.use_on_block.as_ref().expect("source placement adapter");
         assert!(placement.requires_sneaking);
         assert_eq!(placement.consume_count, 2);
         let generated = generate_held_item_java("com.example", "HeldSneakPlacer", &plan, &[]);
