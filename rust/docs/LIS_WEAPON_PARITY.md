@@ -4,6 +4,9 @@ Last audited: 2026-12-24
 
 This is a source-recovery inventory, not an in-game certification. A weapon is only marked **implemented (source-backed)** when the Rust discovery/generation path and a focused regression test or committed fixture exist. All recovered abilities still require comparison in a generated NeoForge world.
 
+**Universal source reference for every weapon:** [Complete decompiled `item/weapon` package](https://github.com/BlackAstronaut-REAL/modport-examples/tree/main/1.12.2/Lost%20Infinity/Decompiled/lostinfinity-1.16.4.jar_Decompiler.com/xol/lostinfinity/item/weapon) (`modport-examples`, reference-only). This applies to every LIS weapon class, including classes not yet listed in this inventory. The package contains 156 top-level Java files plus 7 nested `data/` and `droid/` files; map support classes separately from registered items.
+
+
 ## Implemented (source-backed)
 
 | Weapon / family | Recovered behavior | Status |
