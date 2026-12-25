@@ -516,7 +516,7 @@ pub(super) fn generate_projectile_impact_methods(projectile: &ProjectileRecord) 
         .map(|pattern| java_string_literal(pattern))
         .collect::<Vec<_>>().join(", ");
     let area_effect_calls = profile.area_effects.iter().map(|effect| format!(
-        "            target.addEffect(new net.minecraft.world.effect.MobEffectInstance(\n                net.minecraft.core.registries.BuiltInRegistries.MOB_EFFECT.getHolderOrThrow(net.minecraft.resources.ResourceLocation.parse({})),\n                {}, {}));\n",
+        "            target.addEffect(new net.minecraft.world.effect.MobEffectInstance(\n                net.minecraft.core.registries.BuiltInRegistries.MOB_EFFECT.getHolderOrThrow(net.minecraft.resources.ResourceKey.create(net.minecraft.core.registries.Registries.MOB_EFFECT, net.minecraft.resources.ResourceLocation.parse({}))),\n                {}, {}));\n",
         java_string_literal(&effect.effect_registry_name),
         effect.duration_ticks,
         effect.amplifier,

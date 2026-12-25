@@ -3365,7 +3365,7 @@ mod projectile_impact_tests {
         };
         let generated = generate_projectile_impact_methods(&projectile);
         assert!(generated.contains("BuiltInRegistries.MOB_EFFECT.getHolderOrThrow"));
-        assert!(generated.contains("ResourceLocation.parse(\"lis:slowed\")"));
+        assert!(generated.contains("ResourceKey.create(net.minecraft.core.registries.Registries.MOB_EFFECT, net.minecraft.resources.ResourceLocation.parse(\"lis:slowed\"))"));
         assert!(generated.contains("new net.minecraft.world.effect.MobEffectInstance"));
     }
 
