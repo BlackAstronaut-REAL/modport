@@ -149,3 +149,8 @@ The source-backed stack consumption scanner now recognizes three stack mutation 
 ## Held-tick boolean guard correlation follow-up (2026-12-24)
 
 Source recovery now associates a read-only boolean condition with an integer state update only when that condition's branch contains the matching integer-tag write, or is an early-return guard that protects a later write. A boolean condition used for an unrelated sound/effect is ignored instead of becoming the counter's activation condition. Compiled bytecode recovery applies the same rule by following the conditional branch target and checking the branch's action path for the matching integer-tag write. Fixtures cover unrelated sound gates and actual state-mutating branches; compiled Sniper source-class coverage remains the real bytecode regression. Generated-world behavior remains unverified.
+
+
+## Compiled inventory fallback safety (2026-12-24)
+
+When the full compiled inventory/held-state parser cannot reconstruct an `onUpdate` callback's conditions, the secondary state-discovery fallback now accepts only straight-line bytecode. Conditional branches, null checks, switches, jumps, and empty call graphs are rejected rather than emitting an unconditional every-tick NBT mutation. This fallback remains available for simple unconditional updates; guarded/interval-driven compiled callbacks must use the full instruction parser or remain unported. Regression fixtures cover direct conditional and null-guard branch opcodes. Gameplay behavior remains unverified.
