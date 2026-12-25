@@ -141,6 +141,8 @@ let melee_potion_effect_items =
     );
 let (projectile_ward_hit_reactions, cooldown_acceleration_hit_reactions, hit_reaction_warnings) =
     crate::conversion::combat::recovery::discover_max_attack_item_hit_reactions(&held_item_reduction_inputs);
+let (potion_add_reactions, potion_add_reaction_warnings) =
+    crate::conversion::combat::recovery::discover_potion_add_reactions(&held_item_reduction_inputs);
 let (owner_reactive_minions, minion_summon_rules, owner_reactive_warnings) =
     crate::conversion::combat::recovery::discover_owner_reactive_minions_with_classes(
         roots, &owner_reactive_entity_inputs, &held_item_reduction_inputs, &graph.class_files
@@ -199,6 +201,7 @@ if native_combat.is_none()
         || !name_selection_items.is_empty()
         || !projectile_ward_hit_reactions.is_empty()
         || !cooldown_acceleration_hit_reactions.is_empty()
+        || !potion_add_reactions.is_empty()
         || !owner_reactive_minions.is_empty()
         || !minion_summon_rules.is_empty()
         || !hotbar_minion_target_reactions.is_empty()
@@ -223,6 +226,14 @@ if let Some(combat) = native_combat.as_mut() {
     combat.melee_potion_effect_items = melee_potion_effect_items;
     combat.projectile_ward_hit_reactions = projectile_ward_hit_reactions;
     combat.cooldown_acceleration_hit_reactions = cooldown_acceleration_hit_reactions;
+    combat.potion_add_reactions = potion_add_reactions;
+    if !combat.potion_add_reactions.is_empty() {
+        warnings.push(format!(
+            "Recovered {} source-backed paired offhand harmful-effect cleanup callback(s) from IPotionReactive.",
+            combat.potion_add_reactions.len()
+        ));
+    }
+    warnings.extend(potion_add_reaction_warnings);
     combat.owner_reactive_minions = owner_reactive_minions;
     combat.minion_summon_rules = minion_summon_rules;
     combat.hotbar_minion_target_reactions = hotbar_minion_target_reactions;

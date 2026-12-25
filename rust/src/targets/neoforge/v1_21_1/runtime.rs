@@ -65,6 +65,10 @@ pub use self::headhunter_tracker::{
 pub mod hit_reactions;
 pub use self::hit_reactions::generate_max_attack_item_hit_reactions_java;
 
+/// NeoForge 1.21.1 item callbacks for source-recovered harmful potion applications.
+pub mod potion_reactions;
+pub use self::potion_reactions::generate_potion_reactive_callbacks_java;
+
 /// NeoForge 1.21.1 damage routing for relay entities and mounts.
 pub mod damage_routing;
 pub use self::damage_routing::generate_legacy_damage_routing_java;

@@ -719,6 +719,90 @@ mod tests {
     }
 
     #[test]
+    fn discovers_lis_dusk_of_eternity_harmful_potion_cleanup_from_source() {
+        let items = vec![
+            NativeHeldItemReductionInput {
+                registry_name: "dawn_of_eternity".into(),
+                class_name: "ItemDawnOfEternity".into(),
+                source_text: "class ItemDawnOfEternity extends ItemSword {}".into(),
+            },
+            NativeHeldItemReductionInput {
+                registry_name: "dusk_of_eternity".into(),
+                class_name: "ItemDuskOfEternity".into(),
+                source_text: r#"
+                    class ItemDuskOfEternity extends ItemSword implements IHitReactive, IPotionReactive {
+                        private int getMode(ItemStack stack) {
+                            if (!stack.hasTagCompound()) stack.setTagCompound(new NBTTagCompound());
+                            return stack.getTagCompound().getInteger("mode_data");
+                        }
+                        private boolean isPaired(EntityLivingBase player, EnumHand other) {
+                            return player.getHeldItem(other).getItem() instanceof ItemDawnOfEternity;
+                        }
+                        private boolean isBadPotion(Potion potion) {
+                            return potion.isBadEffect() || potion instanceof PotionBasic
+                                && ((PotionBasic)potion).negativeLostEffect();
+                        }
+                        public void potionAddReaction(EntityPlayer player, ItemStack stack, EnumHand hand,
+                            PotionEffect newEffect, PotionEffect prevEffect) {
+                            if (hand == EnumHand.OFF_HAND) {
+                                if (this.getMode(stack) == 0) {
+                                    if (this.isPaired(player, EnumHand.MAIN_HAND)) {
+                                        Potion newPotion = newEffect.getPotion();
+                                        if (this.isBadPotion(newPotion)) {
+                                            List<Potion> removed = new ArrayList();
+                                            for(PotionEffect effect : player.getActivePotionEffects()) {
+                                                Potion potion = effect.getPotion();
+                                                if (this.isBadPotion(potion)) removed.add(potion);
+                                            }
+                                            if (!removed.isEmpty()) {
+                                                player.removePotionEffect(removed.get(player.world.rand.nextInt(removed.size())));
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                "#.into(),
+            },
+            NativeHeldItemReductionInput {
+                registry_name: "unpaired_decoy".into(),
+                class_name: "UnrelatedReactiveItem".into(),
+                source_text: r#"
+                    class UnrelatedReactiveItem extends Item implements IPotionReactive {
+                        public void potionAddReaction(Player player, ItemStack stack, EnumHand hand,
+                            PotionEffect newEffect, PotionEffect prevEffect) {
+                            player.removePotionEffect(newEffect.getPotion());
+                        }
+                    }
+                "#.into(),
+            },
+        ];
+        let (rules, warnings) = discover_potion_add_reactions(&items);
+        assert_eq!(rules.len(), 1, "{rules:?}");
+        assert_eq!(rules[0].registry_name, "dusk_of_eternity");
+        assert_eq!(rules[0].paired_item_registry_name, "dawn_of_eternity");
+        assert_eq!(rules[0].mode_tag, "mode_data");
+        assert_eq!(rules[0].required_mode, 0);
+        assert!(rules[0].requires_offhand);
+        assert!(rules[0].incoming_effect_must_be_negative);
+        assert!(rules[0].remove_random_negative_effect);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+
+        let java = crate::targets::neoforge::v1_21_1::runtime::potion_reactions::generate_potion_reactive_callbacks_java(
+            "com.example", "ported", &rules
+        );
+        assert!(java.contains("MobEffectEvent.Added"));
+        assert!(java.contains("event.getEffectInstance()"));
+        assert!(java.contains("MobEffectCategory.HARMFUL"));
+        assert!(java.contains("negativeLostEffect"));
+        assert!(java.contains("player.getOffhandItem()"));
+        assert!(java.contains("player.getMainHandItem()"));
+        assert!(java.contains("data.getInt(\"mode_data\")"));
+        assert!(java.contains("player.removeEffect(selected.getEffect())"));
+    }
+
+    #[test]
     fn discovers_health_dependent_held_item_reducers_without_item_name_rules() {
         let items = vec![
             NativeHeldItemReductionInput {

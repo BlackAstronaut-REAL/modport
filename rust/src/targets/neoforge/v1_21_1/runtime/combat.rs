@@ -151,6 +151,15 @@ pub fn write_native_combat_with_adapters(
         java_root.join("LegacyDamageRouting.java"),
         crate::targets::neoforge::v1_21_1::runtime::damage_routing::generate_legacy_damage_routing_java(package, mod_id, &plan.damage_redirect_rules),
     )?;
+    if !plan.potion_add_reactions.is_empty() {
+        fs::write(
+            java_root.join("LegacyPotionItemReactions.java"),
+            crate::targets::neoforge::v1_21_1::runtime::potion_reactions::generate_potion_reactive_callbacks_java(
+                package, mod_id, &plan.potion_add_reactions
+            ),
+        )?;
+    }
+
     fs::write(
         java_root.join("LegacyMaxAttackCallbacks.java"),
         crate::targets::neoforge::v1_21_1::runtime::hit_reactions::generate_max_attack_item_hit_reactions_java(
@@ -239,6 +248,9 @@ pub fn write_native_combat_with_adapters(
         format!("src/main/java/{}/combat/MeleeMaxHealthAbility.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/PhantomBladeAbility.java", package.replace('.', "/")),
     ];
+    if !plan.potion_add_reactions.is_empty() {
+        generated_java.push(format!("src/main/java/{}/combat/LegacyPotionItemReactions.java", package.replace('.', "/")));
+    }
     generated_java.extend(avaritia_mixin_java);
     if !plan.projectile_trails.is_empty() {
         generated_java.push(format!("src/main/java/{}/combat/LegacyLaserFizzleParticle.java", package.replace('.', "/")));

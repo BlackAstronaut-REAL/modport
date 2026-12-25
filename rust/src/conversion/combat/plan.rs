@@ -50,6 +50,8 @@ pub struct NativeCombatPlan {
     #[serde(default)]
     pub cooldown_acceleration_hit_reactions: Vec<NativeCooldownAccelerationHitReactionRule>,
     #[serde(default)]
+    pub potion_add_reactions: Vec<NativePotionAddReactionRule>,
+    #[serde(default)]
     pub owner_reactive_minions: Vec<NativeOwnerReactiveMinionRule>,
     #[serde(default)]
     pub minion_summon_rules: Vec<NativeMinionSummonRule>,
@@ -260,6 +262,17 @@ pub struct NativeCooldownAccelerationHitReactionRule {
     pub registry_name: String,
     pub acceleration_fraction: f32,
     pub cooldown_items: Vec<NativeCooldownItemRule>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NativePotionAddReactionRule {
+    pub registry_name: String,
+    pub paired_item_registry_name: String,
+    pub mode_tag: String,
+    pub required_mode: i32,
+    pub requires_offhand: bool,
+    pub incoming_effect_must_be_negative: bool,
+    pub remove_random_negative_effect: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
