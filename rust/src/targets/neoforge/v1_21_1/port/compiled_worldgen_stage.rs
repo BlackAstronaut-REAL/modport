@@ -456,6 +456,36 @@ match crate::mods::orespawn::entities::stats::write(output_root, &target_package
                     Ok(_) => warnings.push("Mod-specific: OreSpawn Zoo Keeper and Zoo Cage items now do their original jobs.".to_owned()),
                     Err(error) => warnings.push(format!("Could not add zoo items: {error:#}")),
                 }
+                match crate::mods::orespawn::entities::worms::write(output_root, &target_package, &target_mod_id) {
+                    Ok(0) => {}
+                    Ok(done) => warnings.push(format!("Mod-specific: OreSpawn worm burrowing, armour stealing and brood added to {done} worm mob(s).")),
+                    Err(error) => warnings.push(format!("Could not add worm behaviour: {error:#}")),
+                }
+                match crate::mods::orespawn::entities::caterkiller::write(output_root, &target_package, &target_mod_id) {
+                    Ok(0) => {}
+                    Ok(_) => warnings.push("Mod-specific: OreSpawn CaterKiller hunting, webs, foliage eating and pupation added.".to_owned()),
+                    Err(error) => warnings.push(format!("Could not add CaterKiller behaviour: {error:#}")),
+                }
+                match crate::mods::orespawn::entities::robots::write(output_root, &target_package, &target_mod_id) {
+                    Ok(0) => {}
+                    Ok(done) => warnings.push(format!("Mod-specific: OreSpawn robot laser fire added to {done} robot mob(s).")),
+                    Err(error) => warnings.push(format!("Could not add robot shooting: {error:#}")),
+                }
+                match crate::mods::orespawn::projectiles::laserball::write(output_root, &target_package, &target_mod_id) {
+                    Ok(0) => {}
+                    Ok(_) => warnings.push("Mod-specific: OreSpawn LaserBall projectile rewritten (damage, explosion, own item, robot immunity).".to_owned()),
+                    Err(error) => warnings.push(format!("Could not rewrite LaserBall: {error:#}")),
+                }
+                match crate::mods::orespawn::entities::fireflies::write(output_root, &target_package, &target_mod_id) {
+                    Ok(0) => {}
+                    Ok(_) => warnings.push("Mod-specific: OreSpawn fireflies now glow.".to_owned()),
+                    Err(error) => warnings.push(format!("Could not add firefly glow: {error:#}")),
+                }
+                match crate::mods::orespawn::items::bows::write(output_root, &target_package, &target_mod_id) {
+                    Ok(0) => {}
+                    Ok(_) => warnings.push("Mod-specific: OreSpawn Ultimate Bow and Skate Bow are real draw-and-release bows again.".to_owned()),
+                    Err(error) => warnings.push(format!("Could not add bows: {error:#}")),
+                }
                 match crate::mods::orespawn::miners_dream::write_royal_drop_blacklist(output_root, &target_package, &target_mod_id) {
                     Ok(0) => {}
                     Ok(_) => warnings.push("Mod-specific: OreSpawn /royaldrops blacklist command to keep chosen items out of the King's random drops.".to_owned()),

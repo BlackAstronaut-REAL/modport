@@ -139,10 +139,13 @@ public final class LegacyCraftEnchants {{
     fs::write(root.join("registry/LegacyCraftEnchants.java"), java).context("writing LegacyCraftEnchants.java")?;
     let entry_path = root.join("NeoForgeMod.java");
     let mut entry = fs::read_to_string(&entry_path)?;
-    let constructor = "public NeoForgeMod(IEventBus modEventBus) {";
-    if !entry.contains("LegacyCraftEnchants.register();") && entry.contains(constructor) {
-        entry = entry.replacen(constructor, &format!("{constructor}\n        {package}.registry.LegacyCraftEnchants.register();"), 1);
-        fs::write(&entry_path, entry)?;
+    // The constructor may already have been widened to take the ModContainer, so match any parameter list.
+    if !entry.contains("LegacyCraftEnchants.register();") {
+        if let Some(found) = regex::Regex::new(r"public NeoForgeMod\([^)]*\) \{")?.find(&entry) {
+            let end = found.end();
+            entry.insert_str(end, &format!("\n        {package}.registry.LegacyCraftEnchants.register();"));
+            fs::write(&entry_path, entry)?;
+        }
     }
     let rel = package.replace('.', "/");
     Ok(vec![format!("src/main/java/{rel}/registry/LegacyCraftEnchants.java"), format!("src/main/java/{rel}/NeoForgeMod.java")])

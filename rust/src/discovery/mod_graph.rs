@@ -2007,6 +2007,8 @@ fn parse_entity_class_metadata_from_class(class: &ClassFile, class_name: &str, r
 
     let mut found_attributes = HashSet::<&'static str>::new();
     let mut size_values = Vec::<(f64, f64)>::new();
+    let mut conditional_size_values = Vec::<(f64, f64)>::new();
+    let mut saw_branch = false;
     let mut ai_classes = HashSet::<String>::new();
 
     for method in &class.methods {
@@ -2019,6 +2021,7 @@ fn parse_entity_class_metadata_from_class(class: &ClassFile, class_name: &str, r
 
         for instruction in &instructions {
             let op = instruction.opcode;
+            if matches!(op, 0x99..=0xa6 | 0xc6 | 0xc7) { saw_branch = true; }
             if op == 0x00 { continue; }
 
             if let Some((index, load)) = compiled_local(instruction) {
@@ -2157,7 +2160,8 @@ fn parse_entity_class_metadata_from_class(class: &ClassFile, class_name: &str, r
                             if let CompiledValue::Number(number) = value { Some(*number) } else { None }
                         }).collect();
                         if numbers.len() >= 2 {
-                            size_values.push((numbers[numbers.len() - 2], numbers[numbers.len() - 1]));
+                            let pair = (numbers[numbers.len() - 2], numbers[numbers.len() - 1]);
+                            if saw_branch { conditional_size_values.push(pair); } else { size_values.push(pair); }
                         }
                     } else if matches!(name.as_str(), "setBaseValue" | "func_111128_a" | "add")
                         && current_attribute.is_some()
@@ -2197,6 +2201,8 @@ fn parse_entity_class_metadata_from_class(class: &ClassFile, class_name: &str, r
         }
     }
 
+    // Sizes set only under a condition (Girlfriend's Valentine's-day giant) lose to unconditional ones.
+    if size_values.is_empty() { size_values = conditional_size_values; }
     let has_size_assignment = !size_values.is_empty();
     if let Some((width, height)) = size_values.iter().copied()
         .max_by(|a, b| (a.0 * a.1).total_cmp(&(b.0 * b.1)))
