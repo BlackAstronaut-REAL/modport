@@ -139,3 +139,8 @@ Source and compiled `Item#useOn` recovery now retains the legacy requirement tha
 ## Held-item state tick follow-up (2026-12-24)
 
 The shared source and compiled held-item scanners now recover per-stack integer/boolean state changes from heldTick, including interval scheduling and a read-only boolean activation gate. For the compiled Sniper of Selection fixture, the characters_data increment remains gated by cycling_style and runs on its recovered five-tick interval. A guard that uses an unsupported, ambiguous, or non-literal boolean read is rejected instead of emitting the state mutation unconditionally. Source regression fixtures cover ambiguous OR conditions and boolean reads that are not actually guards. These checks establish conservative discovery behavior; they do not certify the generated item's in-game behavior.
+
+
+## Legacy stack-size mutation follow-up (2026-12-24)
+
+The source-backed stack consumption scanner now recognizes three stack mutation families: `stackSize--`, prefix `--stack.stackSize`, and constant subtraction assignments such as `stack.stackSize = stack.stackSize - 4`, in addition to `shrink`/`func_190918_g`. Prefix decrements and constant subtraction counts are preserved across the existing right-click, finish-use, and block-use adapters, including helper-delegated calls. Dynamic subtraction, conflicting branch-specific counts, and unsupported expressions remain conservative rather than guessed. Focused source fixtures cover the new forms; generated-world behavior remains unverified.
