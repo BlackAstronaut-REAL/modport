@@ -328,12 +328,12 @@ fn source_tick_boolean_guard(
 ) -> Result<Option<(String, bool)>, ()> {
     let if_pattern = Regex::new(r"(?is)\\bif\\s*\\(").map_err(|_| ())?;
     let read_pattern = Regex::new(
-        r#"( ?is)(?:func_74767_n|getBoolean)\\s*\\(\\s*"([^"]+)"\\s*\\)"#
+        r#"(?is)(?:func_74767_n|getBoolean)\\s*\\(\\s*"([^"]+)"\\s*\\)"#
     ).map_err(|_| ())?;
     let call_pattern = Regex::new(r"(?is)(?:func_74767_n|getBoolean)\\s*\\(")
         .map_err(|_| ())?;
     let negated_pattern = Regex::new(
-        r#"( ?is)!\\s*(?:[A-Za-z_$][A-Za-z0-9_$.]*\\s*\\.\\s*)?(?:func_74767_n|getBoolean)\\s*\\(\\s*"([^"]+)"\\s*\\)"#
+        r#"(?is)!\\s*(?:[A-Za-z_$][A-Za-z0-9_$.]*\\s*\\.\\s*)?(?:func_74767_n|getBoolean)\\s*\\(\\s*"([^"]+)"\\s*\\)"#
     ).map_err(|_| ())?;
 
     // Do not infer an unconditional mutation when a read-only boolean gate
@@ -2533,6 +2533,29 @@ mod tests {
         assert!(generated.contains("heldState.getBoolean(\"cycling_style\")"));
         assert!(generated.contains("heldState.putInt(\"charges\", heldValue)"));
         assert!(generated.contains("new CustomModelData(heldValue)"));
+    }
+
+    #[test]
+    fn rejects_held_tick_state_when_boolean_guard_is_ambiguous() {
+        let body = r#"
+            NBTTagCompound data = stack.getTagCompound();
+            if (data.getBoolean("cycling_style") || player.ticksExisted % 5 == 0) {
+                data.setInteger("charges", data.getInteger("charges") + 1);
+            }
+        "#;
+        assert!(source_tick_state_plan_from_body(body).is_none());
+    }
+
+    #[test]
+    fn rejects_held_tick_state_when_boolean_read_is_not_a_guard() {
+        let body = r#"
+            NBTTagCompound data = stack.getTagCompound();
+            boolean cycling = data.getBoolean("cycling_style");
+            if (player.ticksExisted % 5 == 0) {
+                data.setInteger("charges", data.getInteger("charges") + 1);
+            }
+        "#;
+        assert!(source_tick_state_plan_from_body(body).is_none());
     }
 
     #[test]
