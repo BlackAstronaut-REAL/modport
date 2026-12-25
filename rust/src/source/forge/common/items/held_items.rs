@@ -663,7 +663,7 @@ fn source_held_plan_with_blocks(
     let finish_consumes_item = source_has_stack_consumption(&finish_body);
     let finish_consume_count = source_stack_consume_count(&finish_body).unwrap_or(1);
     let finish_returns_empty = Regex::new(
-        r"(?is)\\breturn\\s+(?:null|ItemStack\\s*\\.\\s*(?:EMPTY|field_190927_a)|ItemStack\\s*\\.\\s*empty\\s*\\(\\s*\\))\\s*;"
+        r"(?is)\breturn\s+(?:null|ItemStack\s*\.\s*(?:EMPTY|field_190927_a)|ItemStack\s*\.\s*empty\s*\(\s*\))\s*;"
     ).ok()?.is_match(&finish_body);
     let finish_behavior = finish_effect_field.is_some()
         || finish_consumes_item || finish_returns_empty;
@@ -1588,6 +1588,33 @@ fn compiled_state_tick_fallback_is_unconditional(
     })
 }
 
+fn compiled_finish_returns_empty(class: &ClassFile, method: &crate::bytecode::MemberInfo) -> bool {
+    let Some(instructions) = method.code.as_ref()
+        .and_then(|code| decode_instructions(&code.code).ok()) else {
+            return false;
+        };
+    instructions.windows(2).any(|pair| {
+        if pair[1].opcode != 0xb0 {
+            return false;
+        }
+        match pair[0].opcode {
+            0x01 => true, // aconst_null; areturn
+            0xb2 => static_field_reference(class, &pair[0]).is_some_and(|(owner, field)| {
+                owner.ends_with("ItemStack")
+                    && matches!(field.as_str(), "EMPTY" | "field_190927_a")
+            }),
+            0xb8 => class.member_reference(u16::from_be_bytes([
+                *pair[0].operands.first().unwrap_or(&0),
+                *pair[0].operands.get(1).unwrap_or(&0),
+            ])).is_some_and(|(owner, name, descriptor)| {
+                owner.ends_with("ItemStack") && name == "empty"
+                    && descriptor.starts_with("()L")
+            }),
+            _ => false,
+        }
+    })
+}
+
 fn compiled_held_plan_with_blocks(
     class: &ClassFile,
     registry_name: &str,
@@ -1635,6 +1662,11 @@ fn compiled_held_plan_with_blocks(
         });
     let use_sound = use_method.and_then(|method| compiled_sound_call(class, method))
         .or_else(|| use_helper_bodies.iter().find_map(|body| compiled_sound_call_instructions(class, body)));
+    let finish_method = compiled_method(
+        class, &["onItemUseFinish", "func_77654_b", "finishUsingItem"]
+    );
+    let finish_returns_empty = finish_method
+        .is_some_and(|method| compiled_finish_returns_empty(class, method));
     let finish_helper_bodies = compiled_item_method_call_graph(
         class, &["onItemUseFinish", "func_77654_b", "finishUsingItem"]
     );
@@ -1730,7 +1762,7 @@ fn compiled_held_plan_with_blocks(
             && !mode_requires_not_sneaking && use_damage_amount == 0
             && use_on_block.is_none() && inventory_tick.is_none()
             && use_toggle_boolean_tag.is_none() && use_integer_mode_tag.is_none()
-            && finish_effect_field.is_none() && !finish_consumes_item
+            && finish_effect_field.is_none() && !finish_consumes_item && !finish_returns_empty
     ) {
         return None;
     }
@@ -1773,6 +1805,7 @@ fn compiled_held_plan_with_blocks(
         finish_effect_duration_ticks,
         finish_effect_amplifier,
         finish_consumes_item,
+        finish_returns_empty,
         finish_consume_count,
         warnings,
     })
@@ -2240,7 +2273,7 @@ pub fn generate_held_item_java(
         imports.push_str(&format!("import {package}.registry.ModBlocks;\n"));
         imports.push_str("import net.minecraft.core.BlockPos;\nimport net.minecraft.world.InteractionResult;\nimport net.minecraft.world.item.context.UseOnContext;\n");
     }
-    if plan.finish_effect_field.is_some() || plan.finish_consumes_item {
+    if plan.finish_effect_field.is_some() || plan.finish_consumes_item || plan.finish_returns_empty {
         imports.push_str("import net.minecraft.world.entity.LivingEntity;\n");
     }
     if plan.inventory_tick.is_some() {
