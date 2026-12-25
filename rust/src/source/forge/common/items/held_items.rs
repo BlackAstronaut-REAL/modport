@@ -3478,6 +3478,83 @@ mod tests {
     }
 
     #[test]
+    fn rejects_source_use_animation_and_duration_with_mixed_return_values() {
+        let source = r#"
+            public class ItemConditionalUse extends Item {
+                public EnumAction getItemUseAction(ItemStack stack) {
+                    if (stack.isEmpty()) return EnumAction.BOW;
+                    return EnumAction.BLOCK;
+                }
+                public int getMaxItemUseDuration(ItemStack stack) {
+                    if (stack.isEmpty()) return 72000;
+                    return 32;
+                }
+            }
+        "#;
+        assert_eq!(source_item_use_animation(source), None);
+        assert_eq!(source_item_use_duration(source), None);
+    }
+
+    #[test]
+    fn rejects_compiled_use_animation_and_duration_with_mixed_returns() {
+        use crate::bytecode::{ClassFile, CodeAttribute, ConstantPoolEntry, MemberInfo};
+
+        let mut pool = vec![None; 18];
+        pool[1] = Some(ConstantPoolEntry::Utf8("test/ItemConditionalUse".into()));
+        pool[2] = Some(ConstantPoolEntry::Class { name_index: 1 });
+        pool[3] = Some(ConstantPoolEntry::Utf8("net/minecraft/util/EnumAction".into()));
+        pool[4] = Some(ConstantPoolEntry::Class { name_index: 3 });
+        pool[5] = Some(ConstantPoolEntry::Utf8("BOW".into()));
+        pool[6] = Some(ConstantPoolEntry::Utf8("Lnet/minecraft/util/EnumAction;".into()));
+        pool[7] = Some(ConstantPoolEntry::NameAndType { name_index: 5, descriptor_index: 6 });
+        pool[8] = Some(ConstantPoolEntry::Fieldref { class_index: 4, name_and_type_index: 7 });
+        pool[9] = Some(ConstantPoolEntry::Utf8("BLOCK".into()));
+        pool[10] = Some(ConstantPoolEntry::NameAndType { name_index: 9, descriptor_index: 6 });
+        pool[11] = Some(ConstantPoolEntry::Fieldref { class_index: 4, name_and_type_index: 10 });
+        pool[12] = Some(ConstantPoolEntry::Integer(72_000));
+        pool[13] = Some(ConstantPoolEntry::Integer(32));
+        let method = |name: &str, descriptor: &str, code: Vec<u8>| MemberInfo {
+            name: name.to_owned(),
+            descriptor: descriptor.to_owned(),
+            code: Some(CodeAttribute { code, ..CodeAttribute::default() }),
+            ..MemberInfo::default()
+        };
+        let class = ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 1,
+            this_class: 2,
+            super_class: 0,
+            interfaces: Vec::new(),
+            constant_pool: pool,
+            fields: Vec::new(),
+            methods: vec![
+                method("getItemUseAction", "()Lnet/minecraft/util/EnumAction;", vec![
+                    0x03, 0x99, 0x00, 0x08,
+                    0xb2, 0x00, 0x08, 0xb0,
+                    0x00,
+                    0xb2, 0x00, 0x0b, 0xb0,
+                ]),
+                method("getMaxItemUseDuration", "()I", vec![
+                    0x03, 0x99, 0x00, 0x06,
+                    0x12, 0x0c, 0xac,
+                    0x12, 0x0d, 0xac,
+                ]),
+            ],
+            attributes: Vec::new(),
+            bootstrap_methods: Vec::new(),
+        };
+        let animation_method = compiled_method(
+            &class, &["getItemUseAction"]
+        ).expect("compiled animation method");
+        let duration_method = compiled_method(
+            &class, &["getMaxItemUseDuration"]
+        ).expect("compiled duration method");
+        assert_eq!(compiled_item_use_animation(&class, animation_method), None);
+        assert_eq!(compiled_item_use_duration(&class, duration_method), None);
+    }
+
+    #[test]
     fn preserves_source_finish_callback_empty_stack_result() {
         let source = r#"
             public class ItemEmptyFinish extends Item {
