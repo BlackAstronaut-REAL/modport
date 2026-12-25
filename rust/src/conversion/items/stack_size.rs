@@ -1154,13 +1154,15 @@ mod tests {
     #[test]
     fn refuses_stack_limit_adapter_with_unsupported_static_stack_copy() {
         let complex_argument = r#"
-            public int getItemStackLimit(ItemStack stack, Supplier<ItemStack> supplier) {
+            public int getItemStackLimit(ItemStack stack) {
+                Supplier<ItemStack> supplier = null;
                 ItemStack copy = ItemStack.copyItemStack(supplier.get());
                 return copy.getCount() > 16 ? 16 : 64;
             }
         "#;
         let unrelated_argument = r#"
-            public int getItemStackLimit(ItemStack stack, OtherStack other) {
+            public int getItemStackLimit(ItemStack stack) {
+                OtherStack other = new OtherStack();
                 ItemStack copy = ItemStack.copyItemStack(other);
                 return copy.getCount() > 16 ? 16 : 64;
             }
