@@ -830,7 +830,7 @@ fn source_held_plan_with_blocks(
                 || use_toggle_boolean_tag.is_some()
                 || use_consumes_item || use_damage_amount > 0
                 || use_integer_mode_tag.is_some()
-        ));
+        )) || use_animation.is_some() || use_duration_ticks.is_some();
     if !has_held_tick && !has_use_behavior {
         return None;
     }
