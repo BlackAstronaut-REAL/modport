@@ -191,6 +191,7 @@ const DEFINITIONS: &[Definition] = &[
     Definition { source: "ItemStack#getMaxStackSize", target: "ItemStack#getMaxStackSize()", category: "item_stack", status: "direct_api", notes: "Use the effective stack-sensitive limit, including the modern MAX_STACK_SIZE component.", docs: "items/index.md" },
     Definition { source: "ItemStack#getItemDamage", target: "ItemStack#getDamageValue() / DataComponents#DAMAGE", category: "item_stack_durability", status: "component_adapter_required", notes: "Map to DAMAGE only when legacy metadata represents durability. Subtype metadata needs a separate CUSTOM_MODEL_DATA/model-dispatch migration.", docs: "items/datacomponents.md" },
     Definition { source: "ItemStack#setItemDamage", target: "Item#getItem().setDamage(ItemStack, int) / IItemExtension#setDamage(ItemStack, int)", category: "item_stack_durability", status: "automatic_expression_rewrite", notes: "Typed source ItemStack calls are rewritten through the backing item's NeoForge setDamage hook, preserving item-specific damage semantics and zero checking rather than writing DAMAGE directly. SRG func_77964_b is recognized. The shared rewriter currently runs in source-backed getItemStackLimit(ItemStack) recovery; arbitrary legacy method bodies are not yet routed through it.", docs: "items/datacomponents.md" },
+    Definition { source: "ItemStack#func_77964_b", target: "Item#getItem().setDamage(ItemStack, int) / IItemExtension#setDamage(ItemStack, int)", category: "item_stack_durability", status: "automatic_expression_rewrite", notes: "SRG calls on typed ItemStack receivers are rewritten through the backing item's NeoForge setDamage hook. The shared rewriter currently runs in source-backed getItemStackLimit(ItemStack) recovery.", docs: "items/datacomponents.md" },
     Definition { source: "ItemStack#func_77964_b", target: "Item#getItem().setDamage(ItemStack, int) / IItemExtension#setDamage(ItemStack, int)", category: "item_stack_durability", status: "automatic_expression_rewrite", notes: "SRG calls on typed ItemStack receivers are rewritten through the backing item's NeoForge setDamage hook.", docs: "items/datacomponents.md" },
     Definition { source: "ItemStack#isItemDamaged", target: "ItemStack#isDamaged()", category: "item_stack_durability", status: "automatic_expression_rewrite", notes: "Typed calls are rewritten to isDamaged(), keeping current damage state distinct from damageability. SRG func_77951_h is recognized. The shared rewriter currently runs in source-backed getItemStackLimit(ItemStack) recovery; arbitrary legacy method bodies are not yet routed through it.", docs: "items/datacomponents.md" },
     Definition { source: "ItemStack#func_77951_h", target: "ItemStack#isDamaged()", category: "item_stack_durability", status: "automatic_expression_rewrite", notes: "SRG calls on typed ItemStack receivers are rewritten to isDamaged(). The shared rewriter currently runs in source-backed getItemStackLimit(ItemStack) recovery.", docs: "items/datacomponents.md" },
@@ -627,6 +628,7 @@ mod tests {
         assert_eq!(target("ItemStack#func_77984_f"), "ItemStack#isDamageableItem()");
         assert_eq!(target("ItemStack#func_77964_b"), "Item#getItem().setDamage(ItemStack, int) / IItemExtension#setDamage(ItemStack, int)");
         assert_eq!(entries.iter().find(|entry| entry.source_method == "ItemStack#setItemDamage").unwrap().conversion_status, "automatic_expression_rewrite");
+        assert_eq!(target("ItemStack#func_77964_b"), "Item#getItem().setDamage(ItemStack, int) / IItemExtension#setDamage(ItemStack, int)");
         assert_eq!(entries.iter().find(|entry| entry.source_method == "ItemStack#isItemDamaged").unwrap().conversion_status, "automatic_expression_rewrite");
         assert_eq!(entries.iter().find(|entry| entry.source_method == "ItemStack#isItemStackDamageable").unwrap().conversion_status, "automatic_expression_rewrite");
         assert_eq!(target("ItemStack#splitStack"), "ItemStack#split(int)");
@@ -1000,6 +1002,7 @@ mod tests {
                     boolean empty = stack.isEmpty();
                     int damage = stack.getItemDamage();
                     stack.setItemDamage(4);
+                    stack.func_77964_b(4);
                     NBTTagCompound tag = stack.getTagCompound();
                     stack.setTagInfo("mode", new NBTTagString("x"));
                     stack.getOrCreateSubCompound("example");
@@ -1028,7 +1031,7 @@ mod tests {
         for expected in [
             "ItemStack#getItem", "ItemStack#getCount", "ItemStack#grow", "ItemStack#shrink",
             "ItemStack#splitStack", "ItemStack#copy", "ItemStack#isEmpty", "ItemStack#getItemDamage",
-            "ItemStack#setItemDamage", "ItemStack#getTagCompound", "ItemStack#setTagInfo",
+            "ItemStack#setItemDamage", "ItemStack#func_77964_b", "ItemStack#getTagCompound", "ItemStack#setTagInfo",
             "ItemStack#getOrCreateSubCompound", "ItemStack#setStackDisplayName",
             "ItemStack#setTranslatableName", "ItemStack#hasDisplayName", "ItemStack#clearCustomName",
             "ItemStack#func_82837_s", "ItemStack#func_135074_t",
@@ -1039,7 +1042,7 @@ mod tests {
         ] {
             assert!(detected.contains(expected), "ItemStack call scanner missed: {expected}");
         }
-        assert_eq!(detected.len(), 28);
+        assert_eq!(detected.len(), 29);
     }
 
     #[test]
