@@ -16,7 +16,7 @@ This checklist supersedes any assumption that a behavior is working merely becau
 
 **Reference-only source:** [Complete decompiled `item/weapon` package](https://github.com/BlackAstronaut-REAL/modport-examples/tree/main/1.12.2/Lost%20Infinity/Decompiled/lostinfinity-1.16.4.jar_Decompiler.com/xol/lostinfinity/item/weapon) in `modport-examples`. This is the shared source baseline for **every Lost Infinity weapon**, including classes not yet named in this checklist or the older parity inventory. It is not an optional example or a reference for only the already-audited items. Keep `modport-examples` read-only.
 
-The package currently contains **156 top-level Java files**, plus `data/IonizerNode.java` and six files under `droid/` (**163 Java files total**). Some files may be support/data classes rather than standalone registered items, so map each class to its actual registry entry instead of assuming one file equals one weapon.
+The package currently contains **156 top-level Java files**, plus `data/IonizerNode.java` and six files under `droid/` (**163 Java files total**). See the [per-file source index](LIS_WEAPON_SOURCE_INDEX.md) for every class and its registry-mapping, source-audit, and runtime-verification status. Some files may be support/data classes rather than standalone registered items, so map each class to its actual registry entry instead of assuming one file equals one weapon.
 
 For every weapon class, compare the port against the recovered source for:
 - Activation inputs and guards: right-click, held use/ticks, finish-use, block-use, attack/hit hooks, hand/offhand, sneaking, target/range/ray-trace checks, and cooldowns.
