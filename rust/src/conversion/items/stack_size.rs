@@ -714,7 +714,7 @@ mod tests {
                 return ItemStack.copyItemStack(stack);
             }
             ItemStack qualifiedCopy(ItemStack stack) {
-                return net.minecraft.item.ItemStack.copyItemStack(this.stack);
+                return net.minecraft.item.ItemStack.copyItemStack(stack);
             }
             ItemStack unsafeCopy(ItemStack stack, Supplier<ItemStack> supplier) {
                 return ItemStack.copyItemStack(supplier.get());
@@ -725,7 +725,7 @@ mod tests {
         "#;
         let rewritten = rewrite_legacy_item_stack_accesses(source, &[]);
         assert!(rewritten.source.contains("(stack == null ? null : stack.copy())"));
-        assert!(rewritten.source.contains("(this.stack == null ? null : this.stack.copy())"));
+        assert_eq!(rewritten.source.matches("(stack == null ? null : stack.copy())").count(), 2);
         assert!(rewritten.source.contains("ItemStack.copyItemStack(supplier.get())"));
         assert!(rewritten.source.contains("ItemStack.copyItemStack(other)"));
         assert_eq!(rewritten.rewritten_methods, 2);
