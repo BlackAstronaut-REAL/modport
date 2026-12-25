@@ -3226,7 +3226,7 @@ mod tests {
         let switch_branch = vec![Instruction {
             offset: 0,
             opcode: 0xaa,
-            mnemonic: "tableswitch".to_owned(),
+            mnemonic: "tableswitch",
             operands: Vec::new(),
         }];
         assert!(!compiled_state_tick_fallback_is_unconditional(&[switch_branch]));
@@ -3446,7 +3446,7 @@ mod tests {
 
     #[test]
     fn refuses_compiled_finish_empty_inference_when_another_return_returns_stack() {
-        use crate::bytecode::{CodeAttribute, MemberInfo};
+        use crate::bytecode::{CodeAttribute, ConstantPoolEntry, MemberInfo};
         let method = MemberInfo {
             name: "onItemUseFinish".to_owned(),
             descriptor: "()Ljava/lang/Object;".to_owned(),
