@@ -326,14 +326,14 @@ fn source_tick_boolean_guard(
     body: &str,
     mutated_boolean_tag: Option<&str>,
 ) -> Result<Option<(String, bool)>, ()> {
-    let if_pattern = Regex::new(r"(?is)\\bif\\s*\\(").map_err(|_| ())?;
+    let if_pattern = Regex::new(r"(?is)\bif\s*\(").map_err(|_| ())?;
     let read_pattern = Regex::new(
-        r#"(?is)(?:func_74767_n|getBoolean)\\s*\\(\\s*"([^"]+)"\\s*\\)"#
+        r#"(?is)(?:func_74767_n|getBoolean)\s*\(\s*"([^"]+)"\s*\)"#
     ).map_err(|_| ())?;
-    let call_pattern = Regex::new(r"(?is)(?:func_74767_n|getBoolean)\\s*\\(")
+    let call_pattern = Regex::new(r"(?is)(?:func_74767_n|getBoolean)\s*\(")
         .map_err(|_| ())?;
     let negated_pattern = Regex::new(
-        r#"(?is)!\\s*(?:[A-Za-z_$][A-Za-z0-9_$.]*\\s*\\.\\s*)?(?:func_74767_n|getBoolean)\\s*\\(\\s*"([^"]+)"\\s*\\)"#
+        r#"(?is)!\s*(?:[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*)?(?:func_74767_n|getBoolean)\s*\(\s*"([^"]+)"\s*\)"#
     ).map_err(|_| ())?;
 
     // Do not infer an unconditional mutation when a read-only boolean gate
