@@ -10,8 +10,10 @@ pub fn generate_potion_reactive_callbacks_java(
     rules: &[NativePotionAddReactionRule],
 ) -> String {
     let entries = rules.iter().map(|rule| format!(
-        "        new Rule({}, {}, {}, {})",
+        "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), ResourceLocation.fromNamespaceAndPath({}, {}), {}, {})",
+        java_string_literal(mod_id),
         java_string_literal(&rule.registry_name),
+        java_string_literal(mod_id),
         java_string_literal(&rule.paired_item_registry_name),
         java_string_literal(&rule.mode_tag),
         rule.required_mode
@@ -43,7 +45,7 @@ import {package}.NeoForgeMod;
 /** Source-backed IPotionReactive item behaviors. */
 @EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = EventBusSubscriber.Bus.GAME)
 public final class LegacyPotionItemReactions {{
-    private record Rule(String item, String pairedItem, String modeTag, int requiredMode) {{}}
+    private record Rule(ResourceLocation item, ResourceLocation pairedItem, String modeTag, int requiredMode) {{}}
 
     private static final List<Rule> RULES = List.of(
 {entries}
@@ -75,8 +77,8 @@ public final class LegacyPotionItemReactions {{
         ResourceLocation mainhandId = BuiltInRegistries.ITEM.getKey(mainhand.getItem());
 
         for (Rule rule : RULES) {{
-            if (!rule.item().equals(offhandId.toString())
-                || !rule.pairedItem().equals(mainhandId.toString())) continue;
+            if (!rule.item().equals(offhandId)
+                || !rule.pairedItem().equals(mainhandId)) continue;
             CompoundTag data = offhand.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
             if (data.getInt(rule.modeTag()) != rule.requiredMode()) continue;
 
