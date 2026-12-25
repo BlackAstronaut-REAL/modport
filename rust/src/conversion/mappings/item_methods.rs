@@ -198,7 +198,8 @@ const DEFINITIONS: &[Definition] = &[
     Definition { source: "ItemStack#isItemStackDamageable", target: "ItemStack#isDamageableItem()", category: "item_stack_durability", status: "automatic_expression_rewrite", notes: "Typed calls are rewritten to isDamageableItem(), preserving the distinction between damageability and current damage. SRG func_77984_f is recognized. The shared rewriter currently runs in source-backed getItemStackLimit(ItemStack) recovery; arbitrary legacy method bodies are not yet routed through it.", docs: "items/datacomponents.md" },
     Definition { source: "ItemStack#func_77984_f", target: "ItemStack#isDamageableItem()", category: "item_stack_durability", status: "automatic_expression_rewrite", notes: "SRG calls on typed ItemStack receivers are rewritten to isDamageableItem(). The shared rewriter currently runs in source-backed getItemStackLimit(ItemStack) recovery.", docs: "items/datacomponents.md" },
     Definition { source: "ItemStack#getMaxDamage", target: "ItemStack#getMaxDamage()", category: "item_stack_durability", status: "direct_api", notes: "Use the stack-sensitive maximum durability query, which can reflect item extension behavior and per-stack MAX_DAMAGE components.", docs: "items/datacomponents.md" },
-    Definition { source: "ItemStack#getTagCompound", target: "ItemStack#get(DataComponents.CUSTOM_DATA) -> CustomData#copyTag()", category: "item_stack_data", status: "component_adapter_required", notes: "Move free-form legacy NBT to CUSTOM_DATA. Keep typed data such as damage, enchantments, names, and repair costs in their dedicated components.", docs: "items/datacomponents.md" },
+    Definition { source: "ItemStack#getTagCompound", target: "legacyGetTagCompound(ItemStack) -> nullable CompoundTag", category: "item_stack_data", status: "automatic_expression_rewrite", notes: "Typed source calls are rewritten through a helper that returns null when CUSTOM_DATA is absent and copies the stored tag when present. Read-only access is preserved; mutations through the returned legacy tag are rejected by this source adapter until translated to CUSTOM_DATA updates. SRG func_77978_p is recognized. The shared rewriter currently runs in source-backed getItemStackLimit(ItemStack) recovery; arbitrary legacy method bodies are not yet routed through it.", docs: "items/datacomponents.md" },
+    Definition { source: "ItemStack#func_77978_p", target: "legacyGetTagCompound(ItemStack) -> nullable CompoundTag", category: "item_stack_data", status: "automatic_expression_rewrite", notes: "SRG calls on typed ItemStack receivers are rewritten through the null-preserving custom-tag helper; copied-tag mutation is not inferred.", docs: "items/datacomponents.md" },
     Definition { source: "ItemStack#setTagCompound", target: "ItemStack#set(DataComponents.CUSTOM_DATA, CustomData.of(CompoundTag))", category: "item_stack_data", status: "component_adapter_required", notes: "Replace only the free-form custom payload and preserve the other typed stack components when writing the modern component value.", docs: "items/datacomponents.md" },
     Definition { source: "ItemStack#setTagInfo", target: "ItemStack#update(DataComponents.CUSTOM_DATA, CustomData.EMPTY, UnaryOperator<CustomData>)", category: "item_stack_data", status: "component_adapter_required", notes: "Update the custom data component immutably and preserve the named key and tag type. Write the updated CustomData value back to the stack.", docs: "items/datacomponents.md" },
     Definition { source: "ItemStack#getOrCreateSubCompound", target: "DataComponents.CUSTOM_DATA#update / CustomData#update", category: "item_stack_data", status: "component_adapter_required", notes: "Create or retrieve a nested compound within CUSTOM_DATA while preserving root and sibling entries. Component updates must be written back rather than mutating an untracked copy.", docs: "items/datacomponents.md" },
@@ -310,7 +311,7 @@ fn item_stack_variable_regex() -> &'static Regex {
 fn item_stack_method_call_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| crate::parsing::regex_cache::cached_regex(
-        r"\b(?P<receiver>(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?P<name>addEnchantment|canDestroy|canPlaceOn|clearCustomName|copy|damageItem|getAnimationsToGo|getCapability|getCount|getDestroySpeed|getDisplayName|getEnchantmentTagList|getIsItemStackEqual|getItem|getItemDamage|getItemFrame|getItemUseAction|getMaxDamage|getMaxItemUseDuration|getMaxStackSize|getOrCreateSubCompound|getRarity|getRepairCost|getSubCompound|getTagCompound|getTooltip|getTextComponent|getUnlocalizedName|removeSubCompound|updateAnimation|setTranslatableName|getItemDamageForDisplay|getItemSpriteNumber|getIconIndex|getStrVsBlock|getChatComponent|setItem|readFromNBT|tryPlaceItemIntoWorld|addAttributeModifier|attemptDamageItem|areCapsCompatible|canEditBlocks|doesSneakBypassUse|getAttributeModifiers|getHasSubtypes|getMetadata|getRarity|isItemEqual|isItemEqualIgnoreDurability|grow|hasCapability|hasDisplayName|hasEffect|hasTagCompound|func_82837_s|clearCustomName|func_135074_t|hitEntity|interactWithEntity|isEmpty|isItemDamaged|func_77951_h|isItemEnchantable|func_77956_u|isItemEnchanted|func_77948_v|isItemStackDamageable|func_77984_f|isOnItemFrame|isStackable|onBlockDestroyed|onCrafting|onItemUse|onItemUseFinish|onItemUseFirst|onPlayerStoppedUsing|serializeNBT|setAnimationsToGo|setCount|setItemDamage|func_77964_b|func_82838_A|setRepairCost|func_82841_c|setStackDisplayName|func_151001_c|setTranslatableName|func_190924_f|setTagCompound|setTagInfo|setItemFrame|shrink|func_77979_a|splitStack|useItemRightClick|writeToNBT|deserializeNBT)\s*\("
+        r"\b(?P<receiver>(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?P<name>addEnchantment|canDestroy|canPlaceOn|clearCustomName|copy|damageItem|getAnimationsToGo|getCapability|getCount|getDestroySpeed|getDisplayName|getEnchantmentTagList|getIsItemStackEqual|getItem|getItemDamage|getItemFrame|getItemUseAction|getMaxDamage|getMaxItemUseDuration|getMaxStackSize|getOrCreateSubCompound|getRarity|getRepairCost|getSubCompound|getTagCompound|func_77978_p|getTooltip|getTextComponent|getUnlocalizedName|removeSubCompound|updateAnimation|setTranslatableName|getItemDamageForDisplay|getItemSpriteNumber|getIconIndex|getStrVsBlock|getChatComponent|setItem|readFromNBT|tryPlaceItemIntoWorld|addAttributeModifier|attemptDamageItem|areCapsCompatible|canEditBlocks|doesSneakBypassUse|getAttributeModifiers|getHasSubtypes|getMetadata|getRarity|isItemEqual|isItemEqualIgnoreDurability|grow|hasCapability|hasDisplayName|hasEffect|hasTagCompound|func_82837_s|clearCustomName|func_135074_t|hitEntity|interactWithEntity|isEmpty|isItemDamaged|func_77951_h|isItemEnchantable|func_77956_u|isItemEnchanted|func_77948_v|isItemStackDamageable|func_77984_f|isOnItemFrame|isStackable|onBlockDestroyed|onCrafting|onItemUse|onItemUseFinish|onItemUseFirst|onPlayerStoppedUsing|serializeNBT|setAnimationsToGo|setCount|setItemDamage|func_77964_b|func_82838_A|setRepairCost|func_82841_c|setStackDisplayName|func_151001_c|setTranslatableName|func_190924_f|setTagCompound|setTagInfo|setItemFrame|shrink|func_77979_a|splitStack|useItemRightClick|writeToNBT|deserializeNBT)\s*\("
     ).expect("static ItemStack method-call regex"))
 }
 
@@ -635,6 +636,8 @@ mod tests {
         assert_eq!(entries.iter().find(|entry| entry.source_method == "ItemStack#isItemEnchantable").unwrap().conversion_status, "automatic_expression_rewrite");
         assert_eq!(entries.iter().find(|entry| entry.source_method == "ItemStack#isItemEnchanted").unwrap().conversion_status, "automatic_expression_rewrite");
         assert_eq!(target("ItemStack#func_77964_b"), "Item#getItem().setDamage(ItemStack, int) / IItemExtension#setDamage(ItemStack, int)");
+        assert_eq!(target("ItemStack#func_77978_p"), "legacyGetTagCompound(ItemStack) -> nullable CompoundTag");
+        assert_eq!(entries.iter().find(|entry| entry.source_method == "ItemStack#getTagCompound").unwrap().conversion_status, "automatic_expression_rewrite");
         assert_eq!(target("ItemStack#func_82838_A"), "ItemStack#getOrDefault(DataComponents.REPAIR_COST, 0)");
         assert_eq!(target("ItemStack#func_82841_c"), "ItemStack#set(DataComponents.REPAIR_COST, int)");
         assert_eq!(entries.iter().find(|entry| entry.source_method == "ItemStack#getRepairCost").unwrap().conversion_status, "automatic_expression_rewrite");
@@ -1016,6 +1019,7 @@ mod tests {
                     stack.setItemDamage(4);
                     stack.func_77964_b(4);
                     NBTTagCompound tag = stack.getTagCompound();
+                    stack.func_77978_p();
                     stack.setTagInfo("mode", new NBTTagString("x"));
                     stack.getOrCreateSubCompound("example");
                     stack.setStackDisplayName("Test");
@@ -1050,7 +1054,8 @@ mod tests {
         for expected in [
             "ItemStack#getItem", "ItemStack#getCount", "ItemStack#grow", "ItemStack#shrink",
             "ItemStack#splitStack", "ItemStack#copy", "ItemStack#isEmpty", "ItemStack#getItemDamage",
-            "ItemStack#setItemDamage", "ItemStack#func_77964_b", "ItemStack#getTagCompound", "ItemStack#setTagInfo",
+            "ItemStack#setItemDamage", "ItemStack#func_77964_b", "ItemStack#getTagCompound",
+            "ItemStack#func_77978_p", "ItemStack#setTagInfo",
             "ItemStack#getOrCreateSubCompound", "ItemStack#setStackDisplayName",
             "ItemStack#setTranslatableName", "ItemStack#hasDisplayName", "ItemStack#clearCustomName",
             "ItemStack#func_82837_s", "ItemStack#func_135074_t",
@@ -1064,7 +1069,7 @@ mod tests {
         ] {
             assert!(detected.contains(expected), "ItemStack call scanner missed: {expected}");
         }
-        assert_eq!(detected.len(), 36);
+        assert_eq!(detected.len(), 37);
     }
 
     #[test]
