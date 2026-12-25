@@ -60,6 +60,8 @@ pub struct LegacyHeldItemPlan {
     pub finish_effect_duration_ticks: u32,
     pub finish_effect_amplifier: u32,
     pub finish_consumes_item: bool,
+    /// Legacy finish-use callback explicitly returns an empty stack.
+    pub finish_returns_empty: bool,
     /// Constant number consumed when finishing use; runtime-computed amounts fall back to one.
     pub finish_consume_count: u32,
     pub warnings: Vec<String>,
@@ -660,7 +662,11 @@ fn source_held_plan_with_blocks(
         .and_then(|capture| capture.get(2)).and_then(|value| value.as_str().parse().ok()).unwrap_or(0);
     let finish_consumes_item = source_has_stack_consumption(&finish_body);
     let finish_consume_count = source_stack_consume_count(&finish_body).unwrap_or(1);
-    let finish_behavior = finish_effect_field.is_some() || finish_consumes_item;
+    let finish_returns_empty = Regex::new(
+        r"(?is)\\breturn\\s+(?:null|ItemStack\\s*\\.\\s*(?:EMPTY|field_190927_a)|ItemStack\\s*\\.\\s*empty\\s*\\(\\s*\\))\\s*;"
+    ).ok()?.is_match(&finish_body);
+    let finish_behavior = finish_effect_field.is_some()
+        || finish_consumes_item || finish_returns_empty;
     let use_sound = sound_call(&use_body);
     let use_requires_bar_hidden = Regex::new(
         r"(?is)!\s*(?:this\s*\.\s*)?showDurabilityBar\s*\("
@@ -839,6 +845,7 @@ fn source_held_plan_with_blocks(
         finish_effect_duration_ticks,
         finish_effect_amplifier,
         finish_consumes_item,
+        finish_returns_empty,
         finish_consume_count,
         warnings,
     })
@@ -2470,15 +2477,22 @@ pub fn generate_held_item_java(
     let finish_consume_call = if plan.finish_consumes_item {
         format!("            stack.shrink({});\n", plan.finish_consume_count)
     } else { String::new() };
-    let finish_using_item_method = if !finish_effect_call.is_empty() || !finish_consume_call.is_empty() {
+    let finish_result = if plan.finish_returns_empty {
+        "return ItemStack.EMPTY;"
+    } else {
+        "return stack;"
+    };
+    let finish_using_item_method = if !finish_effect_call.is_empty()
+        || !finish_consume_call.is_empty() || plan.finish_returns_empty {
         format!(r#"
     @Override
     public ItemStack finishUsingItem(ItemStack stack, Level level, LivingEntity entity) {{
         if (!level.isClientSide()) {{
 {finish_effect_call}{finish_consume_call}        }}
-        return stack;
+        {finish_result}
     }}
-"#, finish_effect_call=finish_effect_call, finish_consume_call=finish_consume_call)
+"#, finish_effect_call=finish_effect_call, finish_consume_call=finish_consume_call,
+        finish_result=finish_result)
     } else { String::new() };
 
     let inventory_tick_method = plan.inventory_tick.as_ref().map(|tick| {
