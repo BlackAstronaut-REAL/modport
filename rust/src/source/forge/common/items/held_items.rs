@@ -72,6 +72,8 @@ pub struct LegacyItemBlockPlacement {
     pub require_air: bool,
     /// Source requires the user to be sneaking before this placement succeeds.
     pub requires_sneaking: bool,
+    /// Source only allows block placement while the player is not sneaking.
+    pub requires_not_sneaking: bool,
     pub consumes_item: bool,
     /// Constant number consumed by this block interaction; runtime-computed amounts fall back to one.
     pub consume_count: u32,
@@ -267,6 +269,64 @@ fn source_stack_consume_count(body: &str) -> Option<u32> {
     Some(*amounts.iter().next().expect("one consume count"))
 }
 
+fn source_block_use_sneak_requirement(
+    body: &str,
+    placement_calls: &Regex,
+) -> Option<(bool, bool)> {
+    let if_pattern = Regex::new(r"(?is)\bif\s*\(").ok()?;
+    let sneak_condition = Regex::new(
+        r"(?is)^\s*(!\s*)?(?:[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*)?(?:isSneaking|isShiftKeyDown|func_70093_af)\s*\(\s*\)\s*$"
+    ).ok()?;
+    let mut requirements = BTreeSet::<bool>::new();
+
+    for found in if_pattern.find_iter(body) {
+        let open = found.end().checked_sub(1)?;
+        let (condition, condition_end) =
+            crate::source::java::extract_balanced(body, open, '(', ')').ok()?;
+        if !condition.to_ascii_lowercase().contains("sneak")
+            && !condition.contains("func_70093_af") {
+            continue;
+        }
+        let captures = sneak_condition.captures(&condition)?;
+        let condition_is_sneaking = captures.get(1).is_none();
+
+        let branch = body[condition_end..].trim_start();
+        let (branch_body, tail, branch_returns) = if branch.starts_with('{') {
+            let (contents, end) =
+                crate::source::java::extract_balanced(branch, 0, '{', '}').ok()?;
+            let trimmed = contents.trim_start();
+            let returns = trimmed.starts_with("return ") || trimmed.starts_with("return;")
+                || trimmed.starts_with("throw ");
+            (contents, &branch[end..], returns)
+        } else {
+            let end = branch.find(';').map(|index| index + 1).unwrap_or(branch.len());
+            let statement = branch[..end].to_owned();
+            let trimmed = statement.trim_start();
+            let returns = trimmed.starts_with("return ") || trimmed.starts_with("return;")
+                || trimmed.starts_with("throw ");
+            (statement, &branch[end..], returns)
+        };
+
+        let required_sneaking = if placement_calls.is_match(&branch_body) {
+            condition_is_sneaking
+        } else if branch_returns && placement_calls.is_match(tail) {
+            !condition_is_sneaking
+        } else {
+            return None;
+        };
+        requirements.insert(required_sneaking);
+    }
+
+    if requirements.len() > 1 {
+        return None;
+    }
+    match requirements.iter().next().copied() {
+        Some(true) => Some((true, false)),
+        Some(false) => Some((false, true)),
+        None => Some((false, false)),
+    }
+}
+
 fn source_item_block_placement(
     source: &str,
     blocks: &[crate::source::forge::common::blocks::source::BlockSource],
@@ -297,9 +357,8 @@ fn source_item_block_placement(
             || body.contains("func_177972_a");
         let require_air = Regex::new(r"(?is)\b(?:isAirBlock|isEmptyBlock|isAir)\s*\(")
             .ok().is_some_and(|pattern| pattern.is_match(&body));
-        let requires_sneaking = Regex::new(
-            r"(?is)!\s*(?:[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*)?(?:isSneaking|isShiftKeyDown|func_70093_af)\s*\(\s*\)"
-        ).ok().is_some_and(|pattern| pattern.is_match(&body));
+        let (requires_sneaking, requires_not_sneaking) =
+            source_block_use_sneak_requirement(&body, &calls)?;
         let consumes_item = source_has_stack_consumption(&body);
         let consume_count = source_stack_consume_count(&body).unwrap_or(1);
         let damage_amount = Regex::new(
@@ -319,8 +378,8 @@ fn source_item_block_placement(
                 || lower.contains("field_72995_k");
             let supported_air = lower.contains("isairblock") || lower.contains("isemptyblock")
                 || lower.contains("isair");
-            let supported_sneak_guard = lower.contains('!') && (lower.contains("issneaking")
-                || lower.contains("isshiftkeydown") || lower.contains("func_70093_af"));
+            let supported_sneak_guard = lower.contains("issneaking")
+                || lower.contains("isshiftkeydown") || lower.contains("func_70093_af");
             !(supported_side || supported_air || supported_sneak_guard)
         });
         if unsupported_condition { continue; }
@@ -329,6 +388,7 @@ fn source_item_block_placement(
             place_adjacent_to_clicked_face,
             require_air,
             requires_sneaking,
+            requires_not_sneaking,
             consumes_item,
             consume_count,
             damage_amount,
