@@ -1112,7 +1112,7 @@ fn compiled_tick_boolean_guard(
             return Err(());
         }
         let displacement = i16::from_be_bytes([branch.operands[0], branch.operands[1]]) as i32;
-        let target_offset = instruction.offset as i32 + 3 + displacement;
+        let target_offset = branch.offset as i32 + displacement;
         let Some(target_index) = instructions.iter().position(|candidate|
             candidate.offset as i32 == target_offset) else {
                 return Err(());
@@ -2749,6 +2749,98 @@ mod tests {
             }
         "#;
         assert!(source_tick_state_plan_from_body(body).is_none());
+    }
+
+    #[test]
+    fn ignores_compiled_boolean_branch_that_does_not_write_held_state() {
+        use crate::bytecode::{ClassFile, ConstantPoolEntry, decode_instructions};
+
+        let mut pool = vec![None; 15];
+        pool[1] = Some(ConstantPoolEntry::Utf8("net/minecraft/nbt/NBTTagCompound".into()));
+        pool[2] = Some(ConstantPoolEntry::Class { name_index: 1 });
+        pool[3] = Some(ConstantPoolEntry::Utf8("getBoolean".into()));
+        pool[4] = Some(ConstantPoolEntry::Utf8("(Ljava/lang/String;)Z".into()));
+        pool[5] = Some(ConstantPoolEntry::NameAndType { name_index: 3, descriptor_index: 4 });
+        pool[6] = Some(ConstantPoolEntry::Methodref { class_index: 2, name_and_type_index: 5 });
+        pool[7] = Some(ConstantPoolEntry::Utf8("sound_enabled".into()));
+        pool[8] = Some(ConstantPoolEntry::String { string_index: 7 });
+        pool[9] = Some(ConstantPoolEntry::Utf8("putInteger".into()));
+        pool[10] = Some(ConstantPoolEntry::Utf8("(Ljava/lang/String;I)V".into()));
+        pool[11] = Some(ConstantPoolEntry::NameAndType { name_index: 9, descriptor_index: 10 });
+        pool[12] = Some(ConstantPoolEntry::Methodref { class_index: 2, name_and_type_index: 11 });
+        pool[13] = Some(ConstantPoolEntry::Utf8("charges".into()));
+        pool[14] = Some(ConstantPoolEntry::String { string_index: 13 });
+        let class = ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 0,
+            this_class: 2,
+            super_class: 0,
+            interfaces: vec![],
+            constant_pool: pool,
+            fields: vec![],
+            methods: vec![],
+            attributes: vec![],
+            bootstrap_methods: vec![],
+        };
+
+        // The boolean controls a separate sound branch. The counter write is
+        // after the branch target and therefore is not gated by this flag.
+        let instructions = decode_instructions(&[
+            0x2b, 0x12, 0x08, 0xb6, 0x00, 0x06,
+            0x99, 0x00, 0x04,
+            0x00,
+            0x2b, 0x12, 0x0e, 0x04, 0xb6, 0x00, 0x0c, 0xb1
+        ]).expect("decode unrelated boolean branch");
+        assert_eq!(
+            compiled_tick_boolean_guard(&class, &instructions, None, Some("charges")).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn recognizes_compiled_boolean_branch_that_contains_held_state_write() {
+        use crate::bytecode::{ClassFile, ConstantPoolEntry, decode_instructions};
+
+        let mut pool = vec![None; 15];
+        pool[1] = Some(ConstantPoolEntry::Utf8("net/minecraft/nbt/NBTTagCompound".into()));
+        pool[2] = Some(ConstantPoolEntry::Class { name_index: 1 });
+        pool[3] = Some(ConstantPoolEntry::Utf8("getBoolean".into()));
+        pool[4] = Some(ConstantPoolEntry::Utf8("(Ljava/lang/String;)Z".into()));
+        pool[5] = Some(ConstantPoolEntry::NameAndType { name_index: 3, descriptor_index: 4 });
+        pool[6] = Some(ConstantPoolEntry::Methodref { class_index: 2, name_and_type_index: 5 });
+        pool[7] = Some(ConstantPoolEntry::Utf8("cycling_style".into()));
+        pool[8] = Some(ConstantPoolEntry::String { string_index: 7 });
+        pool[9] = Some(ConstantPoolEntry::Utf8("putInteger".into()));
+        pool[10] = Some(ConstantPoolEntry::Utf8("(Ljava/lang/String;I)V".into()));
+        pool[11] = Some(ConstantPoolEntry::NameAndType { name_index: 9, descriptor_index: 10 });
+        pool[12] = Some(ConstantPoolEntry::Methodref { class_index: 2, name_and_type_index: 11 });
+        pool[13] = Some(ConstantPoolEntry::Utf8("characters_data".into()));
+        pool[14] = Some(ConstantPoolEntry::String { string_index: 13 });
+        let class = ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 0,
+            this_class: 2,
+            super_class: 0,
+            interfaces: vec![],
+            constant_pool: pool,
+            fields: vec![],
+            methods: vec![],
+            attributes: vec![],
+            bootstrap_methods: vec![],
+        };
+
+        let instructions = decode_instructions(&[
+            0x2b, 0x12, 0x08, 0xb6, 0x00, 0x06,
+            0x99, 0x00, 0x07,
+            0x2b, 0x12, 0x0e, 0x04, 0xb6, 0x00, 0x0c,
+            0xb1
+        ]).expect("decode guarded state write");
+        assert_eq!(
+            compiled_tick_boolean_guard(&class, &instructions, None, Some("characters_data")).unwrap(),
+            Some(("cycling_style".to_owned(), true))
+        );
     }
 
     #[test]
