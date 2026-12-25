@@ -71,7 +71,7 @@ The existing candidate table is only a progress index, **not the complete weapon
 ### 4. Summons, entities, and defenses
 
 - [ ] Fix Abyssal Crabulon so ordinary ground contact does not immediately kill it; verify spawn placement, ground collision, health, ownership, AI, and survival without flight.
-- [ ] Restore Sonic Shield's generic defensive behavior and add immunity to the Warden's sonic shriek / sonically charged attack, without granting unrelated blanket immunity.
+- [~] Recover held-item immunity from explicit tooltip descriptions and apply it only to the matching sonic damage type; the Sonic Shield behavior no longer depends on item/class names. In-game verification against the Warden's sonic shriek / sonically charged attack remains open.
 - [ ] Verify summon ownership, lifetime, target selection, pathing, attack behavior, and cleanup for all summon items.
 
 ### 5. Selection and multi-form items

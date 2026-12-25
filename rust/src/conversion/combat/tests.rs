@@ -739,10 +739,10 @@ mod tests {
                 "#.into(),
             },
             NativeHeldItemReductionInput {
-                registry_name: "sonic_shield".into(),
-                class_name: "ItemSonicShield".into(),
+                registry_name: "acoustic_ward".into(),
+                class_name: "ItemAcousticWard".into(),
                 source_text: r#"
-                    public class ItemSonicShield extends Item implements IMaxReducible {
+                    public class ItemAcousticWard extends Item implements IMaxReducible {
                         public float reduceMaxDamage(Player player, boolean main, float damage, float reductionMultiplier, ItemStack stack) {
                             float newMulti;
                             if (player.getHealth() > player.getMaxHealth() / 3.0F) {
@@ -751,6 +751,20 @@ mod tests {
                                 newMulti = reductionMultiplier - 0.5F;
                             }
                             return newMulti;
+                        }
+                        public void func_77624_a(ItemStack stack, World world, List<String> tooltip, ITooltipFlag flags) {
+                            tooltip.add("Provides immunity to sonic attacks.");
+                        }
+                    }
+                "#.into(),
+            },
+            NativeHeldItemReductionInput {
+                registry_name: "generic_ward".into(),
+                class_name: "ItemSonicShield".into(),
+                source_text: r#"
+                    public class ItemSonicShield extends Item implements IMaxReducible {
+                        public float reduceMaxDamage(Player player, boolean main, float damage, float reductionMultiplier, ItemStack stack) {
+                            return reductionMultiplier - 0.1F;
                         }
                     }
                 "#.into(),
@@ -784,14 +798,16 @@ mod tests {
             },
         ];
         let rules = discover_held_item_reductions(&items);
-        assert_eq!(rules.len(), 3);
+        assert_eq!(rules.len(), 4);
         let quantum = rules.iter().find(|rule| rule.registry_name == "quantum_shield").unwrap();
         assert!((quantum.health_threshold_fraction.unwrap() - 0.5).abs() < 0.00001);
         assert!((quantum.above_threshold_reduction - 0.2).abs() < 0.00001);
         assert!((quantum.at_or_below_threshold_reduction - 0.5).abs() < 0.00001);
-        let sonic = rules.iter().find(|rule| rule.registry_name == "sonic_shield").unwrap();
+        let sonic = rules.iter().find(|rule| rule.registry_name == "acoustic_ward").unwrap();
         assert!((sonic.health_threshold_fraction.unwrap() - (1.0 / 3.0)).abs() < 0.00001);
         assert_eq!(sonic.damage_type_immunities, vec!["minecraft:sonic_boom"]);
+        let name_only = rules.iter().find(|rule| rule.registry_name == "generic_ward").unwrap();
+        assert!(name_only.damage_type_immunities.is_empty());
         let tower = rules.iter().find(|rule| rule.registry_name == "iron_tower").unwrap();
         assert!(tower.health_threshold_fraction.is_none());
         assert!((tower.above_threshold_reduction - 0.3).abs() < 0.00001);

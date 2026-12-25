@@ -4674,6 +4674,33 @@ fn source_held_item_damage_charge_profile(
     })
 }
 
+fn source_tooltip_damage_type_immunities(source: &str) -> Vec<String> {
+    let source = crate::source::java::strip_java_comments(source);
+    let methods = source_method_bodies(&source);
+    let tooltip_methods = ["func_77624_a", "addInformation", "appendHoverText", "appendTooltip"];
+    let string_literal = Regex::new(r#""((?:\\.|[^"\\])*)""#)
+        .expect("Java string literal regex");
+    let sonic_immunity = Regex::new(
+        r"(?i)\\b(?:immune|immunity)\\b.{0,40}\\bsonic\\b|\\bsonic\\b.{0,40}\\b(?:immune|immunity)\\b"
+    ).expect("sonic immunity description regex");
+    let negated_immunity = Regex::new(
+        r"(?i)\\b(?:not|never|no)\\b.{0,24}\\b(?:immune|immunity)\\b|\\b(?:immune|immunity)\\b.{0,24}\\b(?:not|no)\\b"
+    ).expect("negative immunity description regex");
+
+    let mut immunities = BTreeSet::new();
+    for (name, body) in methods.iter().filter(|(name, _)| tooltip_methods.contains(&name.as_str())) {
+        for capture in string_literal.captures_iter(body) {
+            let Some(value) = capture.get(1).map(|value| value.as_str()) else { continue; };
+            let value = value.replace("\\n", " ").replace("\\t", " ");
+            if sonic_immunity.is_match(&value) && !negated_immunity.is_match(&value) {
+                immunities.insert("minecraft:sonic_boom".to_owned());
+            }
+        }
+        let _ = name;
+    }
+    immunities.into_iter().collect()
+}
+
 pub fn discover_held_item_reductions(
     items: &[NativeHeldItemReductionInput],
 ) -> Vec<NativeHeldItemReductionRule> {
@@ -4746,12 +4773,7 @@ pub fn discover_held_item_reductions(
                         && !body.contains("lastUse"))
                         .then_some(values[0])
                 }),
-            damage_type_immunities: if item.class_name.to_ascii_lowercase().contains("sonicshield")
-                || item.registry_name.to_ascii_lowercase().contains("sonic_shield") {
-                vec!["minecraft:sonic_boom".to_owned()]
-            } else {
-                Vec::new()
-            },
+            damage_type_immunities: source_tooltip_damage_type_immunities(&item.source_text),
         });
     }
     rules.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
