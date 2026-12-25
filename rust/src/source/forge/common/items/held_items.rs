@@ -346,6 +346,7 @@ fn source_inventory_tick_plan(source: &str) -> Option<LegacyInventoryTickPlan> {
 fn source_tick_boolean_guard(
     body: &str,
     mutated_boolean_tag: Option<&str>,
+    mutated_integer_tag: Option<&str>,
 ) -> Result<Option<(String, bool)>, ()> {
     let if_pattern = Regex::new(r"(?is)\bif\s*\(").map_err(|_| ())?;
     let read_pattern = Regex::new(
@@ -357,25 +358,28 @@ fn source_tick_boolean_guard(
         r#"(?is)!\s*(?:[A-Za-z_$][A-Za-z0-9_$.]*\s*\([^()]*\)\s*\.\s*)*(?:[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*)?(?:func_74767_n|getBoolean)\s*\(\s*"([^"]+)"\s*\)"#
     ).map_err(|_| ())?;
 
-    // Do not infer an unconditional mutation when a read-only boolean gate
-    // exists but its tag or control-flow shape cannot be represented.
     let all_calls = call_pattern.find_iter(body).count();
     let reads = read_pattern.captures_iter(body).collect::<Vec<_>>();
     if all_calls != reads.len() {
         return Err(());
     }
-    let relevant_tags = reads
-        .iter()
-        .filter_map(|capture| capture.get(1).map(|value| value.as_str().to_owned()))
-        .filter(|tag| mutated_boolean_tag != Some(tag.as_str()))
-        .collect::<BTreeSet<_>>();
-    if relevant_tags.is_empty() {
+    let relevant_reads = reads.iter().filter(|capture| {
+        capture.get(1).is_some_and(|tag| mutated_boolean_tag != Some(tag.as_str()))
+    }).collect::<Vec<_>>();
+    if relevant_reads.is_empty() {
         return Ok(None);
     }
-    if relevant_tags.iter().any(|tag| tag.is_empty() || tag.len() > 64) {
-        return Err(());
-    }
 
+    let Some(integer_tag) = mutated_integer_tag else {
+        // There is no integer state mutation for a read-only boolean gate to guard.
+        return Ok(None);
+    };
+    let mutation_pattern = Regex::new(&format!(
+        r#"(?is)(?:func_74768_a|putInt|setInteger)\s*\(\s*"{}"\s*,"#,
+        regex::escape(integer_tag)
+    )).map_err(|_| ())?;
+
+    let mut conditional_read_offsets = BTreeSet::<usize>::new();
     let mut guards = BTreeSet::<(String, bool)>::new();
     for found in if_pattern.find_iter(body) {
         let Some(open) = found.end().checked_sub(1) else { return Err(()); };
@@ -386,34 +390,51 @@ fn source_tick_boolean_guard(
         if condition_reads.is_empty() {
             continue;
         }
+        for capture in &condition_reads {
+            if let Some(span) = capture.get(0) {
+                conditional_read_offsets.insert(found.end() + span.start());
+            }
+        }
+
+        let branch = body[condition_end..].trim_start();
+        let (branch_body, tail, branch_returns) = if branch.starts_with('{') {
+            let (contents, end) =
+                crate::source::java::extract_balanced(branch, 0, '{', '}')
+                    .map_err(|_| ())?;
+            let body_start = contents.trim_start();
+            let returns = body_start.starts_with("return ")
+                || body_start.starts_with("return;")
+                || body_start.starts_with("throw ");
+            (contents, &branch[end..], returns)
+        } else {
+            let statement_end = branch.find(';').map(|index| index + 1).unwrap_or(branch.len());
+            let statement = &branch[..statement_end];
+            let returns = statement.trim_start().starts_with("return ")
+                || statement.trim_start().starts_with("return;")
+                || statement.trim_start().starts_with("throw ");
+            (statement, &branch[statement_end..], returns)
+        };
+
+        // A boolean read in an unrelated sound/effect branch must not become
+        // the gate for an integer counter update elsewhere in the callback.
+        let updates_inside_branch = mutation_pattern.is_match(&branch_body);
+        let updates_after_early_return = branch_returns && mutation_pattern.is_match(tail);
+        if !updates_inside_branch && !updates_after_early_return {
+            continue;
+        }
+
         if condition_reads.len() != 1 || condition.contains("||") {
             return Err(());
         }
-
         let tag = condition_reads[0].get(1).ok_or(())?.as_str().to_owned();
-        if mutated_boolean_tag == Some(tag.as_str()) {
-            continue;
-        }
-        if tag.is_empty() || tag.len() > 64 {
+        if mutated_boolean_tag == Some(tag.as_str()) || tag.is_empty() || tag.len() > 64 {
             return Err(());
         }
         let negated = negated_pattern.captures(&condition)
             .and_then(|capture| capture.get(1))
             .is_some_and(|capture| capture.as_str() == tag);
         let condition_is_true_when_tag = !negated;
-        let branch = body[condition_end..].trim_start();
-        let branch_returns = if branch.starts_with('{') {
-            let (contents, _) =
-                crate::source::java::extract_balanced(branch, 0, '{', '}')
-                    .map_err(|_| ())?;
-            let contents = contents.trim_start();
-            contents.starts_with("return ") || contents.starts_with("return;")
-                || contents.starts_with("throw ")
-        } else {
-            branch.starts_with("return ") || branch.starts_with("return;")
-                || branch.starts_with("throw ")
-        };
-        let required_value = if branch_returns {
+        let required_value = if updates_after_early_return {
             !condition_is_true_when_tag
         } else {
             condition_is_true_when_tag
@@ -421,12 +442,18 @@ fn source_tick_boolean_guard(
         guards.insert((tag, required_value));
     }
 
-    if relevant_tags.iter().any(|tag|
-        !guards.iter().any(|(guard_tag, _)| guard_tag == tag)) {
-        return Err(());
+    // A read outside a conditional cannot be safely classified as irrelevant:
+    // it may be assigned to a local and used indirectly to gate the mutation.
+    for capture in relevant_reads {
+        let Some(span) = capture.get(0) else { return Err(()); };
+        if !conditional_read_offsets.contains(&span.start()) {
+            return Err(());
+        }
     }
     if guards.len() == 1 {
         Ok(guards.into_iter().next())
+    } else if guards.is_empty() {
+        Ok(None)
     } else {
         Err(())
     }
@@ -436,7 +463,7 @@ fn source_tick_state_plan_from_body(body: &str) -> Option<LegacyInventoryTickPla
     let (boolean_tag, boolean_default, _) = crate::conversion::projectiles::recover_boolean_mode_toggle(body);
     let (integer_tag, integer_step, integer_wrap) = crate::conversion::projectiles::recover_integer_mode_step(body);
     if boolean_tag.is_none() && integer_tag.is_none() { return None; }
-    let required_boolean_guard = source_tick_boolean_guard(body, boolean_tag.as_deref()).ok()?;
+    let required_boolean_guard = source_tick_boolean_guard(body, boolean_tag.as_deref(), integer_tag.as_deref()).ok()?;
 
     let mut interval_ticks = 1u32;
     let mut requires_player = false;
@@ -2601,6 +2628,39 @@ mod tests {
             source_tick_boolean_guard(body, None).unwrap(),
             Some(("cycling_style".to_owned(), false))
         );
+    }
+
+    #[test]
+    fn ignores_unrelated_boolean_condition_when_recovering_held_tick_counter() {
+        let body = r#"
+            if (stack.getTagCompound().getBoolean("sound_enabled")) {
+                player.playSound(SoundInit.HEART_BEAT, 1.0F, 1.0F);
+            }
+            if (player.ticksExisted % 5 == 0) {
+                NBTTagCompound data = stack.getTagCompound();
+                data.setInteger("charges", data.getInteger("charges") + 1);
+            }
+        "#;
+        let plan = source_tick_state_plan_from_body(body)
+            .expect("independent counter update should still be recovered");
+        assert_eq!(plan.integer_tag.as_deref(), Some("charges"));
+        assert_eq!(plan.required_boolean_tag, None);
+        assert_eq!(plan.required_boolean_value, None);
+    }
+
+    #[test]
+    fn ties_held_tick_boolean_guard_to_the_branch_that_mutates_state() {
+        let body = r#"
+            if (stack.getTagCompound().getBoolean("cycling_style")
+                    && player.ticksExisted % 5 == 0) {
+                NBTTagCompound data = stack.getTagCompound();
+                data.setInteger("charges", data.getInteger("charges") + 1);
+            }
+        "#;
+        let plan = source_tick_state_plan_from_body(body)
+            .expect("guarded counter should be recovered");
+        assert_eq!(plan.required_boolean_tag.as_deref(), Some("cycling_style"));
+        assert_eq!(plan.required_boolean_value, Some(true));
     }
 
     #[test]
