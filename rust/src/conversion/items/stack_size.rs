@@ -1082,6 +1082,26 @@ mod tests {
     }
 
     #[test]
+    fn stack_limit_recovery_translates_repair_cost_component_access() {
+        let source = r#"
+            public int getItemStackLimit(ItemStack stack) {
+                int currentPenalty = stack.getRepairCost();
+                stack.setRepairCost(Math.max(0, currentPenalty + 1));
+                return stack.getCount() > 16 ? 16 : 64;
+            }
+        "#;
+        let recovered = recover_stack_limit_override(source)
+            .expect("supported stack-sensitive getter with repair-cost updates");
+        assert!(recovered.body.contains(
+            "stack.getOrDefault(net.minecraft.core.component.DataComponents.REPAIR_COST, 0)"
+        ));
+        assert!(recovered.body.contains(
+            "stack.set(net.minecraft.core.component.DataComponents.REPAIR_COST, (Math.max(0, currentPenalty + 1)))"
+        ));
+        assert_eq!(recovered.rewritten_methods, 2);
+    }
+
+    #[test]
     fn stack_limit_recovery_carries_item_specific_damage_setter_helper() {
         let source = r#"
             public int getItemStackLimit(ItemStack stack) {
