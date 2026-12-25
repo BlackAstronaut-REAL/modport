@@ -429,6 +429,22 @@ mod tests {
                     "model": "lostinfinity:item/sword_of_selection_io"
                 },
                 {
+                    "predicate": {"lostinfinity:characters": 0.66},
+                    "model": "lostinfinity:item/sword_of_selection_pz"
+                },
+                {
+                    "predicate": {"lostinfinity:characters": 0.83},
+                    "model": "lostinfinity:item/sword_of_selection_09"
+                },
+                {
+                    "predicate": {"lostinfinity:characters": 0.99},
+                    "model": "lostinfinity:item/sword_of_selection_alpha"
+                },
+                {
+                    "predicate": {"lostinfinity:characters": 1.16},
+                    "model": "lostinfinity:item/sword_of_selection_final"
+                },
+                {
                     "predicate": {"lostinfinity:empty": 1.0},
                     "model": "lostinfinity:item/infinity_trident_empty"
                 },
@@ -446,12 +462,16 @@ mod tests {
         let overrides = model["overrides"].as_array().unwrap();
         assert_eq!(overrides[0]["predicate"]["custom_model_data"], 1.0);
         assert!(overrides[0]["predicate"].get("lostinfinity:mode").is_none());
-        assert_eq!(overrides[1]["predicate"]["custom_model_data"], 0.33);
-        assert_eq!(overrides[2]["predicate"]["custom_model_data"], 1.0);
-        assert_eq!(overrides[3]["predicate"]["minecraft:pulling"], 1.0);
-        assert!(overrides[3]["predicate"].get("custom_model_data").is_none());
-        assert_eq!(overrides[4]["predicate"]["lostinfinity:mode"], 1.0);
-        assert_eq!(overrides[4]["predicate"]["minecraft:pulling"], 1.0);
+        assert_eq!(overrides[1]["predicate"]["custom_model_data"], 1);
+        assert_eq!(overrides[2]["predicate"]["custom_model_data"], 2);
+        assert_eq!(overrides[3]["predicate"]["custom_model_data"], 3);
+        assert_eq!(overrides[4]["predicate"]["custom_model_data"], 4);
+        assert_eq!(overrides[5]["predicate"]["custom_model_data"], 5);
+        assert_eq!(overrides[6]["predicate"]["custom_model_data"], 1);
+        assert_eq!(overrides[7]["predicate"]["minecraft:pulling"], 1.0);
+        assert!(overrides[7]["predicate"].get("custom_model_data").is_none());
+        assert_eq!(overrides[8]["predicate"]["lostinfinity:mode"], 1.0);
+        assert_eq!(overrides[8]["predicate"]["minecraft:pulling"], 1.0);
 
         assert!(!normalize_legacy_item_model_predicates(&mut model, "lostinfinity", "converted"),
             "normalizing the converted model a second time must be a no-op");
