@@ -805,12 +805,13 @@ fn has_unsupported_get_tag_compound_mutation(
             || !receiver_is_item_stack(receiver.as_str(), variables) {
             continue;
         }
+        let local_tail = &body[full.end()..];
         let local_use = Regex::new(&format!(
-            r"(?s)\b{}\b[^;]*{}",
+            r"(?s)\b{}\b.*{}",
             regex::escape(local),
             mutator_pattern.as_str()
         )).expect("legacy NBTTagCompound local mutator scan");
-        if local_use.is_match(body) {
+        if local_use.is_match(local_tail) {
             return true;
         }
     }
