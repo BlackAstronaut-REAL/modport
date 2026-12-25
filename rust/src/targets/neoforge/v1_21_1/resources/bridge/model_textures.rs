@@ -180,28 +180,58 @@ pub(in crate::targets::neoforge::v1_21_1::resources) fn normalize_legacy_item_mo
     match value {
         Value::Object(values) => {
             if let Some(Value::Array(overrides)) = values.get_mut("overrides") {
-                for entry in overrides {
+                // Legacy item properties commonly return fractional selection
+                // values (0.33, 0.66, ...). Modern CustomModelData predicates
+                // compare against thresholds, so writing integer states 1, 2,
+                // 3 against those fractions makes every non-zero state select
+                // the final model. Normalize each legacy property to its
+                // ordered discrete state instead.
+                let mut thresholds = BTreeMap::<String, Vec<f64>>::new();
+                for entry in overrides.iter() {
+                    let Some(predicate) = entry.get("predicate").and_then(Value::as_object) else {
+                        continue;
+                    };
+                    if predicate.len() != 1 || predicate.contains_key("custom_model_data") {
+                        continue;
+                    }
+                    let Some((legacy_property, threshold)) = predicate.iter().next() else {
+                        continue;
+                    };
+                    let Some((namespace, _)) = legacy_property.split_once(':') else {
+                        continue;
+                    };
+                    if !namespace.eq_ignore_ascii_case(source_modid)
+                        && !namespace.eq_ignore_ascii_case(target_modid) {
+                        continue;
+                    }
+                    let Some(threshold) = threshold.as_f64() else { continue; };
+                    thresholds.entry(legacy_property.clone()).or_default().push(threshold);
+                }
+
+                for values in thresholds.values_mut() {
+                    values.sort_by(|left, right| left.total_cmp(right));
+                    values.dedup_by(|left, right| (*left - *right).abs() <= f64::EPSILON);
+                }
+
+                for entry in overrides.iter_mut() {
                     let Some(predicate) = entry.get_mut("predicate").and_then(Value::as_object_mut) else {
                         continue;
                     };
-                    if predicate.contains_key("custom_model_data") {
+                    if predicate.len() != 1 || predicate.contains_key("custom_model_data") {
                         continue;
                     }
-                    let custom_properties = predicate.keys().filter(|key| {
-                        let Some((namespace, _)) = key.split_once(':') else { return false; };
-                        namespace.eq_ignore_ascii_case(source_modid)
-                            || namespace.eq_ignore_ascii_case(target_modid)
-                    }).cloned().collect::<Vec<_>>();
-                    // A single legacy property maps cleanly to the one scalar
-                    // CustomModelData value supported by the 1.21.1 model predicate.
-                    if predicate.len() == 1 && custom_properties.len() == 1 {
-                        if let [legacy_property] = custom_properties.as_slice() {
-                        if let Some(threshold) = predicate.remove(legacy_property) {
-                            predicate.insert("custom_model_data".to_owned(), threshold);
-                            changed = true;
-                        }
-                        }
-                    }
+                    let Some((legacy_property, threshold)) = predicate.iter().next()
+                        .map(|(key, value)| (key.clone(), value.clone())) else {
+                        continue;
+                    };
+                    let Some(threshold) = threshold.as_f64() else { continue; };
+                    let Some(states) = thresholds.get(&legacy_property) else { continue; };
+                    let Some(state) = states.iter().position(|candidate|
+                        (*candidate - threshold).abs() <= f64::EPSILON) else { continue; };
+
+                    predicate.remove(&legacy_property);
+                    predicate.insert("custom_model_data".to_owned(), Value::from(state + 1));
+                    changed = true;
                 }
             }
             for child in values.values_mut() {
