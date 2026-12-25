@@ -109,6 +109,13 @@ fn stack_method_regex() -> &'static Regex {
     ).expect("legacy ItemStack method-alias regex"))
 }
 
+fn stack_copy_static_call_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| Regex::new(
+        r"\b(?:net\.minecraft\.item\.)?ItemStack\s*\.\s*copyItemStack\s*\("
+    ).expect("legacy ItemStack static copy helper regex"))
+}
+
 fn stack_split_method_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| Regex::new(
@@ -425,6 +432,50 @@ fn rewrite_item_stack_method_calls(source: &mut String, variables: &BTreeSet<Str
     rewritten
 }
 
+fn rewrite_item_stack_copy_static_calls(source: &mut String, variables: &BTreeSet<String>) -> usize {
+    let mask = code_mask(source);
+    let argument_pattern = Regex::new(
+        r"^(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*$"
+    ).expect("static ItemStack copy argument regex");
+    let mut rewrites = Vec::new();
+
+    for full in stack_copy_static_call_regex().find_iter(source) {
+        if !is_code_span(&mask, full.start(), full.end()) {
+            continue;
+        }
+
+        let argument_start = full.end();
+        let argument_end = expression_end(source, argument_start);
+        if argument_end <= argument_start {
+            continue;
+        }
+        let close_paren = skip_space(source, argument_end);
+        if source.as_bytes().get(close_paren) != Some(&b')') {
+            continue;
+        }
+
+        let argument = source[argument_start..argument_end].trim();
+        if !argument_pattern.is_match(argument)
+            || !receiver_is_item_stack(argument, variables) {
+            // Do not duplicate evaluation of complex expressions in the null
+            // guard; leave those cases for a dedicated local-variable adapter.
+            continue;
+        }
+
+        rewrites.push((
+            full.start(),
+            close_paren + 1,
+            format!("({argument} == null ? null : {argument}.copy())"),
+        ));
+    }
+
+    let rewritten = rewrites.len();
+    for (start, end, replacement) in rewrites.into_iter().rev() {
+        source.replace_range(start..end, &replacement);
+    }
+    rewritten
+}
+
 fn rewrite_item_stack_split_calls(source: &mut String, variables: &BTreeSet<String>) -> usize {
     let mask = code_mask(source);
     let mut rewrites = Vec::new();
@@ -481,6 +532,7 @@ pub(crate) fn rewrite_legacy_item_stack_accesses(
     result.rewritten_methods = rewrite_legacy_compound_tag_methods(&mut result.source);
     result.rewritten_methods += rewrite_item_stack_method_calls(&mut result.source, &variables);
     result.rewritten_methods += rewrite_item_stack_split_calls(&mut result.source, &variables);
+    result.rewritten_methods += rewrite_item_stack_copy_static_calls(&mut result.source, &variables);
     result
 }
 
@@ -652,6 +704,30 @@ mod tests {
         assert!(rewritten.source.contains("stack.split(amount)"));
         assert!(rewritten.source.contains("stack.split(Math.min(2, amount))"));
         assert!(rewritten.source.contains("other.splitStack(amount)"));
+        assert_eq!(rewritten.rewritten_methods, 2);
+    }
+
+    #[test]
+    fn preserves_null_semantics_for_typed_static_copy_itemstack_calls() {
+        let source = r#"
+            ItemStack copyOrNull(ItemStack stack) {
+                return ItemStack.copyItemStack(stack);
+            }
+            ItemStack qualifiedCopy(ItemStack stack) {
+                return net.minecraft.item.ItemStack.copyItemStack(this.stack);
+            }
+            ItemStack unsafeCopy(ItemStack stack, Supplier<ItemStack> supplier) {
+                return ItemStack.copyItemStack(supplier.get());
+            }
+            ItemStack unrelated(OtherStack other) {
+                return ItemStack.copyItemStack(other);
+            }
+        "#;
+        let rewritten = rewrite_legacy_item_stack_accesses(source, &[]);
+        assert!(rewritten.source.contains("(stack == null ? null : stack.copy())"));
+        assert!(rewritten.source.contains("(this.stack == null ? null : this.stack.copy())"));
+        assert!(rewritten.source.contains("ItemStack.copyItemStack(supplier.get())"));
+        assert!(rewritten.source.contains("ItemStack.copyItemStack(other)"));
         assert_eq!(rewritten.rewritten_methods, 2);
     }
 
