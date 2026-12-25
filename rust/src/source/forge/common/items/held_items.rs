@@ -2617,7 +2617,7 @@ pub fn generate_held_item_java(
             )
         } else { String::new() };
         let start_use_call = if plan.use_starts_active_use {
-            "        player.startUsingItem(hand);\\n"
+            "        player.startUsingItem(hand);\n"
         } else { "" };
         format!(r#"
     @Override
@@ -2990,6 +2990,7 @@ mod tests {
             "com.example", "HeldChargedWeapon", &plan, &[]
         );
         assert!(generated.contains("player.startUsingItem(hand);"));
+        assert!(generated.contains("player.startUsingItem(hand);\\n        if (!level.isClientSide())"));
         assert!(generated.contains("public int getUseDuration(ItemStack stack, LivingEntity entity)"));
         assert!(generated.contains("return 72000;"));
 
