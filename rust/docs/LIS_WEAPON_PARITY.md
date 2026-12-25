@@ -154,3 +154,8 @@ Source recovery now associates a read-only boolean condition with an integer sta
 ## Compiled inventory fallback safety (2026-12-24)
 
 When the full compiled inventory/held-state parser cannot reconstruct an `onUpdate` callback's conditions, the secondary state-discovery fallback now accepts only straight-line bytecode. Conditional branches, null checks, switches, jumps, and empty call graphs are rejected rather than emitting an unconditional every-tick NBT mutation. This fallback remains available for simple unconditional updates; guarded/interval-driven compiled callbacks must use the full instruction parser or remain unported. Regression fixtures cover direct conditional and null-guard branch opcodes. Gameplay behavior remains unverified.
+
+
+## Block-use sneaking polarity follow-up (2026-12-24)
+
+The shared `useOn` recovery now preserves both `requires_sneaking` and `requires_not_sneaking`. Source recovery distinguishes a sneaking check whose branch performs the placement from an early-return guard that blocks placement, so `if (player.isSneaking()) return false; placeBlock()` becomes a non-sneaking-only interaction. Compiled recovery handles the straightforward branch-fallthrough layout for both `IFEQ` and `IFNE`; more complicated branch layouts remain unported rather than guessed. Generated NeoForge useOn now emits the corresponding guard. Source and synthetic bytecode fixtures cover both polarities; actual item gameplay remains unverified.
