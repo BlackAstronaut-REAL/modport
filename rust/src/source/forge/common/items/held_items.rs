@@ -2349,8 +2349,12 @@ pub fn generate_held_item_java(
         imports.push_str(&format!("import {package}.registry.ModBlocks;\n"));
         imports.push_str("import net.minecraft.core.BlockPos;\nimport net.minecraft.world.InteractionResult;\nimport net.minecraft.world.item.context.UseOnContext;\n");
     }
-    if plan.finish_effect_field.is_some() || plan.finish_consumes_item || plan.finish_returns_empty {
+    if plan.finish_effect_field.is_some() || plan.finish_consumes_item || plan.finish_returns_empty
+        || plan.use_duration_ticks.is_some() {
         imports.push_str("import net.minecraft.world.entity.LivingEntity;\n");
+    }
+    if plan.use_animation.is_some() {
+        imports.push_str("import net.minecraft.world.item.UseAnim;\n");
     }
     if plan.inventory_tick.is_some() {
         imports.push_str("import net.minecraft.world.entity.Entity;\n");
@@ -2575,6 +2579,23 @@ pub fn generate_held_item_java(
             damage=damage, consume=consume, sneak_guard=sneak_guard)
     }).unwrap_or_default();
 
+    let use_animation_method = plan.use_animation.as_deref().map(|animation| {
+        format!(r#"
+    @Override
+    public UseAnim getUseAnimation(ItemStack stack) {{
+        return UseAnim.{animation};
+    }}
+"#, animation=animation)
+    }).unwrap_or_default();
+    let use_duration_method = plan.use_duration_ticks.map(|duration| {
+        format!(r#"
+    @Override
+    public int getUseDuration(ItemStack stack, LivingEntity entity) {{
+        return {duration};
+    }}
+"#, duration=duration)
+    }).unwrap_or_default();
+
     let finish_effect_call = plan.finish_effect_field.as_deref()
         .filter(|_| plan.finish_effect_duration_ticks > 0)
         .map(|field| format!(
@@ -2697,7 +2718,7 @@ public class {class_name} extends Item implements LegacyHeldItem {{
     public {class_name}(Item.Properties properties) {{
         super(properties);
     }}
-{held_method}{use_method}{use_on_block_method}{finish_using_item_method}{inventory_tick_method}{lore_method}}}
+{use_animation_method}{use_duration_method}{held_method}{use_method}{use_on_block_method}{finish_using_item_method}{inventory_tick_method}{lore_method}}}
 "#)
 }
 
