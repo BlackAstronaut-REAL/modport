@@ -60,8 +60,8 @@ This checklist supersedes any assumption that a behavior is working merely becau
 
 ### 5. Selection and multi-form items
 
-- [ ] Stop unintended continuous selection cycling. Selection changes must occur once per intended user interaction, not repeatedly merely because the item remains held; preserve any genuinely source-required held-cycle mode only when it is explicitly enabled.
-- [ ] Restore all selectable groups/forms. Every recovered option (including five- or six-form sets) must be reachable and must display its matching model/texture.
+- [~] Shared selection runtime now advances exactly once per shift-right-click and no longer schedules held-tick cycling. Verify Sword of Selection and Sniper of Selection in a generated world.
+- [~] Legacy fractional item-model thresholds are normalized to ordered discrete CustomModelData states. Audit every real selection model and verify every recovered option's matching model/texture in-game.
 - [ ] Verify that selected state is stored once, used consistently by attacks/projectiles/tooltips, synchronized to clients, and preserved after relog or stack movement.
 
 ### 6. Block placement and block interaction weapons
@@ -121,4 +121,4 @@ The older `rust/docs/LIS_WEAPON_PARITY.md` inventory names the following source-
 
 | Date | Shared fix / behavior family | Affected items | Tests and runtime verification |
 |---|---|---|---|
-| 2026-12-24 | Checklist reopened; selection cycling and visual option coverage identified as an initial investigation target | Sword of Selection, Sniper of Selection, Ray of Selection; exact item coverage to be confirmed | Investigation started; no gameplay verification yet |
+| 2026-12-24 | Replaced continuous held-tick selection with one-step shift-right-click cycling; normalized fractional legacy model thresholds to discrete ordered states | Sword of Selection, Sniper of Selection; generic legacy item-model predicate conversion | Rust generator and resource regression tests added; generated-world visuals and interaction still require runtime verification |
