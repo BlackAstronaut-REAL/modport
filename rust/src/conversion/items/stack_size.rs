@@ -864,6 +864,30 @@ mod tests {
 
 
     #[test]
+    fn stack_limit_source_adapter_applies_shared_custom_name_rewrites() {
+        let source = r#"
+            public int getItemStackLimit(ItemStack stack) {
+                if (stack.hasDisplayName()) {
+                    stack.clearCustomName();
+                    stack.setStackDisplayName("Mode " + stack.getCount());
+                    stack.setTranslatableName("item.example.mode");
+                }
+                return stack.getCount() > 16 ? 16 : 64;
+            }
+        "#;
+        let recovered = recover_stack_limit_override(source)
+            .expect("typed ItemStack name operations should be adapted");
+        assert!(recovered.body.contains("stack.hasCustomHoverName()"));
+        assert!(recovered.body.contains("stack.resetHoverName()"));
+        assert!(recovered.body.contains(
+            "stack.setHoverName(net.minecraft.network.chat.Component.literal(\"Mode \" + stack.getCount()))"
+        ));
+        assert!(recovered.body.contains(
+            "stack.setHoverName(net.minecraft.network.chat.Component.translatable(\"item.example.mode\"))"
+        ));
+    }
+
+    #[test]
     fn refuses_stack_limit_bodies_that_depend_on_unported_class_members() {
         let helper_call = r#"
             public int getItemStackLimit(ItemStack stack) {
