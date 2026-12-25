@@ -765,7 +765,7 @@ fn source_held_plan_with_blocks(
     let use_duration_ticks = source_item_use_duration(&source);
     let use_body = expanded_method_body(&source, &["func_77659_a", "onItemRightClick", "use"])
         .unwrap_or_default();
-    let use_starts_active_use = Regex::new(
+    let use_starts_active_use = use_duration_ticks.is_some() && Regex::new(
         r"(?is)\b(?:func_184598_c|setActiveHand|startUsingItem)\s*\("
     ).ok()?.is_match(&use_body);
     let finish_body = expanded_method_body(&source, &["onItemUseFinish", "finishUsingItem"])
@@ -1787,11 +1787,12 @@ fn compiled_held_plan_with_blocks(
     ).and_then(|method| compiled_item_use_duration(class, method));
     let use_method = compiled_method(class, &["func_77659_a", "onItemRightClick", "use"]);
     let use_helper_bodies = compiled_item_method_call_graph(class, &["func_77659_a", "onItemRightClick", "use"]);
-    let use_starts_active_use = use_helper_bodies.iter().flatten().any(|instruction| {
-        compiled_item_member_ref(class, instruction).is_some_and(|(_, name, _)| {
-            matches!(name.as_str(), "func_184598_c" | "setActiveHand" | "startUsingItem")
-        })
-    });
+    let use_starts_active_use = use_duration_ticks.is_some()
+        && use_helper_bodies.iter().flatten().any(|instruction| {
+            compiled_item_member_ref(class, instruction).is_some_and(|(_, name, _)| {
+                matches!(name.as_str(), "func_184598_c" | "setActiveHand" | "startUsingItem")
+            })
+        });
     let (use_toggle_boolean_tag, use_toggle_default_value, use_integer_mode_tag,
         use_integer_mode_step, use_integer_mode_wrap, mode_requires_sneaking,
         mode_requires_not_sneaking, helper_consumes_item) =
@@ -3010,6 +3011,19 @@ mod tests {
             "com.example", "HeldImmediateWeapon", &ordinary, &[]
         );
         assert!(!ordinary_java.contains("player.startUsingItem(hand);"));
+
+        let dynamic_duration_source = r#"
+            public class ItemDynamicCharge extends Item {
+                public ActionResult<ItemStack> func_77659_a(World world, EntityPlayer player, EnumHand hand) {
+                    player.func_184598_c(hand);
+                    return new ActionResult<ItemStack>(EnumActionResult.SUCCESS, player.getHeldItem(hand));
+                }
+                public int func_77626_a(ItemStack stack) { return stack.getCount(); }
+            }
+        "#;
+        assert!(source_held_plan(
+            "dynamic_charge", "ItemDynamicCharge", dynamic_duration_source, &BTreeSet::new()
+        ).is_none(), "do not emit a zero-duration active-use session when the legacy duration is dynamic");
     }
 
     #[test]
@@ -3404,6 +3418,7 @@ mod tests {
             fields: Vec::new(),
             methods: vec![
                 method("onItemRightClick", vec![0x2a, 0xb6, 0x00, 0x0c, 0xb1]),
+                method("getMaxItemUseDuration", vec![0x10, 32, 0xac]),
             ],
             attributes: Vec::new(),
             bootstrap_methods: Vec::new(),
@@ -3412,6 +3427,7 @@ mod tests {
             &class, "compiled_charge", "ItemCompiledCharge", &BTreeSet::new()
         ).expect("compiled active-use action should be recovered");
         assert!(plan.use_starts_active_use);
+        assert_eq!(plan.use_duration_ticks, Some(32));
         let java = generate_held_item_java("com.example", "HeldCompiledCharge", &plan, &[]);
         assert!(java.contains("player.startUsingItem(hand);"));
     }
