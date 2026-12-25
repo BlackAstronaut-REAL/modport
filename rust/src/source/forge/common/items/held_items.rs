@@ -553,13 +553,18 @@ fn source_held_plan_with_blocks(
             r#"(?is)(?:func_74757_a|putBoolean|setBoolean)\s*\(\s*"{}"\s*,\s*(true|false)\s*\)"#,
             regex::escape(tag)
         )).ok()?;
-        pattern.captures_iter(&use_body).find_map(|capture| {
-            match capture.get(1)?.as_str() {
+        let mut initial_value = None;
+        for capture in pattern.captures_iter(&use_body) {
+            initial_value = match capture.get(1)?.as_str() {
                 "true" => Some(true),
                 "false" => Some(false),
                 _ => None,
+            };
+            if initial_value.is_some() {
+                break;
             }
-        })
+        }
+        initial_value
     });
     let cooldown_ms = expanded_method_body(&source, &["getCooldown"])
         .as_deref().and_then(int_return).unwrap_or(0);
