@@ -136,3 +136,5 @@ The older `rust/docs/LIS_WEAPON_PARITY.md` inventory names the following source-
 | 2026-12-24 | Recover constant legacy use animation and maximum-use duration getters for source and compiled item classes | Held-use items using `EnumAction` values and constant charge/use durations | Source and compiled fixtures verify BOW and 72,000-tick duration overrides; charging, `onUsingTick`, and in-game animation behavior remain unverified |
 
 | 2026-12-24 | Fail closed on conditional finish-use callbacks that mix empty-stack and original-stack return paths | Finish-use items with branch-dependent replacement/consumption results | Source and synthetic bytecode fixtures confirm mixed return paths are not normalized to unconditional `ItemStack.EMPTY`; CI and runtime verification pending |
+
+| 2026-12-24 | Require every return path to agree before recovering constant use animation or duration | Source and compiled held-use getter methods with conditional branches | Source and bytecode fixtures reject mixed BOW/BLOCK and 72,000/32 returns; dynamic getters remain unported; CI and gameplay verification pending |
