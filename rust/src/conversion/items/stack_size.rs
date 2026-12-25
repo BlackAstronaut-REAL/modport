@@ -105,7 +105,7 @@ fn stack_field_regex() -> &'static Regex {
 fn stack_method_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| Regex::new(
-        r"(?P<receiver>(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?P<name>getItemDamage|func_77960_j|hasTagCompound|func_77942_o|getTagCompound|func_77978_p)\s*\(\s*\)"
+        r"(?P<receiver>(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?P<name>getItemDamage|func_77960_j|hasTagCompound|func_77942_o|getTagCompound|func_77978_p|hasDisplayName|func_82837_s|clearCustomName)\s*\(\s*\)"
     ).expect("legacy ItemStack method-alias regex"))
 }
 
@@ -413,6 +413,10 @@ fn rewrite_item_stack_method_calls(source: &mut String, variables: &BTreeSet<Str
         }
         let replacement = match name.as_str() {
             "getItemDamage" | "func_77960_j" => format!("{}.getDamageValue()", receiver.as_str()),
+            "hasDisplayName" | "func_82837_s" => {
+                format!("{}.hasCustomHoverName()", receiver.as_str())
+            }
+            "clearCustomName" => format!("{}.resetHoverName()", receiver.as_str()),
             "hasTagCompound" | "func_77942_o" => format!(
                 "{}.has(net.minecraft.core.component.DataComponents.CUSTOM_DATA)",
                 receiver.as_str()
@@ -686,6 +690,29 @@ mod tests {
         assert!(rewritten.source.contains("stack.has(net.minecraft.core.component.DataComponents.CUSTOM_DATA)"));
         assert!(rewritten.source.contains("stack.getDamageValue()"));
         assert!(rewritten.source.contains("stack.getOrDefault(net.minecraft.core.component.DataComponents.CUSTOM_DATA, net.minecraft.world.item.component.CustomData.EMPTY).copyTag().getInt(\"limit\")"));
+    }
+
+    #[test]
+    fn rewrites_legacy_custom_name_queries_and_clear_for_typed_itemstacks() {
+        let source = r#"
+            boolean hasName(ItemStack stack) {
+                return stack.hasDisplayName();
+            }
+            boolean hasSrgName(ItemStack stack) {
+                return stack.func_82837_s();
+            }
+            void clearName(ItemStack stack) {
+                stack.clearCustomName();
+            }
+            boolean unrelated(OtherStack other) {
+                return other.hasDisplayName();
+            }
+        "#;
+        let rewritten = rewrite_legacy_item_stack_accesses(source, &[]);
+        assert!(rewritten.source.contains("stack.hasCustomHoverName()"));
+        assert!(rewritten.source.contains("stack.resetHoverName()"));
+        assert!(rewritten.source.contains("other.hasDisplayName()"));
+        assert_eq!(rewritten.rewritten_methods, 3);
     }
 
     #[test]
