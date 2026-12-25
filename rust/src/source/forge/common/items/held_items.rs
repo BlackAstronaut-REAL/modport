@@ -2357,6 +2357,30 @@ mod tests {
     }
 
     #[test]
+    fn recovers_compiled_sniper_held_tick_selection_counter() {
+        let fixture_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/lost-infinity-1.12.2");
+        let class_path = fixture_root.join(
+            "xol/lostinfinity/item/weapon/ItemSniperOfSelection.class"
+        );
+        let bytes = fs::read(&class_path).expect("compiled Sniper of Selection fixture");
+        let class = ClassFile::parse(&bytes).expect("parse compiled Sniper of Selection");
+        let plan = compiled_held_plan(
+            &class, "sniper_of_selection", "ItemSniperOfSelection", &BTreeSet::new()
+        ).expect("compiled held tick item plan");
+        let tick = plan.held_state_tick.as_ref()
+            .expect("compiled held tick selection state should be recovered");
+        assert_eq!(tick.integer_tag.as_deref(), Some("characters_data"));
+        assert_eq!(tick.integer_step, 1);
+        assert_eq!(tick.interval_ticks, 5);
+        let generated = generate_held_item_java(
+            "com.example", "HeldSniperOfSelection", &plan, &[]
+        );
+        assert!(generated.contains("heldState.putInt(\"characters_data\", heldValue)"));
+        assert!(generated.contains("player.tickCount % 5 == 0"));
+    }
+
+    #[test]
     fn recovers_generic_on_item_use_block_placement_and_emits_use_on() {
         let item_source = r#"
             public class ItemStoneCrafter extends Item {
