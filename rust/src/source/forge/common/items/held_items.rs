@@ -504,10 +504,16 @@ fn source_held_plan_with_blocks(
     }
     let use_toggle_default_value = use_toggle_boolean_tag.as_deref().and_then(|tag| {
         let pattern = Regex::new(&format!(
-            r#"(?is)(?:func_74757_a|putBoolean|setBoolean)\s*\(\s*"{}"\s*,\s*true\s*\)"#,
+            r#"(?is)(?:func_74757_a|putBoolean|setBoolean)\s*\(\s*"{}"\s*,\s*(true|false)\s*\)"#,
             regex::escape(tag)
         )).ok()?;
-        pattern.is_match(&use_body).then_some(true)
+        pattern.captures_iter(&use_body).find_map(|capture| {
+            match capture.get(1)?.as_str() {
+                "true" => Some(true),
+                "false" => Some(false),
+                _ => None,
+            }
+        })
     });
     let cooldown_ms = expanded_method_body(&source, &["getCooldown"])
         .as_deref().and_then(int_return).unwrap_or(0);
@@ -1798,7 +1804,7 @@ pub fn generate_held_item_java(
             use_state_call.push_str(&format!(
                 "            boolean enabled = customData.contains({tag}) ? !customData.getBoolean({tag}) : {default_value};\n            customData.putBoolean({tag}, enabled);\n            stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(enabled ? 1 : 0));\n",
                 tag=java_string(tag),
-                default_value=if plan.use_toggle_default_value.unwrap_or(false) { "true" } else { "false" }
+                default_value=if plan.use_toggle_default_value.unwrap_or(true) { "true" } else { "false" }
             ));
         }
         if let Some(tag) = plan.use_integer_mode_tag.as_deref() {
@@ -1830,11 +1836,12 @@ pub fn generate_held_item_java(
     @Override
     public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {{
         ItemStack stack = player.getItemInHand(hand);
-        if (!player.getCooldowns().isOnCooldown(this){activation_guard}) {{
-            player.getCooldowns().addCooldown(this, {cooldown});
-            if (!level.isClientSide()) {{
-{use_state_call}{sound_call}{effect_call}{damage_call}{consume_call}            }}
+        if (player.getCooldowns().isOnCooldown(this) || !(true{activation_guard})) {{
+            return InteractionResultHolder.pass(stack);
         }}
+        player.getCooldowns().addCooldown(this, {cooldown});
+        if (!level.isClientSide()) {{
+{use_state_call}{sound_call}{effect_call}{damage_call}{consume_call}        }}
         return InteractionResultHolder.sidedSuccess(stack, level.isClientSide());
     }}
 "#, cooldown=plan.cooldown_ticks, activation_guard=activation_guard,
@@ -2174,6 +2181,9 @@ mod tests {
         assert_eq!(plan.use_damage_amount, 2);
         let generated = generate_held_item_java("com.example", "HeldChargedWeapon", &plan, &[]);
         assert!(generated.contains("&& player.isShiftKeyDown()"));
+        assert!(generated.contains("return InteractionResultHolder.pass(stack);"));
+        assert!(generated.contains("player.getCooldowns().isOnCooldown(this) || !(true && player.isShiftKeyDown())"));
+        assert!(generated.contains("? !customData.getBoolean(\"charged\") : true;"));
         assert!(generated.contains("customData.putBoolean(\"charged\", enabled)"));
         assert!(generated.contains("customData.putInt(\"mode\", modeValue)"));
         assert!(generated.contains("stack.shrink(1)"));
@@ -2246,6 +2256,36 @@ mod tests {
         assert!(generated.contains("ItemStack finishUsingItem(ItemStack stack, Level level, LivingEntity entity)"));
         assert!(generated.contains("entity.addEffect(new MobEffectInstance(ModEffects.EFFECT_UNLEASHING, 200, 2))"));
         assert!(generated.contains("stack.shrink(1)"));
+    }
+
+    #[test]
+    fn preserves_explicit_false_default_for_source_boolean_toggle() {
+        let source = r#"
+            public class ItemFalseDefaultToggle extends Item {
+                public ActionResult<ItemStack> onItemRightClick(World world, EntityPlayer player, EnumHand hand) {
+                    ItemStack stack = player.getHeldItem(hand);
+                    NBTTagCompound data = stack.getTagCompound();
+                    if (!stack.hasTagCompound()) {
+                        data = new NBTTagCompound();
+                        data.setBoolean("armed", false);
+                        stack.setTagCompound(data);
+                    } else {
+                        data.setBoolean("armed", !data.getBoolean("armed"));
+                        stack.setTagCompound(data);
+                    }
+                    return ActionResult.SUCCESS;
+                }
+            }
+        "#;
+        let plan = source_held_plan(
+            "false_default_toggle", "ItemFalseDefaultToggle", source, &BTreeSet::new()
+        ).expect("source toggle should be recovered");
+        assert_eq!(plan.use_toggle_boolean_tag.as_deref(), Some("armed"));
+        assert_eq!(plan.use_toggle_default_value, Some(false));
+        let generated = generate_held_item_java(
+            "com.example", "HeldFalseDefaultToggle", &plan, &[]
+        );
+        assert!(generated.contains("? !customData.getBoolean(\"armed\") : false;"));
     }
 
     #[test]
