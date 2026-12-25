@@ -112,7 +112,7 @@ fn stack_method_regex() -> &'static Regex {
 fn stack_split_method_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| Regex::new(
-        r"(?P<receiver>(?:this\\s*\\.\\s*)?[A-Za-z_$][A-Za-z0-9_$]*)\\s*\\.\\s*(?P<name>splitStack|func_77979_a)\\s*\\("
+        r"(?P<receiver>(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?P<name>splitStack|func_77979_a)\s*\("
     ).expect("legacy ItemStack split-method regex"))
 }
 
@@ -436,8 +436,7 @@ fn rewrite_item_stack_split_calls(source: &mut String, variables: &BTreeSet<Stri
             continue;
         }
 
-        // ItemStack.split(int) has the same two-sided behavior as legacy
-        // splitStack(int): it returns the extracted copy and shrinks the source.
+        // ItemStack.split(int) returns the extracted copy and shrinks the source.
         // Balance nested calls in the amount expression, but reject malformed or
         // multi-argument calls rather than changing their meaning.
         let argument_start = full.end();
@@ -460,15 +459,11 @@ fn rewrite_item_stack_split_calls(source: &mut String, variables: &BTreeSet<Stri
         ));
     }
 
+    let rewritten = rewrites.len();
     for (start, end, replacement) in rewrites.into_iter().rev() {
         source.replace_range(start..end, &replacement);
     }
-    // One rewrite corresponds to one legacy splitStack/func_77979_a call.
-    let mask = code_mask(source);
-    let _ = mask;
-    // The number is captured before edits so it does not depend on replacement text.
-    // Use the source-call matcher directly for a small, allocation-free count.
-    stack_split_method_regex().captures_iter(source).count()
+    rewritten
 }
 
 /// Rewrites typed legacy ItemStack fields/methods in a Java body. Unknown
