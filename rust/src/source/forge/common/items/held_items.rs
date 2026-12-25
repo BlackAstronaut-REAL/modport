@@ -1046,9 +1046,27 @@ fn compiled_tick_boolean_guard(
     class: &ClassFile,
     instructions: &[Instruction],
     mutated_boolean_tag: Option<&str>,
+    mutated_integer_tag: Option<&str>,
 ) -> Result<Option<(String, bool)>, ()> {
+    let Some(integer_tag) = mutated_integer_tag else {
+        return Ok(None);
+    };
+    let writes_integer_tag = |body: &[Instruction]| -> bool {
+        body.iter().enumerate().any(|(index, instruction)| {
+            if !matches!(instruction.opcode, 0xb6..=0xb9) || instruction.operands.len() < 2 {
+                return false;
+            }
+            let cp = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+            let Some((_, name, _)) = class.member_reference(cp) else { return false; };
+            if !matches!(name.as_str(), "func_74768_a" | "putInt" | "setInteger") {
+                return false;
+            }
+            instructions_before_string(class, body, index)
+                .is_some_and(|tag| tag == integer_tag)
+        })
+    };
+
     let mut guards = BTreeSet::<(String, bool)>::new();
-    let mut found_relevant_read = false;
     for (index, instruction) in instructions.iter().enumerate() {
         if !matches!(instruction.opcode, 0xb6..=0xb9) || instruction.operands.len() < 2 {
             continue;
@@ -1076,29 +1094,76 @@ fn compiled_tick_boolean_guard(
         if tag.is_empty() || tag.len() > 64 {
             return Err(());
         }
-        found_relevant_read = true;
-        let branch = instructions.get(index + 1).ok_or(())?;
-        let mut required_value = match branch.opcode {
+
+        let Some(branch) = instructions.get(index + 1) else {
+            return Err(());
+        };
+        let branch_value = match branch.opcode {
             0x99 => true,
             0x9a => false,
-            _ => return Err(()),
+            _ => {
+                if writes_integer_tag(&instructions[index + 1..]) {
+                    return Err(());
+                }
+                continue;
+            }
         };
-        // A conditional that skips an immediate return gates the action after
-        // the return, so that path requires the opposite boolean value.
-        if instructions.get(index + 2).is_some_and(|next|
-            matches!(next.opcode, 0xac..=0xb1 | 0xbf)) {
-            required_value = !required_value;
+        if branch.operands.len() < 2 {
+            return Err(());
         }
-        guards.insert((tag, required_value));
+        let displacement = i16::from_be_bytes([branch.operands[0], branch.operands[1]]) as i32;
+        let target_offset = instruction.offset as i32 + 3 + displacement;
+        let Some(target_index) = instructions.iter().position(|candidate|
+            candidate.offset as i32 == target_offset) else {
+                return Err(());
+            };
+
+        let returns_on_fallthrough = instructions.get(index + 2).is_some_and(|next|
+            matches!(next.opcode, 0xac..=0xb1 | 0xbf));
+        let (action_path, required_value) = if returns_on_fallthrough {
+            (&instructions[target_index..], !branch_value)
+        } else if target_index > index + 2 {
+            (&instructions[index + 2..target_index], branch_value)
+        } else {
+            continue;
+        };
+
+        // Only a boolean branch whose action path writes the counter being
+        // recovered may gate that counter. Other heldTick boolean checks can
+        // control sounds/effects and must not leak into state-update policy.
+        if writes_integer_tag(action_path) {
+            guards.insert((tag, required_value));
+        } else if returns_on_fallthrough && writes_integer_tag(&instructions[target_index..]) {
+            guards.insert((tag, required_value));
+        }
     }
-    if !found_relevant_read {
-        return Ok(None);
-    }
+
     if guards.len() == 1 {
         Ok(guards.into_iter().next())
+    } else if guards.is_empty() {
+        Ok(None)
     } else {
         Err(())
     }
+}
+
+fn instructions_before_string(
+    class: &ClassFile,
+    instructions: &[Instruction],
+    call_index: usize,
+) -> Option<String> {
+    instructions[..call_index].iter().rev().take(12).find_map(|candidate| {
+        if !matches!(candidate.opcode, 0x12 | 0x13) { return None; }
+        let constant_index = if candidate.opcode == 0x12 {
+            *candidate.operands.first()? as u16
+        } else {
+            u16::from_be_bytes([*candidate.operands.first()?, *candidate.operands.get(1)?])
+        };
+        match class.constant(constant_index)? {
+            ConstantValue::String(value) => Some(value),
+            _ => class.string_constant(constant_index).map(str::to_owned),
+        }
+    })
 }
 
 fn compiled_inventory_tick_plan(
@@ -1140,7 +1205,7 @@ fn compiled_inventory_tick_plan(
     let integer_tag = written.intersection(&read).next().cloned();
     let boolean_tag = compiled_boolean_tag(class, method, method);
     let required_boolean_guard =
-        compiled_tick_boolean_guard(class, &instructions, boolean_tag.as_deref()).ok()?;
+        compiled_tick_boolean_guard(class, &instructions, boolean_tag.as_deref(), integer_tag.as_deref()).ok()?;
     if integer_tag.is_none() && boolean_tag.is_none() { return None; }
 
     let arithmetic = instructions.iter().enumerate().find(|(_, instruction)| {
