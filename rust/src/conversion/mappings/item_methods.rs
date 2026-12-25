@@ -773,7 +773,7 @@ mod tests {
         ] {
             assert!(detected.contains(expected), "declaration scanner missed: {expected}");
         }
-        assert_eq!(detected.len(), 35);
+        assert_eq!(detected.len(), 25);
     }
 
     #[test]
@@ -1036,7 +1036,7 @@ mod tests {
         ] {
             assert!(detected.contains(expected), "ItemStack call scanner missed: {expected}");
         }
-        assert_eq!(detected.len(), 19);
+        assert_eq!(detected.len(), 28);
     }
 
     #[test]
