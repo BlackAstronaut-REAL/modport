@@ -1039,6 +1039,63 @@ fn compiled_interval(class: &ClassFile, method: &crate::bytecode::MemberInfo) ->
     60
 }
 
+fn compiled_block_use_sneak_requirement(
+    class: &ClassFile,
+    instructions: &[Instruction],
+) -> Option<(bool, bool)> {
+    let mut requirements = BTreeSet::<bool>::new();
+    for (index, instruction) in instructions.iter().enumerate() {
+        if !matches!(instruction.opcode, 0xb6..=0xb9) || instruction.operands.len() < 2 {
+            continue;
+        }
+        let cp = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+        let Some((_, name, _)) = class.member_reference(cp) else { continue; };
+        if !matches!(name.as_str(), "func_70093_af" | "isSneaking" | "isShiftKeyDown") {
+            continue;
+        }
+        let Some(branch) = instructions.get(index + 1) else { return None; };
+        if !matches!(branch.opcode, 0x99 | 0x9a) || branch.operands.len() < 2 {
+            continue;
+        }
+        let displacement = i16::from_be_bytes([branch.operands[0], branch.operands[1]]) as i32;
+        let target_offset = branch.offset as i32 + displacement;
+        let target_index = instructions.iter().position(|candidate|
+            candidate.offset as i32 == target_offset
+        )?;
+
+        // Accept only the common straight-line form where the placement call
+        // is in the branch's fallthrough body and the conditional jumps over it.
+        // More complicated control flow is intentionally left unported.
+        if target_index <= index + 2 {
+            continue;
+        }
+        let fallthrough = &instructions[index + 2..target_index];
+        let places_block = fallthrough.iter().any(|candidate| {
+            if !matches!(candidate.opcode, 0xb6..=0xb9) || candidate.operands.len() < 2 {
+                return false;
+            }
+            let reference = u16::from_be_bytes([candidate.operands[0], candidate.operands[1]]);
+            class.member_reference(reference).is_some_and(|(_, method, _)|
+                matches!(method.as_str(), "setBlockState" | "func_180501_a")
+            )
+        });
+        if places_block {
+            // IFEQ skips the action when sneaking is false; IFNE skips it
+            // when sneaking is true.
+            requirements.insert(branch.opcode == 0x99);
+        }
+    }
+
+    if requirements.len() > 1 {
+        return None;
+    }
+    match requirements.iter().next().copied() {
+        Some(true) => Some((true, false)),
+        Some(false) => Some((false, true)),
+        None => Some((false, false)),
+    }
+}
+
 fn compiled_item_block_placement(
     class: &ClassFile,
     blocks: &[crate::source::forge::common::blocks::source::BlockSource],
@@ -1053,9 +1110,14 @@ fn compiled_item_block_placement(
     let mut adjacent = false;
     let mut require_air = false;
     let mut requires_sneaking = false;
+    let mut requires_not_sneaking = false;
     let mut consumes_item = false;
     let mut damage_amount = 0u32;
     for instructions in &bodies {
+        let (body_requires_sneaking, body_requires_not_sneaking) =
+            compiled_block_use_sneak_requirement(class, instructions)?;
+        requires_sneaking |= body_requires_sneaking;
+        requires_not_sneaking |= body_requires_not_sneaking;
         for (index, instruction) in instructions.iter().enumerate() {
             if let Some((owner, field)) = static_field_reference(class, instruction) {
                 let simple = owner.rsplit(['/', '.']).next().unwrap_or(&owner);
@@ -1070,10 +1132,6 @@ fn compiled_item_block_placement(
             }
             let cp = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
             let Some((_, name, _)) = class.member_reference(cp) else { continue; };
-            if matches!(name.as_str(), "func_70093_af" | "isSneaking" | "isShiftKeyDown") {
-                requires_sneaking |= instructions.get(index + 1)
-                    .is_some_and(|next| next.opcode == 0x99);
-            }
             match name.as_str() {
                 "setBlockState" | "func_180501_a" => set_block_state = true,
                 "offset" | "relative" | "func_177972_a" => adjacent = true,
@@ -1096,6 +1154,7 @@ fn compiled_item_block_placement(
         place_adjacent_to_clicked_face: adjacent,
         require_air,
         requires_sneaking,
+        requires_not_sneaking,
         consumes_item,
         consume_count,
         damage_amount,
@@ -2373,6 +2432,8 @@ pub fn generate_held_item_java(
         } else { "" };
         let sneak_guard = if placement.requires_sneaking {
             "if (player == null || !player.isShiftKeyDown()) return InteractionResult.PASS;\n"
+        } else if placement.requires_not_sneaking {
+            "if (player == null || player.isShiftKeyDown()) return InteractionResult.PASS;\n"
         } else { "" };
         let consume = if placement.consumes_item {
             format!("            stack.shrink({});\n", placement.consume_count)
@@ -2974,6 +3035,60 @@ mod tests {
         assert!(generated.contains("heldState.putInt(\"characters_data\", heldValue)"));
         assert!(generated.contains("player.tickCount % 5 == 0"));
         assert!(generated.contains("heldState.getBoolean(\"cycling_style\")"));
+    }
+
+    #[test]
+    fn compiled_block_use_guard_preserves_both_sneaking_polarities() {
+        use crate::bytecode::{ClassFile, ConstantPoolEntry, decode_instructions};
+
+        let mut pool = vec![None; 13];
+        pool[1] = Some(ConstantPoolEntry::Utf8("net/minecraft/entity/player/EntityPlayer".into()));
+        pool[2] = Some(ConstantPoolEntry::Class { name_index: 1 });
+        pool[3] = Some(ConstantPoolEntry::Utf8("isSneaking".into()));
+        pool[4] = Some(ConstantPoolEntry::Utf8("()Z".into()));
+        pool[5] = Some(ConstantPoolEntry::NameAndType { name_index: 3, descriptor_index: 4 });
+        pool[6] = Some(ConstantPoolEntry::Methodref { class_index: 2, name_and_type_index: 5 });
+        pool[7] = Some(ConstantPoolEntry::Utf8("net/minecraft/world/World".into()));
+        pool[8] = Some(ConstantPoolEntry::Class { name_index: 7 });
+        pool[9] = Some(ConstantPoolEntry::Utf8("setBlockState".into()));
+        pool[10] = Some(ConstantPoolEntry::Utf8("()Z".into()));
+        pool[11] = Some(ConstantPoolEntry::NameAndType { name_index: 9, descriptor_index: 10 });
+        pool[12] = Some(ConstantPoolEntry::Methodref { class_index: 8, name_and_type_index: 11 });
+        let class = ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 0,
+            this_class: 2,
+            super_class: 0,
+            interfaces: vec![],
+            constant_pool: pool,
+            fields: vec![],
+            methods: vec![],
+            attributes: vec![],
+            bootstrap_methods: vec![],
+        };
+
+        let sneaking_branch = decode_instructions(&[
+            0x2b, 0xb6, 0x00, 0x06,
+            0x99, 0x00, 0x07,
+            0x2b, 0xb6, 0x00, 0x0c,
+            0xb1
+        ]).expect("decode sneak-required placement");
+        assert_eq!(
+            compiled_block_use_sneak_requirement(&class, &sneaking_branch),
+            Some((true, false))
+        );
+
+        let not_sneaking_branch = decode_instructions(&[
+            0x2b, 0xb6, 0x00, 0x06,
+            0x9a, 0x00, 0x07,
+            0x2b, 0xb6, 0x00, 0x0c,
+            0xb1
+        ]).expect("decode non-sneak placement");
+        assert_eq!(
+            compiled_block_use_sneak_requirement(&class, &not_sneaking_branch),
+            Some((false, true))
+        );
     }
 
     #[test]
