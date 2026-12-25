@@ -109,6 +109,13 @@ fn stack_method_regex() -> &'static Regex {
     ).expect("legacy ItemStack method-alias regex"))
 }
 
+fn stack_full_equality_static_call_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| Regex::new(
+        r"\b(?:net\.minecraft\.item\.)?ItemStack\s*\.\s*areItemStacksEqual\s*\("
+    ).expect("legacy ItemStack full equality helper regex"))
+}
+
 fn stack_copy_static_call_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| Regex::new(
@@ -664,6 +671,57 @@ fn rewrite_item_stack_damage_setters(
     rewritten
 }
 
+fn rewrite_item_stack_full_equality_calls(
+    source: &mut String,
+    variables: &BTreeSet<String>,
+) -> usize {
+    let mask = code_mask(source);
+    let variable_pattern = Regex::new(
+        r"^(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*$"
+    ).expect("ItemStack equality variable regex");
+    let mut rewrites = Vec::new();
+
+    for full in stack_full_equality_static_call_regex().find_iter(source) {
+        if !is_code_span(&mask, full.start(), full.end()) {
+            continue;
+        }
+        let Some(open) = full.end().checked_sub(1) else { continue };
+        let Ok((arguments, after)) =
+            crate::source::java::extract_balanced(source, open, '(', ')')
+        else {
+            continue;
+        };
+        let arguments = crate::source::java::split_top_level(&arguments, ',');
+        if arguments.len() != 2 {
+            continue;
+        }
+        let left = arguments[0].trim();
+        let right = arguments[1].trim();
+        if !variable_pattern.is_match(left)
+            || !variable_pattern.is_match(right)
+            || !receiver_is_item_stack(left, variables)
+            || !receiver_is_item_stack(right, variables) {
+            // Do not duplicate side-effecting argument evaluation or assume
+            // arbitrary expressions have the same null/empty behavior.
+            continue;
+        }
+
+        rewrites.push((
+            full.start(),
+            after,
+            format!(
+                "net.minecraft.world.item.ItemStack.matches({left}, {right})"
+            ),
+        ));
+    }
+
+    let rewritten = rewrites.len();
+    for (start, end, replacement) in rewrites.into_iter().rev() {
+        source.replace_range(start..end, &replacement);
+    }
+    rewritten
+}
+
 fn rewrite_item_stack_split_calls(source: &mut String, variables: &BTreeSet<String>) -> usize {
     let mask = code_mask(source);
     let mut rewrites = Vec::new();
@@ -723,6 +781,7 @@ pub(crate) fn rewrite_legacy_item_stack_accesses(
     );
     result.rewritten_methods += rewrite_item_stack_split_calls(&mut result.source, &variables);
     result.rewritten_methods += rewrite_item_stack_copy_static_calls(&mut result.source, &variables);
+    result.rewritten_methods += rewrite_item_stack_full_equality_calls(&mut result.source, &variables);
     result.rewritten_methods += rewrite_item_stack_name_setters(&mut result.source, &variables);
     result.rewritten_methods += rewrite_item_stack_damage_setters(
         &mut result.source, &variables, &mut result.helper_methods
@@ -1150,6 +1209,38 @@ mod tests {
         assert!(rewritten.source.contains("stack.split(amount)"));
         assert!(rewritten.source.contains("stack.split(Math.min(2, amount))"));
         assert!(rewritten.source.contains("other.splitStack(amount)"));
+        assert_eq!(rewritten.rewritten_methods, 2);
+    }
+
+    #[test]
+    fn rewrites_full_stack_equality_for_two_typed_itemstack_arguments() {
+        let source = r#"
+            boolean same(ItemStack first, ItemStack second) {
+                return ItemStack.areItemStacksEqual(first, second);
+            }
+            boolean sameQualified(ItemStack first, ItemStack second) {
+                return net.minecraft.item.ItemStack.areItemStacksEqual(first, second);
+            }
+            boolean computed(ItemStack first, ItemStack second) {
+                return ItemStack.areItemStacksEqual(first.copy(), second);
+            }
+            boolean unrelated(ItemStack first, OtherStack other) {
+                return ItemStack.areItemStacksEqual(first, other);
+            }
+        "#;
+        let rewritten = rewrite_legacy_item_stack_accesses(source, &[]);
+        assert_eq!(
+            rewritten.source.matches(
+                "net.minecraft.world.item.ItemStack.matches(first, second)"
+            ).count(),
+            2
+        );
+        assert!(rewritten.source.contains(
+            "ItemStack.areItemStacksEqual(first.copy(), second)"
+        ));
+        assert!(rewritten.source.contains(
+            "ItemStack.areItemStacksEqual(first, other)"
+        ));
         assert_eq!(rewritten.rewritten_methods, 2);
     }
 
