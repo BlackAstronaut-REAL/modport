@@ -116,6 +116,13 @@ fn stack_copy_static_call_regex() -> &'static Regex {
     ).expect("legacy ItemStack static copy helper regex"))
 }
 
+fn stack_name_setter_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| Regex::new(
+        r"(?P<receiver>(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?P<name>setStackDisplayName|func_151001_c|setTranslatableName|func_190924_f)\s*\("
+    ).expect("legacy ItemStack name-setter regex"))
+}
+
 fn stack_split_method_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| Regex::new(
@@ -480,6 +487,57 @@ fn rewrite_item_stack_copy_static_calls(source: &mut String, variables: &BTreeSe
     rewritten
 }
 
+fn rewrite_item_stack_name_setters(source: &mut String, variables: &BTreeSet<String>) -> usize {
+    let mask = code_mask(source);
+    let mut rewrites = Vec::new();
+    for capture in stack_name_setter_regex().captures_iter(source) {
+        let Some(full) = capture.get(0) else { continue };
+        let Some(receiver) = capture.name("receiver") else { continue };
+        let Some(name) = capture.name("name").map(|value| value.as_str()) else { continue };
+        if !is_code_span(&mask, full.start(), full.end())
+            || !receiver_is_item_stack(receiver.as_str(), variables) {
+            continue;
+        }
+
+        // Keep a single argument and evaluate it exactly once. expression_end
+        // balances nested calls and ignores commas inside parentheses or strings.
+        let argument_start = full.end();
+        let argument_end = expression_end(source, argument_start);
+        if argument_end <= argument_start {
+            continue;
+        }
+        let close_paren = skip_space(source, argument_end);
+        if source.as_bytes().get(close_paren) != Some(&b')') {
+            continue;
+        }
+        let argument = source[argument_start..argument_end].trim();
+        if argument.is_empty() {
+            continue;
+        }
+
+        let component_factory = match name {
+            "setStackDisplayName" | "func_151001_c" => "literal",
+            "setTranslatableName" | "func_190924_f" => "translatable",
+            _ => continue,
+        };
+        rewrites.push((
+            full.start(),
+            close_paren + 1,
+            format!(
+                "{}.setHoverName(net.minecraft.network.chat.Component::{}({argument}))",
+                receiver.as_str(),
+                component_factory
+            ),
+        ));
+    }
+
+    let rewritten = rewrites.len();
+    for (start, end, replacement) in rewrites.into_iter().rev() {
+        source.replace_range(start..end, &replacement);
+    }
+    rewritten
+}
+
 fn rewrite_item_stack_split_calls(source: &mut String, variables: &BTreeSet<String>) -> usize {
     let mask = code_mask(source);
     let mut rewrites = Vec::new();
@@ -537,6 +595,7 @@ pub(crate) fn rewrite_legacy_item_stack_accesses(
     result.rewritten_methods += rewrite_item_stack_method_calls(&mut result.source, &variables);
     result.rewritten_methods += rewrite_item_stack_split_calls(&mut result.source, &variables);
     result.rewritten_methods += rewrite_item_stack_copy_static_calls(&mut result.source, &variables);
+    result.rewritten_methods += rewrite_item_stack_name_setters(&mut result.source, &variables);
     result
 }
 
@@ -690,6 +749,36 @@ mod tests {
         assert!(rewritten.source.contains("stack.has(net.minecraft.core.component.DataComponents.CUSTOM_DATA)"));
         assert!(rewritten.source.contains("stack.getDamageValue()"));
         assert!(rewritten.source.contains("stack.getOrDefault(net.minecraft.core.component.DataComponents.CUSTOM_DATA, net.minecraft.world.item.component.CustomData.EMPTY).copyTag().getInt(\"limit\")"));
+    }
+
+    #[test]
+    fn rewrites_literal_and_translatable_stack_name_setters() {
+        let source = r#"
+            ItemStack setLiteral(ItemStack stack, String label, int mode) {
+                return stack.setStackDisplayName("Mode " + mode + " " + label);
+            }
+            ItemStack setTranslated(ItemStack stack, String key) {
+                return stack.func_190924_f(key);
+            }
+            ItemStack setLiteralSrg(ItemStack stack, String label) {
+                return stack.func_151001_c(label);
+            }
+            ItemStack unrelated(OtherStack other, String label) {
+                return other.setStackDisplayName(label);
+            }
+        "#;
+        let rewritten = rewrite_legacy_item_stack_accesses(source, &[]);
+        assert!(rewritten.source.contains(
+            "stack.setHoverName(net.minecraft.network.chat.Component::literal(\"Mode \" + mode + \" \" + label))"
+        ));
+        assert!(rewritten.source.contains(
+            "stack.setHoverName(net.minecraft.network.chat.Component::translatable(key))"
+        ));
+        assert!(rewritten.source.contains(
+            "stack.setHoverName(net.minecraft.network.chat.Component::literal(label))"
+        ));
+        assert!(rewritten.source.contains("other.setStackDisplayName(label)"));
+        assert_eq!(rewritten.rewritten_methods, 3);
     }
 
     #[test]
