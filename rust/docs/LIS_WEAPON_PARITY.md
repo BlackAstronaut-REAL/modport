@@ -123,3 +123,9 @@ Owner-linked minion callbacks and summon replacement no longer depend on the pla
 Tracked-item minions also now retain the base `EntityMinion.isStillHoldingItem` behavior: on the server owner tick, a minion with a tracked summon item is discarded once that item is no longer present in the owner's main inventory or offhand. This applies to non-command follower minions as well as the command-minion path.
 
 Minion target validation now mirrors LIS `EntityMinion.validateTarget`: it rejects generated `EntityImmaterial` descendants, the owner itself, dead/removed entities, creative/spectator players, same-owner `OwnableEntity` pets, and other owner-tagged minions. The modern owner check uses `OwnableEntity.getOwnerUUID()`.
+
+
+## Item lifecycle stack-consumption follow-up
+
+Source and compiled item callbacks now preserve constant stack-consumption amounts across right-click use, finish-use, and block-use handlers, including calls delegated through private helper methods. Generated NeoForge adapters emit the recovered count instead of unconditionally shrinking one item. Conflicting literal counts or runtime-computed amounts remain conservative and use the existing single-item fallback; they are not treated as exact recovery. Regression fixtures cover delegated right-click consumption of five items, compiled right-click consumption of three, finish-use consumption of two, and block-use consumption of four.
+

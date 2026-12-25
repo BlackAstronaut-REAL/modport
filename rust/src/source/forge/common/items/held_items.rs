@@ -41,6 +41,8 @@ pub struct LegacyHeldItemPlan {
     pub use_toggle_default_value: Option<bool>,
     /// Right-click interactions that consume or damage the held stack.
     pub use_consumes_item: bool,
+    /// Constant number consumed by right-click use; runtime-computed amounts fall back to one.
+    pub use_consume_count: u32,
     pub use_damage_amount: u32,
     /// Integer mode state stored on the held stack and shown in its tooltip.
     pub use_integer_mode_tag: Option<String>,
@@ -54,6 +56,8 @@ pub struct LegacyHeldItemPlan {
     pub finish_effect_duration_ticks: u32,
     pub finish_effect_amplifier: u32,
     pub finish_consumes_item: bool,
+    /// Constant number consumed when finishing use; runtime-computed amounts fall back to one.
+    pub finish_consume_count: u32,
     pub warnings: Vec<String>,
 }
 
@@ -63,6 +67,8 @@ pub struct LegacyItemBlockPlacement {
     pub place_adjacent_to_clicked_face: bool,
     pub require_air: bool,
     pub consumes_item: bool,
+    /// Constant number consumed by this block interaction; runtime-computed amounts fall back to one.
+    pub consume_count: u32,
     pub damage_amount: u32,
 }
 
@@ -194,6 +200,43 @@ fn legacy_registered_block_for_field<'a>(
     })
 }
 
+
+fn source_has_stack_consumption(body: &str) -> bool {
+    Regex::new(
+        r"(?is)(?:func_190918_g|shrink)\s*\(|\.stackSize\s*(?:--|-=)"
+    ).ok().is_some_and(|pattern| pattern.is_match(body))
+}
+
+fn source_stack_consume_count(body: &str) -> Option<u32> {
+    let mut amounts = BTreeSet::<u32>::new();
+    let mut call_count = 0usize;
+    let shrink = Regex::new(
+        r"(?is)(?:func_190918_g|shrink)\s*\(\s*([^)]+?)\s*\)"
+    ).ok()?;
+    for capture in shrink.captures_iter(body) {
+        call_count += 1;
+        let Some(amount) = capture.get(1).and_then(|value| value.as_str().trim().parse::<u32>().ok())
+            .filter(|value| (1..=1024).contains(value)) else {
+                return None;
+            };
+        amounts.insert(amount);
+    }
+    let mut field_count = 0usize;
+    let stack_size = Regex::new(
+        r"(?is)\.stackSize\s*(--|-=\\s*(\d+))"
+    ).ok()?;
+    for capture in stack_size.captures_iter(body) {
+        field_count += 1;
+        let amount = capture.get(2)
+            .and_then(|value| value.as_str().parse::<u32>().ok())
+            .unwrap_or(1);
+        if !(1..=1024).contains(&amount) { return None; }
+        amounts.insert(amount);
+    }
+    if call_count + field_count == 0 || amounts.len() != 1 { return None; }
+    Some(*amounts.iter().next().expect("one consume count"))
+}
+
 fn source_item_block_placement(
     source: &str,
     blocks: &[crate::source::forge::common::blocks::source::BlockSource],
@@ -224,9 +267,8 @@ fn source_item_block_placement(
             || body.contains("func_177972_a");
         let require_air = Regex::new(r"(?is)\b(?:isAirBlock|isEmptyBlock|isAir)\s*\(")
             .ok().is_some_and(|pattern| pattern.is_match(&body));
-        let consumes_item = Regex::new(
-            r"(?is)(?:func_190918_g|shrink)\s*\(\s*1\s*\)|\.stackSize\s*(?:--|-=\s*1)"
-        ).ok().is_some_and(|pattern| pattern.is_match(&body));
+        let consumes_item = source_has_stack_consumption(&body);
+        let consume_count = source_stack_consume_count(&body).unwrap_or(1);
         let damage_amount = Regex::new(
             r"(?is)(?:damageItem|func_77972_a|attemptDamageItem)\s*\(\s*(\d+)"
         ).ok().and_then(|pattern| pattern.captures(&body))
@@ -252,6 +294,7 @@ fn source_item_block_placement(
             place_adjacent_to_clicked_face,
             require_air,
             consumes_item,
+            consume_count,
             damage_amount,
         });
     }
@@ -346,9 +389,8 @@ fn source_held_plan_with_blocks(
         .and_then(|capture| capture.get(1)).and_then(|value| value.as_str().parse().ok()).unwrap_or(0);
     let finish_effect_amplifier = finish_effect_values.as_ref()
         .and_then(|capture| capture.get(2)).and_then(|value| value.as_str().parse().ok()).unwrap_or(0);
-    let finish_consumes_item = Regex::new(
-        r"(?is)(?:func_190918_g|shrink)\s*\(\s*1\s*\)|\.stackSize\s*(?:--|-=\s*1)"
-    ).ok().is_some_and(|pattern| pattern.is_match(&finish_body));
+    let finish_consumes_item = source_has_stack_consumption(&finish_body);
+    let finish_consume_count = source_stack_consume_count(&finish_body).unwrap_or(1);
     let finish_behavior = finish_effect_field.is_some() || finish_consumes_item;
     let use_sound = sound_call(&use_body);
     let use_requires_bar_hidden = Regex::new(
@@ -405,9 +447,8 @@ fn source_held_plan_with_blocks(
         )).ok()?;
         toggle.is_match(&use_body).then_some(tag.to_owned())
     }));
-    let use_consumes_item = Regex::new(
-        r"(?is)(?:func_190918_g|shrink)\s*\(\s*1\s*\)|\.stackSize\s*(?:--|-=\\s*1)"
-    ).ok().is_some_and(|pattern| pattern.is_match(&use_body));
+    let use_consumes_item = source_has_stack_consumption(&use_body);
+    let use_consume_count = source_stack_consume_count(&use_body).unwrap_or(1);
     let use_damage_amount = Regex::new(
         r"(?is)(?:damageItem|func_77972_a|attemptDamageItem)\s*\(\s*(\d+)"
     ).ok().and_then(|pattern| pattern.captures(&use_body))
@@ -505,6 +546,7 @@ fn source_held_plan_with_blocks(
         use_toggle_boolean_tag,
         use_toggle_default_value,
         use_consumes_item,
+        use_consume_count,
         use_damage_amount,
         use_integer_mode_tag,
         use_integer_mode_step,
@@ -515,6 +557,7 @@ fn source_held_plan_with_blocks(
         finish_effect_duration_ticks,
         finish_effect_amplifier,
         finish_consumes_item,
+        finish_consume_count,
         warnings,
     })
 }
@@ -760,11 +803,13 @@ fn compiled_item_block_placement(
         }
     }
     if !set_block_state { return None; }
+    let consume_count = compiled_stack_consume_count(class, &bodies).unwrap_or(1);
     Some(LegacyItemBlockPlacement {
         block_registry_name: block?,
         place_adjacent_to_clicked_face: adjacent,
         require_air,
         consumes_item,
+        consume_count,
         damage_amount,
     })
 }
@@ -904,6 +949,37 @@ fn compiled_item_string_constant_before(
     })
 }
 
+
+fn compiled_stack_consume_count(
+    class: &ClassFile,
+    bodies: &[Vec<crate::bytecode::Instruction>],
+) -> Option<u32> {
+    let mut amounts = BTreeSet::<u32>::new();
+    let mut calls = 0usize;
+    for instructions in bodies {
+        for (index, instruction) in instructions.iter().enumerate() {
+            let Some((_, name, descriptor)) = compiled_item_member_ref(class, instruction) else {
+                continue;
+            };
+            if !matches!(name.as_str(), "func_190918_g" | "shrink")
+                || !descriptor.ends_with("(I)V") {
+                continue;
+            }
+            calls += 1;
+            let Some(amount) = index.checked_sub(1)
+                .and_then(|previous| instructions.get(previous))
+                .and_then(|previous| int_constant(class, previous))
+                .and_then(|value| u32::try_from(value).ok())
+                .filter(|value| (1..=1024).contains(value)) else {
+                    return None;
+                };
+            amounts.insert(amount);
+        }
+    }
+    if calls == 0 || amounts.len() != 1 { return None; }
+    Some(*amounts.iter().next().expect("one consume count"))
+}
+
 fn compiled_item_stack_mode_state(
     class: &ClassFile,
     bodies: &[Vec<crate::bytecode::Instruction>],
@@ -1040,6 +1116,7 @@ fn compiled_held_plan_with_blocks(
             matches!(name.as_str(), "func_190918_g" | "shrink")
         })
     });
+    let finish_consume_count = compiled_stack_consume_count(class, &finish_helper_bodies).unwrap_or(1);
     let held_instructions = held_method.and_then(|method| method.code.as_ref())
         .and_then(|code| decode_instructions(&code.code).ok()).unwrap_or_default();
     let held_effect_field = held_instructions.iter().find_map(|instruction| {
@@ -1088,6 +1165,7 @@ fn compiled_held_plan_with_blocks(
         warnings.push("Compiled IHeldTick implementation was found, but its heldTick SoundInit reference was not recovered.".to_owned());
     }
     let use_consumes_item = helper_consumes_item;
+    let use_consume_count = compiled_stack_consume_count(class, &use_helper_bodies).unwrap_or(1);
     let use_damage_amount = use_helper_bodies.iter().find_map(|instructions| {
         instructions.iter().enumerate().find_map(|(index, instruction)| {
             let called = compiled_item_member_ref(class, instruction).map(|(_, name, _)| name);
@@ -1138,6 +1216,7 @@ fn compiled_held_plan_with_blocks(
         use_toggle_boolean_tag: held_effect_tag,
         use_toggle_default_value: None,
         use_consumes_item,
+        use_consume_count,
         use_damage_amount,
         use_integer_mode_tag,
         use_integer_mode_step,
@@ -1148,6 +1227,7 @@ fn compiled_held_plan_with_blocks(
         finish_effect_duration_ticks,
         finish_effect_amplifier,
         finish_consumes_item,
+        finish_consume_count,
         warnings,
     })
 }
@@ -1724,8 +1804,8 @@ pub fn generate_held_item_java(
             use_state_call.push_str("            stack.set(DataComponents.CUSTOM_DATA, CustomData.of(customData));\n");
         }
         let consume_call = if plan.use_consumes_item {
-            "                stack.shrink(1);\n"
-        } else { "" };
+            format!("                stack.shrink({});\n", plan.use_consume_count)
+        } else { String::new() };
         let damage_call = if plan.use_damage_amount > 0 {
             format!(
                 "                stack.hurtAndBreak({}, player, LivingEntity.getSlotForHand(hand));\n",
@@ -1760,7 +1840,9 @@ pub fn generate_held_item_java(
         let air_guard = if placement.require_air {
             "if (!level.isEmptyBlock(target)) return InteractionResult.PASS;\n"
         } else { "" };
-        let consume = if placement.consumes_item { "            stack.shrink(1);\n" } else { "" };
+        let consume = if placement.consumes_item {
+            format!("            stack.shrink({});\n", placement.consume_count)
+        } else { String::new() };
         let damage = if placement.damage_amount > 0 {
             format!(
                 "            if (player == null) return InteractionResult.PASS;\n            stack.hurtAndBreak({}, player, LivingEntity.getSlotForHand(context.getHand()));\n",
@@ -1791,8 +1873,8 @@ pub fn generate_held_item_java(
             plan.finish_effect_amplifier
         )).unwrap_or_default();
     let finish_consume_call = if plan.finish_consumes_item {
-        "            stack.shrink(1);\n"
-    } else { "" };
+        format!("            stack.shrink({});\n", plan.finish_consume_count)
+    } else { String::new() };
     let finish_using_item_method = if !finish_effect_call.is_empty() || !finish_consume_call.is_empty() {
         format!(r#"
     @Override
@@ -2271,7 +2353,7 @@ mod tests {
                     0x2c, 0xb6, 0x00, 0x1c,       // BlockPos.offset
                     0x2b, 0x2c, 0xb6, 0x00, 0x20, // World.isAirBlock
                     0x2b, 0x2c, 0xb2, 0x00, 0x10, 0x04, 0xb6, 0x00, 0x16, // setBlockState
-                    0x2d, 0x04, 0xb6, 0x00, 0x26, // stack.shrink(1)
+                    0x2d, 0x07, 0xb6, 0x00, 0x26, // stack.shrink(1)
                     0xb1,
                 ]),
             ],
@@ -2292,6 +2374,7 @@ mod tests {
         assert!(placement.place_adjacent_to_clicked_face);
         assert!(placement.require_air);
         assert!(placement.consumes_item);
+        assert_eq!(placement.consume_count, 4);
     }
 
     #[test]
@@ -2341,7 +2424,7 @@ mod tests {
                 method("consumeMode", vec![
                     0x2a, 0xb6, 0x00, 0x0c, // player.isSneaking()
                     0x99, 0x00, 0x08,       // false skips the use action
-                    0x2a, 0x04, 0xb6, 0x00, 0x12, 0xb1, // stack.shrink(1)
+                    0x2a, 0x06, 0xb6, 0x00, 0x12, 0xb1, // stack.shrink(1)
                 ]),
             ],
             attributes: Vec::new(),
@@ -2352,11 +2435,12 @@ mod tests {
         ).expect("compiled item use helper should produce a held-item plan");
         assert!(plan.use_requires_sneaking);
         assert!(plan.use_consumes_item);
+        assert_eq!(plan.use_consume_count, 3);
         let generated = generate_held_item_java(
             "com.example", "HeldCompiledHelper", &plan, &[]
         );
         assert!(generated.contains("&& player.isShiftKeyDown()"));
-        assert!(generated.contains("stack.shrink(1)"));
+        assert!(generated.contains("stack.shrink(3)"));
 
         let mut non_sneak_gated = class.clone();
         non_sneak_gated.methods[1].code.as_mut().unwrap().code[4] = 0x9a;
@@ -2401,7 +2485,7 @@ mod tests {
             fields: Vec::new(),
             methods: vec![
                 method("onItemUseFinish", vec![0x2a, 0xb7, 0x00, 0x06, 0xb1]),
-                method("consumeFinish", vec![0x2a, 0x04, 0xb6, 0x00, 0x0c, 0xb1]),
+                method("consumeFinish", vec![0x2a, 0x05, 0xb6, 0x00, 0x0c, 0xb1]),
             ],
             attributes: Vec::new(),
             bootstrap_methods: Vec::new(),
@@ -2410,11 +2494,12 @@ mod tests {
             &class, "finish_helper", "ItemFinishHelper", &BTreeSet::new()
         ).expect("compiled finish callback should preserve helper-delegated consumption");
         assert!(plan.finish_consumes_item);
+        assert_eq!(plan.finish_consume_count, 2);
         let generated = generate_held_item_java(
             "com.example", "HeldFinishHelper", &plan, &[]
         );
         assert!(generated.contains("ItemStack finishUsingItem(ItemStack stack"));
-        assert!(generated.contains("stack.shrink(1)"));
+        assert!(generated.contains("stack.shrink(2)"));
     }
 
     #[test]
@@ -2422,8 +2507,13 @@ mod tests {
         let source = r#"
             public class ItemStoredEssence extends Item {
                 public ActionResult<ItemStack> onItemRightClick(World world, EntityPlayer player, EnumHand hand) {
-                    increaseEssence(player.getHeldItem(hand));
+                    ItemStack stack = player.getHeldItem(hand);
+                    increaseEssence(stack);
+                    consumeFive(stack);
                     return ActionResult.SUCCESS;
+                }
+                private void consumeFive(ItemStack stack) {
+                    stack.shrink(5);
                 }
                 private void increaseEssence(ItemStack stack) {
                     NBTTagCompound data = stack.getTagCompound();
@@ -2437,6 +2527,8 @@ mod tests {
         ).expect("the public item callback delegates its stack update to a private helper");
         assert_eq!(plan.use_integer_mode_tag.as_deref(), Some("essence"));
         assert_eq!(plan.use_integer_mode_step, 1);
+        assert!(plan.use_consumes_item);
+        assert_eq!(plan.use_consume_count, 5);
     }
 
     #[test]
