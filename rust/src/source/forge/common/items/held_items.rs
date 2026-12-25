@@ -2625,7 +2625,7 @@ mod tests {
             }
         "#;
         assert_eq!(
-            source_tick_boolean_guard(body, None).unwrap(),
+            source_tick_boolean_guard(body, None, Some("charges")).unwrap(),
             Some(("cycling_style".to_owned(), false))
         );
     }
