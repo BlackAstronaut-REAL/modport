@@ -132,7 +132,7 @@ public final class CombatDamage {{
             result.markMissed();
             return result;
         }}
-        DamageResult applied = dealTrueDamage(result, attacker, target, amount, damageClasses);
+        DamageResult applied = dealTrueDamage(result, attacker, target, amount, damageClasses, true);
         if (applied.didSuccessfulHit()) {{
             {player_life_post_damage_hooks}
         }}
@@ -152,6 +152,13 @@ public final class CombatDamage {{
 
     private static DamageResult dealTrueDamage(
         DamageResult result, Entity attacker, LivingEntity target, float amount, Collection<String> damageClasses
+    ) {{
+        return dealTrueDamage(result, attacker, target, amount, damageClasses, false);
+    }}
+
+    private static DamageResult dealTrueDamage(
+        DamageResult result, Entity attacker, LivingEntity target, float amount,
+        Collection<String> damageClasses, boolean hitReactionsAlreadyHandled
     ) {{
         if (target != null && attacker != null
             && target.getPersistentData().contains("modport_legacy_conditional_damage_owner_only")) {{
@@ -210,6 +217,13 @@ public final class CombatDamage {{
         if (result.wasHitMissed() || amount <= 0.0F) {{
             result.markMissed();
             return result;
+        }}
+        // IMaxAttack invokes held-item and hotbar hit callbacks for every player
+        // true-damage hit, including fixed and potion damage. Max-health damage
+        // has already dispatched them before death-save/charge checks.
+        if (!hitReactionsAlreadyHandled && target instanceof Player player) {{
+            LegacyMaxAttackCallbacks.onMaxHealthHit(player, attacker, amount);
+            LegacyMinionHooks.onMaxHealthHit(player, attacker);
         }}
 
         Holder<DamageType> type = target.level().registryAccess()

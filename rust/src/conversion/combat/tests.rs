@@ -489,6 +489,25 @@ mod tests {
     }
 
     #[test]
+    fn fixed_and_potion_true_damage_dispatch_player_hit_reactions_once() {
+        let java = generate_combat_damage_java("com.example.ported", "ported");
+        assert!(java.contains("dealTrueDamage(result, attacker, target, amount, damageClasses, true)"));
+        assert!(java.contains("return dealTrueDamage(result, attacker, target, amount, damageClasses, false)"));
+        assert!(java.contains("Collection<String> damageClasses, boolean hitReactionsAlreadyHandled"));
+        let dispatch = java.split("if (!hitReactionsAlreadyHandled && target instanceof Player player)")
+            .nth(1).unwrap()
+            .split("Holder<DamageType> type").next().unwrap();
+        assert!(dispatch.contains("LegacyMaxAttackCallbacks.onMaxHealthHit(player, attacker, amount)"));
+        assert!(dispatch.contains("LegacyMinionHooks.onMaxHealthHit(player, attacker)"));
+        assert_eq!(java.matches("LegacyMaxAttackCallbacks.onMaxHealthHit(player, attacker, amount)").count(), 2);
+        assert_eq!(java.matches("LegacyMinionHooks.onMaxHealthHit(player, attacker)").count(), 2);
+        assert!(java.contains("return dealTrueDamage(result, attacker, target, potionDecision.amount(), classifications)"));
+        let max_health_call = java.find("dealTrueDamage(result, attacker, target, amount, damageClasses, true)").unwrap();
+        let fixed_dispatch = java.find("if (!hitReactionsAlreadyHandled && target instanceof Player player)").unwrap();
+        assert!(max_health_call < fixed_dispatch);
+    }
+
+    #[test]
     fn generated_combat_runtime_applies_affine_legacy_hit_effects() {
         let java = generate_combat_damage_java("com.example.ported", "ported");
         assert!(java.contains("modport_legacy_hit_effect_multiplier"));
