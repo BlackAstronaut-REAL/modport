@@ -734,13 +734,13 @@ mod tests {
                     class ItemDuskOfEternity extends ItemSword implements IHitReactive, IPotionReactive {
                         private int getMode(ItemStack stack) {
                             if (!stack.hasTagCompound()) stack.setTagCompound(new NBTTagCompound());
-                            return stack.getTagCompound().getInteger("mode_data");
+                            return stack.getTagCompound().func_74762_e("mode_data");
                         }
                         private boolean isPaired(EntityLivingBase player, EnumHand other) {
-                            return player.getHeldItem(other).getItem() instanceof ItemDawnOfEternity;
+                            return player.func_184586_b(other).func_77973_b() instanceof ItemDawnOfEternity;
                         }
                         private boolean isBadPotion(Potion potion) {
-                            return potion.isBadEffect() || potion instanceof PotionBasic
+                            return potion.func_76398_f() || potion instanceof PotionBasic
                                 && ((PotionBasic)potion).negativeLostEffect();
                         }
                         public void potionAddReaction(EntityPlayer player, ItemStack stack, EnumHand hand,
@@ -748,11 +748,11 @@ mod tests {
                             if (hand == EnumHand.OFF_HAND) {
                                 if (this.getMode(stack) == 0) {
                                     if (this.isPaired(player, EnumHand.MAIN_HAND)) {
-                                        Potion newPotion = newEffect.getPotion();
+                                        Potion newPotion = newEffect.func_188419_a();
                                         if (this.isBadPotion(newPotion)) {
                                             List<Potion> removed = new ArrayList();
-                                            for(PotionEffect effect : player.getActivePotionEffects()) {
-                                                Potion potion = effect.getPotion();
+                                            for(PotionEffect effect : player.func_70651_bq()) {
+                                                Potion potion = effect.func_188419_a();
                                                 if (this.isBadPotion(potion)) removed.add(potion);
                                             }
                                             if (!removed.isEmpty()) {
