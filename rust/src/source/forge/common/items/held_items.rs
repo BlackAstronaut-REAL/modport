@@ -322,29 +322,59 @@ fn source_inventory_tick_plan(source: &str) -> Option<LegacyInventoryTickPlan> {
     source_tick_state_plan_from_body(&body)
 }
 
-fn source_tick_boolean_guard(body: &str, mutated_boolean_tag: Option<&str>) -> Option<(String, bool)> {
-    let if_pattern = Regex::new(r"(?is)\bif\s*\(").ok()?;
+fn source_tick_boolean_guard(
+    body: &str,
+    mutated_boolean_tag: Option<&str>,
+) -> Result<Option<(String, bool)>, ()> {
+    let if_pattern = Regex::new(r"(?is)\\bif\\s*\\(").map_err(|_| ())?;
     let read_pattern = Regex::new(
-        r#"(?is)(?:func_74767_n|getBoolean)\s*\(\s*"([^"]+)"\s*\)"#
-    ).ok()?;
+        r#"( ?is)(?:func_74767_n|getBoolean)\\s*\\(\\s*"([^"]+)"\\s*\\)"#
+    ).map_err(|_| ())?;
+    let call_pattern = Regex::new(r"(?is)(?:func_74767_n|getBoolean)\\s*\\(")
+        .map_err(|_| ())?;
     let negated_pattern = Regex::new(
-        r#"(?is)!\s*(?:[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*)?(?:func_74767_n|getBoolean)\s*\(\s*"([^"]+)"\s*\)"#
-    ).ok()?;
+        r#"( ?is)!\\s*(?:[A-Za-z_$][A-Za-z0-9_$.]*\\s*\\.\\s*)?(?:func_74767_n|getBoolean)\\s*\\(\\s*"([^"]+)"\\s*\\)"#
+    ).map_err(|_| ())?;
+
+    // Do not infer an unconditional mutation when a read-only boolean gate
+    // exists but its tag or control-flow shape cannot be represented.
+    let all_calls = call_pattern.find_iter(body).count();
+    let reads = read_pattern.captures_iter(body).collect::<Vec<_>>();
+    if all_calls != reads.len() {
+        return Err(());
+    }
+    let relevant_tags = reads
+        .iter()
+        .filter_map(|capture| capture.get(1).map(|value| value.as_str().to_owned()))
+        .filter(|tag| mutated_boolean_tag != Some(tag.as_str()))
+        .collect::<BTreeSet<_>>();
+    if relevant_tags.is_empty() {
+        return Ok(None);
+    }
+    if relevant_tags.iter().any(|tag| tag.is_empty() || tag.len() > 64) {
+        return Err(());
+    }
 
     let mut guards = BTreeSet::<(String, bool)>::new();
     for found in if_pattern.find_iter(body) {
-        let Some(open) = found.end().checked_sub(1) else { continue; };
-        let Ok((condition, condition_end)) =
-            crate::source::java::extract_balanced(body, open, '(', ')') else {
-                continue;
-            };
-        let reads = read_pattern.captures_iter(&condition).collect::<Vec<_>>();
-        if reads.is_empty() { continue; }
-        if reads.len() != 1 || condition.contains("||") { return None; }
-
-        let tag = reads[0].get(1)?.as_str().to_owned();
-        if tag.is_empty() || tag.len() > 64 || mutated_boolean_tag == Some(tag.as_str()) {
+        let Some(open) = found.end().checked_sub(1) else { return Err(()); };
+        let (condition, condition_end) =
+            crate::source::java::extract_balanced(body, open, '(', ')')
+                .map_err(|_| ())?;
+        let condition_reads = read_pattern.captures_iter(&condition).collect::<Vec<_>>();
+        if condition_reads.is_empty() {
             continue;
+        }
+        if condition_reads.len() != 1 || condition.contains("||") {
+            return Err(());
+        }
+
+        let tag = condition_reads[0].get(1).ok_or(())?.as_str().to_owned();
+        if mutated_boolean_tag == Some(tag.as_str()) {
+            continue;
+        }
+        if tag.is_empty() || tag.len() > 64 {
+            return Err(());
         }
         let negated = negated_pattern.captures(&condition)
             .and_then(|capture| capture.get(1))
@@ -352,13 +382,12 @@ fn source_tick_boolean_guard(body: &str, mutated_boolean_tag: Option<&str>) -> O
         let condition_is_true_when_tag = !negated;
         let branch = body[condition_end..].trim_start();
         let branch_returns = if branch.starts_with('{') {
-            crate::source::java::extract_balanced(branch, 0, '{', '}')
-                .ok()
-                .is_some_and(|(contents, _)| {
-                    let contents = contents.trim_start();
-                    contents.starts_with("return ") || contents.starts_with("return;")
-                        || contents.starts_with("throw ")
-                })
+            let (contents, _) =
+                crate::source::java::extract_balanced(branch, 0, '{', '}')
+                    .map_err(|_| ())?;
+            let contents = contents.trim_start();
+            contents.starts_with("return ") || contents.starts_with("return;")
+                || contents.starts_with("throw ")
         } else {
             branch.starts_with("return ") || branch.starts_with("return;")
                 || branch.starts_with("throw ")
@@ -370,14 +399,23 @@ fn source_tick_boolean_guard(body: &str, mutated_boolean_tag: Option<&str>) -> O
         };
         guards.insert((tag, required_value));
     }
-    if guards.len() == 1 { guards.into_iter().next() } else { None }
+
+    if relevant_tags.iter().any(|tag|
+        !guards.iter().any(|(guard_tag, _)| guard_tag == tag)) {
+        return Err(());
+    }
+    if guards.len() == 1 {
+        Ok(guards.into_iter().next())
+    } else {
+        Err(())
+    }
 }
 
 fn source_tick_state_plan_from_body(body: &str) -> Option<LegacyInventoryTickPlan> {
     let (boolean_tag, boolean_default, _) = crate::conversion::projectiles::recover_boolean_mode_toggle(body);
     let (integer_tag, integer_step, integer_wrap) = crate::conversion::projectiles::recover_integer_mode_step(body);
     if boolean_tag.is_none() && integer_tag.is_none() { return None; }
-    let required_boolean_guard = source_tick_boolean_guard(body, boolean_tag.as_deref());
+    let required_boolean_guard = source_tick_boolean_guard(body, boolean_tag.as_deref()).ok()?;
 
     let mut interval_ticks = 1u32;
     let mut requires_player = false;
@@ -960,8 +998,9 @@ fn compiled_tick_boolean_guard(
     class: &ClassFile,
     instructions: &[Instruction],
     mutated_boolean_tag: Option<&str>,
-) -> Option<(String, bool)> {
+) -> Result<Option<(String, bool)>, ()> {
     let mut guards = BTreeSet::<(String, bool)>::new();
+    let mut found_relevant_read = false;
     for (index, instruction) in instructions.iter().enumerate() {
         if !matches!(instruction.opcode, 0xb6..=0xb9) || instruction.operands.len() < 2 {
             continue;
@@ -982,15 +1021,19 @@ fn compiled_tick_boolean_guard(
                 ConstantValue::String(value) => Some(value),
                 _ => class.string_constant(constant_index).map(str::to_owned),
             }
-        })?;
-        if tag.is_empty() || tag.len() > 64 || mutated_boolean_tag == Some(tag.as_str()) {
+        }).ok_or(())?;
+        if mutated_boolean_tag == Some(tag.as_str()) {
             continue;
         }
-        let Some(branch) = instructions.get(index + 1) else { continue; };
+        if tag.is_empty() || tag.len() > 64 {
+            return Err(());
+        }
+        found_relevant_read = true;
+        let branch = instructions.get(index + 1).ok_or(())?;
         let mut required_value = match branch.opcode {
             0x99 => true,
             0x9a => false,
-            _ => continue,
+            _ => return Err(()),
         };
         // A conditional that skips an immediate return gates the action after
         // the return, so that path requires the opposite boolean value.
@@ -1000,7 +1043,14 @@ fn compiled_tick_boolean_guard(
         }
         guards.insert((tag, required_value));
     }
-    if guards.len() == 1 { guards.into_iter().next() } else { None }
+    if !found_relevant_read {
+        return Ok(None);
+    }
+    if guards.len() == 1 {
+        Ok(guards.into_iter().next())
+    } else {
+        Err(())
+    }
 }
 
 fn compiled_inventory_tick_plan(
@@ -1042,7 +1092,7 @@ fn compiled_inventory_tick_plan(
     let integer_tag = written.intersection(&read).next().cloned();
     let boolean_tag = compiled_boolean_tag(class, method, method);
     let required_boolean_guard =
-        compiled_tick_boolean_guard(class, &instructions, boolean_tag.as_deref());
+        compiled_tick_boolean_guard(class, &instructions, boolean_tag.as_deref()).ok()?;
     if integer_tag.is_none() && boolean_tag.is_none() { return None; }
 
     let arithmetic = instructions.iter().enumerate().find(|(_, instruction)| {
