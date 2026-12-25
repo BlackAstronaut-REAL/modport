@@ -2863,8 +2863,8 @@ pub fn generate_held_item_events_java(
             if (living.tickCount % interval == 0) {{
                 Level world = living.level();
                 {class_name} shot = new {class_name}(ModEntities.{field}.get(), living, world);
+                // Legacy shootNoVel sets the look-direction velocity without inheriting shooter motion.
                 shot.shootFromRotation(living, living.getXRot(), living.getYRot(), {roll}F, {speed}F, {inaccuracy}F);
-                shot.setDeltaMovement(shot.getDeltaMovement().add(living.getDeltaMovement()));
                 shot.hasImpulse = true;
                 world.addFreshEntity(shot);
                 world.playSound(null, living.blockPosition(), ModEntities.{sound}.get(),
@@ -4247,7 +4247,8 @@ mod tests {
         assert!(generated.contains("import com.example.registry.ModEntities;"));
         assert!(generated.contains("ModEntities.SND_LASER_WEAPON_7.get()"));
         assert!(generated.contains("ModEntities.PROJECTILE_ENERGYBURST.get()"));
-        assert!(generated.contains("shot.setDeltaMovement(shot.getDeltaMovement().add(living.getDeltaMovement()))"));
+        assert!(generated.contains("shot.shootFromRotation(living, living.getXRot(), living.getYRot(), 0F, 2F, 0F)"));
+        assert!(!generated.contains("living.getDeltaMovement()"));
         assert!(generated.contains("shot.hasImpulse = true"));
     }
     #[test]

@@ -63,7 +63,7 @@ The existing candidate table is only a progress index, **not the complete weapon
 
 ### 3. Effects, consumables, and ability activation
 
-- [ ] Restore the Unleashing effect's lethal behavior (it must kill as recovered from source).
+- [~] Restore Unleashing's escalating Energy Burst runtime and source-matched no-inherited-velocity launch; the projectile retains its source-derived low-health true-damage / otherwise max-health-third impact rules. Generated-world repeat-hit kill verification remains open.
 - [ ] Restore potion-effect icons and their atlas UVs/textures for every generated Lost Infinity effect.
 - [ ] Restore Calling the Cosmos and all other recovered ability activations, including required item state, target checks, cooldowns, and effects.
 - [ ] Verify effect application, duration, amplifier, stacking/refresh behavior, particles, sounds, and client-visible status icons.
@@ -138,6 +138,7 @@ The older `rust/docs/LIS_WEAPON_PARITY.md` inventory names the following source-
 
 | Date | Shared fix / behavior family | Affected items | Tests and runtime verification |
 |---|---|---|---|
+| 2026-12-25 | Match Unleashing Energy Burst launch to legacy `shootNoVel`: do not inherit the shooter's movement velocity | Unleashing effect and generated `EntityEnergyBurst` projectiles | Source and generated-runtime regression asserts look-direction speed/inaccuracy are retained and shooter delta movement is not added; live-world trajectory and repeated-hit kill verification pending |
 | 2026-12-24 | Recover paired-hand IPotionReactive callbacks and run harmful-effect cleanup on NeoForge's effect-added event | Dusk of Eternity (generic source-discovered pattern; Dawn of Eternity partner resolved through source class identity) | Renamed fixture verifies pair/mode/hand guards and rejects an unsupported decoy; generated Java assertions cover server-side harmful-effect selection and removal; live-world verification pending |
 | 2026-12-24 | Dispatch IHitReactive held-item and IHotbarHit callbacks for fixed and potion true-damage hits, while suppressing duplicate callbacks in the max-health path | All player-held reaction items; specifically allows Dusk of Eternity's paired projectile ward to run on fixed/potion hits | Generated runtime regression verifies direct/potion dispatch and exactly-once max-health dispatch; CI and gameplay verification pending |
 | 2026-12-24 | Replaced continuous held-tick selection with one-step shift-right-click cycling; normalized fractional legacy model thresholds to discrete ordered states | Sword of Selection, Sniper of Selection; generic legacy item-model predicate conversion | Rust generator and resource regression tests added; generated-world visuals and interaction still require runtime verification |
