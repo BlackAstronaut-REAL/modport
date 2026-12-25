@@ -3390,7 +3390,7 @@ mod tests {
                     0x2b, 0x2c, 0xb2, 0x00, 0x10, // BlockInit.TEST_BLOCK
                     0x2c, 0xb6, 0x00, 0x1c,       // BlockPos.offset
                     0x2b, 0x2c, 0xb6, 0x00, 0x20, // World.isAirBlock
-                    0x2b, 0xb6, 0x00, 0x2a, 0x99, 0x00, 0x06, // isSneaking; false skips placement
+                    0x2b, 0xb6, 0x00, 0x2a, 0x99, 0x00, 0x0c, // isSneaking; false skips placement
                     0x2b, 0x2c, 0xb2, 0x00, 0x10, 0x04, 0xb6, 0x00, 0x16, // setBlockState
                     0x2d, 0x07, 0xb6, 0x00, 0x26, // stack.shrink(4)
                     0xb1,
@@ -3415,6 +3415,14 @@ mod tests {
         assert!(placement.consumes_item);
         assert_eq!(placement.consume_count, 4);
         assert!(placement.requires_sneaking);
+
+        let mut inverse_class = class.clone();
+        let place_code = inverse_class.methods[1].code.as_mut().unwrap();
+        place_code.code[18] = 0x9a;
+        let inverse = compiled_item_block_placement(&inverse_class, &blocks)
+            .expect("compiled non-sneaking block interaction should be recovered");
+        assert!(!inverse.requires_sneaking);
+        assert!(inverse.requires_not_sneaking);
     }
 
     #[test]
