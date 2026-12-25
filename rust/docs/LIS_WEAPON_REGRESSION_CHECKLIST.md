@@ -29,9 +29,9 @@ This checklist supersedes any assumption that a behavior is working merely becau
 
 ### 1. Item interaction and persistent state
 
-- [ ] Restore generic right-click, shift-right-click, use-while-held, left-click/hit, consume, inventory/shift-click, offhand, and block-use interactions.
+- [~] The generic source/compiled held-item use adapter now returns PASS when cooldown or activation guards reject an action, preserves true vs inverse sneaking gates, and keeps both hands bound to the active use. Remaining interaction shapes still need recovery and in-game verification.
 - [ ] Ensure interaction handlers preserve the original hand, stack, player, target, cancellation/result, sneaking gate, cooldown, and stack-consumption semantics.
-- [ ] Restore persistent custom item state (essence, charges, ammo, mode, selection, toggles, counters, timestamps, and other NBT/custom data) across use, reload, save/relog, and stack movement.
+- [~] Generic NBT boolean toggles now preserve explicit true/false initialization and default direct inversions from an absent false tag to true. Persistence across reload, relog, save, and stack movement remains open.
 - [ ] Ensure state-backed tooltips and visual state update from the same authoritative item data.
 - [ ] Audit event priority, logical-side guards, event cancellation, and duplicate execution so one physical action causes exactly one logical action.
 
@@ -122,3 +122,4 @@ The older `rust/docs/LIS_WEAPON_PARITY.md` inventory names the following source-
 | Date | Shared fix / behavior family | Affected items | Tests and runtime verification |
 |---|---|---|---|
 | 2026-12-24 | Replaced continuous held-tick selection with one-step shift-right-click cycling; normalized fractional legacy model thresholds to discrete ordered states | Sword of Selection, Sniper of Selection; generic legacy item-model predicate conversion | Rust generator and resource regression tests added; generated-world visuals and interaction still require runtime verification |
+| 2026-12-24 | Corrected generic held-item use result semantics, toggle default initialization, and positive/inverse sneaking gates for source and compiled adapters | All items recovered by the shared legacy held-item scanner; exact registry coverage still requires the LIS item matrix | Source/compiled regression fixtures added; CI and generated-world interaction verification pending |
