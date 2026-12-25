@@ -343,6 +343,21 @@ public class ExampleHolder implements MutableDataComponentHolder {
 }
 ```
 
+### Repair Cost and Item-Specific Damage
+
+The anvil repair penalty is stored in the integer `DataComponents.REPAIR_COST` component. Use `getOrDefault` so stacks without an explicit value retain the legacy zero default:
+
+```java
+int repairCost = stack.getOrDefault(DataComponents.REPAIR_COST, 0);
+stack.set(DataComponents.REPAIR_COST, repairCost + 1);
+```
+
+Durability writes should go through the backing item's `IItemExtension#setDamage(ItemStack, int)` hook rather than directly changing `DataComponents.DAMAGE`. This preserves item-specific damage storage and zero-checking behavior:
+
+```java
+stack.getItem().setDamage(stack, newDamage);
+```
+
 ### `DataComponentPatch` and Codecs
 
 To persist components to disk or send information across the network, the holder could send the entire `DataComponentMap`. However, this is generally a waste of information as any defaults will already be present wherever the data is sent to. So, instead, we use a `DataComponentPatch` to send the associated data. `DataComponentPatch`es only contain the patch information of the component map without any defaults. The patches are then applied to the prototype in the receiver's location.
