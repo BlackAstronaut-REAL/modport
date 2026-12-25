@@ -1005,7 +1005,9 @@ pub(super) fn item_properties_java(item: &ItemRecord) -> String {
 
 #[cfg(test)]
 mod stack_size_helper_tests {
-    use super::stack_size_helper_java;
+    use super::{generate_stack_limit_item_java, stack_size_helper_java};
+    use crate::conversion::items::stack_size::StackLimitOverride;
+    use std::collections::BTreeSet;
 
     #[test]
     fn emits_item_damage_setter_through_neoforge_item_extension() {
@@ -1013,6 +1015,29 @@ mod stack_size_helper_tests {
             .expect("legacy damage setter helper");
         assert!(helper.contains("stack.getItem().setDamage(stack, damage)"));
         assert!(!helper.contains("stack.setDamageValue"));
+    }
+
+    #[test]
+    fn includes_item_damage_setter_helper_in_generated_stack_limit_class() {
+        let mut helper_methods = BTreeSet::new();
+        helper_methods.insert("legacyStackSetItemDamage");
+        let stack_limit = StackLimitOverride {
+            parameter_name: "stack".to_owned(),
+            body: "return stack.getCount() > 0 ? 16 : 64;".to_owned(),
+            helper_methods,
+            rewritten_fields: 0,
+            rewritten_methods: 1,
+        };
+        let generated = generate_stack_limit_item_java(
+            "com.example",
+            "StackLimitItem",
+            "Item",
+            "Item.Properties properties",
+            "super(properties);",
+            &stack_limit,
+        );
+        assert!(generated.contains("private static void legacyStackSetItemDamage"));
+        assert!(generated.contains("stack.getItem().setDamage(stack, damage)"));
     }
 }
 
