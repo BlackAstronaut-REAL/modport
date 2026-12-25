@@ -2257,7 +2257,7 @@ mod tests {
         assert_eq!(plan.effect_amplifier, 3);
         assert!(plan.use_requires_bar_hidden);
         let generated = generate_held_item_java("com.example", "HeldItemEnergeticHeart", &plan, &[]);
-        assert!(generated.contains("if (!player.getCooldowns().isOnCooldown(this) && !this.isBarVisible(stack))"));
+        assert!(generated.contains("if (player.getCooldowns().isOnCooldown(this) || !(true && !this.isBarVisible(stack)))"));\n        assert!(generated.contains("return InteractionResultHolder.pass(stack);"));
         assert!(generated.contains("import com.example.registry.ModEntities;"));
         assert!(generated.contains("ModEntities.SND_MAGIC_WEAPON_20.get()"));
         assert!(generated.contains("ModEntities.SND_HEART_BEAT.get()"));
