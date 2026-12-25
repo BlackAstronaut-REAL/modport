@@ -648,7 +648,7 @@ mod tests {
         assert_eq!(entries.iter().find(|entry| entry.source_method == "ItemStack#isItemStackDamageable").unwrap().conversion_status, "automatic_expression_rewrite");
         assert_eq!(target("ItemStack#splitStack"), "ItemStack#split(int)");
         assert_eq!(entries.iter().find(|entry| entry.source_method == "ItemStack#splitStack").unwrap().conversion_status, "automatic_expression_rewrite");
-        assert_eq!(target("ItemStack#getTagCompound"), "ItemStack#get(DataComponents.CUSTOM_DATA) -> CustomData#copyTag()");
+        assert_eq!(target("ItemStack#getTagCompound"), "legacyGetTagCompound(ItemStack) -> nullable CompoundTag");
         assert_eq!(target("ItemStack#writeToNBT"), "ItemStack#save(HolderLookup.Provider, Tag)");
         assert_eq!(target("ItemStack#getCapability"), "IItemStackExtension#getCapability(ItemCapability<T, C>, C)");
         assert_eq!(target("ItemStack#removeSubCompound"), "ItemStack#update(DataComponents.CUSTOM_DATA, CustomData.EMPTY, value -> value.remove(key))");
