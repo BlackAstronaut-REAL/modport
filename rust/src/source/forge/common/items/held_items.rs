@@ -28,6 +28,8 @@ pub struct LegacyHeldItemPlan {
     pub use_animation: Option<String>,
     /// Constant maximum duration for a held-use action.
     pub use_duration_ticks: Option<u32>,
+    /// The legacy use hook explicitly starts the active-use session.
+    pub use_starts_active_use: bool,
     pub cooldown_ticks: u32,
     /// The legacy use hook only activates while the durability bar is hidden.
     pub use_requires_bar_hidden: bool,
@@ -763,6 +765,9 @@ fn source_held_plan_with_blocks(
     let use_duration_ticks = source_item_use_duration(&source);
     let use_body = expanded_method_body(&source, &["func_77659_a", "onItemRightClick", "use"])
         .unwrap_or_default();
+    let use_starts_active_use = Regex::new(
+        r"(?is)\b(?:func_184598_c|setActiveHand|startUsingItem)\s*\("
+    ).ok()?.is_match(&use_body);
     let finish_body = expanded_method_body(&source, &["onItemUseFinish", "finishUsingItem"])
         .unwrap_or_default();
     let finish_effect_field = Regex::new(r"(?is)\bPotionInit\s*\.\s*([A-Z0-9_]+)")
@@ -878,7 +883,7 @@ fn source_held_plan_with_blocks(
                 || use_requires_sneaking || use_requires_not_sneaking
                 || use_toggle_boolean_tag.is_some()
                 || use_consumes_item || use_damage_amount > 0
-                || use_integer_mode_tag.is_some()
+                || use_integer_mode_tag.is_some() || use_starts_active_use
         )) || use_animation.is_some() || use_duration_ticks.is_some();
     if !has_held_tick && !has_use_behavior {
         return None;
@@ -935,6 +940,7 @@ fn source_held_plan_with_blocks(
         use_sound_pitch: use_sound.as_ref().map(|sound| sound.3).unwrap_or(1.0),
         use_animation,
         use_duration_ticks,
+        use_starts_active_use,
         cooldown_ticks: ((cooldown_ms + 49) / 50).min(72_000),
         use_requires_bar_hidden,
         use_requires_sneaking,
@@ -1781,6 +1787,11 @@ fn compiled_held_plan_with_blocks(
     ).and_then(|method| compiled_item_use_duration(class, method));
     let use_method = compiled_method(class, &["func_77659_a", "onItemRightClick", "use"]);
     let use_helper_bodies = compiled_item_method_call_graph(class, &["func_77659_a", "onItemRightClick", "use"]);
+    let use_starts_active_use = use_helper_bodies.iter().flatten().any(|instruction| {
+        compiled_item_member_ref(class, instruction).is_some_and(|(_, name, _)| {
+            matches!(name.as_str(), "func_184598_c" | "setActiveHand" | "startUsingItem")
+        })
+    });
     let (use_toggle_boolean_tag, use_toggle_default_value, use_integer_mode_tag,
         use_integer_mode_step, use_integer_mode_wrap, mode_requires_sneaking,
         mode_requires_not_sneaking, helper_consumes_item) =
@@ -1919,6 +1930,7 @@ fn compiled_held_plan_with_blocks(
             && use_toggle_boolean_tag.is_none() && use_integer_mode_tag.is_none()
             && finish_effect_field.is_none() && !finish_consumes_item && !finish_returns_empty
             && use_animation.is_none() && use_duration_ticks.is_none()
+            && !use_starts_active_use
     ) {
         return None;
     }
@@ -1937,6 +1949,7 @@ fn compiled_held_plan_with_blocks(
         use_sound_pitch: use_sound.as_ref().map(|sound| sound.3).unwrap_or(1.0),
         use_animation,
         use_duration_ticks,
+        use_starts_active_use,
         cooldown_ticks,
         use_requires_bar_hidden: false,
         use_requires_sneaking: mode_requires_sneaking,
@@ -2543,7 +2556,7 @@ pub fn generate_held_item_java(
 
 
     let has_use = plan.use_sound_id.is_some() || plan.effect_field.is_some()
-        || plan.cooldown_ticks > 0 || plan.use_requires_bar_hidden
+        || plan.use_starts_active_use || plan.cooldown_ticks > 0 || plan.use_requires_bar_hidden
         || plan.use_requires_sneaking || plan.use_requires_not_sneaking
         || plan.use_toggle_boolean_tag.is_some() || plan.use_consumes_item
         || plan.use_damage_amount > 0 || plan.use_integer_mode_tag.is_some();
@@ -2603,6 +2616,9 @@ pub fn generate_held_item_java(
                 plan.use_damage_amount
             )
         } else { String::new() };
+        let start_use_call = if plan.use_starts_active_use {
+            "        player.startUsingItem(hand);\\n"
+        } else { "" };
         format!(r#"
     @Override
     public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {{
@@ -2611,11 +2627,12 @@ pub fn generate_held_item_java(
             return InteractionResultHolder.pass(stack);
         }}
         player.getCooldowns().addCooldown(this, {cooldown});
-        if (!level.isClientSide()) {{
+{start_use_call}        if (!level.isClientSide()) {{
 {use_state_call}{sound_call}{effect_call}{damage_call}{consume_call}        }}
         return InteractionResultHolder.sidedSuccess(stack, level.isClientSide());
     }}
 "#, cooldown=plan.cooldown_ticks, activation_guard=activation_guard,
+        start_use_call=start_use_call,
         use_state_call=use_state_call, sound_call=sound_call, effect_call=effect_call,
         damage_call=damage_call, consume_call=consume_call)
     } else { String::new() };
@@ -2949,6 +2966,49 @@ mod tests {
         assert!(generated.contains("import com.example.registry.ModEntities;"));
         assert!(generated.contains("ModEntities.SND_MAGIC_WEAPON_20.get()"));
         assert!(generated.contains("ModEntities.SND_HEART_BEAT.get()"));
+    }
+
+    #[test]
+    fn starts_active_use_only_when_legacy_use_handler_sets_active_hand() {
+        let charging_source = r#"
+            public class ItemChargedWeapon extends Item {
+                public ActionResult<ItemStack> func_77659_a(World world, EntityPlayer player, EnumHand hand) {
+                    player.func_184598_c(hand);
+                    return new ActionResult<ItemStack>(EnumActionResult.SUCCESS, player.getHeldItem(hand));
+                }
+                public int func_77626_a(ItemStack stack) { return 72000; }
+                public EnumAction func_77661_b(ItemStack stack) { return EnumAction.BOW; }
+            }
+        "#;
+        let plan = source_held_plan(
+            "charged_weapon", "ItemChargedWeapon", charging_source, &BTreeSet::new()
+        ).expect("explicit active-use source should be recovered");
+        assert!(plan.use_starts_active_use);
+        assert_eq!(plan.use_duration_ticks, Some(72_000));
+        assert_eq!(plan.use_animation.as_deref(), Some("BOW"));
+        let generated = generate_held_item_java(
+            "com.example", "HeldChargedWeapon", &plan, &[]
+        );
+        assert!(generated.contains("player.startUsingItem(hand);"));
+        assert!(generated.contains("public int getUseDuration(ItemStack stack, LivingEntity entity)"));
+        assert!(generated.contains("return 72000;"));
+
+        let ordinary_source = r#"
+            public class ItemImmediateWeapon extends Item {
+                public ActionResult<ItemStack> func_77659_a(World world, EntityPlayer player, EnumHand hand) {
+                    player.playSound(SoundInit.WEAPON, 1.0F, 1.0F);
+                    return new ActionResult<ItemStack>(EnumActionResult.SUCCESS, player.getHeldItem(hand));
+                }
+            }
+        "#;
+        let ordinary = source_held_plan(
+            "immediate_weapon", "ItemImmediateWeapon", ordinary_source, &BTreeSet::new()
+        ).expect("ordinary right-click behavior should still be recovered");
+        assert!(!ordinary.use_starts_active_use);
+        let ordinary_java = generate_held_item_java(
+            "com.example", "HeldImmediateWeapon", &ordinary, &[]
+        );
+        assert!(!ordinary_java.contains("player.startUsingItem(hand);"));
     }
 
     #[test]
@@ -3306,6 +3366,53 @@ mod tests {
         assert!(java.contains("stack.shrink(1)"));
         assert!(java.contains("public ItemStack finishUsingItem(ItemStack stack, Level level, LivingEntity entity)"));
         assert_eq!(java.matches("stack.shrink(1)").count(), 2);
+    }
+
+    #[test]
+    fn recovers_compiled_set_active_hand_and_generates_start_using_item() {
+        use crate::bytecode::{ClassFile, ConstantPoolEntry, MemberInfo, CodeAttribute};
+
+        let mut pool = vec![None; 13];
+        pool[1] = Some(ConstantPoolEntry::Utf8("test/ItemCompiledCharge".into()));
+        pool[2] = Some(ConstantPoolEntry::Class { name_index: 1 });
+        pool[3] = Some(ConstantPoolEntry::Utf8("onItemRightClick".into()));
+        pool[4] = Some(ConstantPoolEntry::Utf8("()V".into()));
+        pool[5] = Some(ConstantPoolEntry::NameAndType { name_index: 3, descriptor_index: 4 });
+        pool[6] = Some(ConstantPoolEntry::Methodref { class_index: 2, name_and_type_index: 5 });
+        pool[7] = Some(ConstantPoolEntry::Utf8("func_184598_c".into()));
+        pool[8] = Some(ConstantPoolEntry::Utf8("(Lnet/minecraft/util/EnumHand;)V".into()));
+        pool[9] = Some(ConstantPoolEntry::NameAndType { name_index: 7, descriptor_index: 8 });
+        pool[10] = Some(ConstantPoolEntry::Utf8("net/minecraft/entity/player/EntityPlayer".into()));
+        pool[11] = Some(ConstantPoolEntry::Class { name_index: 10 });
+        pool[12] = Some(ConstantPoolEntry::Methodref { class_index: 11, name_and_type_index: 9 });
+
+        let method = |name: &str, code: Vec<u8>| MemberInfo {
+            name: name.to_owned(),
+            descriptor: "()V".to_owned(),
+            code: Some(CodeAttribute { code, ..CodeAttribute::default() }),
+            ..MemberInfo::default()
+        };
+        let class = ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 1,
+            this_class: 2,
+            super_class: 0,
+            interfaces: Vec::new(),
+            constant_pool: pool,
+            fields: Vec::new(),
+            methods: vec![
+                method("onItemRightClick", vec![0x2a, 0xb6, 0x00, 0x0c, 0xb1]),
+            ],
+            attributes: Vec::new(),
+            bootstrap_methods: Vec::new(),
+        };
+        let plan = compiled_held_plan(
+            &class, "compiled_charge", "ItemCompiledCharge", &BTreeSet::new()
+        ).expect("compiled active-use action should be recovered");
+        assert!(plan.use_starts_active_use);
+        let java = generate_held_item_java("com.example", "HeldCompiledCharge", &plan, &[]);
+        assert!(java.contains("player.startUsingItem(hand);"));
     }
 
     #[test]
