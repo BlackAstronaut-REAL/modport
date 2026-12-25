@@ -3777,6 +3777,68 @@ mod tests {
 
 
     #[test]
+    fn recovers_block_use_that_requires_not_sneaking() {
+        use crate::source::forge::common::blocks::source::BlockSource;
+        let source = r#"
+            public class ItemNoSneakPlacer extends Item {
+                public boolean onItemUse(ItemStack stack, EntityPlayer player, World world, BlockPos pos) {
+                    if (player.isSneaking()) return false;
+                    world.setBlockState(pos, BlockInit.TEST_BLOCK.getDefaultState());
+                    stack.shrink(1);
+                    return true;
+                }
+            }
+        "#;
+        let blocks = vec![BlockSource {
+            class_name: "xol/lostinfinity/block/BlockTestBlock".into(),
+            superclass: "Block".into(),
+            registry_name: "lostinfinity:test_block".into(),
+            source_path: "BlockTestBlock.java".into(),
+            source_text: String::new(),
+        }];
+        let plan = source_held_plan_with_blocks(
+            "no_sneak_placer", "ItemNoSneakPlacer", source, &BTreeSet::new(), &blocks
+        ).expect("non-sneaking block placement should be recovered");
+        let placement = plan.use_on_block.as_ref().expect("block placement adapter");
+        assert!(!placement.requires_sneaking);
+        assert!(placement.requires_not_sneaking);
+        let generated = generate_held_item_java("com.example", "HeldNoSneakPlacer", &plan, &[]);
+        assert!(generated.contains("player == null || player.isShiftKeyDown()"));
+        assert!(generated.contains("stack.shrink(1)"));
+    }
+
+    #[test]
+    fn recovers_sneaking_block_placement_inside_positive_condition() {
+        use crate::source::forge::common::blocks::source::BlockSource;
+        let source = r#"
+            public class ItemSneakBranchPlacer extends Item {
+                public boolean onItemUse(ItemStack stack, EntityPlayer player, World world, BlockPos pos) {
+                    if (player.isSneaking()) {
+                        world.setBlockState(pos, BlockInit.TEST_BLOCK.getDefaultState());
+                        stack.shrink(1);
+                        return true;
+                    }
+                    return false;
+                }
+            }
+        "#;
+        let blocks = vec![BlockSource {
+            class_name: "xol/lostinfinity/block/BlockTestBlock".into(),
+            superclass: "Block".into(),
+            registry_name: "lostinfinity:test_block".into(),
+            source_path: "BlockTestBlock.java".into(),
+            source_text: String::new(),
+        }];
+        let plan = source_held_plan_with_blocks(
+            "sneak_branch_placer", "ItemSneakBranchPlacer", source,
+            &BTreeSet::new(), &blocks
+        ).expect("positive sneaking branch should be recovered");
+        let placement = plan.use_on_block.as_ref().expect("block placement adapter");
+        assert!(placement.requires_sneaking);
+        assert!(!placement.requires_not_sneaking);
+    }
+
+    #[test]
     fn recovers_source_block_use_sneaking_requirement() {
         use crate::source::forge::common::blocks::source::BlockSource;
         let source = r#"
