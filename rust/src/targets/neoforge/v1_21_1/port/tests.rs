@@ -5078,6 +5078,18 @@ mod legacy_item_override_predicate_tests {
                     "model": "lostinfinity:item/sword_of_selection_pz"
                 },
                 {
+                    "predicate": { "lostinfinity:characters": 0.83 },
+                    "model": "lostinfinity:item/sword_of_selection_09"
+                },
+                {
+                    "predicate": { "lostinfinity:characters": 0.99 },
+                    "model": "lostinfinity:item/sword_of_selection_alpha"
+                },
+                {
+                    "predicate": { "lostinfinity:characters": 1.16 },
+                    "model": "lostinfinity:item/sword_of_selection_final"
+                },
+                {
                     "predicate": { "minecraft:pull": 1.0 },
                     "model": "minecraft:item/bow_pulling_0"
                 }
@@ -5097,10 +5109,16 @@ mod legacy_item_override_predicate_tests {
         assert_eq!(overrides[0]["predicate"]["custom_model_data"], json!(1));
         assert_eq!(overrides[1]["predicate"]["custom_model_data"], json!(1));
         assert_eq!(overrides[2]["predicate"]["custom_model_data"], json!(2));
+        assert_eq!(overrides[3]["predicate"]["custom_model_data"], json!(3));
+        assert_eq!(overrides[4]["predicate"]["custom_model_data"], json!(4));
+        assert_eq!(overrides[5]["predicate"]["custom_model_data"], json!(5));
         assert_eq!(overrides[0]["model"], "lostinfinity:item/bladesofduality_flipped");
         assert_eq!(overrides[1]["model"], "lostinfinity:item/sword_of_selection_io");
         assert_eq!(overrides[2]["model"], "lostinfinity:item/sword_of_selection_pz");
-        assert_eq!(overrides[3]["predicate"]["minecraft:pull"], json!(1.0));
+        assert_eq!(overrides[3]["model"], "lostinfinity:item/sword_of_selection_09");
+        assert_eq!(overrides[4]["model"], "lostinfinity:item/sword_of_selection_alpha");
+        assert_eq!(overrides[5]["model"], "lostinfinity:item/sword_of_selection_final");
+        assert_eq!(overrides[6]["predicate"]["minecraft:pull"], json!(1.0));
         assert_eq!(generated["display"]["thirdperson"]["rotation"], json!([0, 90, 0]));
         assert!(written.iter().any(|path| path.ends_with("selection_blade.json")));
         assert_eq!(written.iter().filter(|path| path.contains("_mode_")).count(), 0);
