@@ -996,6 +996,24 @@ mod tests {
     }
 
     #[test]
+    fn stack_limit_recovery_carries_item_specific_damage_setter_helper() {
+        let source = r#"
+            public int getItemStackLimit(ItemStack stack) {
+                if (stack.getItemDamage() > 0) {
+                    stack.setItemDamage(Math.max(0, stack.getItemDamage() - 1));
+                }
+                return 16;
+            }
+        "#;
+        let recovered = recover_stack_limit_override(source)
+            .expect("supported stack-sensitive getter with item damage mutation");
+        assert!(recovered.body.contains(
+            "legacyStackSetItemDamage(stack, (Math.max(0, stack.getDamageValue() - 1)))"
+        ));
+        assert!(recovered.helper_methods.contains("legacyStackSetItemDamage"));
+    }
+
+    #[test]
     fn refuses_stack_limit_bodies_that_depend_on_unported_class_members() {
         let helper_call = r#"
             public int getItemStackLimit(ItemStack stack) {
