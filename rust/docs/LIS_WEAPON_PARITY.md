@@ -169,3 +169,8 @@ The shared source and compiled finish-use adapters now distinguish an explicit e
 ## Held-use animation and duration follow-up (2026-12-24)
 
 The shared item adapter now recovers constant `getItemUseAction` / `func_77661_b` / `getUseAnimation` enum returns and constant `getMaxItemUseDuration` / `func_77626_a` / `getUseDuration` return values from source and compiled classes. Supported legacy enum values map to NeoForge `UseAnim` values (`NONE`, `EAT`, `DRINK`, `BLOCK`, `BOW`, plus compatible `SPEAR`/`CROSSBOW` values). Generated items emit `getUseAnimation(ItemStack)` and `getUseDuration(ItemStack, LivingEntity)` overrides only when a constant is recovered. Dynamic/stack-sensitive getters and `onUsingTick` firing behavior remain unresolved. Source and compiled fixtures cover a bow animation and 72,000-tick duration; generated-world charging and animation remain unverified.
+
+
+## Finish-use return-path safety follow-up (2026-12-24)
+
+Explicit empty-stack return recovery now requires every return value in the source callback, or every compiled ARETURN value in its bytecode, to be an understood empty-stack expression. A method that returns empty only on one branch and returns its input/replacement stack on another is rejected rather than emitting an unconditional ItemStack.EMPTY. This is intentionally conservative; path-sensitive replacement-stack result recovery remains future work. Source and synthetic bytecode fixtures cover mixed returns.
