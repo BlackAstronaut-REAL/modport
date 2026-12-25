@@ -3526,7 +3526,15 @@ mod projectile_impact_tests {
         assert_eq!(profile.rules[0].target_max_fraction, Some(0.25));
         assert_eq!(profile.rules[0].damage_classes, vec!["Darkborn".to_owned()]);
         assert_eq!(profile.rules[1].divisor, 2);
-        assert_eq!(profile.rules[1].target_min_fraction, Some(0.250001));
+        let quarter = 0.25_f32;
+        assert_eq!(
+            profile.rules[1].target_min_fraction,
+            Some(f32::from_bits(quarter.to_bits() + 1))
+        );
+        assert_eq!(
+            profile.rules[1].target_min_fraction.unwrap().to_bits(),
+            profile.rules[0].target_max_fraction.unwrap().to_bits() + 1
+        );
         assert_eq!(profile.rules[1].damage_classes, vec!["Darkborn".to_owned()]);
         let projectile = ProjectileRecord {
             id: "wormhole_shot".into(),
