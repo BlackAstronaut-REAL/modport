@@ -2991,7 +2991,7 @@ mod tests {
             "com.example", "HeldChargedWeapon", &plan, &[]
         );
         assert!(generated.contains("player.startUsingItem(hand);"));
-        assert!(generated.contains("player.startUsingItem(hand);\\n        if (!level.isClientSide())"));
+        assert!(generated.contains("player.startUsingItem(hand);\n        if (!level.isClientSide())"));
         assert!(generated.contains("public int getUseDuration(ItemStack stack, LivingEntity entity)"));
         assert!(generated.contains("return 72000;"));
 
