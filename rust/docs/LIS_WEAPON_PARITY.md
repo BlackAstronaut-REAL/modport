@@ -174,3 +174,8 @@ The shared item adapter now recovers constant `getItemUseAction` / `func_77661_b
 ## Finish-use return-path safety follow-up (2026-12-24)
 
 Explicit empty-stack return recovery now requires every return value in the source callback, or every compiled ARETURN value in its bytecode, to be an understood empty-stack expression. A method that returns empty only on one branch and returns its input/replacement stack on another is rejected rather than emitting an unconditional ItemStack.EMPTY. This is intentionally conservative; path-sensitive replacement-stack result recovery remains future work. Source and synthetic bytecode fixtures cover mixed returns.
+
+
+## Held-use getter return-path safety follow-up (2026-12-24)
+
+Constant use-animation and duration recovery now validates every return path rather than taking the first return expression. Source methods must return the same supported enum constant on every return and the same integer duration on every return. Compiled methods must have matching constant values immediately before every `ARETURN` or `IRETURN`; mixed values, local/stack-dependent returns, and computed expressions are rejected. Regression fixtures cover conditional BOW/BLOCK and 72,000/32 branches in source and compiled forms. This prevents a dynamic/conditional getter from being flattened into an unconditional constant; generated-world use animation and charging remain unverified.
