@@ -105,7 +105,7 @@ fn stack_field_regex() -> &'static Regex {
 fn stack_method_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| Regex::new(
-        r"(?P<receiver>(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?P<name>getItemDamage|func_77960_j|hasTagCompound|func_77942_o|getTagCompound|func_77978_p|hasDisplayName|func_82837_s|clearCustomName|getRepairCost|func_82838_A|func_135074_t|isItemDamaged|func_77951_h|isItemStackDamageable|func_77984_f)\s*\(\s*\)"
+        r"(?P<receiver>(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?P<name>getItemDamage|func_77960_j|hasTagCompound|func_77942_o|getTagCompound|func_77978_p|hasDisplayName|func_82837_s|clearCustomName|getRepairCost|func_82838_A|func_135074_t|isItemDamaged|func_77951_h|isItemStackDamageable|func_77984_f|isItemEnchantable|func_77956_u|isItemEnchanted|func_77948_v)\s*\(\s*\)"
     ).expect("legacy ItemStack method-alias regex"))
 }
 
@@ -449,6 +449,12 @@ fn rewrite_item_stack_method_calls(source: &mut String, variables: &BTreeSet<Str
             }
             "isItemStackDamageable" | "func_77984_f" => {
                 format!("{}.isDamageableItem()", receiver.as_str())
+            }
+            "isItemEnchantable" | "func_77956_u" => {
+                format!("{}.isEnchantable()", receiver.as_str())
+            }
+            "isItemEnchanted" | "func_77948_v" => {
+                format!("{}.isEnchanted()", receiver.as_str())
             }
             "hasTagCompound" | "func_77942_o" => format!(
                 "{}.has(net.minecraft.core.component.DataComponents.CUSTOM_DATA)",
@@ -963,6 +969,22 @@ mod tests {
         assert!(rewritten.source.contains("stack.resetHoverName()"));
         assert!(rewritten.source.contains("other.hasDisplayName()"));
         assert_eq!(rewritten.rewritten_methods, 3);
+    }
+
+    #[test]
+    fn rewrites_legacy_item_enchantability_and_enchanted_state_queries() {
+        let source = r#"
+            boolean canEnchant(ItemStack stack) { return stack.isItemEnchantable(); }
+            boolean canEnchantSrg(ItemStack stack) { return stack.func_77956_u(); }
+            boolean enchanted(ItemStack stack) { return stack.isItemEnchanted(); }
+            boolean enchantedSrg(ItemStack stack) { return stack.func_77948_v(); }
+            boolean unrelated(OtherStack other) { return other.isItemEnchantable(); }
+        "#;
+        let rewritten = rewrite_legacy_item_stack_accesses(source, &[]);
+        assert_eq!(rewritten.source.matches("stack.isEnchantable()").count(), 2);
+        assert_eq!(rewritten.source.matches("stack.isEnchanted()").count(), 2);
+        assert!(rewritten.source.contains("other.isItemEnchantable()"));
+        assert_eq!(rewritten.rewritten_methods, 4);
     }
 
     #[test]
