@@ -144,3 +144,8 @@ The shared source and compiled held-item scanners now recover per-stack integer/
 ## Legacy stack-size mutation follow-up (2026-12-24)
 
 The source-backed stack consumption scanner now recognizes three stack mutation families: `stackSize--`, prefix `--stack.stackSize`, and constant subtraction assignments such as `stack.stackSize = stack.stackSize - 4`, in addition to `shrink`/`func_190918_g`. Prefix decrements and constant subtraction counts are preserved across the existing right-click, finish-use, and block-use adapters, including helper-delegated calls. Dynamic subtraction, conflicting branch-specific counts, and unsupported expressions remain conservative rather than guessed. The compiled scanner now also recognizes `getfield stackSize; constant; isub; putfield stackSize` bytecode when the same integer field is read and written, while rejecting unsupported field writes. Focused source and synthetic bytecode fixtures cover the new forms; generated-world behavior remains unverified.
+
+
+## Held-tick boolean guard correlation follow-up (2026-12-24)
+
+Source recovery now associates a read-only boolean condition with an integer state update only when that condition's branch contains the matching integer-tag write, or is an early-return guard that protects a later write. A boolean condition used for an unrelated sound/effect is ignored instead of becoming the counter's activation condition. Compiled bytecode recovery applies the same rule by following the conditional branch target and checking the branch's action path for the matching integer-tag write. Fixtures cover unrelated sound gates and actual state-mutating branches; compiled Sniper source-class coverage remains the real bytecode regression. Generated-world behavior remains unverified.
