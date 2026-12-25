@@ -806,6 +806,17 @@ pub(crate) fn projectile_impact_profile_with_effects(
             .filter(|value| value.is_finite() && *value >= 0.0 && *value <= 1000.0)
             .unwrap_or(0.0)
     };
+    // Health ratios in the generated Java runtime are f32. Model strict
+    // comparisons with the adjacent representable value rather than an arbitrary
+    // decimal epsilon that can leave a gap between complementary damage branches.
+    let next_up = |fraction: f32| {
+        if fraction == 0.0 { f32::from_bits(1) }
+        else { f32::from_bits(fraction.to_bits() + 1) }
+    };
+    let next_down = |fraction: f32| {
+        if fraction == 0.0 { 0.0 }
+        else { f32::from_bits(fraction.to_bits() - 1) }
+    };
     let parse_health_conditions = |fragment: &str| -> ProjectileHealthConditions {
         let mut conditions = ProjectileHealthConditions::default();
         let Ok(pattern) = regex::Regex::new(
@@ -830,18 +841,23 @@ pub(crate) fn projectile_impact_profile_with_effects(
                 continue;
             };
             let minimum = matches!(operator.as_str(), ">=" | ">");
+            let threshold = match operator.as_str() {
+                ">" => next_up(fraction),
+                "<" => next_down(fraction),
+                _ => fraction,
+            };
             match (subject.as_str(), minimum) {
                 ("attacker", true) => conditions.attacker_health_min_fraction = Some(
-                    conditions.attacker_health_min_fraction.unwrap_or(0.0).max(fraction)
+                    conditions.attacker_health_min_fraction.unwrap_or(0.0).max(threshold)
                 ),
                 ("attacker", false) => conditions.attacker_health_max_fraction = Some(
-                    conditions.attacker_health_max_fraction.unwrap_or(2.0).min(fraction)
+                    conditions.attacker_health_max_fraction.unwrap_or(2.0).min(threshold)
                 ),
                 (_, true) => conditions.target_health_min_fraction = Some(
-                    conditions.target_health_min_fraction.unwrap_or(0.0).max(fraction)
+                    conditions.target_health_min_fraction.unwrap_or(0.0).max(threshold)
                 ),
                 (_, false) => conditions.target_health_max_fraction = Some(
-                    conditions.target_health_max_fraction.unwrap_or(2.0).min(fraction)
+                    conditions.target_health_max_fraction.unwrap_or(2.0).min(threshold)
                 ),
             }
         }
@@ -853,13 +869,13 @@ pub(crate) fn projectile_impact_profile_with_effects(
         let target_min = value.target_health_min_fraction;
         let target_max = value.target_health_max_fraction;
         value.attacker_health_min_fraction = attacker_max
-            .map(|fraction| (fraction + 0.000001).min(2.0));
+            .map(|fraction| next_up(fraction).min(2.0));
         value.attacker_health_max_fraction = attacker_min
-            .map(|fraction| (fraction - 0.000001).max(0.0));
+            .map(|fraction| next_down(fraction).max(0.0));
         value.target_health_min_fraction = target_max
-            .map(|fraction| (fraction + 0.000001).min(2.0));
+            .map(|fraction| next_up(fraction).min(2.0));
         value.target_health_max_fraction = target_min
-            .map(|fraction| (fraction - 0.000001).max(0.0));
+            .map(|fraction| next_down(fraction).max(0.0));
         value
     };
 

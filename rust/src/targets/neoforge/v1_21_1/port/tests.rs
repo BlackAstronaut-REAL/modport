@@ -3627,7 +3627,36 @@ mod projectile_impact_tests {
         assert_eq!(profile.rules[0].true_damage_multiplier, Some(0.33));
         assert_eq!(profile.rules[0].target_max_fraction, Some(1.0 / 3.0));
         assert_eq!(profile.rules[1].divisor, 3);
-        assert_eq!(profile.rules[1].target_min_fraction, Some(1.0 / 3.0 + 0.000001));
+        let one_third = 1.0_f32 / 3.0_f32;
+        assert_eq!(profile.rules[0].target_max_fraction, Some(one_third));
+        assert_eq!(
+            profile.rules[1].target_min_fraction,
+            Some(f32::from_bits(one_third.to_bits() + 1))
+        );
+    }
+
+    #[test]
+    fn strict_projectile_health_thresholds_use_adjacent_f32_values() {
+        let source = r#"
+            protected void func_70184_a(RayTraceResult result) {
+                EntityLivingBase hit = (EntityLivingBase) result.entityHit;
+                if (hit.getHealth() > hit.getMaxHealth() / 3.0F) {
+                    IMaxAttack.dealMaxHealth(this, hit, 3);
+                }
+            }
+        "#;
+        let profile = projectile_impact_profile(source).unwrap();
+        assert_eq!(profile.rules.len(), 1);
+        let one_third = 1.0_f32 / 3.0_f32;
+        assert_eq!(
+            profile.rules[0].target_min_fraction,
+            Some(f32::from_bits(one_third.to_bits() + 1))
+        );
+        assert!(profile.rules[0].target_min_fraction.unwrap() > one_third);
+        assert_eq!(
+            profile.rules[0].target_min_fraction.unwrap().to_bits(),
+            one_third.to_bits() + 1
+        );
     }
 
     #[test]
