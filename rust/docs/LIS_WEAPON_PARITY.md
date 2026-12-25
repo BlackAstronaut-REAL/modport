@@ -159,3 +159,8 @@ When the full compiled inventory/held-state parser cannot reconstruct an `onUpda
 ## Block-use sneaking polarity follow-up (2026-12-24)
 
 The shared `useOn` recovery now preserves both `requires_sneaking` and `requires_not_sneaking`. Source recovery distinguishes a sneaking check whose branch performs the placement from an early-return guard that blocks placement, so `if (player.isSneaking()) return false; placeBlock()` becomes a non-sneaking-only interaction. Compiled recovery handles the straightforward branch-fallthrough layout for both `IFEQ` and `IFNE`; more complicated branch layouts remain unported rather than guessed. Generated NeoForge useOn now emits the corresponding guard. Source and synthetic bytecode fixtures cover both polarities; actual item gameplay remains unverified.
+
+
+## Finish-use empty-stack return follow-up (2026-12-24)
+
+The shared source and compiled finish-use adapters now distinguish an explicit empty-stack return from returning the input stack. Source recognizes `return null`, `return ItemStack.EMPTY`, the legacy empty-stack field, and `ItemStack.empty()`. Compiled recovery recognizes `aconst_null; areturn`, the empty-stack static field followed by `areturn`, and the static empty factory result. Generated `finishUsingItem` now returns `ItemStack.EMPTY` for these cases, including callbacks whose only recovered behavior is returning an empty stack. Other replacement-stack transformations remain unported. Regression fixtures cover source and compiled null-return paths; generated-world behavior remains unverified.
