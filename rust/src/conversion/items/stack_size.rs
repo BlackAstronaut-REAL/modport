@@ -116,6 +116,13 @@ fn stack_copy_static_call_regex() -> &'static Regex {
     ).expect("legacy ItemStack static copy helper regex"))
 }
 
+fn stack_damage_setter_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| Regex::new(
+        r"(?P<receiver>(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?P<name>setItemDamage|func_77964_b)\s*\("
+    ).expect("legacy ItemStack damage-setter regex"))
+}
+
 fn stack_name_setter_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| Regex::new(
@@ -546,6 +553,51 @@ fn rewrite_item_stack_name_setters(source: &mut String, variables: &BTreeSet<Str
     rewritten
 }
 
+fn rewrite_item_stack_damage_setters(
+    source: &mut String,
+    variables: &BTreeSet<String>,
+    helpers: &mut BTreeSet<&'static str>,
+) -> usize {
+    let mask = code_mask(source);
+    let mut rewrites = Vec::new();
+    for capture in stack_damage_setter_regex().captures_iter(source) {
+        let Some(full) = capture.get(0) else { continue };
+        let Some(receiver) = capture.name("receiver") else { continue };
+        if !is_code_span(&mask, full.start(), full.end())
+            || !receiver_is_item_stack(receiver.as_str(), variables) {
+            continue;
+        }
+
+        let argument_start = full.end();
+        let argument_end = expression_end(source, argument_start);
+        if argument_end <= argument_start {
+            continue;
+        }
+        let close_paren = skip_space(source, argument_end);
+        if source.as_bytes().get(close_paren) != Some(&b')') {
+            continue;
+        }
+        let argument = source[argument_start..argument_end].trim();
+        if argument.is_empty() {
+            continue;
+        }
+        rewrites.push((
+            full.start(),
+            close_paren + 1,
+            format!("legacyStackSetItemDamage({}, ({argument}))", receiver.as_str()),
+        ));
+    }
+
+    let rewritten = rewrites.len();
+    if rewritten > 0 {
+        helpers.insert("legacyStackSetItemDamage");
+    }
+    for (start, end, replacement) in rewrites.into_iter().rev() {
+        source.replace_range(start..end, &replacement);
+    }
+    rewritten
+}
+
 fn rewrite_item_stack_split_calls(source: &mut String, variables: &BTreeSet<String>) -> usize {
     let mask = code_mask(source);
     let mut rewrites = Vec::new();
@@ -604,6 +656,9 @@ pub(crate) fn rewrite_legacy_item_stack_accesses(
     result.rewritten_methods += rewrite_item_stack_split_calls(&mut result.source, &variables);
     result.rewritten_methods += rewrite_item_stack_copy_static_calls(&mut result.source, &variables);
     result.rewritten_methods += rewrite_item_stack_name_setters(&mut result.source, &variables);
+    result.rewritten_methods += rewrite_item_stack_damage_setters(
+        &mut result.source, &variables, &mut result.helper_methods
+    );
     result
 }
 
@@ -818,6 +873,27 @@ mod tests {
         assert!(rewritten.source.contains("stack.resetHoverName()"));
         assert!(rewritten.source.contains("other.hasDisplayName()"));
         assert_eq!(rewritten.rewritten_methods, 3);
+    }
+
+    #[test]
+    fn rewrites_legacy_itemstack_damage_setters_through_item_hook() {
+        let source = r#"
+            void mutate(ItemStack stack, int damage) {
+                stack.setItemDamage(Math.max(0, damage + 1));
+                stack.func_77964_b(damage);
+            }
+            void unrelated(OtherStack other, int damage) {
+                other.setItemDamage(damage);
+            }
+        "#;
+        let rewritten = rewrite_legacy_item_stack_accesses(source, &[]);
+        assert!(rewritten.source.contains(
+            "legacyStackSetItemDamage(stack, (Math.max(0, damage + 1)))"
+        ));
+        assert!(rewritten.source.contains("legacyStackSetItemDamage(stack, (damage))"));
+        assert!(rewritten.source.contains("other.setItemDamage(damage)"));
+        assert!(rewritten.helper_methods.contains("legacyStackSetItemDamage"));
+        assert_eq!(rewritten.rewritten_methods, 2);
     }
 
     #[test]
