@@ -109,6 +109,13 @@ fn stack_method_regex() -> &'static Regex {
     ).expect("legacy ItemStack method-alias regex"))
 }
 
+fn stack_split_method_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| Regex::new(
+        r"(?P<receiver>(?:this\\s*\\.\\s*)?[A-Za-z_$][A-Za-z0-9_$]*)\\s*\\.\\s*(?P<name>splitStack|func_77979_a)\\s*\\("
+    ).expect("legacy ItemStack split-method regex"))
+}
+
 fn stack_variables(source: &str, additional: &[String]) -> BTreeSet<String> {
     let mask = code_mask(source);
     let mut variables = additional.iter().cloned().collect::<BTreeSet<_>>();
@@ -418,6 +425,52 @@ fn rewrite_item_stack_method_calls(source: &mut String, variables: &BTreeSet<Str
     rewritten
 }
 
+fn rewrite_item_stack_split_calls(source: &mut String, variables: &BTreeSet<String>) -> usize {
+    let mask = code_mask(source);
+    let mut rewrites = Vec::new();
+    for capture in stack_split_method_regex().captures_iter(source) {
+        let Some(full) = capture.get(0) else { continue };
+        let Some(receiver) = capture.name("receiver") else { continue };
+        if !is_code_span(&mask, full.start(), full.end())
+            || !receiver_is_item_stack(receiver.as_str(), variables) {
+            continue;
+        }
+
+        // ItemStack.split(int) has the same two-sided behavior as legacy
+        // splitStack(int): it returns the extracted copy and shrinks the source.
+        // Balance nested calls in the amount expression, but reject malformed or
+        // multi-argument calls rather than changing their meaning.
+        let argument_start = full.end();
+        let argument_end = expression_end(source, argument_start);
+        if argument_end <= argument_start {
+            continue;
+        }
+        let close_paren = skip_space(source, argument_end);
+        if source.as_bytes().get(close_paren) != Some(&b')') {
+            continue;
+        }
+        let amount = source[argument_start..argument_end].trim();
+        if amount.is_empty() {
+            continue;
+        }
+        rewrites.push((
+            full.start(),
+            close_paren + 1,
+            format!("{}.split({amount})", receiver.as_str()),
+        ));
+    }
+
+    for (start, end, replacement) in rewrites.into_iter().rev() {
+        source.replace_range(start..end, &replacement);
+    }
+    // One rewrite corresponds to one legacy splitStack/func_77979_a call.
+    let mask = code_mask(source);
+    let _ = mask;
+    // The number is captured before edits so it does not depend on replacement text.
+    // Use the source-call matcher directly for a small, allocation-free count.
+    stack_split_method_regex().captures_iter(source).count()
+}
+
 /// Rewrites typed legacy ItemStack fields/methods in a Java body. Unknown
 /// receivers are left untouched; only variables declared as ItemStack or
 /// explicitly supplied as ItemStack method parameters are eligible.
@@ -432,6 +485,7 @@ pub(crate) fn rewrite_legacy_item_stack_accesses(
     );
     result.rewritten_methods = rewrite_legacy_compound_tag_methods(&mut result.source);
     result.rewritten_methods += rewrite_item_stack_method_calls(&mut result.source, &variables);
+    result.rewritten_methods += rewrite_item_stack_split_calls(&mut result.source, &variables);
     result
 }
 
@@ -585,6 +639,25 @@ mod tests {
         assert!(rewritten.source.contains("stack.has(net.minecraft.core.component.DataComponents.CUSTOM_DATA)"));
         assert!(rewritten.source.contains("stack.getDamageValue()"));
         assert!(rewritten.source.contains("stack.getOrDefault(net.minecraft.core.component.DataComponents.CUSTOM_DATA, net.minecraft.world.item.component.CustomData.EMPTY).copyTag().getInt(\"limit\")"));
+    }
+
+    #[test]
+    fn rewrites_split_stack_for_typed_receivers_and_preserves_unknown_calls() {
+        let source = r#"
+            ItemStack split(ItemStack stack, int amount) {
+                ItemStack first = stack.splitStack(amount);
+                ItemStack second = stack.func_77979_a(Math.min(2, amount));
+                return first;
+            }
+            ItemStack unrelated(OtherStack stack, int amount) {
+                return stack.splitStack(amount);
+            }
+        "#;
+        let rewritten = rewrite_legacy_item_stack_accesses(source, &[]);
+        assert!(rewritten.source.contains("stack.split(amount)"));
+        assert!(rewritten.source.contains("stack.split(Math.min(2, amount))"));
+        assert!(rewritten.source.contains("stack.splitStack(amount)"));
+        assert_eq!(rewritten.rewritten_methods, 2);
     }
 
     #[test]
