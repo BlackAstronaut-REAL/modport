@@ -322,7 +322,6 @@ fn source_inventory_tick_plan(source: &str) -> Option<LegacyInventoryTickPlan> {
     source_tick_state_plan_from_body(&body)
 }
 
-fn source_tick_state_plan_from_body(body: &str) -> Option<LegacyInventoryTickPlan> {
 fn source_tick_boolean_guard(body: &str, mutated_boolean_tag: Option<&str>) -> Option<(String, bool)> {
     let if_pattern = Regex::new(r"(?is)\bif\s*\(").ok()?;
     let read_pattern = Regex::new(
@@ -374,8 +373,7 @@ fn source_tick_boolean_guard(body: &str, mutated_boolean_tag: Option<&str>) -> O
     if guards.len() == 1 { guards.into_iter().next() } else { None }
 }
 
-
-    let (boolean_tag, boolean_default, _) = crate::conversion::projectiles::recover_boolean_mode_toggle(body);
+fn source_tick_state_plan_from_body(body: &str) -> Option<LegacyInventoryTickPlan> {    let (boolean_tag, boolean_default, _) = crate::conversion::projectiles::recover_boolean_mode_toggle(body);
     let (integer_tag, integer_step, integer_wrap) = crate::conversion::projectiles::recover_integer_mode_step(body);
     if boolean_tag.is_none() && integer_tag.is_none() { return None; }
     let required_boolean_guard = source_tick_boolean_guard(body, boolean_tag.as_deref());
@@ -957,7 +955,6 @@ fn compiled_item_block_placement(
     })
 }
 
-fn compiled_inventory_tick_plan(
 fn compiled_tick_boolean_guard(
     class: &ClassFile,
     instructions: &[Instruction],
@@ -1005,6 +1002,7 @@ fn compiled_tick_boolean_guard(
     if guards.len() == 1 { guards.into_iter().next() } else { None }
 }
 
+fn compiled_inventory_tick_plan(
     class: &ClassFile,
     method: &crate::bytecode::MemberInfo,
 ) -> Option<LegacyInventoryTickPlan> {
