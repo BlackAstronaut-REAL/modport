@@ -421,8 +421,13 @@ fn rewrite_legacy_compound_tag_methods(source: &mut String) -> usize {
     rewritten
 }
 
-fn rewrite_item_stack_method_calls(source: &mut String, variables: &BTreeSet<String>) -> usize {
+fn rewrite_item_stack_method_calls(
+    source: &mut String,
+    variables: &BTreeSet<String>,
+    helpers: &mut BTreeSet<&'static str>,
+) -> usize {
     let mut rewritten = 0usize;
+    let mut uses_null_preserving_tag_helper = false;
     let mask = code_mask(source);
     let matches = stack_method_regex().captures_iter(source).filter_map(|capture| {
         let full = capture.get(0)?;
@@ -460,10 +465,10 @@ fn rewrite_item_stack_method_calls(source: &mut String, variables: &BTreeSet<Str
                 "{}.has(net.minecraft.core.component.DataComponents.CUSTOM_DATA)",
                 receiver.as_str()
             ),
-            "getTagCompound" | "func_77978_p" => format!(
-                "{}.getOrDefault(net.minecraft.core.component.DataComponents.CUSTOM_DATA, net.minecraft.world.item.component.CustomData.EMPTY).copyTag()",
-                receiver.as_str()
-            ),
+            "getTagCompound" | "func_77978_p" => {
+                uses_null_preserving_tag_helper = true;
+                format!("legacyGetTagCompound({})", receiver.as_str())
+            },
             _ => return None,
         };
         Some((full.start(), full.end(), replacement))
@@ -471,6 +476,9 @@ fn rewrite_item_stack_method_calls(source: &mut String, variables: &BTreeSet<Str
     for (start, end, replacement) in matches.into_iter().rev() {
         source.replace_range(start..end, &replacement);
         rewritten += 1;
+    }
+    if uses_null_preserving_tag_helper {
+        helpers.insert("legacyGetTagCompound");
     }
     rewritten
 }
@@ -710,7 +718,9 @@ pub(crate) fn rewrite_legacy_item_stack_accesses(
         &mut result.source, &variables, &mut result.helper_methods
     );
     result.rewritten_methods = rewrite_legacy_compound_tag_methods(&mut result.source);
-    result.rewritten_methods += rewrite_item_stack_method_calls(&mut result.source, &variables);
+    result.rewritten_methods += rewrite_item_stack_method_calls(
+        &mut result.source, &variables, &mut result.helper_methods
+    );
     result.rewritten_methods += rewrite_item_stack_split_calls(&mut result.source, &variables);
     result.rewritten_methods += rewrite_item_stack_copy_static_calls(&mut result.source, &variables);
     result.rewritten_methods += rewrite_item_stack_name_setters(&mut result.source, &variables);
@@ -755,6 +765,52 @@ fn has_unsupported_stack_copy_static_call(
         let argument = body[argument_start..argument_end].trim();
         if !argument_pattern.is_match(argument)
             || !receiver_is_item_stack(argument, variables) {
+            return true;
+        }
+    }
+    false
+}
+
+fn has_unsupported_get_tag_compound_mutation(
+    body: &str,
+    variables: &BTreeSet<String>,
+) -> bool {
+    let mask = code_mask(body);
+    let mutator_pattern = Regex::new(
+        r"\.\s*(?:setTag|func_74782_a|setTagList|setBoolean|func_74757_a|setByte|func_74774_a|setShort|func_74762_e|setInteger|func_74768_a|setInt|putInt|setLong|setFloat|setDouble|setString|func_74778_a|setByteArray|setIntArray|setLongArray|removeTag|func_82580_o|merge)\s*\("
+    ).expect("legacy NBTTagCompound mutator regex");
+
+    let direct_pattern = Regex::new(
+        r"(?P<receiver>(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?:getTagCompound|func_77978_p)\s*\(\s*\)(?P<tail>[^;]*)"
+    ).expect("legacy ItemStack tag access pattern");
+    if direct_pattern.captures_iter(body).any(|capture| {
+        let Some(full) = capture.get(0) else { return false };
+        let Some(receiver) = capture.name("receiver") else { return false };
+        let Some(tail) = capture.name("tail") else { return false };
+        is_code_span(&mask, full.start(), full.end())
+            && receiver_is_item_stack(receiver.as_str(), variables)
+            && mutator_pattern.is_match(tail.as_str())
+    }) {
+        return true;
+    }
+
+    let local_tag_pattern = Regex::new(
+        r"(?is)\b(?:NBTTagCompound|CompoundTag)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?P<receiver>(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?:getTagCompound|func_77978_p)\s*\(\s*\)"
+    ).expect("legacy mutable tag local declaration pattern");
+    for capture in local_tag_pattern.captures_iter(body) {
+        let Some(full) = capture.get(0) else { continue };
+        let Some(receiver) = capture.name("receiver") else { continue };
+        let Some(local) = capture.get(1).map(|value| value.as_str()) else { continue };
+        if !is_code_span(&mask, full.start(), full.end())
+            || !receiver_is_item_stack(receiver.as_str(), variables) {
+            continue;
+        }
+        let local_use = Regex::new(&format!(
+            r"(?s)\b{}\b[^;]*{}",
+            regex::escape(local),
+            mutator_pattern.as_str()
+        )).expect("legacy NBTTagCompound local mutator scan");
+        if local_use.is_match(body) {
             return true;
         }
     }
@@ -839,6 +895,7 @@ pub(crate) fn recover_stack_limit_override(source_text: &str) -> Option<StackLim
         if unsupported_stack_field
             || unsupported_stack_method
             || has_unsupported_stack_copy_static_call(&body, &variables)
+            || has_unsupported_get_tag_compound_mutation(&body, &variables)
             || body.contains("this.")
             || body.contains("super.")
             || has_unqualified_method_calls(&body) {
@@ -897,6 +954,32 @@ mod tests {
     }
 
     #[test]
+    fn rejects_stack_limit_adapter_when_legacy_compound_tag_is_mutated() {
+        let direct = r#"
+            public int getItemStackLimit(ItemStack stack) {
+                stack.getTagCompound().setInteger("charges", 4);
+                return 64;
+            }
+        "#;
+        let local = r#"
+            public int getItemStackLimit(ItemStack stack) {
+                NBTTagCompound data = stack.getTagCompound();
+                data.setInteger("charges", 4);
+                return 64;
+            }
+        "#;
+        let read_only = r#"
+            public int getItemStackLimit(ItemStack stack) {
+                NBTTagCompound data = stack.getTagCompound();
+                return data.getInteger("charges") > 0 ? 16 : 64;
+            }
+        "#;
+        assert!(recover_stack_limit_override(direct).is_none());
+        assert!(recover_stack_limit_override(local).is_none());
+        assert!(recover_stack_limit_override(read_only).is_some());
+    }
+
+    #[test]
     fn rewrites_common_itemstack_damage_and_tag_accessors() {
         let source = r#"
             int limit(ItemStack stack) {
@@ -907,7 +990,8 @@ mod tests {
         let rewritten = rewrite_legacy_item_stack_accesses(source, &[]);
         assert!(rewritten.source.contains("stack.has(net.minecraft.core.component.DataComponents.CUSTOM_DATA)"));
         assert!(rewritten.source.contains("stack.getDamageValue()"));
-        assert!(rewritten.source.contains("stack.getOrDefault(net.minecraft.core.component.DataComponents.CUSTOM_DATA, net.minecraft.world.item.component.CustomData.EMPTY).copyTag().getInt(\"limit\")"));
+        assert!(rewritten.source.contains("legacyGetTagCompound(stack).getInt(\"limit\")"));
+        assert!(rewritten.helper_methods.contains("legacyGetTagCompound"));
     }
 
     #[test]
