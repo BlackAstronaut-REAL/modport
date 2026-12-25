@@ -408,7 +408,7 @@ fn source_tick_boolean_guard(
             (contents, &branch[end..], returns)
         } else {
             let statement_end = branch.find(';').map(|index| index + 1).unwrap_or(branch.len());
-            let statement = &branch[..statement_end];
+            let statement = branch[..statement_end].to_owned();
             let returns = statement.trim_start().starts_with("return ")
                 || statement.trim_start().starts_with("return;")
                 || statement.trim_start().starts_with("throw ");
