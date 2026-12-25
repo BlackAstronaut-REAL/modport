@@ -1993,7 +1993,9 @@ pub fn discover_potion_add_reactions(
             .and_then(|(_, paired)| class_type.captures(paired))
             .and_then(|capture| capture.get(1)).map(|value| value.as_str().to_owned());
         let paired_item = paired_class.as_deref().and_then(|class| items.iter().find(|candidate| {
-            candidate.class_name.rsplit(['.', '/', '
+            candidate.class_name.rsplit(['.', '/']).next().unwrap_or(&candidate.class_name) == class
+        }));
+        
 /// This remains separate from max-health attacks because ordinary melee weapons
 /// can apply effects without calling the converter's IMaxAttack API.
 pub fn discover_melee_potion_effect_items(
