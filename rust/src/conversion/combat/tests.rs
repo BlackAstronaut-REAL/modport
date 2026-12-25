@@ -758,6 +758,24 @@ mod tests {
                         private boolean isPaired(EntityLivingBase player, EnumHand other) {
                             return player.func_184586_b(other).func_77973_b() instanceof ItemDawnOfEternity;
                         }
+                        private boolean isProjectile(Entity entity) {
+                            return entity instanceof EntityThrowable || entity instanceof EntityArrow
+                                || entity instanceof EntityFireball || entity instanceof EntityShulkerBullet;
+                        }
+                        public void hitReaction(EntityPlayer player, Entity attacker, float damage, ItemStack stack) {
+                            if (!player.field_70170_p.field_72995_K) {
+                                if (player.func_184586_b(EnumHand.OFF_HAND) == stack) {
+                                    if (this.getMode(stack) == 1) {
+                                        if (this.isPaired(player, EnumHand.MAIN_HAND)) {
+                                            for (Entity entity : player.field_70170_p.func_72872_a(Entity.class,
+                                                player.func_174813_aQ().func_72314_b((double)10.0F, (double)5.0F, (double)10.0F))) {
+                                                if (this.isProjectile(entity) && entity != attacker) entity.func_70106_y();
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         private boolean isBadPotion(Potion potion) {
                             return potion.func_76398_f() || potion instanceof PotionBasic
                                 && ((PotionBasic)potion).negativeLostEffect();
@@ -808,6 +826,25 @@ mod tests {
         assert!(rules[0].incoming_effect_must_be_negative);
         assert!(rules[0].remove_random_negative_effect);
         assert_eq!(warnings.len(), 1, "{warnings:?}");
+
+        // The same Dusk item also has a mode-1 paired-hand projectile ward.
+        let (projectile_wards, cooldown_rules, hit_warnings) =
+            discover_max_attack_item_hit_reactions(&items);
+        assert_eq!(projectile_wards.len(), 1, "{projectile_wards:?} {hit_warnings:?}");
+        assert_eq!(projectile_wards[0].registry_name, "dusk_of_eternity");
+        assert_eq!(projectile_wards[0].paired_item_registry_name, "dawn_of_eternity");
+        assert_eq!(projectile_wards[0].mode_tag, "mode_data");
+        assert_eq!(projectile_wards[0].required_mode, 1);
+        assert_eq!(projectile_wards[0].radius_x, 10.0);
+        assert_eq!(projectile_wards[0].radius_y, 5.0);
+        assert_eq!(projectile_wards[0].radius_z, 10.0);
+        assert!(hit_warnings.iter().all(|warning| !warning.contains("ItemDuskOfEternity")));
+        let hit_java = generate_max_attack_item_hit_reactions_java(
+            "com.example", "ported", &projectile_wards, &cooldown_rules
+        );
+        assert!(hit_java.contains("new ProjectileWardRule"));
+        assert!(hit_java.contains("10D, 5D, 10D"));
+        assert!(hit_java.contains("projectile.discard()"));
 
         let java = crate::targets::neoforge::v1_21_1::runtime::potion_reactions::generate_potion_reactive_callbacks_java(
             "com.example", "ported", &rules
