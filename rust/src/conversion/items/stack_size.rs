@@ -105,7 +105,7 @@ fn stack_field_regex() -> &'static Regex {
 fn stack_method_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| Regex::new(
-        r"(?P<receiver>(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?P<name>getItemDamage|func_77960_j|hasTagCompound|func_77942_o|getTagCompound|func_77978_p|hasDisplayName|func_82837_s|clearCustomName)\s*\(\s*\)"
+        r"(?P<receiver>(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?P<name>getItemDamage|func_77960_j|hasTagCompound|func_77942_o|getTagCompound|func_77978_p|hasDisplayName|func_82837_s|clearCustomName|isItemDamaged|func_77951_h|isItemStackDamageable|func_77984_f)\s*\(\s*\)"
     ).expect("legacy ItemStack method-alias regex"))
 }
 
@@ -424,6 +424,12 @@ fn rewrite_item_stack_method_calls(source: &mut String, variables: &BTreeSet<Str
                 format!("{}.hasCustomHoverName()", receiver.as_str())
             }
             "clearCustomName" => format!("{}.resetHoverName()", receiver.as_str()),
+            "isItemDamaged" | "func_77951_h" => {
+                format!("{}.isDamaged()", receiver.as_str())
+            }
+            "isItemStackDamageable" | "func_77984_f" => {
+                format!("{}.isDamageableItem()", receiver.as_str())
+            }
             "hasTagCompound" | "func_77942_o" => format!(
                 "{}.has(net.minecraft.core.component.DataComponents.CUSTOM_DATA)",
                 receiver.as_str()
@@ -802,6 +808,22 @@ mod tests {
         assert!(rewritten.source.contains("stack.resetHoverName()"));
         assert!(rewritten.source.contains("other.hasDisplayName()"));
         assert_eq!(rewritten.rewritten_methods, 3);
+    }
+
+    #[test]
+    fn rewrites_legacy_stack_damage_state_and_capability_queries() {
+        let source = r#"
+            boolean damaged(ItemStack stack) { return stack.isItemDamaged(); }
+            boolean damagedSrg(ItemStack stack) { return stack.func_77951_h(); }
+            boolean damageable(ItemStack stack) { return stack.isItemStackDamageable(); }
+            boolean damageableSrg(ItemStack stack) { return stack.func_77984_f(); }
+            boolean unrelated(OtherStack other) { return other.isItemDamaged(); }
+        "#;
+        let rewritten = rewrite_legacy_item_stack_accesses(source, &[]);
+        assert_eq!(rewritten.source.matches("stack.isDamaged()").count(), 2);
+        assert_eq!(rewritten.source.matches("stack.isDamageableItem()").count(), 2);
+        assert!(rewritten.source.contains("other.isItemDamaged()"));
+        assert_eq!(rewritten.rewritten_methods, 4);
     }
 
     #[test]
