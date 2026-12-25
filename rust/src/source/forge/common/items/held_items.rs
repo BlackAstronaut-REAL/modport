@@ -66,6 +66,8 @@ pub struct LegacyItemBlockPlacement {
     pub block_registry_name: String,
     pub place_adjacent_to_clicked_face: bool,
     pub require_air: bool,
+    /// Source requires the user to be sneaking before this placement succeeds.
+    pub requires_sneaking: bool,
     pub consumes_item: bool,
     /// Constant number consumed by this block interaction; runtime-computed amounts fall back to one.
     pub consume_count: u32,
@@ -267,6 +269,9 @@ fn source_item_block_placement(
             || body.contains("func_177972_a");
         let require_air = Regex::new(r"(?is)\b(?:isAirBlock|isEmptyBlock|isAir)\s*\(")
             .ok().is_some_and(|pattern| pattern.is_match(&body));
+        let requires_sneaking = Regex::new(
+            r"(?is)!\s*(?:[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*)?(?:isSneaking|isShiftKeyDown|func_70093_af)\s*\(\s*\)"
+        ).ok().is_some_and(|pattern| pattern.is_match(&body));
         let consumes_item = source_has_stack_consumption(&body);
         let consume_count = source_stack_consume_count(&body).unwrap_or(1);
         let damage_amount = Regex::new(
@@ -286,13 +291,16 @@ fn source_item_block_placement(
                 || lower.contains("field_72995_k");
             let supported_air = lower.contains("isairblock") || lower.contains("isemptyblock")
                 || lower.contains("isair");
-            !(supported_side || supported_air)
+            let supported_sneak_guard = lower.contains('!') && (lower.contains("issneaking")
+                || lower.contains("isshiftkeydown") || lower.contains("func_70093_af"));
+            !(supported_side || supported_air || supported_sneak_guard)
         });
         if unsupported_condition { continue; }
         return Some(LegacyItemBlockPlacement {
             block_registry_name: block.registry_name.clone(),
             place_adjacent_to_clicked_face,
             require_air,
+            requires_sneaking,
             consumes_item,
             consume_count,
             damage_amount,
@@ -770,6 +778,7 @@ fn compiled_item_block_placement(
     let mut block = None;
     let mut adjacent = false;
     let mut require_air = false;
+    let mut requires_sneaking = false;
     let mut consumes_item = false;
     let mut damage_amount = 0u32;
     for instructions in &bodies {
@@ -787,6 +796,10 @@ fn compiled_item_block_placement(
             }
             let cp = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
             let Some((_, name, _)) = class.member_reference(cp) else { continue; };
+            if matches!(name.as_str(), "func_70093_af" | "isSneaking" | "isShiftKeyDown") {
+                requires_sneaking |= instructions.get(index + 1)
+                    .is_some_and(|next| next.opcode == 0x99);
+            }
             match name.as_str() {
                 "setBlockState" | "func_180501_a" => set_block_state = true,
                 "offset" | "relative" | "func_177972_a" => adjacent = true,
@@ -808,6 +821,7 @@ fn compiled_item_block_placement(
         block_registry_name: block?,
         place_adjacent_to_clicked_face: adjacent,
         require_air,
+        requires_sneaking,
         consumes_item,
         consume_count,
         damage_amount,
@@ -1840,6 +1854,9 @@ pub fn generate_held_item_java(
         let air_guard = if placement.require_air {
             "if (!level.isEmptyBlock(target)) return InteractionResult.PASS;\n"
         } else { "" };
+        let sneak_guard = if placement.requires_sneaking {
+            "if (player == null || !player.isShiftKeyDown()) return InteractionResult.PASS;\n"
+        } else { "" };
         let consume = if placement.consumes_item {
             format!("            stack.shrink({});\n", placement.consume_count)
         } else { String::new() };
@@ -1857,11 +1874,11 @@ pub fn generate_held_item_java(
         Player player = context.getPlayer();
         ItemStack stack = context.getItemInHand();
         BlockPos target = {target};
-{air_guard}        if (!level.setBlock(target, ModBlocks.{block_field}.get().defaultBlockState(), 3)) return InteractionResult.PASS;
+{air_guard}{sneak_guard}        if (!level.setBlock(target, ModBlocks.{block_field}.get().defaultBlockState(), 3)) return InteractionResult.PASS;
 {damage}{consume}        return InteractionResult.SUCCESS;
     }}
 "#, target=target, air_guard=air_guard, block_field=block_field,
-            damage=damage, consume=consume)
+            damage=damage, consume=consume, sneak_guard=sneak_guard)
     }).unwrap_or_default();
 
     let finish_effect_call = plan.finish_effect_field.as_deref()
@@ -2287,7 +2304,7 @@ mod tests {
         use crate::bytecode::{CodeAttribute, ConstantPoolEntry, MemberInfo};
         use crate::source::forge::common::blocks::source::BlockSource;
 
-        let mut pool = vec![None; 39];
+        let mut pool = vec![None; 43];
         pool[1] = Some(ConstantPoolEntry::Utf8("test/ItemBlockDelegated".into()));
         pool[2] = Some(ConstantPoolEntry::Class { name_index: 1 });
         pool[3] = Some(ConstantPoolEntry::Utf8("onItemUse".into()));
@@ -2330,6 +2347,10 @@ mod tests {
         pool[36] = Some(ConstantPoolEntry::Utf8("(I)V".into()));
         pool[37] = Some(ConstantPoolEntry::NameAndType { name_index: 35, descriptor_index: 36 });
         pool[38] = Some(ConstantPoolEntry::Methodref { class_index: 34, name_and_type_index: 37 });
+        pool[39] = Some(ConstantPoolEntry::Utf8("isSneaking".into()));
+        pool[40] = Some(ConstantPoolEntry::Utf8("()Z".into()));
+        pool[41] = Some(ConstantPoolEntry::NameAndType { name_index: 39, descriptor_index: 40 });
+        pool[42] = Some(ConstantPoolEntry::Methodref { class_index: 18, name_and_type_index: 41 });
 
         let method = |name: &str, code: Vec<u8>| MemberInfo {
             name: name.to_owned(),
@@ -2352,6 +2373,7 @@ mod tests {
                     0x2b, 0x2c, 0xb2, 0x00, 0x10, // BlockInit.TEST_BLOCK
                     0x2c, 0xb6, 0x00, 0x1c,       // BlockPos.offset
                     0x2b, 0x2c, 0xb6, 0x00, 0x20, // World.isAirBlock
+                    0x2b, 0xb6, 0x00, 0x2a, 0x99, 0x00, 0x06, // isSneaking; false skips placement
                     0x2b, 0x2c, 0xb2, 0x00, 0x10, 0x04, 0xb6, 0x00, 0x16, // setBlockState
                     0x2d, 0x07, 0xb6, 0x00, 0x26, // stack.shrink(4)
                     0xb1,
@@ -2375,6 +2397,7 @@ mod tests {
         assert!(placement.require_air);
         assert!(placement.consumes_item);
         assert_eq!(placement.consume_count, 4);
+        assert!(placement.requires_sneaking);
     }
 
     #[test]
@@ -2727,6 +2750,40 @@ mod tests {
         assert_eq!(source_stack_consume_count("stack.stackSize -= 5"), Some(5));
         assert_eq!(source_stack_consume_count("stack.stackSize -= amount"), None);
         assert_eq!(source_stack_consume_count("stack.shrink(amount)"), None);
+    }
+
+
+
+    #[test]
+    fn recovers_source_block_use_sneaking_requirement() {
+        use crate::source::forge::common::blocks::source::BlockSource;
+        let source = r#"
+            public class ItemSneakPlacer extends Item {
+                public boolean onItemUse(ItemStack stack, EntityPlayer player, World world, BlockPos pos) {
+                    if (!player.isSneaking()) return false;
+                    if (world.isRemote) return true;
+                    world.setBlockState(pos, BlockInit.TEST_BLOCK.getDefaultState());
+                    stack.shrink(2);
+                    return true;
+                }
+            }
+        "#;
+        let blocks = vec![BlockSource {
+            class_name: "xol/lostinfinity/block/BlockTestBlock".into(),
+            superclass: "Block".into(),
+            registry_name: "lostinfinity:test_block".into(),
+            source_path: "BlockTestBlock.java".into(),
+            source_text: String::new(),
+        }];
+        let plan = source_held_plan_with_blocks(
+            "sneak_placer", "ItemSneakPlacer", source, &BTreeSet::new(), &blocks
+        ).expect("source block interaction should be recovered");
+        let placement = plan.use_on_block.expect("source placement adapter");
+        assert!(placement.requires_sneaking);
+        assert_eq!(placement.consume_count, 2);
+        let generated = generate_held_item_java("com.example", "HeldSneakPlacer", &plan, &[]);
+        assert!(generated.contains("player == null || !player.isShiftKeyDown()"));
+        assert!(generated.contains("stack.shrink(2)"));
     }
 
 

@@ -129,3 +129,8 @@ Minion target validation now mirrors LIS `EntityMinion.validateTarget`: it rejec
 
 Source and compiled item callbacks now preserve constant stack-consumption amounts across right-click use, finish-use, and block-use handlers, including calls delegated through private helper methods. Generated NeoForge adapters emit the recovered count instead of unconditionally shrinking one item. Conflicting literal counts or runtime-computed amounts remain conservative and use the existing single-item fallback; they are not treated as exact recovery. Regression fixtures cover delegated right-click consumption of five items, compiled right-click consumption of three, finish-use consumption of two, and block-use consumption of four.
 
+
+
+## Block-use activation guard follow-up
+
+Source and compiled `Item#useOn` recovery now retains the legacy requirement that the player be sneaking before a block-placement action is accepted. The generated NeoForge handler checks the player before setting the block, while preserving the recovered block identity, air guard, and literal stack-consumption count. Focused source and compiled fixtures cover the negative-sneak guard; unsupported inverse conditions remain unported rather than guessed.
