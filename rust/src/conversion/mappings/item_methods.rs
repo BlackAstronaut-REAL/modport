@@ -773,7 +773,7 @@ mod tests {
         ] {
             assert!(detected.contains(expected), "declaration scanner missed: {expected}");
         }
-        assert_eq!(detected.len(), 25);
+        assert_eq!(detected.len(), 35);
     }
 
     #[test]
@@ -1001,6 +1001,15 @@ mod tests {
                     stack.setTagInfo("mode", new NBTTagString("x"));
                     stack.getOrCreateSubCompound("example");
                     stack.setStackDisplayName("Test");
+                    stack.setTranslatableName("item.example");
+                    stack.hasDisplayName();
+                    stack.clearCustomName();
+                    stack.func_82837_s();
+                    stack.func_135074_t();
+                    stack.isItemDamaged();
+                    stack.func_77951_h();
+                    stack.isItemStackDamageable();
+                    stack.func_77984_f();
                     stack.addEnchantment(Enchantment.SHARPNESS, 2);
                     stack.setRepairCost(5);
                     stack.damageItem(1, player);
@@ -1018,6 +1027,10 @@ mod tests {
             "ItemStack#splitStack", "ItemStack#copy", "ItemStack#isEmpty", "ItemStack#getItemDamage",
             "ItemStack#setItemDamage", "ItemStack#getTagCompound", "ItemStack#setTagInfo",
             "ItemStack#getOrCreateSubCompound", "ItemStack#setStackDisplayName",
+            "ItemStack#setTranslatableName", "ItemStack#hasDisplayName", "ItemStack#clearCustomName",
+            "ItemStack#func_82837_s", "ItemStack#func_135074_t",
+            "ItemStack#isItemDamaged", "ItemStack#func_77951_h",
+            "ItemStack#isItemStackDamageable", "ItemStack#func_77984_f",
             "ItemStack#addEnchantment", "ItemStack#setRepairCost", "ItemStack#damageItem",
             "ItemStack#onBlockDestroyed", "ItemStack#useItemRightClick", "ItemStack#getCapability",
         ] {
