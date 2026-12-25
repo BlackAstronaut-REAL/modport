@@ -776,46 +776,30 @@ fn has_unsupported_get_tag_compound_mutation(
     variables: &BTreeSet<String>,
 ) -> bool {
     let mask = code_mask(body);
+    let tag_accessor = Regex::new(
+        r"(?P<receiver>(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?:getTagCompound|func_77978_p)\s*\(\s*\)"
+    ).expect("legacy ItemStack tag access pattern");
+    let reads_legacy_tag = tag_accessor.captures_iter(body).any(|capture| {
+        let Some(full) = capture.get(0) else { return false };
+        let Some(receiver) = capture.name("receiver") else { return false };
+        is_code_span(&mask, full.start(), full.end())
+            && receiver_is_item_stack(receiver.as_str(), variables)
+    });
+    if !reads_legacy_tag {
+        return false;
+    }
+
+    // The returned CompoundTag is copied from CustomData. We cannot safely
+    // preserve mutations through aliases (including local variables or chained
+    // references) without reconstructing the complete object/alias graph.
+    // Conservatively refuse this adapter whenever the same method body both
+    // reads a legacy stack tag and invokes a recognized CompoundTag mutator.
     let mutator_pattern = Regex::new(
         r"\.\s*(?:setTag|func_74782_a|setTagList|setBoolean|func_74757_a|setByte|func_74774_a|setShort|func_74762_e|setInteger|func_74768_a|setInt|putInt|setLong|setFloat|setDouble|setString|func_74778_a|setByteArray|setIntArray|setLongArray|removeTag|func_82580_o|merge)\s*\("
     ).expect("legacy NBTTagCompound mutator regex");
-
-    let direct_pattern = Regex::new(
-        r"(?P<receiver>(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?:getTagCompound|func_77978_p)\s*\(\s*\)(?P<tail>[^;]*)"
-    ).expect("legacy ItemStack tag access pattern");
-    if direct_pattern.captures_iter(body).any(|capture| {
-        let Some(full) = capture.get(0) else { return false };
-        let Some(receiver) = capture.name("receiver") else { return false };
-        let Some(tail) = capture.name("tail") else { return false };
-        is_code_span(&mask, full.start(), full.end())
-            && receiver_is_item_stack(receiver.as_str(), variables)
-            && mutator_pattern.is_match(tail.as_str())
-    }) {
-        return true;
-    }
-
-    let local_tag_pattern = Regex::new(
-        r"(?is)\b(?:NBTTagCompound|CompoundTag)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?P<receiver>(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?:getTagCompound|func_77978_p)\s*\(\s*\)"
-    ).expect("legacy mutable tag local declaration pattern");
-    for capture in local_tag_pattern.captures_iter(body) {
-        let Some(full) = capture.get(0) else { continue };
-        let Some(receiver) = capture.name("receiver") else { continue };
-        let Some(local) = capture.get(1).map(|value| value.as_str()) else { continue };
-        if !is_code_span(&mask, full.start(), full.end())
-            || !receiver_is_item_stack(receiver.as_str(), variables) {
-            continue;
-        }
-        let local_tail = &body[full.end()..];
-        let local_use = Regex::new(&format!(
-            r"(?s)\b{}\b.*{}",
-            regex::escape(local),
-            mutator_pattern.as_str()
-        )).expect("legacy NBTTagCompound local mutator scan");
-        if local_use.is_match(local_tail) {
-            return true;
-        }
-    }
-    false
+    mutator_pattern.find_iter(body).any(|found| {
+        is_code_span(&mask, found.start(), found.end())
+    })
 }
 
 fn has_unqualified_method_calls(body: &str) -> bool {
@@ -978,6 +962,19 @@ mod tests {
         assert!(recover_stack_limit_override(direct).is_none());
         assert!(recover_stack_limit_override(local).is_none());
         assert!(recover_stack_limit_override(read_only).is_some());
+    }
+
+    #[test]
+    fn rejects_stack_limit_tag_mutations_through_aliased_compound_variables() {
+        let alias = r#"
+            public int getItemStackLimit(ItemStack stack) {
+                NBTTagCompound data = stack.getTagCompound();
+                NBTTagCompound alias = data;
+                alias.setInteger("charges", 4);
+                return 64;
+            }
+        "#;
+        assert!(recover_stack_limit_override(alias).is_none());
     }
 
     #[test]
