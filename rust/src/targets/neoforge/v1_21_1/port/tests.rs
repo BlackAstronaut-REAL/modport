@@ -3633,6 +3633,28 @@ mod projectile_impact_tests {
             profile.rules[1].target_min_fraction,
             Some(f32::from_bits(one_third.to_bits() + 1))
         );
+        assert_eq!(
+            profile.rules[1].target_min_fraction.unwrap().to_bits(),
+            profile.rules[0].target_max_fraction.unwrap().to_bits() + 1
+        );
+
+        // Verify the normalized rules reach the generated projectile impact
+        // adapter, not only the source parser.
+        let java = generate_projectile_java("com.example", &ProjectileRecord {
+            id: "energyburst".to_owned(),
+            class_name: "EntityEnergyBurst".to_owned(),
+            source_path: "EntityEnergyBurst.java".to_owned(),
+            bound_item: None,
+            bound_items: Vec::new(),
+            primary_bound_items: Vec::new(),
+            is_arrow: false,
+            is_fireball: false,
+            impact: Some(profile),
+        });
+        assert!(java.contains("rule.targetMax() != null && targetRatio > rule.targetMax()"));
+        assert!(java.contains("rule.targetMin() != null && targetRatio < rule.targetMin()"));
+        assert!(java.contains("CombatDamage.dealTrueDamage(this, target, target.getMaxHealth() * fraction, rule.damageClasses())"));
+        assert!(java.contains("CombatDamage.dealMaxHealthDamage(this, target, rule.divisor(), scaledMultiplier)"));
     }
 
     #[test]
