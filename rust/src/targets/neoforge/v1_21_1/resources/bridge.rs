@@ -460,7 +460,7 @@ mod tests {
         });
         assert!(normalize_legacy_item_model_predicates(&mut model, "lostinfinity", "converted"));
         let overrides = model["overrides"].as_array().unwrap();
-        assert_eq!(overrides[0]["predicate"]["custom_model_data"], 1.0);
+        assert_eq!(overrides[0]["predicate"]["custom_model_data"], 1);
         assert!(overrides[0]["predicate"].get("lostinfinity:mode").is_none());
         assert_eq!(overrides[1]["predicate"]["custom_model_data"], 1);
         assert_eq!(overrides[2]["predicate"]["custom_model_data"], 2);
