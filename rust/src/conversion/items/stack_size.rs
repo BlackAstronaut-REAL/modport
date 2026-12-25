@@ -105,7 +105,7 @@ fn stack_field_regex() -> &'static Regex {
 fn stack_method_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| Regex::new(
-        r"(?P<receiver>(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?P<name>getItemDamage|func_77960_j|hasTagCompound|func_77942_o|getTagCompound|func_77978_p|hasDisplayName|func_82837_s|clearCustomName|isItemDamaged|func_77951_h|isItemStackDamageable|func_77984_f)\s*\(\s*\)"
+        r"(?P<receiver>(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?P<name>getItemDamage|func_77960_j|hasTagCompound|func_77942_o|getTagCompound|func_77978_p|hasDisplayName|func_82837_s|clearCustomName|func_135074_t|isItemDamaged|func_77951_h|isItemStackDamageable|func_77984_f)\s*\(\s*\)"
     ).expect("legacy ItemStack method-alias regex"))
 }
 
@@ -423,7 +423,9 @@ fn rewrite_item_stack_method_calls(source: &mut String, variables: &BTreeSet<Str
             "hasDisplayName" | "func_82837_s" => {
                 format!("{}.hasCustomHoverName()", receiver.as_str())
             }
-            "clearCustomName" => format!("{}.resetHoverName()", receiver.as_str()),
+            "clearCustomName" | "func_135074_t" => {
+                format!("{}.resetHoverName()", receiver.as_str())
+            }
             "isItemDamaged" | "func_77951_h" => {
                 format!("{}.isDamaged()", receiver.as_str())
             }
@@ -785,6 +787,14 @@ mod tests {
         ));
         assert!(rewritten.source.contains("other.setStackDisplayName(label)"));
         assert_eq!(rewritten.rewritten_methods, 3);
+    }
+
+    #[test]
+    fn rewrites_srg_custom_name_clear_method() {
+        let source = "void clear(ItemStack stack) { stack.func_135074_t(); }";
+        let rewritten = rewrite_legacy_item_stack_accesses(source, &[]);
+        assert!(rewritten.source.contains("stack.resetHoverName()"));
+        assert_eq!(rewritten.rewritten_methods, 1);
     }
 
     #[test]
