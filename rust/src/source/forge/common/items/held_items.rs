@@ -4563,8 +4563,12 @@ mod tests {
         assert_eq!(plan.use_sound_category, "PLAYERS");
         assert!((plan.use_sound_volume - 1.0).abs() < 0.001);
         assert!((plan.use_sound_pitch - 1.0).abs() < 0.001);
-        assert_eq!(plan.cooldown_ticks, 10);
+        assert_eq!(plan.stack_cooldown_millis, Some(500));
+        assert_eq!(plan.cooldown_ticks, 0);
         let generated = generate_held_item_java("com.example", "HeldItemRayOfSelection", &plan, &[]);
+        assert!(generated.contains("public boolean isBarVisible(ItemStack stack)"));
+        assert!(generated.contains("getBarWidth(ItemStack stack)"));
+        assert!(!generated.contains("player.getCooldowns().addCooldown(this"));
         assert!(generated.contains("ModEntities.SND_LASER_WEAPON_4.get()"));
         assert!(generated.contains("SoundSource.PLAYERS, 1F, 1F"));
     }
@@ -4585,7 +4589,12 @@ mod tests {
         assert_eq!(plan.use_sound_category, "PLAYERS");
         assert!((plan.use_sound_volume - 1.0).abs() < 0.001);
         assert!((plan.use_sound_pitch - 1.0).abs() < 0.001);
-        assert_eq!(plan.cooldown_ticks, 10);
+        assert_eq!(plan.stack_cooldown_millis, Some(500));
+        assert_eq!(plan.cooldown_ticks, 0);
+        let generated = generate_held_item_java("com.example", "HeldItemRayOfSelection", &plan, &[]);
+        assert!(generated.contains("public boolean isBarVisible(ItemStack stack)"));
+        assert!(generated.contains("getBarWidth(ItemStack stack)"));
+        assert!(!generated.contains("player.getCooldowns().addCooldown(this"));
     }
 
     #[test]
