@@ -790,10 +790,15 @@ pub(crate) fn recover_stack_limit_override(source_text: &str) -> Option<StackLim
             found.name("receiver")
                 .is_some_and(|receiver| !receiver_is_item_stack(receiver.as_str(), &variables))
         });
-        let unsupported_stack_method = stack_method_regex().captures_iter(&body).any(|found| {
-            found.name("receiver")
-                .is_some_and(|receiver| !receiver_is_item_stack(receiver.as_str(), &variables))
-        });
+        let unsupported_stack_method = stack_method_regex().captures_iter(&body)
+            .chain(stack_split_method_regex().captures_iter(&body))
+            .chain(stack_name_setter_regex().captures_iter(&body))
+            .chain(stack_damage_setter_regex().captures_iter(&body))
+            .chain(stack_repair_cost_setter_regex().captures_iter(&body))
+            .any(|found| {
+                found.name("receiver")
+                    .is_some_and(|receiver| !receiver_is_item_stack(receiver.as_str(), &variables))
+            });
         if unsupported_stack_field
             || unsupported_stack_method
             || body.contains("this.")
@@ -1092,6 +1097,18 @@ mod tests {
             "legacyStackSetItemDamage(stack, (Math.max(0, stack.getDamageValue() - 1)))"
         ));
         assert!(recovered.helper_methods.contains("legacyStackSetItemDamage"));
+    }
+
+    #[test]
+    fn refuses_stack_limit_adapter_with_unrelated_stack_method_receiver() {
+        let source = r#"
+            public int getItemStackLimit(ItemStack stack) {
+                OtherStack other = new OtherStack();
+                other.setRepairCost(4);
+                return stack.getCount() > 16 ? 16 : 64;
+            }
+        "#;
+        assert!(recover_stack_limit_override(source).is_none());
     }
 
     #[test]
