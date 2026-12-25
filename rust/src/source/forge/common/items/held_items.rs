@@ -203,10 +203,23 @@ fn source_item_use_animation(source: &str) -> Option<String> {
         source,
         &["getItemUseAction", "func_77661_b", "getUseAnimation"],
     )?;
-    let returned = Regex::new(
-        r"(?is)\breturn\s+(?:EnumAction|UseAnim)\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*;"
-    ).ok()?.captures(&body)?.get(1)?.as_str();
-    legacy_use_animation(returned)
+    let returns = Regex::new(r"(?is)\breturn\s+([^;]+)\s*;").ok()?;
+    let constant = Regex::new(
+        r"(?is)^\s*(?:EnumAction|UseAnim)\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*$"
+    ).ok()?;
+    let mut selected = None::<String>;
+    let mut found_return = false;
+    for capture in returns.captures_iter(&body) {
+        found_return = true;
+        let expression = capture.get(1)?.as_str();
+        let value = constant.captures(expression)?.get(1)?.as_str();
+        let value = legacy_use_animation(value)?;
+        if selected.as_ref().is_some_and(|previous| previous != &value) {
+            return None;
+        }
+        selected = Some(value);
+    }
+    if found_return { selected } else { None }
 }
 
 fn source_item_use_duration(source: &str) -> Option<u32> {
@@ -214,7 +227,21 @@ fn source_item_use_duration(source: &str) -> Option<u32> {
         source,
         &["getMaxItemUseDuration", "func_77626_a", "getUseDuration"],
     )?;
-    int_return(&body).filter(|duration| (1..=72_000).contains(duration))
+    let returns = Regex::new(r"(?is)\breturn\s+([^;]+)\s*;").ok()?;
+    let mut selected = None::<u32>;
+    let mut found_return = false;
+    for capture in returns.captures_iter(&body) {
+        found_return = true;
+        let value = capture.get(1)?.as_str().trim().parse::<u32>().ok()?;
+        if !(1..=72_000).contains(&value) {
+            return None;
+        }
+        if selected.is_some_and(|previous| previous != value) {
+            return None;
+        }
+        selected = Some(value);
+    }
+    if found_return { selected } else { None }
 }
 
 fn compiled_item_use_animation(
@@ -223,13 +250,26 @@ fn compiled_item_use_animation(
 ) -> Option<String> {
     let instructions = method.code.as_ref()
         .and_then(|code| decode_instructions(&code.code).ok())?;
-    instructions.iter().find_map(|instruction| {
-        let (owner, field) = static_field_reference(class, instruction)?;
+    let mut selected = None::<String>;
+    let mut found_return = false;
+    for (index, instruction) in instructions.iter().enumerate() {
+        if instruction.opcode != 0xb0 {
+            continue;
+        }
+        found_return = true;
+        let field_instruction = index.checked_sub(1).and_then(|previous| instructions.get(previous))?;
+        let (owner, field) = static_field_reference(class, field_instruction)?;
         let simple = owner.rsplit(['/', '.']).next().unwrap_or(&owner);
-        matches!(simple, "EnumAction" | "UseAnim")
-            .then(|| legacy_use_animation(&field))
-            .flatten()
-    })
+        if !matches!(simple, "EnumAction" | "UseAnim") {
+            return None;
+        }
+        let value = legacy_use_animation(&field)?;
+        if selected.as_ref().is_some_and(|previous| previous != &value) {
+            return None;
+        }
+        selected = Some(value);
+    }
+    if found_return { selected } else { None }
 }
 
 fn compiled_item_use_duration(
@@ -238,13 +278,24 @@ fn compiled_item_use_duration(
 ) -> Option<u32> {
     let instructions = method.code.as_ref()
         .and_then(|code| decode_instructions(&code.code).ok())?;
-    instructions.windows(2).find_map(|pair| {
-        (pair[1].opcode == 0xac)
-            .then(|| int_constant(class, &pair[0]))
-            .flatten()
-            .and_then(|value| u32::try_from(value).ok())
-            .filter(|duration| (1..=72_000).contains(duration))
-    })
+    let mut selected = None::<u32>;
+    let mut found_return = false;
+    for (index, instruction) in instructions.iter().enumerate() {
+        if instruction.opcode != 0xac {
+            continue;
+        }
+        found_return = true;
+        let value = index.checked_sub(1)
+            .and_then(|previous| instructions.get(previous))
+            .and_then(|previous| int_constant(class, previous))
+            .and_then(|value| u32::try_from(value).ok())?;
+        if !(1..=72_000).contains(&value)
+            || selected.is_some_and(|previous| previous != value) {
+            return None;
+        }
+        selected = Some(value);
+    }
+    if found_return { selected } else { None }
 }
 
 fn legacy_vanilla_effect_id(field: &str) -> Option<&'static str> {
