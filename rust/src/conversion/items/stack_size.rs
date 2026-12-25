@@ -772,7 +772,7 @@ mod tests {
             "stack.setHoverName(net.minecraft.network.chat.Component.literal(\"Mode \" + mode + \" \" + label))"
         ));
         assert!(rewritten.source.contains(
-            "stack.setHoverName(net.minecraft.network.chat.Component::translatable(key))"
+            "stack.setHoverName(net.minecraft.network.chat.Component.translatable(key))"
         ));
         assert!(rewritten.source.contains(
             "stack.setHoverName(net.minecraft.network.chat.Component.literal(label))"
