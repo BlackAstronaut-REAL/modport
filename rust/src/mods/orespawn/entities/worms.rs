@@ -191,6 +191,10 @@ pub fn write(output_root: &Path, package: &str, mod_id: &str) -> Result<usize> {
         let code = format!(
             "\n    private final {package}.modspecific.WormBehavior worm = new {package}.modspecific.WormBehavior({size});\n    {{\n{init}    }}\n\n    @Override\n    public void aiStep() {{\n        super.aiStep();\n        this.worm.tick(this, false);\n{brood}    }}\n\n    @Override\n    public boolean isNoGravity() {{ return this.noPhysics; }}\n\n    @Override\n    public boolean hurt(net.minecraft.world.damagesource.DamageSource source, float amount) {{\n        if (source.is(net.minecraft.world.damagesource.DamageTypes.IN_WALL)) return false;\n        return super.hurt(source, amount);\n    }}\n{save}"
         );
+        if let Some(start) = java.find("    @Override\n    public boolean isNoGravity() {\n        return true;\n    }\n") {
+            java.replace_range(start..start + "    @Override\n    public boolean isNoGravity() {\n        return true;\n    }\n".len(), "");
+        }
+        let Some(close) = java.rfind('}') else { continue };
         java.insert_str(close, &code);
         fs::write(&path, java)?;
         written += 1;

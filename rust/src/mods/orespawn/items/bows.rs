@@ -49,15 +49,15 @@ public class LegacyBowItem extends BowItem {
     }
 
     @Override
-    public boolean releaseUsing(ItemStack stack, Level level, LivingEntity user, int timeLeft) {
-        if (!(user instanceof Player player) || !hasAmmo(player, stack)) return false;
+    public void releaseUsing(ItemStack stack, Level level, LivingEntity user, int timeLeft) {
+        if (!(user instanceof Player player) || !hasAmmo(player, stack)) return;
         float velocity;
         if (this.ultimate) {
             velocity = 4.5F;
         } else {
             float f = (this.getUseDuration(stack, user) - timeLeft) / 20.0F;
             f = (f * f + f * 2.0F) / 3.0F;
-            if (f < 0.1F) return false;
+            if (f < 0.1F) return;
             velocity = Math.min(f, 1.75F) * 1.5F;
         }
         if (!level.isClientSide) {
@@ -80,7 +80,6 @@ public class LegacyBowItem extends BowItem {
             }
         }
         level.playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.ARROW_SHOOT, SoundSource.PLAYERS, 1.0F, 1.0F / (level.random.nextFloat() * 0.4F + 1.2F) + 0.5F);
-        return true;
     }
 }
 "#;
