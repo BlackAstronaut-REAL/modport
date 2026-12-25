@@ -164,3 +164,8 @@ The shared `useOn` recovery now preserves both `requires_sneaking` and `requires
 ## Finish-use empty-stack return follow-up (2026-12-24)
 
 The shared source and compiled finish-use adapters now distinguish an explicit empty-stack return from returning the input stack. Source recognizes `return null`, `return ItemStack.EMPTY`, the legacy empty-stack field, and `ItemStack.empty()`. Compiled recovery recognizes `aconst_null; areturn`, the empty-stack static field followed by `areturn`, and the static empty factory result. Generated `finishUsingItem` now returns `ItemStack.EMPTY` for these cases, including callbacks whose only recovered behavior is returning an empty stack. Other replacement-stack transformations remain unported. Regression fixtures cover source and compiled null-return paths; generated-world behavior remains unverified.
+
+
+## Held-use animation and duration follow-up (2026-12-24)
+
+The shared item adapter now recovers constant `getItemUseAction` / `func_77661_b` / `getUseAnimation` enum returns and constant `getMaxItemUseDuration` / `func_77626_a` / `getUseDuration` return values from source and compiled classes. Supported legacy enum values map to NeoForge `UseAnim` values (`NONE`, `EAT`, `DRINK`, `BLOCK`, `BOW`, plus compatible `SPEAR`/`CROSSBOW` values). Generated items emit `getUseAnimation(ItemStack)` and `getUseDuration(ItemStack, LivingEntity)` overrides only when a constant is recovered. Dynamic/stack-sensitive getters and `onUsingTick` firing behavior remain unresolved. Source and compiled fixtures cover a bow animation and 72,000-tick duration; generated-world charging and animation remain unverified.
