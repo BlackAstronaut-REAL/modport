@@ -183,7 +183,7 @@ const DEFINITIONS: &[Definition] = &[
     Definition { source: "ItemStack#setCount", target: "ItemStack#setCount(int)", category: "item_stack", status: "direct_api", notes: "Mutates the count in place. Preserve zero-count EMPTY semantics and the caller's inventory insertion behavior.", docs: "items/index.md" },
     Definition { source: "ItemStack#grow", target: "ItemStack#grow(int)", category: "item_stack", status: "direct_api", notes: "Mutates the count in place. Preserve max-stack-size validation and any subsequent inventory insertion logic.", docs: "items/index.md" },
     Definition { source: "ItemStack#shrink", target: "ItemStack#shrink(int)", category: "item_stack", status: "direct_api", notes: "Mutates the count in place and can turn the stack into ItemStack.EMPTY. Preserve the caller's guards for negative amounts.", docs: "items/index.md" },
-    Definition { source: "ItemStack#splitStack", target: "ItemStack#split(int)", category: "item_stack", status: "signature_adapter_required", notes: "Reduces the original stack and returns a new stack containing the removed amount. Preserve both effects; copyWithCount alone does not mutate the source.", docs: "items/index.md" },
+    Definition { source: "ItemStack#splitStack", target: "ItemStack#split(int)", category: "item_stack", status: "automatic_expression_rewrite", notes: "Typed source ItemStack receivers are rewritten for both splitStack and SRG func_77979_a, preserving the returned extracted copy and the mutation to the original stack. Unknown receiver types and unadapted method bodies are left unchanged.", docs: "items/index.md" },
     Definition { source: "ItemStack#copy", target: "ItemStack#copy()", category: "item_stack", status: "direct_api", notes: "Preserve the difference between a copied mutable stack and reusing the original stack reference.", docs: "items/index.md" },
     Definition { source: "ItemStack#isEmpty", target: "ItemStack#isEmpty()", category: "item_stack", status: "direct_api", notes: "Treat ItemStack.EMPTY and zero-count stacks consistently; checking only whether the backing item is AIR is insufficient.", docs: "items/index.md" },
     Definition { source: "ItemStack#isStackable", target: "ItemStack#isStackable()", category: "item_stack", status: "direct_api", notes: "Preserves both item max-count and damageability rules; do not reduce it to getMaxStackSize() greater than one.", docs: "items/index.md" },
@@ -592,6 +592,7 @@ mod tests {
         assert_eq!(target("getItemFromBlock"), "Block#asItem()");
         assert_eq!(target("ItemStack#getItemDamage"), "ItemStack#getDamageValue() / DataComponents#DAMAGE");
         assert_eq!(target("ItemStack#splitStack"), "ItemStack#split(int)");
+        assert_eq!(entries.iter().find(|entry| entry.source_method == "ItemStack#splitStack").unwrap().conversion_status, "automatic_expression_rewrite");
         assert_eq!(target("ItemStack#getTagCompound"), "ItemStack#get(DataComponents.CUSTOM_DATA) -> CustomData#copyTag()");
         assert_eq!(target("ItemStack#writeToNBT"), "ItemStack#save(HolderLookup.Provider, Tag)");
         assert_eq!(target("ItemStack#getCapability"), "IItemStackExtension#getCapability(ItemCapability<T, C>, C)");
