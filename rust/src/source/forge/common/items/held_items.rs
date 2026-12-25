@@ -18,6 +18,8 @@ pub struct LegacyHeldItemPlan {
     pub held_sound_volume: f32,
     pub held_sound_pitch: f32,
     pub held_interval_ticks: u32,
+    /// Per-stack NBT state updated while this item is actively held.
+    pub held_state_tick: Option<LegacyInventoryTickPlan>,
     pub use_sound_id: Option<String>,
     pub use_sound_category: String,
     pub use_sound_volume: f32,
@@ -314,8 +316,12 @@ fn source_item_block_placement(
 fn source_inventory_tick_plan(source: &str) -> Option<LegacyInventoryTickPlan> {
     let source = crate::source::java::strip_java_comments(source);
     let body = expanded_method_body(&source, &["onUpdate", "inventoryTick"])?;
-    let (boolean_tag, boolean_default, _) = crate::conversion::projectiles::recover_boolean_mode_toggle(&body);
-    let (integer_tag, integer_step, integer_wrap) = crate::conversion::projectiles::recover_integer_mode_step(&body);
+    source_tick_state_plan_from_body(&body)
+}
+
+fn source_tick_state_plan_from_body(body: &str) -> Option<LegacyInventoryTickPlan> {
+    let (boolean_tag, boolean_default, _) = crate::conversion::projectiles::recover_boolean_mode_toggle(body);
+    let (integer_tag, integer_step, integer_wrap) = crate::conversion::projectiles::recover_integer_mode_step(body);
     if boolean_tag.is_none() && integer_tag.is_none() { return None; }
 
     let mut interval_ticks = 1u32;
@@ -324,9 +330,9 @@ fn source_inventory_tick_plan(source: &str) -> Option<LegacyInventoryTickPlan> {
     let tick_pattern = Regex::new(
         r"(?is)(?:field_70173_aa|ticksExisted|tickCount)\s*%\s*(\d+)\s*==\s*0"
     ).ok()?;
-    for found in if_pattern.find_iter(&body) {
+    for found in if_pattern.find_iter(body) {
         let open = found.end().checked_sub(1)?;
-        let (condition, condition_end) = crate::source::java::extract_balanced(&body, open, '(', ')').ok()?;
+        let (condition, condition_end) = crate::source::java::extract_balanced(body, open, '(', ')').ok()?;
         let lower = condition.to_ascii_lowercase();
         if lower.contains("||") { return None; }
         let mut recognized = false;
@@ -363,6 +369,7 @@ fn source_inventory_tick_plan(source: &str) -> Option<LegacyInventoryTickPlan> {
         requires_player,
     })
 }
+
 
 fn source_sneaking_requirements(body: &str) -> (bool, bool) {
     let if_pattern = Regex::new(r"(?is)\bif\s*\(").expect("constant if regex");
@@ -420,6 +427,7 @@ fn source_held_plan_with_blocks(
     let inventory_tick = source_inventory_tick_plan(&source);
     let has_held_tick = source.contains("IHeldTick") || source.contains("heldTick");
     let held_body = expanded_method_body(&source, &["heldTick"]).unwrap_or_default();
+    let held_state_tick = source_tick_state_plan_from_body(&held_body);
     let held_sound = sound_call(&held_body);
     let interval_match = Regex::new(
         r"(?is)(?:field_70173_aa|ticksExisted|tickCount)\s*%\s*(\d+)"
@@ -593,6 +601,7 @@ fn source_held_plan_with_blocks(
         held_sound_volume: held_sound.as_ref().map(|sound| sound.2).unwrap_or(1.0),
         held_sound_pitch: held_sound.as_ref().map(|sound| sound.3).unwrap_or(1.0),
         held_interval_ticks: interval.max(1),
+        held_state_tick,
         use_sound_id: use_sound.as_ref().map(|sound| sound.0.clone()),
         use_sound_category: use_sound.as_ref().map(|sound| sound.1.clone()).unwrap_or_else(|| "PLAYERS".to_owned()),
         use_sound_volume: use_sound.as_ref().map(|sound| sound.2).unwrap_or(1.0),
@@ -1142,6 +1151,7 @@ fn compiled_held_plan_with_blocks(
     let held_method = compiled_method(class, &["heldTick"]);
     let held_sound = held_method.and_then(|method| compiled_sound_call(class, method));
     let interval = held_method.map(|method| compiled_interval(class, method)).unwrap_or(60);
+    let held_state_tick = held_method.and_then(|method| compiled_inventory_tick_plan(class, method));
 
     let use_method = compiled_method(class, &["func_77659_a", "onItemRightClick", "use"]);
     let use_helper_bodies = compiled_item_method_call_graph(class, &["func_77659_a", "onItemRightClick", "use"]);
@@ -1276,6 +1286,7 @@ fn compiled_held_plan_with_blocks(
         held_sound_volume: held_sound.as_ref().map(|sound| sound.2).unwrap_or(1.0),
         held_sound_pitch: held_sound.as_ref().map(|sound| sound.3).unwrap_or(1.0),
         held_interval_ticks: interval.max(1),
+        held_state_tick,
         use_sound_id: use_sound.as_ref().map(|sound| sound.0.clone()),
         use_sound_category: use_sound.as_ref().map(|sound| sound.1.clone()).unwrap_or_else(|| "PLAYERS".to_owned()),
         use_sound_volume: use_sound.as_ref().map(|sound| sound.2).unwrap_or(1.0),
@@ -1754,7 +1765,9 @@ pub fn generate_held_item_java(
     plan: &LegacyHeldItemPlan,
     lore: &[String],
 ) -> String {
-    let dynamic_lore_tag = plan.use_toggle_boolean_tag.as_ref().or(plan.held_effect_tag.as_ref());
+    let dynamic_lore_tag = plan.use_toggle_boolean_tag.as_ref()
+        .or(plan.held_effect_tag.as_ref())
+        .or_else(|| plan.held_state_tick.as_ref().and_then(|tick| tick.boolean_tag.as_ref()));
     let mut imports = String::new();
     if plan.held_sound_id.is_some() || plan.use_sound_id.is_some() {
         imports.push_str(&format!("import {package}.registry.ModEntities;\n"));
@@ -1781,7 +1794,8 @@ pub fn generate_held_item_java(
         imports.push_str(&format!("import {package}.registry.ModEffects;\n"));
         imports.push_str("import net.minecraft.world.effect.MobEffectInstance;\n");
     }
-    if dynamic_lore_tag.is_some() || plan.use_integer_mode_tag.is_some() || plan.inventory_tick.is_some() {
+    if dynamic_lore_tag.is_some() || plan.use_integer_mode_tag.is_some()
+        || plan.inventory_tick.is_some() || plan.held_state_tick.is_some() {
         imports.push_str("import net.minecraft.core.component.DataComponents;\nimport net.minecraft.nbt.CompoundTag;\nimport net.minecraft.world.item.component.CustomData;\nimport net.minecraft.world.item.component.CustomModelData;\n");
     }
     if plan.use_damage_amount > 0
@@ -1789,31 +1803,66 @@ pub fn generate_held_item_java(
         imports.push_str("import net.minecraft.world.entity.LivingEntity;\n");
     }
     if !lore.is_empty() || plan.use_integer_mode_tag.is_some()
-        || plan.inventory_tick.as_ref().is_some_and(|tick| tick.integer_tag.is_some()) {
+        || plan.inventory_tick.as_ref().is_some_and(|tick| tick.integer_tag.is_some())
+        || plan.held_state_tick.as_ref().is_some_and(|tick| tick.integer_tag.is_some()) {
         imports.push_str("import java.util.List;\nimport net.minecraft.ChatFormatting;\nimport net.minecraft.network.chat.Component;\nimport net.minecraft.world.item.TooltipFlag;\n");
     }
-    let held_effect_call = plan.held_effect_registry_id.as_ref().filter(|_| plan.held_effect_duration_ticks > 0).map(|effect_id| {
-        let effect = match effect_id.as_str() {
-            "minecraft:invisibility" => "INVISIBILITY",
-            _ => "INVISIBILITY",
-        };
-        let guard = plan.held_effect_tag.as_ref().map(|tag| format!(
-            "stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().getBoolean({})",
-            java_string(tag)
-        )).unwrap_or_else(|| "true".to_owned());
+    let held_effect_call = plan.held_effect_registry_id.as_ref()
+        .filter(|_| plan.held_effect_duration_ticks > 0).map(|effect_id| {
+            let effect = match effect_id.as_str() {
+                "minecraft:invisibility" => "INVISIBILITY",
+                _ => "INVISIBILITY",
+            };
+            let guard = plan.held_effect_tag.as_ref().map(|tag| format!(
+                "stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().getBoolean({})",
+                java_string(tag)
+            )).unwrap_or_else(|| "true".to_owned());
+            format!(
+                "        if (player.tickCount % {interval} == 0 && ({guard})) player.addEffect(new MobEffectInstance(MobEffects.{effect}, {duration}, {amplifier}));\n",
+                interval=plan.held_effect_interval_ticks.max(1),
+                duration=plan.held_effect_duration_ticks,
+                amplifier=plan.held_effect_amplifier
+            )
+        }).unwrap_or_default();
+
+    let held_state_call = plan.held_state_tick.as_ref().map(|tick| {
+        let mut actions = String::new();
+        if let Some(tag) = tick.boolean_tag.as_deref() {
+            actions.push_str(&format!(
+                "            boolean heldEnabled = heldState.contains({tag}) ? !heldState.getBoolean({tag}) : {default_value};\n            heldState.putBoolean({tag}, heldEnabled);\n            stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(heldEnabled ? 1 : 0));\n",
+                tag=java_string(tag),
+                default_value=if tick.boolean_default.unwrap_or(true) { "true" } else { "false" }
+            ));
+        }
+        if let Some(tag) = tick.integer_tag.as_deref() {
+            let wrap = tick.integer_wrap.map(|(bound, inclusive)| {
+                let upper = if inclusive { bound.saturating_sub(1) } else { bound };
+                format!(
+                    "            if (heldValue {} {}) heldValue = 0;\n            if (heldValue < 0) heldValue = {};\n",
+                    if inclusive { ">=" } else { ">" }, bound, upper
+                )
+            }).unwrap_or_default();
+            actions.push_str(&format!(
+                "            int heldValue = heldState.getInt({tag}) + ({step});\n{wrap}            heldState.putInt({tag}, heldValue);\n            stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(heldValue));\n",
+                tag=java_string(tag), step=tick.integer_step, wrap=wrap
+            ));
+        }
         format!(
-            "            if ({guard}) player.addEffect(new MobEffectInstance(MobEffects.{effect}, {duration}, {amplifier}));\n",
-            duration=plan.held_effect_duration_ticks,
-            amplifier=plan.held_effect_amplifier
+            "        if (player.tickCount % {interval} == 0) {{\n            CompoundTag heldState = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();\n{actions}            stack.set(DataComponents.CUSTOM_DATA, CustomData.of(heldState));\n        }}\n",
+            interval=tick.interval_ticks.max(1),
+            actions=actions
         )
     }).unwrap_or_default();
-    let held_method = if plan.held_sound_id.is_some() || !held_effect_call.is_empty() {
+
+    let held_method = if plan.held_sound_id.is_some() || !held_effect_call.is_empty()
+        || plan.held_state_tick.is_some() {
         let sound_call = plan.held_sound_id.as_ref().map(|sound| format!(r#"
-            if (!player.level().isClientSide()) {{
-                player.level().playSound(null, player.blockPosition(), ModEntities.{sound}.get(),
-                    SoundSource.{category}, {volume}F, {pitch}F);
-            }}
+        if (player.tickCount % {interval} == 0) {{
+            player.level().playSound(null, player.blockPosition(), ModEntities.{sound}.get(),
+                SoundSource.{category}, {volume}F, {pitch}F);
+        }}
 "#,
+            interval=plan.held_interval_ticks.max(1),
             sound=sound_field_name(sound),
             category=plan.held_sound_category,
             volume=plan.held_sound_volume,
@@ -1822,16 +1871,15 @@ pub fn generate_held_item_java(
         format!(r#"
     @Override
     public void heldTick(Player player, InteractionHand hand, ItemStack stack) {{
-        if (player.level().isClientSide() || player.tickCount % {interval} != 0) return;
-{sound_call}{held_effect_call}    }}
+        if (player.level().isClientSide()) return;
+{sound_call}{held_effect_call}{held_state_call}    }}
 "#,
-            interval=if plan.held_effect_registry_id.is_some() {
-                plan.held_effect_interval_ticks.max(1)
-            } else { plan.held_interval_ticks.max(1) },
             sound_call=sound_call,
-            held_effect_call=held_effect_call
+            held_effect_call=held_effect_call,
+            held_state_call=held_state_call
         )
     } else { String::new() };
+
 
     let has_use = plan.use_sound_id.is_some() || plan.effect_field.is_some()
         || plan.cooldown_ticks > 0 || plan.use_requires_bar_hidden
@@ -2015,7 +2063,8 @@ pub fn generate_held_item_java(
         dynamic_lore_state_pair(lore).map(|(active, inactive)| (tag.clone(), active, inactive))
     });
     let lore_method = if lore.is_empty() && plan.use_integer_mode_tag.is_none()
-        && !plan.inventory_tick.as_ref().is_some_and(|tick| tick.integer_tag.is_some()) {
+        && !plan.inventory_tick.as_ref().is_some_and(|tick| tick.integer_tag.is_some())
+        && !plan.held_state_tick.as_ref().is_some_and(|tick| tick.integer_tag.is_some()) {
         String::new()
     } else {
         let dynamic_indices = dynamic_lore.as_ref().map(|(_, active, inactive)| [*active, *inactive]);
@@ -2036,7 +2085,8 @@ pub fn generate_held_item_java(
             )
         }).unwrap_or_default();
         let tooltip_mode_tag = plan.use_integer_mode_tag.as_deref()
-            .or_else(|| plan.inventory_tick.as_ref().and_then(|tick| tick.integer_tag.as_deref()));
+            .or_else(|| plan.inventory_tick.as_ref().and_then(|tick| tick.integer_tag.as_deref()))
+            .or_else(|| plan.held_state_tick.as_ref().and_then(|tick| tick.integer_tag.as_deref()));
         let mode_line = tooltip_mode_tag.map(|tag| format!(
             "        CompoundTag modeTooltipData = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();\n        tooltip.add(Component.literal(\"Mode: \" + modeTooltipData.getInt({}))); \n",
             java_string(tag)
@@ -2275,6 +2325,35 @@ mod tests {
         );
         assert!(generated.contains("&& !player.isShiftKeyDown()"));
         assert!(generated.contains("return InteractionResultHolder.pass(stack);"));
+    }
+
+    #[test]
+    fn generates_held_item_nbt_counter_updates_from_ihheldtick() {
+        let source = r#"
+            public class ItemHeldCharge extends Item implements IHeldTick {
+                public void heldTick(EntityPlayer player, EnumHand hand, ItemStack stack) {
+                    if (player.ticksExisted % 5 == 0) {
+                        NBTTagCompound data = stack.getTagCompound();
+                        data.setInteger("charges", data.getInteger("charges") + 1);
+                        stack.setTagCompound(data);
+                    }
+                }
+            }
+        "#;
+        let plan = source_held_plan(
+            "held_charge", "ItemHeldCharge", source, &BTreeSet::new()
+        ).expect("IHeldTick state updates should produce a held-item plan");
+        let tick = plan.held_state_tick.as_ref().expect("held state tick should be recovered");
+        assert_eq!(tick.integer_tag.as_deref(), Some("charges"));
+        assert_eq!(tick.integer_step, 1);
+        assert_eq!(tick.interval_ticks, 5);
+        let generated = generate_held_item_java(
+            "com.example", "HeldItemHeldCharge", &plan, &[]
+        );
+        assert!(generated.contains("public void heldTick(Player player, InteractionHand hand, ItemStack stack)"));
+        assert!(generated.contains("player.tickCount % 5 == 0"));
+        assert!(generated.contains("heldState.putInt(\"charges\", heldValue)"));
+        assert!(generated.contains("new CustomModelData(heldValue)"));
     }
 
     #[test]
