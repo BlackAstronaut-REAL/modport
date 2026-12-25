@@ -85,6 +85,9 @@ pub struct LegacyInventoryTickPlan {
     pub integer_tag: Option<String>,
     pub integer_step: i32,
     pub integer_wrap: Option<(i32, bool)>,
+    /// Read-only boolean state that must match before the tick mutation runs.
+    pub required_boolean_tag: Option<String>,
+    pub required_boolean_value: Option<bool>,
     pub interval_ticks: u32,
     pub requires_player: bool,
 }
@@ -320,9 +323,62 @@ fn source_inventory_tick_plan(source: &str) -> Option<LegacyInventoryTickPlan> {
 }
 
 fn source_tick_state_plan_from_body(body: &str) -> Option<LegacyInventoryTickPlan> {
+fn source_tick_boolean_guard(body: &str, mutated_boolean_tag: Option<&str>) -> Option<(String, bool)> {
+    let if_pattern = Regex::new(r"(?is)\bif\s*\(").ok()?;
+    let read_pattern = Regex::new(
+        r#"(?is)(?:func_74767_n|getBoolean)\s*\(\s*"([^"]+)"\s*\)"#
+    ).ok()?;
+    let negated_pattern = Regex::new(
+        r#"(?is)!\s*(?:[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*)?(?:func_74767_n|getBoolean)\s*\(\s*"([^"]+)"\s*\)"#
+    ).ok()?;
+
+    let mut guards = BTreeSet::<(String, bool)>::new();
+    for found in if_pattern.find_iter(body) {
+        let Some(open) = found.end().checked_sub(1) else { continue; };
+        let Ok((condition, condition_end)) =
+            crate::source::java::extract_balanced(body, open, '(', ')') else {
+                continue;
+            };
+        let reads = read_pattern.captures_iter(&condition).collect::<Vec<_>>();
+        if reads.is_empty() { continue; }
+        if reads.len() != 1 || condition.contains("||") { return None; }
+
+        let tag = reads[0].get(1)?.as_str().to_owned();
+        if tag.is_empty() || tag.len() > 64 || mutated_boolean_tag == Some(tag.as_str()) {
+            continue;
+        }
+        let negated = negated_pattern.captures(&condition)
+            .and_then(|capture| capture.get(1))
+            .is_some_and(|capture| capture.as_str() == tag);
+        let condition_is_true_when_tag = !negated;
+        let branch = body[condition_end..].trim_start();
+        let branch_returns = if branch.starts_with('{') {
+            crate::source::java::extract_balanced(branch, 0, '{', '}')
+                .ok()
+                .is_some_and(|(contents, _)| {
+                    let contents = contents.trim_start();
+                    contents.starts_with("return ") || contents.starts_with("return;")
+                        || contents.starts_with("throw ")
+                })
+        } else {
+            branch.starts_with("return ") || branch.starts_with("return;")
+                || branch.starts_with("throw ")
+        };
+        let required_value = if branch_returns {
+            !condition_is_true_when_tag
+        } else {
+            condition_is_true_when_tag
+        };
+        guards.insert((tag, required_value));
+    }
+    if guards.len() == 1 { guards.into_iter().next() } else { None }
+}
+
+
     let (boolean_tag, boolean_default, _) = crate::conversion::projectiles::recover_boolean_mode_toggle(body);
     let (integer_tag, integer_step, integer_wrap) = crate::conversion::projectiles::recover_integer_mode_step(body);
     if boolean_tag.is_none() && integer_tag.is_none() { return None; }
+    let required_boolean_guard = source_tick_boolean_guard(body, boolean_tag.as_deref());
 
     let mut interval_ticks = 1u32;
     let mut requires_player = false;
@@ -357,6 +413,10 @@ fn source_tick_state_plan_from_body(body: &str) -> Option<LegacyInventoryTickPla
             requires_player = true;
             recognized = true;
         }
+        if Regex::new(r#"(?is)(?:func_74767_n|getBoolean)\s*\(\s*"[^"]+"\s*\)"#)
+            .ok().is_some_and(|pattern| pattern.is_match(&condition)) {
+            recognized = true;
+        }
         if !recognized { return None; }
     }
     Some(LegacyInventoryTickPlan {
@@ -365,6 +425,8 @@ fn source_tick_state_plan_from_body(body: &str) -> Option<LegacyInventoryTickPla
         integer_tag,
         integer_step,
         integer_wrap,
+        required_boolean_tag: required_boolean_guard.as_ref().map(|(tag, _)| tag.clone()),
+        required_boolean_value: required_boolean_guard.map(|(_, value)| value),
         interval_ticks,
         requires_player,
     })
@@ -896,6 +958,53 @@ fn compiled_item_block_placement(
 }
 
 fn compiled_inventory_tick_plan(
+fn compiled_tick_boolean_guard(
+    class: &ClassFile,
+    instructions: &[Instruction],
+    mutated_boolean_tag: Option<&str>,
+) -> Option<(String, bool)> {
+    let mut guards = BTreeSet::<(String, bool)>::new();
+    for (index, instruction) in instructions.iter().enumerate() {
+        if !matches!(instruction.opcode, 0xb6..=0xb9) || instruction.operands.len() < 2 {
+            continue;
+        }
+        let cp = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+        let Some((_, name, _)) = class.member_reference(cp) else { continue; };
+        if !matches!(name.as_str(), "func_74767_n" | "getBoolean") {
+            continue;
+        }
+        let tag = instructions[..index].iter().rev().take(12).find_map(|candidate| {
+            if !matches!(candidate.opcode, 0x12 | 0x13) { return None; }
+            let constant_index = if candidate.opcode == 0x12 {
+                *candidate.operands.first()? as u16
+            } else {
+                u16::from_be_bytes([*candidate.operands.first()?, *candidate.operands.get(1)?])
+            };
+            match class.constant(constant_index)? {
+                ConstantValue::String(value) => Some(value),
+                _ => class.string_constant(constant_index).map(str::to_owned),
+            }
+        })?;
+        if tag.is_empty() || tag.len() > 64 || mutated_boolean_tag == Some(tag.as_str()) {
+            continue;
+        }
+        let Some(branch) = instructions.get(index + 1) else { continue; };
+        let mut required_value = match branch.opcode {
+            0x99 => true,
+            0x9a => false,
+            _ => continue,
+        };
+        // A conditional that skips an immediate return gates the action after
+        // the return, so that path requires the opposite boolean value.
+        if instructions.get(index + 2).is_some_and(|next|
+            matches!(next.opcode, 0xac..=0xb1 | 0xbf)) {
+            required_value = !required_value;
+        }
+        guards.insert((tag, required_value));
+    }
+    if guards.len() == 1 { guards.into_iter().next() } else { None }
+}
+
     class: &ClassFile,
     method: &crate::bytecode::MemberInfo,
 ) -> Option<LegacyInventoryTickPlan> {
@@ -933,6 +1042,8 @@ fn compiled_inventory_tick_plan(
     }
     let integer_tag = written.intersection(&read).next().cloned();
     let boolean_tag = compiled_boolean_tag(class, method, method);
+    let required_boolean_guard =
+        compiled_tick_boolean_guard(class, &instructions, boolean_tag.as_deref());
     if integer_tag.is_none() && boolean_tag.is_none() { return None; }
 
     let arithmetic = instructions.iter().enumerate().find(|(_, instruction)| {
@@ -967,6 +1078,8 @@ fn compiled_inventory_tick_plan(
         integer_tag,
         integer_step,
         integer_wrap: None,
+        required_boolean_tag: required_boolean_guard.as_ref().map(|(tag, _)| tag.clone()),
+        required_boolean_value: required_boolean_guard.map(|(_, value)| value),
         interval_ticks,
         requires_player,
     })
@@ -1173,6 +1286,8 @@ fn compiled_held_plan_with_blocks(
                 integer_tag,
                 integer_step,
                 integer_wrap,
+                required_boolean_tag: None,
+                required_boolean_value: None,
                 interval_ticks: 1,
                 requires_player: false,
             })
@@ -1847,10 +1962,20 @@ pub fn generate_held_item_java(
                 tag=java_string(tag), step=tick.integer_step, wrap=wrap
             ));
         }
+        let state_actions = if let Some(tag) = tick.required_boolean_tag.as_deref() {
+            let condition = if tick.required_boolean_value.unwrap_or(false) {
+                format!("heldState.getBoolean({})", java_string(tag))
+            } else {
+                format!("!heldState.getBoolean({})", java_string(tag))
+            };
+            format!("            if ({condition}) {{\n{actions}            }}\n")
+        } else {
+            actions
+        };
         format!(
-            "        if (player.tickCount % {interval} == 0) {{\n            CompoundTag heldState = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();\n{actions}            stack.set(DataComponents.CUSTOM_DATA, CustomData.of(heldState));\n        }}\n",
+            "        if (player.tickCount % {interval} == 0) {{\n            CompoundTag heldState = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();\n{state_actions}            stack.set(DataComponents.CUSTOM_DATA, CustomData.of(heldState));\n        }}\n",
             interval=tick.interval_ticks.max(1),
-            actions=actions
+            state_actions=state_actions
         )
     }).unwrap_or_default();
 
@@ -2333,7 +2458,8 @@ mod tests {
         let source = r#"
             public class ItemHeldCharge extends Item implements IHeldTick {
                 public void heldTick(EntityPlayer player, EnumHand hand, ItemStack stack) {
-                    if (player.ticksExisted % 5 == 0) {
+                    if (stack.getTagCompound().getBoolean("cycling_style")
+                            && player.ticksExisted % 5 == 0) {
                         NBTTagCompound data = stack.getTagCompound();
                         data.setInteger("charges", data.getInteger("charges") + 1);
                         stack.setTagCompound(data);
@@ -2348,11 +2474,14 @@ mod tests {
         assert_eq!(tick.integer_tag.as_deref(), Some("charges"));
         assert_eq!(tick.integer_step, 1);
         assert_eq!(tick.interval_ticks, 5);
+        assert_eq!(tick.required_boolean_tag.as_deref(), Some("cycling_style"));
+        assert_eq!(tick.required_boolean_value, Some(true));
         let generated = generate_held_item_java(
             "com.example", "HeldItemHeldCharge", &plan, &[]
         );
         assert!(generated.contains("public void heldTick(Player player, InteractionHand hand, ItemStack stack)"));
         assert!(generated.contains("player.tickCount % 5 == 0"));
+        assert!(generated.contains("heldState.getBoolean(\"cycling_style\")"));
         assert!(generated.contains("heldState.putInt(\"charges\", heldValue)"));
         assert!(generated.contains("new CustomModelData(heldValue)"));
     }
@@ -2374,11 +2503,14 @@ mod tests {
         assert_eq!(tick.integer_tag.as_deref(), Some("characters_data"));
         assert_eq!(tick.integer_step, 1);
         assert_eq!(tick.interval_ticks, 5);
+        assert_eq!(tick.required_boolean_tag.as_deref(), Some("cycling_style"));
+        assert_eq!(tick.required_boolean_value, Some(true));
         let generated = generate_held_item_java(
             "com.example", "HeldSniperOfSelection", &plan, &[]
         );
         assert!(generated.contains("heldState.putInt(\"characters_data\", heldValue)"));
         assert!(generated.contains("player.tickCount % 5 == 0"));
+        assert!(generated.contains("heldState.getBoolean(\"cycling_style\")"));
     }
 
     #[test]
