@@ -212,37 +212,58 @@ fn legacy_registered_block_for_field<'a>(
 
 fn source_has_stack_consumption(body: &str) -> bool {
     Regex::new(
-        r"(?is)(?:func_190918_g|shrink)\s*\(|\.stackSize\s*(?:--|-=)"
+        r"(?is)(?:func_190918_g|shrink)\s*\(|\.\s*stackSize\s*(?:--|-=)|--\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*stackSize|\.\s*stackSize\s*=\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*stackSize\s*-\s*\d+"
     ).ok().is_some_and(|pattern| pattern.is_match(body))
 }
 
 fn source_stack_consume_count(body: &str) -> Option<u32> {
     let mut amounts = BTreeSet::<u32>::new();
-    let mut call_count = 0usize;
+    let mut operation_count = 0usize;
     let shrink = Regex::new(
         r"(?is)(?:func_190918_g|shrink)\s*\(\s*([^)]+?)\s*\)"
     ).ok()?;
     for capture in shrink.captures_iter(body) {
-        call_count += 1;
+        operation_count += 1;
         let Some(amount) = capture.get(1).and_then(|value| value.as_str().trim().parse::<u32>().ok())
             .filter(|value| (1..=1024).contains(value)) else {
                 return None;
             };
         amounts.insert(amount);
     }
-    let mut field_count = 0usize;
+
     let stack_size = Regex::new(
-        r"(?is)\.stackSize\s*(--|-=\s*(\d+))"
+        r"(?is)\.\s*stackSize\s*(--|-=\s*(\d+))"
     ).ok()?;
     for capture in stack_size.captures_iter(body) {
-        field_count += 1;
+        operation_count += 1;
         let amount = capture.get(2)
             .and_then(|value| value.as_str().parse::<u32>().ok())
             .unwrap_or(1);
         if !(1..=1024).contains(&amount) { return None; }
         amounts.insert(amount);
     }
-    if call_count + field_count == 0 || amounts.len() != 1 { return None; }
+
+    let prefix_decrement = Regex::new(
+        r"(?is)--\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*stackSize\b"
+    ).ok()?;
+    for _ in prefix_decrement.find_iter(body) {
+        operation_count += 1;
+        amounts.insert(1);
+    }
+
+    let subtraction_assignment = Regex::new(
+        r"(?is)\.\s*stackSize\s*=\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*stackSize\s*-\s*(\d+)"
+    ).ok()?;
+    for capture in subtraction_assignment.captures_iter(body) {
+        operation_count += 1;
+        let Some(amount) = capture.get(1).and_then(|value| value.as_str().parse::<u32>().ok())
+            .filter(|value| (1..=1024).contains(value)) else {
+                return None;
+            };
+        amounts.insert(amount);
+    }
+
+    if operation_count == 0 || amounts.len() != 1 { return None; }
     Some(*amounts.iter().next().expect("one consume count"))
 }
 
@@ -2722,6 +2743,44 @@ mod tests {
         assert!(generated.contains("inventoryState.putInt(\"charge\", inventoryValue)"));
         assert!(generated.contains("stack.set(DataComponents.CUSTOM_DATA, CustomData.of(inventoryState))"));
         assert!(generated.contains("Mode: "));
+    }
+
+    #[test]
+    fn recovers_prefix_stack_size_decrement_consumption() {
+        let source = r#"
+            public class ItemPrefixConsumable extends Item {
+                public ActionResult<ItemStack> onItemRightClick(World world, EntityPlayer player, EnumHand hand) {
+                    consumeOne(player.getHeldItem(hand));
+                    return ActionResult.SUCCESS;
+                }
+                private void consumeOne(ItemStack stack) {
+                    --stack.stackSize;
+                }
+            }
+        "#;
+        let plan = source_held_plan(
+            "prefix_consumable", "ItemPrefixConsumable", source, &BTreeSet::new()
+        ).expect("prefix decrement use action should be recovered");
+        assert!(plan.use_consumes_item);
+        assert_eq!(plan.use_consume_count, 1);
+    }
+
+    #[test]
+    fn recovers_constant_stack_size_subtraction_assignment() {
+        let source = r#"
+            public class ItemMultiConsumable extends Item {
+                public ActionResult<ItemStack> onItemRightClick(World world, EntityPlayer player, EnumHand hand) {
+                    ItemStack stack = player.getHeldItem(hand);
+                    stack.stackSize = stack.stackSize - 4;
+                    return ActionResult.SUCCESS;
+                }
+            }
+        "#;
+        let plan = source_held_plan(
+            "multi_consumable", "ItemMultiConsumable", source, &BTreeSet::new()
+        ).expect("constant subtraction use action should be recovered");
+        assert!(plan.use_consumes_item);
+        assert_eq!(plan.use_consume_count, 4);
     }
 
     #[test]
