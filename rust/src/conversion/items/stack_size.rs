@@ -644,8 +644,8 @@ mod tests {
                 ItemStack second = stack.func_77979_a(Math.min(2, amount));
                 return first;
             }
-            ItemStack unrelated(OtherStack stack, int amount) {
-                return stack.splitStack(amount);
+            ItemStack unrelated(OtherStack other, int amount) {
+                return other.splitStack(amount);
             }
         "#;
         let rewritten = rewrite_legacy_item_stack_accesses(source, &[]);
