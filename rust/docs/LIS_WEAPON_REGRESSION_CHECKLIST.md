@@ -128,7 +128,7 @@ The older `rust/docs/LIS_WEAPON_PARITY.md` inventory names the following source-
 | Rapier of Revenge | Death-save and timed damage state | [ ] Re-test |
 | Abyssal Crabulon summon item | Summon and ground survival | [ ] Re-test |
 | Sonic Shield | Defensive effects and sonic-shriek immunity | [ ] Re-test |
-| Dusk of Eternity (paired with Dawn of Eternity) | Offhand Hexcorum mode removes one random harmful active effect when a harmful effect is applied | [~] Source-discovered callback and generated event adapter; multiplayer/runtime test pending |
+| Dusk of Eternity (paired with Dawn of Eternity) | Offhand Hexcorum mode removes one random harmful active effect when a harmful effect is applied; projectile ward `hitReaction` now dispatches for fixed/potion true-damage player hits too | [~] Source-discovered potion adapter and shared fixed/potion hit-reaction dispatch; multiplayer/runtime test pending |
 
 ## Verified functional items
 
@@ -139,6 +139,7 @@ The older `rust/docs/LIS_WEAPON_PARITY.md` inventory names the following source-
 | Date | Shared fix / behavior family | Affected items | Tests and runtime verification |
 |---|---|---|---|
 | 2026-12-24 | Recover paired-hand IPotionReactive callbacks and run harmful-effect cleanup on NeoForge's effect-added event | Dusk of Eternity (generic source-discovered pattern; Dawn of Eternity partner resolved through source class identity) | Renamed fixture verifies pair/mode/hand guards and rejects an unsupported decoy; generated Java assertions cover server-side harmful-effect selection and removal; live-world verification pending |
+| 2026-12-24 | Dispatch IHitReactive held-item and IHotbarHit callbacks for fixed and potion true-damage hits, while suppressing duplicate callbacks in the max-health path | All player-held reaction items; specifically allows Dusk of Eternity's paired projectile ward to run on fixed/potion hits | Generated runtime regression verifies direct/potion dispatch and exactly-once max-health dispatch; CI and gameplay verification pending |
 | 2026-12-24 | Replaced continuous held-tick selection with one-step shift-right-click cycling; normalized fractional legacy model thresholds to discrete ordered states | Sword of Selection, Sniper of Selection; generic legacy item-model predicate conversion | Rust generator and resource regression tests added; generated-world visuals and interaction still require runtime verification |
 | 2026-12-24 | Corrected generic held-item use result semantics, toggle default initialization, and positive/inverse sneaking gates for source and compiled adapters | All items recovered by the shared legacy held-item scanner; exact registry coverage still requires the LIS item matrix | Source/compiled regression fixtures added; CI and generated-world interaction verification pending |
 | 2026-12-24 | Preserve heldTick boolean activation gates and fail closed when source or bytecode boolean reads cannot be mapped to one supported guard | Generic per-stack held-item state updates, including Sniper of Selection's cycling_style-gated counter | Source rejection tests added for ambiguous OR and non-guard reads; compiled Sniper fixture checks its boolean gate; CI and generated-world verification pending |
