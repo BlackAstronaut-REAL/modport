@@ -651,7 +651,7 @@ mod tests {
         let rewritten = rewrite_legacy_item_stack_accesses(source, &[]);
         assert!(rewritten.source.contains("stack.split(amount)"));
         assert!(rewritten.source.contains("stack.split(Math.min(2, amount))"));
-        assert!(rewritten.source.contains("stack.splitStack(amount)"));
+        assert!(rewritten.source.contains("other.splitStack(amount)"));
         assert_eq!(rewritten.rewritten_methods, 2);
     }
 
