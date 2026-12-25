@@ -1027,6 +1027,29 @@ mod stack_size_helper_tests {
     }
 
     #[test]
+    fn includes_null_preserving_custom_tag_helper_in_generated_stack_limit_class() {
+        let mut helper_methods = BTreeSet::new();
+        helper_methods.insert("legacyGetTagCompound");
+        let stack_limit = StackLimitOverride {
+            parameter_name: "stack".to_owned(),
+            body: "return legacyGetTagCompound(stack) == null ? 0 : 64;".to_owned(),
+            helper_methods,
+            rewritten_fields: 0,
+            rewritten_methods: 1,
+        };
+        let generated = generate_stack_limit_item_java(
+            "com.example",
+            "StackLimitItem",
+            "Item",
+            "Item.Properties properties",
+            "super(properties);",
+            &stack_limit,
+        );
+        assert!(generated.contains("private static net.minecraft.nbt.CompoundTag legacyGetTagCompound"));
+        assert!(generated.contains("customData == null ? null : customData.copyTag()"));
+    }
+
+    #[test]
     fn includes_item_damage_setter_helper_in_generated_stack_limit_class() {
         let mut helper_methods = BTreeSet::new();
         helper_methods.insert("legacyStackSetItemDamage");
