@@ -27,6 +27,8 @@ pub struct LegacyHeldItemPlan {
     pub use_requires_bar_hidden: bool,
     /// The legacy use action is only active while the player is sneaking.
     pub use_requires_sneaking: bool,
+    /// The legacy use action is only active while the player is not sneaking.
+    pub use_requires_not_sneaking: bool,
     pub effect_field: Option<String>,
     pub effect_duration_ticks: u32,
     pub effect_amplifier: u32,
@@ -362,6 +364,50 @@ fn source_inventory_tick_plan(source: &str) -> Option<LegacyInventoryTickPlan> {
     })
 }
 
+fn source_sneaking_requirements(body: &str) -> (bool, bool) {
+    let if_pattern = Regex::new(r"(?is)\bif\s*\(").expect("constant if regex");
+    let sneaking_pattern = Regex::new(
+        r"(?is)(?:isSneaking|isShiftKeyDown|func_70093_af)\s*\(\s*\)"
+    ).expect("constant sneaking regex");
+    let negated_pattern = Regex::new(
+        r"(?is)!\s*(?:[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*)?(?:isSneaking|isShiftKeyDown|func_70093_af)\s*\(\s*\)"
+    ).expect("constant negated sneaking regex");
+
+    for found in if_pattern.find_iter(body) {
+        let Some(open) = found.end().checked_sub(1) else { continue; };
+        let Ok((condition, condition_end)) = crate::source::java::extract_balanced(body, open, '(', ')') else {
+            continue;
+        };
+        if !sneaking_pattern.is_match(&condition) {
+            continue;
+        }
+
+        let negated = negated_pattern.is_match(&condition);
+        let branch = body[condition_end..].trim_start();
+        let branch_returns = if branch.starts_with('{') {
+            crate::source::java::extract_balanced(branch, 0, '{', '}')
+                .ok()
+                .is_some_and(|(contents, _)| {
+                    let contents = contents.trim_start();
+                    contents.starts_with("return ") || contents.starts_with("return;")
+                        || contents.starts_with("throw ")
+                })
+        } else {
+            branch.starts_with("return ") || branch.starts_with("return;")
+                || branch.starts_with("throw ")
+        };
+
+        let branch_executes_action = !branch_returns;
+        let condition_means_sneaking = !negated;
+        return if condition_means_sneaking == branch_executes_action {
+            (true, false)
+        } else {
+            (false, true)
+        };
+    }
+    (false, false)
+}
+
 fn source_held_plan_with_blocks(
     registry_name: &str,
     class_name: &str,
@@ -404,9 +450,8 @@ fn source_held_plan_with_blocks(
     let use_requires_bar_hidden = Regex::new(
         r"(?is)!\s*(?:this\s*\.\s*)?showDurabilityBar\s*\("
     ).ok()?.is_match(&use_body);
-    let use_requires_sneaking = Regex::new(
-        r"(?is)\b(?:isSneaking|isShiftKeyDown|func_70093_af)\s*\(\s*\)"
-    ).ok().is_some_and(|pattern| pattern.is_match(&use_body));
+    let (use_requires_sneaking, use_requires_not_sneaking) =
+        source_sneaking_requirements(&use_body);
     let effect_field = Regex::new(r"(?is)\bPotionInit\s*\.\s*([A-Z0-9_]+)")
         .ok()?.captures(&use_body).and_then(|capture| {
             let field = capture.get(1)?.as_str().to_owned();
@@ -495,7 +540,8 @@ fn source_held_plan_with_blocks(
     let has_use_behavior = finish_behavior || use_on_block.is_some() || inventory_tick.is_some()
         || (!use_body.is_empty() && (
             use_sound.is_some() || effect_field.is_some() || use_requires_bar_hidden
-                || use_requires_sneaking || use_toggle_boolean_tag.is_some()
+                || use_requires_sneaking || use_requires_not_sneaking
+                || use_toggle_boolean_tag.is_some()
                 || use_consumes_item || use_damage_amount > 0
                 || use_integer_mode_tag.is_some()
         ));
@@ -549,6 +595,7 @@ fn source_held_plan_with_blocks(
         cooldown_ticks: ((cooldown_ms + 49) / 50).min(72_000),
         use_requires_bar_hidden,
         use_requires_sneaking,
+        use_requires_not_sneaking,
         effect_field,
         effect_duration_ticks,
         effect_amplifier,
@@ -1003,7 +1050,7 @@ fn compiled_stack_consume_count(
 fn compiled_item_stack_mode_state(
     class: &ClassFile,
     bodies: &[Vec<crate::bytecode::Instruction>],
-) -> (Option<String>, Option<bool>, Option<String>, i32, Option<(i32, bool)>, bool, bool) {
+) -> (Option<String>, Option<bool>, Option<String>, i32, Option<(i32, bool)>, bool, bool, bool) {
     let mut boolean_writes = BTreeSet::<String>::new();
     let mut boolean_reads = BTreeSet::<String>::new();
     let mut integer_writes = BTreeSet::<String>::new();
@@ -1012,6 +1059,7 @@ fn compiled_item_stack_mode_state(
     let mut default_true = BTreeSet::<String>::new();
     let mut default_false = BTreeSet::<String>::new();
     let mut requires_sneaking = false;
+    let mut requires_not_sneaking = false;
     let mut consumes_item = false;
 
     for instructions in bodies {
@@ -1022,8 +1070,11 @@ fn compiled_item_stack_mode_state(
                 // when the player is not sneaking. IFNE commonly represents the
                 // inverse condition (action only while not sneaking), so do not
                 // classify it as a sneak requirement.
-                requires_sneaking |= instructions.get(index + 1)
-                    .is_some_and(|next| next.opcode == 0x99);
+                if instructions.get(index + 1).is_some_and(|next| next.opcode == 0x99) {
+                    requires_sneaking = true;
+                } else if instructions.get(index + 1).is_some_and(|next| next.opcode == 0x9a) {
+                    requires_not_sneaking = true;
+                }
             }
             if matches!(name.as_str(), "func_190918_g" | "shrink") {
                 consumes_item = true;
@@ -1072,7 +1123,8 @@ fn compiled_item_stack_mode_state(
     });
     let integer_step = integer_tag.as_ref()
         .and_then(|tag| integer_steps.get(tag).copied()).unwrap_or(0);
-    (boolean_tag, boolean_default, integer_tag, integer_step, None, requires_sneaking, consumes_item)
+    (boolean_tag, boolean_default, integer_tag, integer_step, None,
+        requires_sneaking, requires_not_sneaking, consumes_item)
 }
 
 fn compiled_held_plan_with_blocks(
@@ -1089,14 +1141,15 @@ fn compiled_held_plan_with_blocks(
     let use_method = compiled_method(class, &["func_77659_a", "onItemRightClick", "use"]);
     let use_helper_bodies = compiled_item_method_call_graph(class, &["func_77659_a", "onItemRightClick", "use"]);
     let (use_toggle_boolean_tag, use_toggle_default_value, use_integer_mode_tag,
-        use_integer_mode_step, use_integer_mode_wrap, mode_requires_sneaking, helper_consumes_item) =
+        use_integer_mode_step, use_integer_mode_wrap, mode_requires_sneaking,
+        mode_requires_not_sneaking, helper_consumes_item) =
         compiled_item_stack_mode_state(class, &use_helper_bodies);
     let use_on_block = compiled_item_block_placement(class, blocks);
     let inventory_tick = compiled_method(class, &["onUpdate", "func_77663_a"])
         .and_then(|method| compiled_inventory_tick_plan(class, method))
         .or_else(|| {
             let update_helpers = compiled_item_method_call_graph(class, &["onUpdate", "func_77663_a"]);
-            let (boolean_tag, boolean_default, integer_tag, integer_step, integer_wrap, _, _) =
+            let (boolean_tag, boolean_default, integer_tag, integer_step, integer_wrap, _, _, _) =
                 compiled_item_stack_mode_state(class, &update_helpers);
             if boolean_tag.is_none() && integer_tag.is_none() { return None; }
             Some(LegacyInventoryTickPlan {
@@ -1203,7 +1256,7 @@ fn compiled_held_plan_with_blocks(
     if held_method.is_none() && (
         use_sound.is_none() && effect_field.is_none() && held_effect_tag.is_none()
             && cooldown_ticks == 0 && !use_consumes_item && !mode_requires_sneaking
-            && use_damage_amount == 0
+            && !mode_requires_not_sneaking && use_damage_amount == 0
             && use_on_block.is_none() && inventory_tick.is_none()
             && use_toggle_boolean_tag.is_none() && use_integer_mode_tag.is_none()
             && finish_effect_field.is_none() && !finish_consumes_item
@@ -1225,6 +1278,7 @@ fn compiled_held_plan_with_blocks(
         cooldown_ticks,
         use_requires_bar_hidden: false,
         use_requires_sneaking: mode_requires_sneaking,
+        use_requires_not_sneaking: mode_requires_not_sneaking,
         effect_field,
         effect_duration_ticks,
         effect_amplifier,
@@ -1776,13 +1830,16 @@ pub fn generate_held_item_java(
 
     let has_use = plan.use_sound_id.is_some() || plan.effect_field.is_some()
         || plan.cooldown_ticks > 0 || plan.use_requires_bar_hidden
-        || plan.use_requires_sneaking
+        || plan.use_requires_sneaking || plan.use_requires_not_sneaking
         || plan.use_toggle_boolean_tag.is_some() || plan.use_consumes_item
         || plan.use_damage_amount > 0 || plan.use_integer_mode_tag.is_some();
     let use_method = if has_use {
         let mut activation_guard = String::new();
         if plan.use_requires_sneaking {
             activation_guard.push_str(" && player.isShiftKeyDown()");
+        }
+        if plan.use_requires_not_sneaking {
+            activation_guard.push_str(" && !player.isShiftKeyDown()");
         }
         if plan.use_requires_bar_hidden {
             activation_guard.push_str(" && !this.isBarVisible(stack)");
@@ -2192,6 +2249,30 @@ mod tests {
     }
 
     #[test]
+    fn recovers_source_item_use_requiring_player_not_to_sneak() {
+        let source = r#"
+            public class ItemNotSneakingUse extends Item {
+                public ActionResult<ItemStack> onItemRightClick(World world, EntityPlayer player, EnumHand hand) {
+                    ItemStack stack = player.getHeldItem(hand);
+                    if (player.isSneaking()) return ActionResult.PASS;
+                    stack.shrink(1);
+                    return ActionResult.SUCCESS;
+                }
+            }
+        "#;
+        let plan = source_held_plan(
+            "not_sneaking_use", "ItemNotSneakingUse", source, &BTreeSet::new()
+        ).expect("right-click use should be recovered");
+        assert!(!plan.use_requires_sneaking);
+        assert!(plan.use_requires_not_sneaking);
+        let generated = generate_held_item_java(
+            "com.example", "HeldNotSneakingUse", &plan, &[]
+        );
+        assert!(generated.contains("&& !player.isShiftKeyDown()"));
+        assert!(generated.contains("return InteractionResultHolder.pass(stack);"));
+    }
+
+    #[test]
     fn recovers_generic_on_item_use_block_placement_and_emits_use_on() {
         let item_source = r#"
             public class ItemStoneCrafter extends Item {
@@ -2511,6 +2592,11 @@ mod tests {
             &non_sneak_gated, "compiled_helper_inverse", "ItemCompiledHelper", &BTreeSet::new()
         ).expect("inverse-branch item should still preserve its helper behavior");
         assert!(!inverse_plan.use_requires_sneaking);
+        assert!(inverse_plan.use_requires_not_sneaking);
+        let inverse_generated = generate_held_item_java(
+            "com.example", "HeldCompiledHelperInverse", &inverse_plan, &[]
+        );
+        assert!(inverse_generated.contains("&& !player.isShiftKeyDown()"));
     }
 
     #[test]
