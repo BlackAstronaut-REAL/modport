@@ -724,6 +724,37 @@ fn stack_limit_method_regex() -> &'static Regex {
 
 
 
+fn has_unsupported_stack_copy_static_call(
+    body: &str,
+    variables: &BTreeSet<String>,
+) -> bool {
+    let mask = code_mask(body);
+    let argument_pattern = Regex::new(
+        r"^(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*$"
+    ).expect("static ItemStack copy argument regex");
+
+    for full in stack_copy_static_call_regex().find_iter(body) {
+        if !is_code_span(&mask, full.start(), full.end()) {
+            continue;
+        }
+        let argument_start = full.end();
+        let argument_end = expression_end(body, argument_start);
+        if argument_end <= argument_start {
+            return true;
+        }
+        let close_paren = skip_space(body, argument_end);
+        if body.as_bytes().get(close_paren) != Some(&b')') {
+            return true;
+        }
+        let argument = body[argument_start..argument_end].trim();
+        if !argument_pattern.is_match(argument)
+            || !receiver_is_item_stack(argument, variables) {
+            return true;
+        }
+    }
+    false
+}
+
 fn has_unqualified_method_calls(body: &str) -> bool {
     static CALL: OnceLock<Regex> = OnceLock::new();
     let call = CALL.get_or_init(|| Regex::new(
@@ -801,6 +832,7 @@ pub(crate) fn recover_stack_limit_override(source_text: &str) -> Option<StackLim
             });
         if unsupported_stack_field
             || unsupported_stack_method
+            || has_unsupported_stack_copy_static_call(&body, &variables)
             || body.contains("this.")
             || body.contains("super.")
             || has_unqualified_method_calls(&body) {
@@ -1117,6 +1149,24 @@ mod tests {
             "legacyStackSetItemDamage(stack, (Math.max(0, stack.getDamageValue() - 1)))"
         ));
         assert!(recovered.helper_methods.contains("legacyStackSetItemDamage"));
+    }
+
+    #[test]
+    fn refuses_stack_limit_adapter_with_unsupported_static_stack_copy() {
+        let complex_argument = r#"
+            public int getItemStackLimit(ItemStack stack, Supplier<ItemStack> supplier) {
+                ItemStack copy = ItemStack.copyItemStack(supplier.get());
+                return copy.getCount() > 16 ? 16 : 64;
+            }
+        "#;
+        let unrelated_argument = r#"
+            public int getItemStackLimit(ItemStack stack, OtherStack other) {
+                ItemStack copy = ItemStack.copyItemStack(other);
+                return copy.getCount() > 16 ? 16 : 64;
+            }
+        "#;
+        assert!(recover_stack_limit_override(complex_argument).is_none());
+        assert!(recover_stack_limit_override(unrelated_argument).is_none());
     }
 
     #[test]
