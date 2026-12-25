@@ -184,6 +184,7 @@ const DEFINITIONS: &[Definition] = &[
     Definition { source: "ItemStack#grow", target: "ItemStack#grow(int)", category: "item_stack", status: "direct_api", notes: "Mutates the count in place. Preserve max-stack-size validation and any subsequent inventory insertion logic.", docs: "items/index.md" },
     Definition { source: "ItemStack#shrink", target: "ItemStack#shrink(int)", category: "item_stack", status: "direct_api", notes: "Mutates the count in place and can turn the stack into ItemStack.EMPTY. Preserve the caller's guards for negative amounts.", docs: "items/index.md" },
     Definition { source: "ItemStack#splitStack", target: "ItemStack#split(int)", category: "item_stack", status: "automatic_expression_rewrite", notes: "Typed source ItemStack receivers are rewritten for both splitStack and SRG func_77979_a, preserving the returned extracted copy and the mutation to the original stack. Unknown receiver types and unadapted method bodies are left unchanged.", docs: "items/index.md" },
+    Definition { source: "ItemStack#func_77979_a", target: "ItemStack#split(int)", category: "item_stack", status: "automatic_expression_rewrite", notes: "SRG calls on typed source ItemStack receivers are rewritten to split(int), preserving both the extracted copy and the mutation to the source stack. Unknown receiver types and unadapted method bodies are left unchanged.", docs: "items/index.md" },
     Definition { source: "ItemStack#copy", target: "ItemStack#copy()", category: "item_stack", status: "direct_api", notes: "Preserve the difference between a copied mutable stack and reusing the original stack reference.", docs: "items/index.md" },
     Definition { source: "ItemStack#isEmpty", target: "ItemStack#isEmpty()", category: "item_stack", status: "direct_api", notes: "Treat ItemStack.EMPTY and zero-count stacks consistently; checking only whether the backing item is AIR is insufficient.", docs: "items/index.md" },
     Definition { source: "ItemStack#isStackable", target: "ItemStack#isStackable()", category: "item_stack", status: "direct_api", notes: "Preserves both item max-count and damageability rules; do not reduce it to getMaxStackSize() greater than one.", docs: "items/index.md" },
@@ -297,7 +298,7 @@ fn item_stack_variable_regex() -> &'static Regex {
 fn item_stack_method_call_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| crate::parsing::regex_cache::cached_regex(
-        r"\b(?P<receiver>(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?P<name>addEnchantment|canDestroy|canPlaceOn|clearCustomName|copy|damageItem|getAnimationsToGo|getCapability|getCount|getDestroySpeed|getDisplayName|getEnchantmentTagList|getIsItemStackEqual|getItem|getItemDamage|getItemFrame|getItemUseAction|getMaxDamage|getMaxItemUseDuration|getMaxStackSize|getOrCreateSubCompound|getRarity|getRepairCost|getSubCompound|getTagCompound|getTooltip|getTextComponent|getUnlocalizedName|removeSubCompound|updateAnimation|setTranslatableName|getItemDamageForDisplay|getItemSpriteNumber|getIconIndex|getStrVsBlock|getChatComponent|setItem|readFromNBT|tryPlaceItemIntoWorld|addAttributeModifier|attemptDamageItem|areCapsCompatible|canEditBlocks|doesSneakBypassUse|getAttributeModifiers|getHasSubtypes|getMetadata|getRarity|isItemEqual|isItemEqualIgnoreDurability|grow|hasCapability|hasDisplayName|hasEffect|hasTagCompound|hitEntity|interactWithEntity|isEmpty|isItemDamaged|isItemEnchantable|isItemEnchanted|isItemStackDamageable|isOnItemFrame|isStackable|onBlockDestroyed|onCrafting|onItemUse|onItemUseFinish|onItemUseFirst|onPlayerStoppedUsing|serializeNBT|setAnimationsToGo|setCount|setItemDamage|setRepairCost|setStackDisplayName|setTagCompound|setTagInfo|setItemFrame|shrink|splitStack|useItemRightClick|writeToNBT|deserializeNBT)\s*\("
+        r"\b(?P<receiver>(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?P<name>addEnchantment|canDestroy|canPlaceOn|clearCustomName|copy|damageItem|getAnimationsToGo|getCapability|getCount|getDestroySpeed|getDisplayName|getEnchantmentTagList|getIsItemStackEqual|getItem|getItemDamage|getItemFrame|getItemUseAction|getMaxDamage|getMaxItemUseDuration|getMaxStackSize|getOrCreateSubCompound|getRarity|getRepairCost|getSubCompound|getTagCompound|getTooltip|getTextComponent|getUnlocalizedName|removeSubCompound|updateAnimation|setTranslatableName|getItemDamageForDisplay|getItemSpriteNumber|getIconIndex|getStrVsBlock|getChatComponent|setItem|readFromNBT|tryPlaceItemIntoWorld|addAttributeModifier|attemptDamageItem|areCapsCompatible|canEditBlocks|doesSneakBypassUse|getAttributeModifiers|getHasSubtypes|getMetadata|getRarity|isItemEqual|isItemEqualIgnoreDurability|grow|hasCapability|hasDisplayName|hasEffect|hasTagCompound|hitEntity|interactWithEntity|isEmpty|isItemDamaged|isItemEnchantable|isItemEnchanted|isItemStackDamageable|isOnItemFrame|isStackable|onBlockDestroyed|onCrafting|onItemUse|onItemUseFinish|onItemUseFirst|onPlayerStoppedUsing|serializeNBT|setAnimationsToGo|setCount|setItemDamage|setRepairCost|setStackDisplayName|setTagCompound|setTagInfo|setItemFrame|shrink|func_77979_a|splitStack|useItemRightClick|writeToNBT|deserializeNBT)\s*\("
     ).expect("static ItemStack method-call regex"))
 }
 
@@ -424,6 +425,22 @@ mod tests {
         let mapping = mappings.iter().find(|entry| entry.source_method == "ItemStack#stackSize")
             .expect("direct stackSize field use should be tracked");
         assert_eq!(mapping.target_api, "ItemStack#getCount() / ItemStack#setCount(int) / grow(int) / shrink(int)");
+        assert_eq!(mapping.conversion_status, "automatic_expression_rewrite");
+    }
+
+    #[test]
+    fn maps_srg_itemstack_split_alias_as_an_automatic_rewrite() {
+        let mappings = map_legacy_item_methods(r#"
+            class Splitter {
+                void split(ItemStack stack, int amount) {
+                    ItemStack extracted = stack.func_77979_a(amount);
+                }
+            }
+        "#);
+        let mapping = mappings.iter()
+            .find(|entry| entry.source_method == "ItemStack#func_77979_a")
+            .expect("typed SRG ItemStack split call should be tracked");
+        assert_eq!(mapping.target_api, "ItemStack#split(int)");
         assert_eq!(mapping.conversion_status, "automatic_expression_rewrite");
     }
 
