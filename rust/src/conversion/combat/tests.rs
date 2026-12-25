@@ -2790,7 +2790,7 @@ mod tests {
         assert!(java.contains("PENDING_LAUNCHES.put(directTarget.getUUID(), rule.launchY())"));
         assert!(java.contains("event.setCanceled(true)"));
         assert!(java.contains("ClientboundSetEntityMotionPacket(serverPlayer)"));
-        assert!(!java.contains("ServerTickEvent"));
+        assert!(java.contains("ServerTickEvent.Post"));
         assert!(java.contains("candidate.getY() > rule.targetYMin()"));
         assert!(java.contains("CombatDamage.dealMaxHealthDamage(player, target, rule.divisor(), 1.0F)"));
         assert!(java.contains("launch(directTarget, rule.launchY())"));
