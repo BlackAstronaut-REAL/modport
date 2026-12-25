@@ -524,7 +524,7 @@ fn rewrite_item_stack_name_setters(source: &mut String, variables: &BTreeSet<Str
             full.start(),
             close_paren + 1,
             format!(
-                "{}.setHoverName(net.minecraft.network.chat.Component::{}({argument}))",
+                "{}.setHoverName(net.minecraft.network.chat.Component.{}({argument}))",
                 receiver.as_str(),
                 component_factory
             ),
@@ -769,13 +769,13 @@ mod tests {
         "#;
         let rewritten = rewrite_legacy_item_stack_accesses(source, &[]);
         assert!(rewritten.source.contains(
-            "stack.setHoverName(net.minecraft.network.chat.Component::literal(\"Mode \" + mode + \" \" + label))"
+            "stack.setHoverName(net.minecraft.network.chat.Component.literal(\"Mode \" + mode + \" \" + label))"
         ));
         assert!(rewritten.source.contains(
             "stack.setHoverName(net.minecraft.network.chat.Component::translatable(key))"
         ));
         assert!(rewritten.source.contains(
-            "stack.setHoverName(net.minecraft.network.chat.Component::literal(label))"
+            "stack.setHoverName(net.minecraft.network.chat.Component.literal(label))"
         ));
         assert!(rewritten.source.contains("other.setStackDisplayName(label)"));
         assert_eq!(rewritten.rewritten_methods, 3);
