@@ -6,6 +6,7 @@ pub mod spawn_eggs;
 pub mod spawn_rules;
 pub mod stats;
 pub mod bosses;
+pub mod giant_robot_model;
 pub mod spider_robot;
 pub mod zoo_items;
 pub mod worms;

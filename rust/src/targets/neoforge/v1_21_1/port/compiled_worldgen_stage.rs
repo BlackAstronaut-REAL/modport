@@ -451,6 +451,11 @@ match crate::mods::orespawn::entities::stats::write(output_root, &target_package
                     Ok(_) => warnings.push("Mod-specific: OreSpawn giant robot spider legs, mounting and driving added.".to_owned()),
                     Err(error) => warnings.push(format!("Could not add robot spider behaviour: {error:#}")),
                 }
+                match crate::mods::orespawn::entities::giant_robot_model::write(output_root, &target_package, &target_mod_id) {
+                    Ok(0) => {}
+                    Ok(_) => warnings.push("Mod-specific: OreSpawn Jeffery walk-cycle model animation restored.".to_owned()),
+                    Err(error) => warnings.push(format!("Could not fix Jeffery model: {error:#}")),
+                }
                 match crate::mods::orespawn::entities::zoo_items::write(output_root, &target_package, &target_mod_id) {
                     Ok(0) => {}
                     Ok(_) => warnings.push("Mod-specific: OreSpawn Zoo Keeper and Zoo Cage items now do their original jobs.".to_owned()),
@@ -485,6 +490,11 @@ match crate::mods::orespawn::entities::stats::write(output_root, &target_package
                     Ok(0) => {}
                     Ok(_) => warnings.push("Mod-specific: OreSpawn Ultimate Bow and Skate Bow are real draw-and-release bows again.".to_owned()),
                     Err(error) => warnings.push(format!("Could not add bows: {error:#}")),
+                }
+                match crate::mods::orespawn::items::armor_glide::write(output_root, &target_package, &target_mod_id) {
+                    Ok(0) => {}
+                    Ok(_) => warnings.push("Mod-specific: OreSpawn glide boots (Royal, Peacock Feather, Queen) now slow falls.".to_owned()),
+                    Err(error) => warnings.push(format!("Could not add glide boots: {error:#}")),
                 }
                 match crate::mods::orespawn::miners_dream::write_royal_drop_blacklist(output_root, &target_package, &target_mod_id) {
                     Ok(0) => {}
@@ -597,6 +607,12 @@ crate::timing::lap("w_dimension_write");
                                     listed
                                 }) {
                                 Ok(files) => {
+                                    if files.iter().any(|f| f.contains("/legacy_dry_dimensions/")) {
+                                        match crate::source::forge::common::dimensions::dry::write(output_root, &target_package) {
+                                            Ok(java) => generated_java_files.extend(java),
+                                            Err(error) => warnings.push(format!("Could not write the dry-dimension drain: {error:#}")),
+                                        }
+                                    }
                                     if files.iter().any(|f| f.contains("/legacy_flat_trees/")) {
                                         match crate::source::forge::common::dimensions::flat_trees::write(output_root, &target_package, &target_mod_id) {
                                             Ok(java) => generated_java_files.extend(java),

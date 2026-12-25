@@ -196,6 +196,27 @@ fn bake(index: &CompiledRegistryIndex, mod_id: &str, recorded: &Recorded, forced
     Some((gz.finish().ok()?, size, (lo.0, lo.1, lo.2)))
 }
 
+/// Adds a persistent mob to a baked template, so it spawns whenever the template is placed.
+fn add_template_entity(gz_bytes: &[u8], id: &str, rel: (i32, i32, i32)) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut raw = Vec::new();
+    flate2::read::GzDecoder::new(gz_bytes).read_to_end(&mut raw).ok()?;
+    let mut root: Value = fastnbt::from_bytes(&raw).ok()?;
+    let Value::Compound(map) = &mut root else { return None };
+    let mut nbt = BTreeMap::new();
+    nbt.insert("id".to_owned(), Value::String(id.to_owned()));
+    nbt.insert("PersistenceRequired".to_owned(), Value::Byte(1));
+    let mut entity = BTreeMap::new();
+    entity.insert("pos".to_owned(), Value::List(vec![Value::Double(rel.0 as f64 + 0.5), Value::Double(rel.1 as f64), Value::Double(rel.2 as f64 + 0.5)]));
+    entity.insert("blockPos".to_owned(), Value::List(vec![Value::Int(rel.0), Value::Int(rel.1), Value::Int(rel.2)]));
+    entity.insert("nbt".to_owned(), Value::Compound(nbt.into_iter().collect()));
+    map.insert("entities".to_owned(), Value::List(vec![Value::Compound(entity.into_iter().collect())]));
+    let raw = fastnbt::to_bytes(&root).ok()?;
+    let mut gz = GzEncoder::new(Vec::new(), Compression::default());
+    gz.write_all(&raw).ok()?;
+    gz.finish().ok()
+}
+
 struct Rule {
     chance: i32,
     biomes: Vec<String>,
@@ -407,20 +428,24 @@ pub fn recover_code_structures(index: &CompiledRegistryIndex, mod_id: &str) -> V
         use rayon::prelude::*;
         let class = s.class.clone();
         let method = s.method.clone();
-        let tries: Vec<(i32, Vec<u8>, (i32, i32, i32))> = (1u64..=48).into_par_iter().filter_map(|seed| {
-            let recorded = crate::source::forge::common::worldgen::fixed_placements::record_builder(index, &class, &method, seed * 7919, &[], false)?;
+        let has_loot = STRUCTURE_LOOT.lock().unwrap().contains_key(&s.name);
+        let loot_name = format!("{mod_id}:chests/{}", s.name);
+        let tries: Vec<((i32, i32, i32), Vec<u8>, (i32, i32, i32))> = (1u64..=48).into_par_iter().filter_map(|seed| {
+            let mut recorded = crate::source::forge::common::worldgen::fixed_placements::record_builder(index, &class, &method, seed * 7919, &[], false)?;
+            if has_loot { recorded.loot = Some(loot_name.clone()); }
             let (nbt, size, offset) = bake(index, mod_id, &recorded, None)?;
-            Some((size.1, nbt, offset))
+            Some((size, nbt, offset))
         }).collect();
         let mut by_height: BTreeMap<i32, (Vec<u8>, (i32, i32, i32))> = BTreeMap::new();
-        for (height, nbt, offset) in tries { by_height.entry(height).or_insert((nbt, offset)); }
+        let (mut max_x, mut max_z) = (s.size.0, s.size.2);
+        for (size, nbt, offset) in tries { max_x = max_x.max(size.0); max_z = max_z.max(size.2); by_height.entry(size.1).or_insert((nbt, offset)); }
         if by_height.len() < 2 { continue; }
         let (heights, levels): (Vec<_>, Vec<_>) = by_height.into_iter().take(6).map(|(h, v)| (h, v)).unzip();
         let count = levels.len();
         let mut nbt = Vec::new();
         for (rank, (bytes, _)) in levels.iter().enumerate() { for _ in 0..(count - rank) { nbt.push(bytes.clone()); } }
         s.origin_offset = levels[0].1;
-        s.size = (s.size.0, *heights.last().unwrap(), s.size.2);
+        s.size = (max_x, *heights.last().unwrap(), max_z);
         s.nbt = nbt;
     }
     out
@@ -516,17 +541,22 @@ pub fn recover_huge_trees(index: &CompiledRegistryIndex, mod_id: &str) -> Vec<Co
             crate::source::forge::common::worldgen::fixed_placements::record_tree_method(index, class, "MakeBigSquareTree", &ints, &blocks, 9100 + k * 7919)
         }).collect();
         // Recordings with tree_type -1 also carry stray far-away writes; a radius-6 tree stays inside this box.
-        let runs: Vec<Recorded> = runs.into_iter().map(|mut r| { r.blocks.retain(|(x, y, z), _| *y >= -4 && *y <= 90 && x.abs() <= 30 && z.abs() <= 30); r }).collect();
+        let runs: Vec<Recorded> = runs.into_iter().map(|mut r| { r.blocks.retain(|(x, y, z), _| *y >= -4 && *y <= 160 && x.abs() <= 30 && z.abs() <= 30); r }).collect();
         if std::env::var_os("MODPORT_STRUCT_DEBUG").is_some() { eprintln!("[gem] {style}: {} runs, blocks {:?} lo {:?} hi {:?}", runs.len(), runs.iter().map(|r| r.blocks.len()).collect::<Vec<_>>(), runs.iter().filter_map(kept_min).next(), runs.first().map(|r| (r.blocks.keys().map(|p| p.0).max(), r.blocks.keys().map(|p| p.1).max(), r.blocks.keys().map(|p| p.2).max()))); }
         let Some(lo) = runs.iter().filter_map(kept_min).reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.min(b.2))) else { continue };
-        let baked: Vec<_> = runs.iter().filter_map(|r| bake(index, mod_id, r, Some(lo))).collect();
+        // The original dropped The King (gold tree) or The Queen (ruby tree) at the foot of the trunk when it grew.
+        let boss = if style == "gem_gold" { "the_king" } else { "the_queen" };
+        let baked: Vec<_> = runs.iter().filter_map(|r| bake(index, mod_id, r, Some(lo))).filter_map(|(nbt, size, off)| {
+            let nbt = add_template_entity(&nbt, &format!("{mod_id}:{boss}"), (0 - lo.0, 4 - lo.1, 0 - lo.2))?;
+            Some((nbt, size, off))
+        }).collect();
         if std::env::var_os("MODPORT_STRUCT_DEBUG").is_some() { eprintln!("[gem] {style}: {} baked", baked.len()); }
         if baked.is_empty() { continue; }
         let size = baked.iter().fold((0, 0, 0), |a, b| (a.0.max(b.1.0), a.1.max(b.1.1), a.2.max(b.1.2)));
         out.push(CodeStructure {
             name: format!("huge_tree_{style}"), class: class.to_owned(), method: "MakeBigSquareTree".to_owned(),
-            // 1-in-3000 chunks each: findable without being common (the original odds were closer to 1-in-10000).
-            chance: 3000, biomes: Vec::new(), biome_tag: None, size, origin_offset: lo,
+            // Rare: the original roll was about 1 in 5000 trees; each style gets 1-in-9000 chunks.
+            chance: 9000, biomes: Vec::new(), biome_tag: None, size, origin_offset: lo,
             provider: None, dims: dims.iter().cloned().collect(), base_world: false, shared_with: Vec::new(), as_structure: false,
             nbt: baked.into_iter().map(|b| b.0).collect(),
         });
@@ -1070,6 +1100,8 @@ pub fn write_code_structures(
         // cloud shark dungeon on its own 1-in-300.
         let islands = dim == "dim_islands";
         let (spacing, separation) = if islands { (12, 7) } else { (spacing, separation) };
+        // Extreme (the mountain dimension) is meant to be mostly empty wilderness, so everything there is rarer.
+        let (spacing, separation) = if dim.contains("extreme") { (spacing * 3, separation * 3) } else { (spacing, separation) };
         let entries: Vec<serde_json::Value> = members.iter().map(|(name, chance)| json!({
             "structure": format!("{mod_id}:code_{name}"),
             "weight": if islands {

@@ -410,9 +410,9 @@ public final class LegacyHeldItemRenderer extends BlockEntityWithoutLevelRendere
             pose.mulPose(vanilla.invert().mul(legacy));
         }}
         float[] tune = context.firstPerson() ? TUNE_FIRST : TUNE_THIRD;
+        // Offsets move the item in the hand frame; rotation and scale are applied after the item's own transform
+        // ops, so they pivot around the model's own origin instead of orbiting the hand.
         pose.translate(tune[0], tune[1], tune[2]);
-        pose.mulPose(new org.joml.Quaternionf().rotationXYZ((float) Math.toRadians(tune[3]), (float) Math.toRadians(tune[4]), (float) Math.toRadians(tune[5])));
-        pose.scale(tune[6], tune[6], tune[6]);
         for (float[] op : context.firstPerson() ? entry.first() : entry.third()) {{
             switch ((int) op[0]) {{
                 case 0 -> pose.mulPose(new Quaternionf(new AxisAngle4f((float) Math.toRadians(op[1]), op[2], op[3], op[4])));
@@ -420,6 +420,8 @@ public final class LegacyHeldItemRenderer extends BlockEntityWithoutLevelRendere
                 default -> pose.translate(op[1], op[2], op[3]);
             }}
         }}
+        pose.mulPose(new org.joml.Quaternionf().rotationXYZ((float) Math.toRadians(tune[3]), (float) Math.toRadians(tune[4]), (float) Math.toRadians(tune[5])));
+        pose.scale(tune[6], tune[6], tune[6]);
         VertexConsumer consumer = buffer.getBuffer(RenderType.entityCutoutNoCull(
             ResourceLocation.fromNamespaceAndPath("{mod_id}", "textures/entity/" + entry.texture())));
         model(entry.model()).renderToBuffer(pose, consumer, light, overlay, -1);

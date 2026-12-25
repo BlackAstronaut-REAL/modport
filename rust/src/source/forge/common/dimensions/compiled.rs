@@ -288,11 +288,12 @@ pub fn write_dimension_content(
                            "ore_diamond", "ore_diamond_large", "ore_diamond_buried", "ore_lapis", "ore_lapis_buried", "ore_copper",
                            "ore_emerald", "ore_infested", "ore_clay", "disk_sand", "disk_clay", "disk_gravel"]),
                     step(&[]),
-                    step(&["spring_water", "spring_lava"]),
+                    step(&["spring_lava"]),
                     step(&["trees_windswept_hills", "flower_default", "patch_grass_plain", "brown_mushroom_normal", "red_mushroom_normal", "patch_sugar_cane", "patch_pumpkin"]),
                     step(&["freeze_top_layer"]),
                 ]
             }))?;
+            put(format!("data/{mod_id}/legacy_dry_dimensions/{}.json", dim.slug), json!({ "dimension": format!("{mod_id}:{}", dim.slug) }))?;
             // Other mods' ore and decoration rules target the overworld biome tags, so the dimension joins them.
             for tag in ["minecraft:is_overworld", "c:is_overworld"] {
                 let (namespace, name) = tag.split_once(':').unwrap_or(("minecraft", tag));
