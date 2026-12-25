@@ -3182,6 +3182,62 @@ mod tests {
     }
 
     #[test]
+    fn preserves_source_finish_callback_empty_stack_result() {
+        let source = r#"
+            public class ItemEmptyFinish extends Item {
+                public ItemStack onItemUseFinish(ItemStack stack, World world, EntityLivingBase entity) {
+                    return null;
+                }
+            }
+        "#;
+        let plan = source_held_plan_with_blocks(
+            "empty_finish", "ItemEmptyFinish", source, &BTreeSet::new(), &[]
+        ).expect("empty finish result should produce an adapter");
+        assert!(plan.finish_returns_empty);
+        let generated = generate_held_item_java("com.example", "HeldEmptyFinish", &plan, &[]);
+        assert!(generated.contains("return ItemStack.EMPTY;"));
+        assert!(!generated.contains("return stack;"));
+    }
+
+    #[test]
+    fn preserves_compiled_finish_callback_empty_stack_result() {
+        use crate::bytecode::{ClassFile, CodeAttribute, MemberInfo};
+
+        let class = ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 1,
+            this_class: 2,
+            super_class: 0,
+            interfaces: Vec::new(),
+            constant_pool: vec![
+                None,
+                Some(ConstantPoolEntry::Utf8("test/ItemEmptyFinish".into())),
+                Some(ConstantPoolEntry::Class { name_index: 1 }),
+            ],
+            fields: Vec::new(),
+            methods: vec![MemberInfo {
+                name: "onItemUseFinish".to_owned(),
+                descriptor: "()Ljava/lang/Object;".to_owned(),
+                code: Some(CodeAttribute {
+                    code: vec![0x01, 0xb0], // aconst_null; areturn
+                    ..CodeAttribute::default()
+                }),
+                ..MemberInfo::default()
+            }],
+            attributes: Vec::new(),
+            bootstrap_methods: Vec::new(),
+        };
+        let plan = compiled_held_plan(
+            &class, "empty_finish", "ItemEmptyFinish", &BTreeSet::new()
+        ).expect("compiled empty finish result should produce an adapter");
+        assert!(plan.finish_returns_empty);
+        let generated = generate_held_item_java("com.example", "HeldEmptyFinish", &plan, &[]);
+        assert!(generated.contains("return ItemStack.EMPTY;"));
+        assert!(!generated.contains("return stack;"));
+    }
+
+    #[test]
     fn recovers_finish_using_item_effect_and_explicit_consumption() {
         let source = r#"
             public class ItemFinishPotion extends Item {
