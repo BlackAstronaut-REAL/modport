@@ -799,7 +799,8 @@ mod tests {
         assert!(java.contains("negativeLostEffect"));
         assert!(java.contains("player.getOffhandItem()"));
         assert!(java.contains("player.getMainHandItem()"));
-        assert!(java.contains("data.getInt(\"mode_data\")"));
+        assert!(java.contains("data.getInt(rule.modeTag())"));
+        assert!(java.contains("\"mode_data\""));
         assert!(java.contains("player.removeEffect(selected.getEffect())"));
     }
 
