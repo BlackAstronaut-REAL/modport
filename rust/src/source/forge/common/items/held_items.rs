@@ -1449,6 +1449,19 @@ fn compiled_item_stack_mode_state(
         requires_sneaking, requires_not_sneaking, consumes_item)
 }
 
+fn compiled_state_tick_fallback_is_unconditional(
+    bodies: &[Vec<Instruction>],
+) -> bool {
+    !bodies.is_empty() && bodies.iter().all(|instructions| {
+        instructions.iter().all(|instruction| {
+            !matches!(
+                instruction.opcode,
+                0x99..=0xa9 | 0xaa | 0xab | 0xc6 | 0xc7 | 0xc8 | 0xc9
+            )
+        })
+    })
+}
+
 fn compiled_held_plan_with_blocks(
     class: &ClassFile,
     registry_name: &str,
@@ -1472,6 +1485,13 @@ fn compiled_held_plan_with_blocks(
         .and_then(|method| compiled_inventory_tick_plan(class, method))
         .or_else(|| {
             let update_helpers = compiled_item_method_call_graph(class, &["onUpdate", "func_77663_a"]);
+            // This fallback has no interval, server-side, or activation-guard
+            // reconstruction. Only use it when every reachable helper body
+            // is straight-line bytecode; otherwise it could make a guarded
+            // inventory mutation unconditional.
+            if !compiled_state_tick_fallback_is_unconditional(&update_helpers) {
+                return None;
+            }
             let (boolean_tag, boolean_default, integer_tag, integer_step, integer_wrap, _, _, _) =
                 compiled_item_stack_mode_state(class, &update_helpers);
             if boolean_tag.is_none() && integer_tag.is_none() { return None; }
@@ -2841,6 +2861,32 @@ mod tests {
             compiled_tick_boolean_guard(&class, &instructions, None, Some("characters_data")).unwrap(),
             Some(("cycling_style".to_owned(), true))
         );
+    }
+
+    #[test]
+    fn compiled_inventory_fallback_rejects_conditional_bytecode() {
+        use crate::bytecode::decode_instructions;
+
+        let straight_line = decode_instructions(&[0x00, 0x04, 0x60, 0xb1])
+            .expect("decode straight-line update");
+        assert!(compiled_state_tick_fallback_is_unconditional(&[straight_line]));
+
+        let if_branch = decode_instructions(&[0x1a, 0x99, 0x00, 0x04, 0x00, 0xb1])
+            .expect("decode conditional update");
+        assert!(!compiled_state_tick_fallback_is_unconditional(&[if_branch]));
+
+        let null_branch = decode_instructions(&[0x2a, 0xc6, 0x00, 0x04, 0x00, 0xb1])
+            .expect("decode null-guarded update");
+        assert!(!compiled_state_tick_fallback_is_unconditional(&[null_branch]));
+
+        let switch_branch = decode_instructions(&[
+            0x1a, 0xaa, 0x00, 0x00, 0x00, 0x00, 0x00, 0x14,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x14, 0xb1
+        ]);
+        if let Ok(switch_branch) = switch_branch {
+            assert!(!compiled_state_tick_fallback_is_unconditional(&[switch_branch]));
+        }
+        assert!(!compiled_state_tick_fallback_is_unconditional(&[]));
     }
 
     #[test]
