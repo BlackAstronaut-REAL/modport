@@ -4,7 +4,7 @@ Last refreshed: 2026-12-24
 
 This is the per-file coverage tracker for the complete decompiled Lost Infinity `item/weapon` source package. It complements [the weapon regression checklist](LIS_WEAPON_REGRESSION_CHECKLIST.md) and [the source-backed parity inventory](LIS_WEAPON_PARITY.md).
 
-**Universal source reference:** [decompiled `item/weapon` package on `modport-examples`](https://github.com/BlackAstronaut-REAL/modport-examples/tree/1.12.2/Lost%20Infinity/Decompiled/lostinfinity-1.16.4.jar_Decompiler.com/xol/lostinfinity/item/weapon?ref=main)  
+**Universal source reference:** [decompiled `item/weapon` package on `modport-examples`](https://github.com/BlackAstronaut-REAL/modport-examples/tree/main/1.12.2/Lost%20Infinity/Decompiled/lostinfinity-1.16.4.jar_Decompiler.com/xol/lostinfinity/item/weapon)
 **Reference-only repository:** `BlackAstronaut-REAL/modport-examples`. Do not edit it.
 
 The package contains **156 top-level Java classes**, plus **1** file under `data/` and **6** files under `droid/` (**163 Java files total**). The class inventory is not a claim that every file is a standalone registered weapon: first map each class to a registry entry, or explicitly classify it as an internal/support/developer class. Do not skip a file because it is absent from the older parity table or current ModPort fixture set.
