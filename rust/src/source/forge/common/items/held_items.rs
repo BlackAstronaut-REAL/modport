@@ -3279,6 +3279,78 @@ mod tests {
     }
 
     #[test]
+    fn recovers_source_bow_use_animation_and_duration() {
+        let source = r#"
+            public class ItemHeldBow extends Item {
+                public EnumAction getItemUseAction(ItemStack stack) {
+                    return EnumAction.BOW;
+                }
+                public int getMaxItemUseDuration(ItemStack stack) {
+                    return 72000;
+                }
+            }
+        "#;
+        let plan = source_held_plan(
+            "held_bow", "ItemHeldBow", source, &BTreeSet::new()
+        ).expect("static use animation and duration should produce an item plan");
+        assert_eq!(plan.use_animation.as_deref(), Some("BOW"));
+        assert_eq!(plan.use_duration_ticks, Some(72_000));
+        let generated = generate_held_item_java("com.example", "HeldBow", &plan, &[]);
+        assert!(generated.contains("UseAnim getUseAnimation(ItemStack stack)"));
+        assert!(generated.contains("return UseAnim.BOW;"));
+        assert!(generated.contains("getUseDuration(ItemStack stack, LivingEntity entity)"));
+        assert!(generated.contains("return 72000;"));
+    }
+
+    #[test]
+    fn recovers_compiled_bow_use_animation_and_duration() {
+        use crate::bytecode::{ClassFile, CodeAttribute, ConstantPoolEntry, MemberInfo};
+
+        let mut pool = vec![None; 11];
+        pool[1] = Some(ConstantPoolEntry::Utf8("test/ItemHeldBow".into()));
+        pool[2] = Some(ConstantPoolEntry::Class { name_index: 1 });
+        pool[3] = Some(ConstantPoolEntry::Utf8("net/minecraft/util/EnumAction".into()));
+        pool[4] = Some(ConstantPoolEntry::Class { name_index: 3 });
+        pool[5] = Some(ConstantPoolEntry::Utf8("BOW".into()));
+        pool[6] = Some(ConstantPoolEntry::Utf8("Lnet/minecraft/util/EnumAction;".into()));
+        pool[7] = Some(ConstantPoolEntry::NameAndType { name_index: 5, descriptor_index: 6 });
+        pool[8] = Some(ConstantPoolEntry::Fieldref { class_index: 4, name_and_type_index: 7 });
+        pool[9] = Some(ConstantPoolEntry::Utf8("unused".into()));
+        pool[10] = Some(ConstantPoolEntry::Integer(72_000));
+        let member = |name: &str, descriptor: &str, code: Vec<u8>| MemberInfo {
+            name: name.to_owned(),
+            descriptor: descriptor.to_owned(),
+            code: Some(CodeAttribute { code, ..CodeAttribute::default() }),
+            ..MemberInfo::default()
+        };
+        let class = ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 1,
+            this_class: 2,
+            super_class: 0,
+            interfaces: Vec::new(),
+            constant_pool: pool,
+            fields: Vec::new(),
+            methods: vec![
+                member("getItemUseAction", "()Lnet/minecraft/util/EnumAction;",
+                    vec![0xb2, 0x00, 0x08, 0xb0]),
+                member("getMaxItemUseDuration", "()I", vec![0x12, 0x0a, 0xac]),
+            ],
+            attributes: Vec::new(),
+            bootstrap_methods: Vec::new(),
+        };
+        let plan = compiled_held_plan(
+            &class, "held_bow", "ItemHeldBow", &BTreeSet::new()
+        ).expect("compiled constant use getters should produce an item plan");
+        assert_eq!(plan.use_animation.as_deref(), Some("BOW"));
+        assert_eq!(plan.use_duration_ticks, Some(72_000));
+        let generated = generate_held_item_java("com.example", "HeldBow", &plan, &[]);
+        assert!(generated.contains("return UseAnim.BOW;"));
+        assert!(generated.contains("return 72000;"));
+    }
+
+    #[test]
     fn preserves_source_finish_callback_empty_stack_result() {
         let source = r#"
             public class ItemEmptyFinish extends Item {
