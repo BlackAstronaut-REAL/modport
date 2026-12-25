@@ -1300,7 +1300,7 @@ fn compiled_tick_boolean_guard(
             }
             let cp = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
             let Some((_, name, _)) = class.member_reference(cp) else { return false; };
-            if !matches!(name.as_str(), "func_74768_a" | "putInt" | "setInteger") {
+            if !matches!(name.as_str(), "func_74768_a" | "putInt" | "putInteger" | "setInteger") {
                 return false;
             }
             instructions_before_string(class, body, index)
@@ -1433,7 +1433,7 @@ fn compiled_inventory_tick_plan(
         let cp = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
         let Some((_, name, _)) = class.member_reference(cp) else { continue; };
         let is_writer = match name.as_str() {
-            "func_74768_a" | "putInt" | "setInteger" => Some(true),
+            "func_74768_a" | "putInt" | "putInteger" | "setInteger" => Some(true),
             "func_74762_e" | "getInteger" | "getInt" => Some(false),
             _ => None,
         };
@@ -1658,7 +1658,7 @@ fn compiled_item_stack_mode_state(
                     boolean_reads.insert(tag);
                 }
             }
-            if matches!(name.as_str(), "func_74768_a" | "putInt" | "setInteger") {
+            if matches!(name.as_str(), "func_74768_a" | "putInt" | "putInteger" | "setInteger") {
                 if let Some(tag) = compiled_item_string_constant_before(class, instructions, index) {
                     integer_writes.insert(tag.clone());
                     if let Some((math_index, math)) = instructions[..index].iter().enumerate().rev()
