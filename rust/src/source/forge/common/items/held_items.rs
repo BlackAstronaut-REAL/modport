@@ -223,7 +223,7 @@ fn source_stack_consume_count(body: &str) -> Option<u32> {
     }
     let mut field_count = 0usize;
     let stack_size = Regex::new(
-        r"(?is)\.stackSize\s*(--|-=\\s*(\d+))"
+        r"(?is)\.stackSize\s*(--|-=\s*(\d+))"
     ).ok()?;
     for capture in stack_size.captures_iter(body) {
         field_count += 1;
@@ -2721,4 +2721,13 @@ mod tests {
         assert!(generated.contains("shot.setDeltaMovement(shot.getDeltaMovement().add(living.getDeltaMovement()))"));
         assert!(generated.contains("shot.hasImpulse = true"));
     }
+    #[test]
+    fn recovers_literal_stack_size_decrement_counts_and_rejects_dynamic_counts() {
+        assert_eq!(source_stack_consume_count("stack.stackSize--"), Some(1));
+        assert_eq!(source_stack_consume_count("stack.stackSize -= 5"), Some(5));
+        assert_eq!(source_stack_consume_count("stack.stackSize -= amount"), None);
+        assert_eq!(source_stack_consume_count("stack.shrink(amount)"), None);
+    }
+
+
 }
