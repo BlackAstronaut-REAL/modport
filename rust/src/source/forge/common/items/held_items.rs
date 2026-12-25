@@ -727,9 +727,7 @@ fn source_held_plan_with_blocks(
         .and_then(|capture| capture.get(2)).and_then(|value| value.as_str().parse().ok()).unwrap_or(0);
     let finish_consumes_item = source_has_stack_consumption(&finish_body);
     let finish_consume_count = source_stack_consume_count(&finish_body).unwrap_or(1);
-    let finish_returns_empty = Regex::new(
-        r"(?is)\breturn\s+(?:null|ItemStack\s*\.\s*(?:EMPTY|field_190927_a)|ItemStack\s*\.\s*empty\s*\(\s*\))\s*;"
-    ).ok()?.is_match(&finish_body);
+    let finish_returns_empty = source_finish_returns_empty(&finish_body);
     let finish_behavior = finish_effect_field.is_some()
         || finish_consumes_item || finish_returns_empty;
     let use_sound = sound_call(&use_body);
@@ -1655,31 +1653,61 @@ fn compiled_state_tick_fallback_is_unconditional(
     })
 }
 
+fn source_finish_returns_empty(body: &str) -> bool {
+    let Ok(returns) = Regex::new(r"(?is)\breturn\s+([^;]+)\s*;") else {
+        return false;
+    };
+    let mut found_return = false;
+    for capture in returns.captures_iter(body) {
+        found_return = true;
+        let Some(expression) = capture.get(1).map(|value| value.as_str().trim()) else {
+            return false;
+        };
+        let Ok(empty_expression) = Regex::new(
+            r"(?is)^(?:null|ItemStack\s*\.\s*(?:EMPTY|field_190927_a)|ItemStack\s*\.\s*empty\s*\(\s*\))$"
+        ) else {
+            return false;
+        };
+        if !empty_expression.is_match(expression) {
+            return false;
+        }
+    }
+    found_return
+}
+
 fn compiled_finish_returns_empty(class: &ClassFile, method: &crate::bytecode::MemberInfo) -> bool {
     let Some(instructions) = method.code.as_ref()
         .and_then(|code| decode_instructions(&code.code).ok()) else {
             return false;
         };
-    instructions.windows(2).any(|pair| {
-        if pair[1].opcode != 0xb0 {
-            return false;
+    let mut found_return = false;
+    for (index, instruction) in instructions.iter().enumerate() {
+        if instruction.opcode != 0xb0 {
+            continue;
         }
-        match pair[0].opcode {
+        found_return = true;
+        let Some(value) = index.checked_sub(1).and_then(|previous| instructions.get(previous)) else {
+            return false;
+        };
+        let returns_empty = match value.opcode {
             0x01 => true, // aconst_null; areturn
-            0xb2 => static_field_reference(class, &pair[0]).is_some_and(|(owner, field)| {
+            0xb2 => static_field_reference(class, value).is_some_and(|(owner, field)| {
                 owner.ends_with("ItemStack")
                     && matches!(field.as_str(), "EMPTY" | "field_190927_a")
             }),
-            0xb8 => class.member_reference(u16::from_be_bytes([
-                *pair[0].operands.first().unwrap_or(&0),
-                *pair[0].operands.get(1).unwrap_or(&0),
+            0xb8 if value.operands.len() >= 2 => class.member_reference(u16::from_be_bytes([
+                value.operands[0], value.operands[1],
             ])).is_some_and(|(owner, name, descriptor)| {
                 owner.ends_with("ItemStack") && name == "empty"
                     && descriptor.starts_with("()L")
             }),
             _ => false,
+        };
+        if !returns_empty {
+            return false;
         }
-    })
+    }
+    found_return
 }
 
 fn compiled_held_plan_with_blocks(
@@ -3348,6 +3376,54 @@ mod tests {
         let generated = generate_held_item_java("com.example", "HeldBow", &plan, &[]);
         assert!(generated.contains("return UseAnim.BOW;"));
         assert!(generated.contains("return 72000;"));
+    }
+
+    #[test]
+    fn refuses_source_finish_empty_inference_when_another_return_returns_stack() {
+        let source = r#"
+            public class ItemConditionalFinish extends Item {
+                public ItemStack onItemUseFinish(ItemStack stack, World world, EntityLivingBase entity) {
+                    if (entity.isAlive()) return null;
+                    return stack;
+                }
+            }
+        "#;
+        assert!(!source_finish_returns_empty(
+            &expanded_method_body(source, &["onItemUseFinish"]).unwrap()
+        ));
+    }
+
+    #[test]
+    fn refuses_compiled_finish_empty_inference_when_another_return_returns_stack() {
+        use crate::bytecode::{CodeAttribute, MemberInfo};
+        let method = MemberInfo {
+            name: "onItemUseFinish".to_owned(),
+            descriptor: "()Ljava/lang/Object;".to_owned(),
+            code: Some(CodeAttribute {
+                // One branch returns null; the other returns local stack.
+                code: vec![0x03, 0x99, 0x00, 0x05, 0x01, 0xb0, 0x2a, 0xb0],
+                ..CodeAttribute::default()
+            }),
+            ..MemberInfo::default()
+        };
+        let class = ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 1,
+            this_class: 2,
+            super_class: 0,
+            interfaces: Vec::new(),
+            constant_pool: vec![
+                None,
+                Some(ConstantPoolEntry::Utf8("test/ItemConditionalFinish".into())),
+                Some(ConstantPoolEntry::Class { name_index: 1 }),
+            ],
+            fields: Vec::new(),
+            methods: vec![method.clone()],
+            attributes: Vec::new(),
+            bootstrap_methods: Vec::new(),
+        };
+        assert!(!compiled_finish_returns_empty(&class, &method));
     }
 
     #[test]
