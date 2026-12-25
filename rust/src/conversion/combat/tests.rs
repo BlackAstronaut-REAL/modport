@@ -390,6 +390,7 @@ mod tests {
                 melee_potion_effect_items: Vec::new(),
                 projectile_ward_hit_reactions: Vec::new(),
                 cooldown_acceleration_hit_reactions: Vec::new(),
+            potion_add_reactions: Vec::new(),
                 owner_reactive_minions: Vec::new(),
                 minion_summon_rules: Vec::new(),
                 hotbar_minion_target_reactions: Vec::new(),
