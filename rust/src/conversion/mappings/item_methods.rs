@@ -220,8 +220,10 @@ const DEFINITIONS: &[Definition] = &[
     Definition { source: "ItemStack#addEnchantment", target: "ItemStack#enchant(Holder<Enchantment>, int)", category: "item_stack_enchanting", status: "signature_adapter_required", notes: "Resolve the legacy Enchantment to a registry Holder and preserve the stored level. Do not confuse stored tag enchantments with the effective gameplay enchantment set.", docs: "items/datacomponents.md" },
     Definition { source: "ItemStack#isItemEnchanted", target: "ItemStack#isEnchanted()", category: "item_stack_enchanting", status: "direct_api", notes: "Preserve the old stored-enchantment check, separately from the stack's eligibility to receive an enchantment.", docs: "items/datacomponents.md" },
     Definition { source: "ItemStack#isItemEnchantable", target: "ItemStack#isEnchantable()", category: "item_stack_enchanting", status: "direct_api", notes: "Preserve stack count, damageability, and the backing Item's enchantability rule; this is not the same as isPrimaryItemFor(enchantment).", docs: "items/datacomponents.md" },
-    Definition { source: "ItemStack#getRepairCost", target: "ItemStack#get(DataComponents.REPAIR_COST)", category: "item_stack_enchanting", status: "component_adapter_required", notes: "Read the anvil repair penalty from the typed component and preserve the legacy default when absent.", docs: "items/datacomponents.md" },
-    Definition { source: "ItemStack#setRepairCost", target: "ItemStack#set(DataComponents.REPAIR_COST, int)", category: "item_stack_enchanting", status: "component_adapter_required", notes: "Write the anvil repair penalty as the REPAIR_COST component, not as a magic integer in CUSTOM_DATA.", docs: "items/datacomponents.md" },
+    Definition { source: "ItemStack#getRepairCost", target: "ItemStack#getOrDefault(DataComponents.REPAIR_COST, 0)", category: "item_stack_enchanting", status: "automatic_expression_rewrite", notes: "Typed source ItemStack calls are rewritten to the REPAIR_COST component getter with legacy zero-default semantics. SRG func_82838_A is recognized. The shared rewriter currently runs in source-backed getItemStackLimit(ItemStack) recovery; arbitrary legacy method bodies are not yet routed through it.", docs: "items/datacomponents.md" },
+    Definition { source: "ItemStack#func_82838_A", target: "ItemStack#getOrDefault(DataComponents.REPAIR_COST, 0)", category: "item_stack_enchanting", status: "automatic_expression_rewrite", notes: "SRG calls on typed ItemStack receivers are rewritten to the REPAIR_COST getter with a zero default.", docs: "items/datacomponents.md" },
+    Definition { source: "ItemStack#setRepairCost", target: "ItemStack#set(DataComponents.REPAIR_COST, int)", category: "item_stack_enchanting", status: "automatic_expression_rewrite", notes: "Typed source ItemStack calls are rewritten to set REPAIR_COST directly, without changing CUSTOM_DATA. SRG func_82841_c is recognized. The shared rewriter currently runs in source-backed getItemStackLimit(ItemStack) recovery; arbitrary legacy method bodies are not yet routed through it.", docs: "items/datacomponents.md" },
+    Definition { source: "ItemStack#func_82841_c", target: "ItemStack#set(DataComponents.REPAIR_COST, int)", category: "item_stack_enchanting", status: "automatic_expression_rewrite", notes: "SRG calls on typed ItemStack receivers are rewritten to update the REPAIR_COST component.", docs: "items/datacomponents.md" },
     Definition { source: "ItemStack#canDestroy", target: "ItemStack#canBreakBlockInAdventureMode(BlockInWorld)", category: "item_stack_permissions", status: "signature_adapter_required", notes: "Build BlockInWorld from the original level, position, and state; preserve adventure-mode CAN_BREAK tag and predicate restrictions.", docs: "items/datacomponents.md" },
     Definition { source: "ItemStack#canPlaceOn", target: "ItemStack#canPlaceOnBlockInAdventureMode(BlockInWorld)", category: "item_stack_permissions", status: "signature_adapter_required", notes: "Build BlockInWorld from the original context and preserve adventure-mode CAN_PLACE_ON restrictions.", docs: "items/datacomponents.md" },
     Definition { source: "ItemStack#getDestroySpeed", target: "ItemStack#getDestroySpeed(BlockState)", category: "item_stack_tools", status: "direct_api", notes: "Keep the state-sensitive stack mining-speed path, including any data-component and backing Item extension behavior.", docs: "items/tools.md" },
@@ -306,7 +308,7 @@ fn item_stack_variable_regex() -> &'static Regex {
 fn item_stack_method_call_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| crate::parsing::regex_cache::cached_regex(
-        r"\b(?P<receiver>(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?P<name>addEnchantment|canDestroy|canPlaceOn|clearCustomName|copy|damageItem|getAnimationsToGo|getCapability|getCount|getDestroySpeed|getDisplayName|getEnchantmentTagList|getIsItemStackEqual|getItem|getItemDamage|getItemFrame|getItemUseAction|getMaxDamage|getMaxItemUseDuration|getMaxStackSize|getOrCreateSubCompound|getRarity|getRepairCost|getSubCompound|getTagCompound|getTooltip|getTextComponent|getUnlocalizedName|removeSubCompound|updateAnimation|setTranslatableName|getItemDamageForDisplay|getItemSpriteNumber|getIconIndex|getStrVsBlock|getChatComponent|setItem|readFromNBT|tryPlaceItemIntoWorld|addAttributeModifier|attemptDamageItem|areCapsCompatible|canEditBlocks|doesSneakBypassUse|getAttributeModifiers|getHasSubtypes|getMetadata|getRarity|isItemEqual|isItemEqualIgnoreDurability|grow|hasCapability|hasDisplayName|hasEffect|hasTagCompound|func_82837_s|clearCustomName|func_135074_t|hitEntity|interactWithEntity|isEmpty|isItemDamaged|func_77951_h|isItemEnchantable|isItemEnchanted|isItemStackDamageable|func_77984_f|isOnItemFrame|isStackable|onBlockDestroyed|onCrafting|onItemUse|onItemUseFinish|onItemUseFirst|onPlayerStoppedUsing|serializeNBT|setAnimationsToGo|setCount|setItemDamage|func_77964_b|setRepairCost|setStackDisplayName|func_151001_c|setTranslatableName|func_190924_f|setTagCompound|setTagInfo|setItemFrame|shrink|func_77979_a|splitStack|useItemRightClick|writeToNBT|deserializeNBT)\s*\("
+        r"\b(?P<receiver>(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?P<name>addEnchantment|canDestroy|canPlaceOn|clearCustomName|copy|damageItem|getAnimationsToGo|getCapability|getCount|getDestroySpeed|getDisplayName|getEnchantmentTagList|getIsItemStackEqual|getItem|getItemDamage|getItemFrame|getItemUseAction|getMaxDamage|getMaxItemUseDuration|getMaxStackSize|getOrCreateSubCompound|getRarity|getRepairCost|getSubCompound|getTagCompound|getTooltip|getTextComponent|getUnlocalizedName|removeSubCompound|updateAnimation|setTranslatableName|getItemDamageForDisplay|getItemSpriteNumber|getIconIndex|getStrVsBlock|getChatComponent|setItem|readFromNBT|tryPlaceItemIntoWorld|addAttributeModifier|attemptDamageItem|areCapsCompatible|canEditBlocks|doesSneakBypassUse|getAttributeModifiers|getHasSubtypes|getMetadata|getRarity|isItemEqual|isItemEqualIgnoreDurability|grow|hasCapability|hasDisplayName|hasEffect|hasTagCompound|func_82837_s|clearCustomName|func_135074_t|hitEntity|interactWithEntity|isEmpty|isItemDamaged|func_77951_h|isItemEnchantable|isItemEnchanted|isItemStackDamageable|func_77984_f|isOnItemFrame|isStackable|onBlockDestroyed|onCrafting|onItemUse|onItemUseFinish|onItemUseFirst|onPlayerStoppedUsing|serializeNBT|setAnimationsToGo|setCount|setItemDamage|func_77964_b|getRepairCost|func_82838_A|setRepairCost|func_82841_c|setStackDisplayName|func_151001_c|setTranslatableName|func_190924_f|setTagCompound|setTagInfo|setItemFrame|shrink|func_77979_a|splitStack|useItemRightClick|writeToNBT|deserializeNBT)\s*\("
     ).expect("static ItemStack method-call regex"))
 }
 
@@ -627,6 +629,10 @@ mod tests {
         assert_eq!(target("ItemStack#func_77951_h"), "ItemStack#isDamaged()");
         assert_eq!(target("ItemStack#func_77984_f"), "ItemStack#isDamageableItem()");
         assert_eq!(target("ItemStack#func_77964_b"), "Item#getItem().setDamage(ItemStack, int) / IItemExtension#setDamage(ItemStack, int)");
+        assert_eq!(target("ItemStack#func_82838_A"), "ItemStack#getOrDefault(DataComponents.REPAIR_COST, 0)");
+        assert_eq!(target("ItemStack#func_82841_c"), "ItemStack#set(DataComponents.REPAIR_COST, int)");
+        assert_eq!(entries.iter().find(|entry| entry.source_method == "ItemStack#getRepairCost").unwrap().conversion_status, "automatic_expression_rewrite");
+        assert_eq!(entries.iter().find(|entry| entry.source_method == "ItemStack#setRepairCost").unwrap().conversion_status, "automatic_expression_rewrite");
         assert_eq!(entries.iter().find(|entry| entry.source_method == "ItemStack#setItemDamage").unwrap().conversion_status, "automatic_expression_rewrite");
         assert_eq!(target("ItemStack#func_77964_b"), "Item#getItem().setDamage(ItemStack, int) / IItemExtension#setDamage(ItemStack, int)");
         assert_eq!(entries.iter().find(|entry| entry.source_method == "ItemStack#isItemDamaged").unwrap().conversion_status, "automatic_expression_rewrite");
@@ -1017,7 +1023,10 @@ mod tests {
                     stack.isItemStackDamageable();
                     stack.func_77984_f();
                     stack.addEnchantment(Enchantment.SHARPNESS, 2);
+                    stack.getRepairCost();
+                    stack.func_82838_A();
                     stack.setRepairCost(5);
+                    stack.func_82841_c(5);
                     stack.damageItem(1, player);
                     stack.onBlockDestroyed(world, state, new BlockPos(0, 0, 0), player);
                     stack.useItemRightClick(world, player, EnumHand.MAIN_HAND);
@@ -1037,12 +1046,13 @@ mod tests {
             "ItemStack#func_82837_s", "ItemStack#func_135074_t",
             "ItemStack#isItemDamaged", "ItemStack#func_77951_h",
             "ItemStack#isItemStackDamageable", "ItemStack#func_77984_f",
-            "ItemStack#addEnchantment", "ItemStack#setRepairCost", "ItemStack#damageItem",
+            "ItemStack#addEnchantment", "ItemStack#getRepairCost", "ItemStack#func_82838_A",
+            "ItemStack#setRepairCost", "ItemStack#func_82841_c", "ItemStack#damageItem",
             "ItemStack#onBlockDestroyed", "ItemStack#useItemRightClick", "ItemStack#getCapability",
         ] {
             assert!(detected.contains(expected), "ItemStack call scanner missed: {expected}");
         }
-        assert_eq!(detected.len(), 29);
+        assert_eq!(detected.len(), 32);
     }
 
     #[test]
