@@ -70,6 +70,7 @@ fn stack_size_helper_java(name: &str) -> Option<&'static str> {
         "legacyStackPreDecrement" => "    private static int legacyStackPreDecrement(ItemStack stack) { return legacyStackSetCount(stack, stack.getCount() - 1); }\n",
         "legacyStackPostIncrement" => "    private static int legacyStackPostIncrement(ItemStack stack) { int old = stack.getCount(); stack.setCount(old + 1); return old; }\n",
         "legacyStackPostDecrement" => "    private static int legacyStackPostDecrement(ItemStack stack) { int old = stack.getCount(); stack.setCount(old - 1); return old; }\n",
+        "legacyStackSetItemDamage" => "    private static void legacyStackSetItemDamage(ItemStack stack, int damage) { stack.getItem().setDamage(stack, damage); }\n",
         _ => return None,
     })
 }
@@ -1001,3 +1002,17 @@ pub(super) fn item_properties_java(item: &ItemRecord) -> String {
     }
     properties
 }
+
+#[cfg(test)]
+mod stack_size_helper_tests {
+    use super::stack_size_helper_java;
+
+    #[test]
+    fn emits_item_damage_setter_through_neoforge_item_extension() {
+        let helper = stack_size_helper_java("legacyStackSetItemDamage")
+            .expect("legacy damage setter helper");
+        assert!(helper.contains("stack.getItem().setDamage(stack, damage)"));
+        assert!(!helper.contains("stack.setDamageValue"));
+    }
+}
+
