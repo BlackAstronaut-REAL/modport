@@ -1219,18 +1219,51 @@ fn compiled_stack_consume_count(
     bodies: &[Vec<crate::bytecode::Instruction>],
 ) -> Option<u32> {
     let mut amounts = BTreeSet::<u32>::new();
-    let mut calls = 0usize;
+    let mut operations = 0usize;
     for instructions in bodies {
         for (index, instruction) in instructions.iter().enumerate() {
-            let Some((_, name, descriptor)) = compiled_item_member_ref(class, instruction) else {
-                continue;
-            };
-            if !matches!(name.as_str(), "func_190918_g" | "shrink")
-                || !descriptor.ends_with("(I)V") {
+            if let Some((_, name, descriptor)) = compiled_item_member_ref(class, instruction) {
+                if matches!(name.as_str(), "func_190918_g" | "shrink")
+                    && descriptor.ends_with("(I)V") {
+                    operations += 1;
+                    let Some(amount) = index.checked_sub(1)
+                        .and_then(|previous| instructions.get(previous))
+                        .and_then(|previous| int_constant(class, previous))
+                        .and_then(|value| u32::try_from(value).ok())
+                        .filter(|value| (1..=1024).contains(value)) else {
+                            return None;
+                        };
+                    amounts.insert(amount);
+                    continue;
+                }
+            }
+
+            // Compiled legacy stack.stackSize-- and stack.stackSize -= N
+            // both load the same field, subtract a constant, then put it back.
+            if instruction.opcode != 0xb5 || instruction.operands.len() < 2 {
                 continue;
             }
-            calls += 1;
-            let Some(amount) = index.checked_sub(1)
+            let field_index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+            let Some((_, field_name, descriptor)) = class.member_reference(field_index) else {
+                continue;
+            };
+            if field_name != "stackSize" || descriptor != "I" {
+                continue;
+            }
+            operations += 1;
+            let loaded_same_field = instructions[..index].iter().rev().take(10).any(|candidate| {
+                if candidate.opcode != 0xb4 || candidate.operands.len() < 2 {
+                    return false;
+                }
+                u16::from_be_bytes([candidate.operands[0], candidate.operands[1]]) == field_index
+            });
+            if !loaded_same_field
+                || !index.checked_sub(1)
+                    .and_then(|previous| instructions.get(previous))
+                    .is_some_and(|previous| previous.opcode == 0x64) {
+                return None;
+            }
+            let Some(amount) = index.checked_sub(2)
                 .and_then(|previous| instructions.get(previous))
                 .and_then(|previous| int_constant(class, previous))
                 .and_then(|value| u32::try_from(value).ok())
@@ -1240,7 +1273,7 @@ fn compiled_stack_consume_count(
             amounts.insert(amount);
         }
     }
-    if calls == 0 || amounts.len() != 1 { return None; }
+    if operations == 0 || amounts.len() != 1 { return None; }
     Some(*amounts.iter().next().expect("one consume count"))
 }
 
@@ -2781,6 +2814,45 @@ mod tests {
         ).expect("constant subtraction use action should be recovered");
         assert!(plan.use_consumes_item);
         assert_eq!(plan.use_consume_count, 4);
+    }
+
+    #[test]
+    fn recovers_compiled_stack_size_decrement_and_subtraction() {
+        use crate::bytecode::{ClassFile, ConstantPoolEntry, decode_instructions};
+
+        let mut pool = vec![None; 7];
+        pool[1] = Some(ConstantPoolEntry::Utf8("net/minecraft/item/ItemStack".into()));
+        pool[2] = Some(ConstantPoolEntry::Class { name_index: 1 });
+        pool[3] = Some(ConstantPoolEntry::Utf8("stackSize".into()));
+        pool[4] = Some(ConstantPoolEntry::Utf8("I".into()));
+        pool[5] = Some(ConstantPoolEntry::NameAndType { name_index: 3, descriptor_index: 4 });
+        pool[6] = Some(ConstantPoolEntry::Fieldref { class_index: 2, name_and_type_index: 5 });
+        let class = ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 0,
+            this_class: 2,
+            super_class: 0,
+            interfaces: vec![],
+            constant_pool: pool,
+            fields: vec![],
+            methods: vec![],
+            attributes: vec![],
+            bootstrap_methods: vec![],
+        };
+
+        // javac form for stack.stackSize--: aload_1; dup; getfield;
+        // iconst_1; isub; putfield.
+        let decrement = decode_instructions(&[
+            0x2b, 0x2b, 0xb4, 0x00, 0x06, 0x04, 0x64, 0xb5, 0x00, 0x06, 0xb1
+        ]).expect("decode decrement bytecode");
+        assert_eq!(compiled_stack_consume_count(&class, &[decrement]), Some(1));
+
+        // javac form for stack.stackSize = stack.stackSize - 4.
+        let subtract_four = decode_instructions(&[
+            0x2b, 0x2b, 0xb4, 0x00, 0x06, 0x07, 0x64, 0xb5, 0x00, 0x06, 0xb1
+        ]).expect("decode subtraction bytecode");
+        assert_eq!(compiled_stack_consume_count(&class, &[subtract_four]), Some(4));
     }
 
     #[test]
