@@ -516,7 +516,7 @@ fn legacy_use_animation(value: &str) -> Option<String> {
 fn source_item_continue_use_behavior(source: &str) -> Option<String> {
     let source = crate::source::java::strip_java_comments(source);
     let signature = Regex::new(
-        r"(?is)\\b(?:public|protected|private)\\s+(?:final\\s+)?boolean\\s+canContinueUsing\\s*\\(\\s*(?:[A-Za-z_$][A-Za-z0-9_$.]*\\.)?ItemStack\\s+([A-Za-z_$][A-Za-z0-9_$]*)\\s*,\\s*(?:[A-Za-z_$][A-Za-z0-9_$.]*\\.)?ItemStack\\s+([A-Za-z_$][A-Za-z0-9_$]*)\\s*\\)"
+        r"(?is)\b(?:public|protected|private)\s+(?:final\s+)?boolean\s+canContinueUsing\s*\(\s*(?:[A-Za-z_$][A-Za-z0-9_$.]*\.)?ItemStack\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*(?:[A-Za-z_$][A-Za-z0-9_$.]*\.)?ItemStack\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\)"
     ).ok()?;
     let parameters = signature.captures(&source)?;
     let old_stack = parameters.get(1)?.as_str();
