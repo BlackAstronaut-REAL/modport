@@ -46,6 +46,8 @@ pub struct LegacyHeldItemPlan {
     pub use_duration_ticks: Option<u32>,
     /// The legacy use hook explicitly starts the active-use session.
     pub use_starts_active_use: bool,
+    /// A conservative recovered Item#canContinueUsing predicate.
+    pub can_continue_using: Option<String>,
     pub cooldown_ticks: u32,
     /// Static per-stack ItemCooldown duration, in milliseconds, when use writes lastUse.
     pub stack_cooldown_millis: Option<u32>,
@@ -510,6 +512,35 @@ fn legacy_use_animation(value: &str) -> Option<String> {
     }
 }
 
+
+fn source_item_continue_use_behavior(source: &str) -> Option<String> {
+    let source = crate::source::java::strip_java_comments(source);
+    let signature = Regex::new(
+        r"(?is)\\b(?:public|protected|private)\\s+(?:final\\s+)?boolean\\s+canContinueUsing\\s*\\(\\s*(?:[A-Za-z_$][A-Za-z0-9_$.]*\\.)?ItemStack\\s+([A-Za-z_$][A-Za-z0-9_$]*)\\s*,\\s*(?:[A-Za-z_$][A-Za-z0-9_$.]*\\.)?ItemStack\\s+([A-Za-z_$][A-Za-z0-9_$]*)\\s*\\)"
+    ).ok()?;
+    let parameters = signature.captures(&source)?;
+    let old_stack = parameters.get(1)?.as_str();
+    let new_stack = parameters.get(2)?.as_str();
+    let body = declared_method_body(&source, "canContinueUsing")?;
+    let compact = body.chars().filter(|character| !character.is_whitespace())
+        .collect::<String>();
+
+    if compact == "returntrue;" { return Some("always_true".to_owned()); }
+    if compact == "returnfalse;" { return Some("always_false".to_owned()); }
+
+    let same_item = format!(
+        "return{old_stack}.getItem()=={new_stack}.getItem();"
+    );
+    if compact == same_item { return Some("same_item".to_owned()); }
+
+    let different_item = format!(
+        "return{old_stack}.getItem()!={new_stack}.getItem();"
+    );
+    if compact == different_item { return Some("different_item".to_owned()); }
+
+    None
+}
+
 fn source_item_use_animation(source: &str) -> Option<String> {
     let body = expanded_method_body(
         source,
@@ -580,6 +611,37 @@ fn compiled_item_use_animation(
             return None;
         }
         selected = Some(value);
+    }
+    if found_return { selected } else { None }
+}
+
+
+fn compiled_item_continue_use_behavior(
+    class: &ClassFile,
+    method: &crate::bytecode::MemberInfo,
+) -> Option<String> {
+    if !method.descriptor.ends_with(")Z") { return None; }
+    let instructions = method.code.as_ref()
+        .and_then(|code| decode_instructions(&code.code).ok())?;
+    let mut selected = None::<String>;
+    let mut found_return = false;
+    for (index, instruction) in instructions.iter().enumerate() {
+        if instruction.opcode == 0xac {
+            found_return = true;
+            let value = index.checked_sub(1)
+                .and_then(|previous| instructions.get(previous))
+                .and_then(|previous| int_constant(class, previous))
+                .filter(|value| matches!(value, 0 | 1))?;
+            let value = if value == 1 { "always_true" } else { "always_false" }.to_owned();
+            if selected.as_ref().is_some_and(|previous| previous != &value) {
+                return None;
+            }
+            selected = Some(value);
+        } else if !matches!(instruction.opcode, 0x00 | 0x03..=0x11) {
+            // Any branch, invocation, field access, or stack operation requires
+            // expression-level recovery; never turn it into a constant result.
+            return None;
+        }
     }
     if found_return { selected } else { None }
 }
@@ -1073,6 +1135,7 @@ fn source_held_plan_with_blocks(
 
     let use_animation = source_item_use_animation(&source);
     let use_duration_ticks = source_item_use_duration(&source);
+    let can_continue_using = source_item_continue_use_behavior(&source);
     let use_body = expanded_method_body(&source, &["func_77659_a", "onItemRightClick", "use"])
         .unwrap_or_default();
     let mode_use_body = ["func_77659_a", "onItemRightClick", "use"].iter()
@@ -1207,7 +1270,7 @@ fn source_held_plan_with_blocks(
                 || use_integer_mode_tag.is_some() || use_starts_active_use
                 || stack_cooldown_mode.is_some()
         )) || use_animation.is_some() || use_duration_ticks.is_some()
-        || mode_update.is_some();
+        || mode_update.is_some() || can_continue_using.is_some();
     if !has_held_tick && !has_use_behavior {
         return None;
     }
@@ -1264,6 +1327,7 @@ fn source_held_plan_with_blocks(
         use_animation,
         use_duration_ticks,
         use_starts_active_use,
+        can_continue_using,
         cooldown_ticks: if stack_cooldown_millis.is_some() || stack_cooldown_mode.is_some() {
             0
         } else {
@@ -2200,6 +2264,8 @@ fn compiled_held_plan_with_blocks(
     let use_duration_ticks = compiled_method(
         class, &["getMaxItemUseDuration", "func_77626_a", "getUseDuration"]
     ).and_then(|method| compiled_item_use_duration(class, method));
+    let can_continue_using = compiled_method(class, &["canContinueUsing"])
+        .and_then(|method| compiled_item_continue_use_behavior(class, method));
     let use_method = compiled_method(class, &["func_77659_a", "onItemRightClick", "use"]);
     let use_helper_bodies = compiled_item_method_call_graph(class, &["func_77659_a", "onItemRightClick", "use"]);
     let use_starts_active_use = use_duration_ticks.is_some()
@@ -2354,6 +2420,7 @@ fn compiled_held_plan_with_blocks(
             && finish_effect_field.is_none() && !finish_consumes_item && !finish_returns_empty
             && use_animation.is_none() && use_duration_ticks.is_none()
             && !use_starts_active_use && !use_requires_bar_hidden
+            && can_continue_using.is_none()
             && stack_cooldown_millis.is_none()
     ) {
         return None;
@@ -2374,6 +2441,7 @@ fn compiled_held_plan_with_blocks(
         use_animation,
         use_duration_ticks,
         use_starts_active_use,
+        can_continue_using,
         cooldown_ticks,
         stack_cooldown_millis,
         stack_cooldown_mode: None,
@@ -3191,6 +3259,23 @@ pub fn generate_held_item_java(
 "#, duration=duration)
     }).unwrap_or_default();
 
+
+    let can_continue_using_method = plan.can_continue_using.as_deref().map(|behavior| {
+        let expression = match behavior {
+            "always_true" => "true",
+            "always_false" => "false",
+            "same_item" => "oldStack.is(newStack.getItem())",
+            "different_item" => "!oldStack.is(newStack.getItem())",
+            _ => return String::new(),
+        };
+        format!(r#"
+    @Override
+    public boolean canContinueUsing(ItemStack oldStack, ItemStack newStack) {{
+        return {expression};
+    }}
+"#, expression=expression)
+    }).unwrap_or_default();
+
     let finish_effect_call = plan.finish_effect_field.as_deref()
         .filter(|_| plan.finish_effect_duration_ticks > 0)
         .map(|field| format!(
@@ -3313,7 +3398,7 @@ public class {class_name} extends Item implements LegacyHeldItem {{
     public {class_name}(Item.Properties properties) {{
         super(properties);
     }}
-{stack_cooldown_methods}{use_animation_method}{use_duration_method}{held_method}{use_method}{use_on_block_method}{finish_using_item_method}{inventory_tick_method}{lore_method}}}
+{stack_cooldown_methods}{use_animation_method}{use_duration_method}{can_continue_using_method}{held_method}{use_method}{use_on_block_method}{finish_using_item_method}{inventory_tick_method}{lore_method}}}
 "#)
 }
 
@@ -3627,6 +3712,54 @@ mod tests {
             "complex_cooldown", "ItemInheritedCooldown", &complex, &BTreeSet::new()
         ).expect("complex cooldown item should keep its normal use plan");
         assert_eq!(plan.stack_cooldown_millis, None);
+    }
+
+
+    #[test]
+    fn recovers_only_unambiguous_source_can_continue_using_predicates() {
+        let source = r#"
+            public class SameItemContinuation extends Item {
+                public boolean canContinueUsing(ItemStack oldStack, ItemStack newStack) {
+                    return oldStack.getItem() == newStack.getItem();
+                }
+            }
+        "#;
+        let plan = source_held_plan(
+            "same_item_continuation", "SameItemContinuation", source, &BTreeSet::new()
+        ).expect("same-item continuation method should create an item plan");
+        assert_eq!(plan.can_continue_using.as_deref(), Some("same_item"));
+        let java = generate_held_item_java(
+            "com.example", "SameItemContinuationItem", &plan, &[]
+        );
+        assert!(java.contains("public boolean canContinueUsing(ItemStack oldStack, ItemStack newStack)"));
+        assert!(java.contains("return oldStack.is(newStack.getItem());"));
+
+        let constant_source = r#"
+            public class NeverContinue extends Item {
+                protected boolean canContinueUsing(ItemStack previous, ItemStack replacement) {
+                    return false;
+                }
+            }
+        "#;
+        let constant = source_held_plan(
+            "never_continue", "NeverContinue", constant_source, &BTreeSet::new()
+        ).expect("constant continuation predicate should be recovered");
+        assert_eq!(constant.can_continue_using.as_deref(), Some("always_false"));
+        assert!(generate_held_item_java(
+            "com.example", "NeverContinueItem", &constant, &[]
+        ).contains("return false;"));
+
+        let dynamic_source = r#"
+            public class DynamicContinuation extends Item {
+                public boolean canContinueUsing(ItemStack oldStack, ItemStack newStack) {
+                    return oldStack.getItem() == newStack.getItem()
+                        && oldStack.getMetadata() == newStack.getMetadata();
+                }
+            }
+        "#;
+        assert!(source_held_plan(
+            "dynamic_continue", "DynamicContinuation", dynamic_source, &BTreeSet::new()
+        ).is_none(), "state-sensitive continuation must not be reduced to item identity");
     }
 
     #[test]
@@ -4041,6 +4174,41 @@ mod tests {
         assert!(java.contains("stack.shrink(1)"));
         assert!(java.contains("public ItemStack finishUsingItem(ItemStack stack, Level level, LivingEntity entity)"));
         assert_eq!(java.matches("stack.shrink(1)").count(), 2);
+    }
+
+
+    #[test]
+    fn recovers_compiled_constant_can_continue_using_predicates() {
+        use crate::bytecode::{ClassFile, MemberInfo, CodeAttribute};
+
+        let method = MemberInfo {
+            name: "canContinueUsing".to_owned(),
+            descriptor: "(Lnet/minecraft/item/ItemStack;Lnet/minecraft/item/ItemStack;)Z".to_owned(),
+            code: Some(CodeAttribute { code: vec![0x03, 0xac], ..CodeAttribute::default() }),
+            ..MemberInfo::default()
+        };
+        let class = ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 1,
+            this_class: 0,
+            super_class: 0,
+            interfaces: Vec::new(),
+            constant_pool: vec![None],
+            fields: Vec::new(),
+            methods: vec![method],
+            attributes: Vec::new(),
+            bootstrap_methods: Vec::new(),
+        };
+        let plan = compiled_held_plan(
+            &class, "compiled_never_continue", "CompiledNeverContinue", &BTreeSet::new()
+        ).expect("compiled constant continuation callback should create a plan");
+        assert_eq!(plan.can_continue_using.as_deref(), Some("always_false"));
+        let java = generate_held_item_java(
+            "com.example", "CompiledNeverContinueItem", &plan, &[]
+        );
+        assert!(java.contains("public boolean canContinueUsing(ItemStack oldStack, ItemStack newStack)"));
+        assert!(java.contains("return false;"));
     }
 
     #[test]
