@@ -922,6 +922,49 @@ public class CodeTemplateStructure extends Structure {{
     public static void register(IEventBus bus) {{
         TYPES.register(bus);
         PIECES.register(bus);
+        net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(CodeTemplateStructure::onChunkLoad);
+    }}
+
+    /** Chunk/piece pairs that the structure system actually stamped this session. */
+    private static final java.util.Set<Long> PLACED = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /**
+     * Safety net: in some chunks inside a big template the structure system never calls the piece (the chunk keeps
+     * plain terrain). A new chunk that intersects a known piece but was never stamped is stamped here, one tick later.
+     */
+    private static void onChunkLoad(net.neoforged.neoforge.event.level.ChunkEvent.Load event) {{
+        if (!(event.getLevel() instanceof net.minecraft.server.level.ServerLevel level) || !event.isNewChunk()) return;
+        ChunkPos cp = event.getChunk().getPos();
+        level.getServer().execute(() -> heal(level, cp));
+    }}
+
+    private static void heal(net.minecraft.server.level.ServerLevel level, ChunkPos cp) {{
+        if (!level.hasChunk(cp.x, cp.z)) return;
+        if (PLACED.size() > 400000) PLACED.clear();
+        java.util.Set<net.minecraft.world.level.levelgen.structure.StructureStart> starts = new java.util.LinkedHashSet<>(
+            level.structureManager().startsForStructure(cp, s -> s instanceof CodeTemplateStructure));
+        for (int dx = -4; dx <= 4; dx++) {{
+            for (int dz = -4; dz <= 4; dz++) {{
+                var neighbour = level.getChunkSource().getChunkNow(cp.x + dx, cp.z + dz);
+                if (neighbour == null) continue;
+                for (var entry : neighbour.getAllStarts().entrySet()) {{
+                    if (entry.getKey() instanceof CodeTemplateStructure && entry.getValue().isValid()) starts.add(entry.getValue());
+                }}
+            }}
+        }}
+        if (starts.isEmpty()) return;
+        BoundingBox box = new BoundingBox(cp.getMinBlockX(), level.getMinBuildHeight() + 1, cp.getMinBlockZ(), cp.getMaxBlockX(), level.getMaxBuildHeight() - 1, cp.getMaxBlockZ());
+        for (var start : starts) {{
+            var pieces = start.getPieces();
+            if (pieces.isEmpty()) continue;
+            BoundingBox first = pieces.get(0).getBoundingBox();
+            BlockPos pivot = new BlockPos(first.getCenter().getX(), first.minY(), first.getCenter().getZ());
+            for (var piece : pieces) {{
+                if (piece instanceof Piece p && p.getBoundingBox().intersects(box) && !PLACED.contains(p.placeKey(cp))) {{
+                    p.postProcess(level, level.structureManager(), level.getChunkSource().getGenerator(), RandomSource.create(cp.toLong()), box, cp, pivot);
+                }}
+            }}
+        }}
     }}
 
     private final String template;
@@ -969,6 +1012,16 @@ public class CodeTemplateStructure extends Structure {{
 
         private static StructurePlaceSettings settings() {{
             return new StructurePlaceSettings().setIgnoreEntities(true);
+        }}
+
+        long placeKey(ChunkPos chunk) {{
+            return this.templatePosition.asLong() * 31L + chunk.toLong();
+        }}
+
+        @Override
+        public void postProcess(net.minecraft.world.level.WorldGenLevel level, net.minecraft.world.level.StructureManager manager, net.minecraft.world.level.chunk.ChunkGenerator generator, RandomSource random, BoundingBox box, ChunkPos chunkPos, BlockPos pivot) {{
+            PLACED.add(placeKey(chunkPos));
+            super.postProcess(level, manager, generator, random, box, chunkPos, pivot);
         }}
 
         @Override
