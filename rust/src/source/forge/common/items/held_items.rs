@@ -244,22 +244,15 @@ fn source_dynamic_cooldown_field(source: &str) -> Option<String> {
     (getter_field == setter_field).then_some(getter_field)
 }
 
-fn source_constant_method_argument(body: &str, method: &str) -> Option<u32> {
+fn source_constant_method_arguments(body: &str, method: &str) -> Option<Vec<u32>> {
     let pattern = Regex::new(&format!(
         r"(?is)\b(?:this\s*\.\s*)?{}\s*\(\s*(\d+)\s*\)",
         regex::escape(method)
     )).ok()?;
-    let mut selected = None::<u32>;
-    let mut found = false;
-    for capture in pattern.captures_iter(body) {
-        found = true;
-        let value = capture.get(1)?.as_str().parse::<u32>().ok()?;
-        if selected.is_some_and(|previous| previous != value) {
-            return None;
-        }
-        selected = Some(value);
-    }
-    if found { selected } else { None }
+    let values = pattern.captures_iter(body)
+        .filter_map(|capture| capture.get(1)?.as_str().parse::<u32>().ok())
+        .collect::<Vec<_>>();
+    (!values.is_empty()).then_some(values)
 }
 
 fn source_stack_cooldown_mode(
@@ -314,22 +307,16 @@ fn source_stack_cooldown_mode(
             return None;
         }
 
-        let branch_tail = use_body[condition_end..].trim_start();
-        if !branch_tail.starts_with('{') {
+        // Preserve branch order: the first setCooldown call belongs to the
+        // comparison's true branch, and the second belongs to its else branch.
+        // We require exactly two constant writes in this callback and one mode
+        // comparison, so we never guess between unrelated cooldown paths.
+        let durations = source_constant_method_arguments(use_body, "setCooldown")?;
+        if durations.len() != 2 {
             return None;
         }
-        let (equals_body, equals_end) =
-            crate::source::java::extract_balanced(branch_tail, 0, '{', '}').ok()?;
-        let after_equals = branch_tail[equals_end..].trim_start();
-        let else_tail = after_equals.strip_prefix("else")?.trim_start();
-        if !else_tail.starts_with('{') {
-            return None;
-        }
-        let (otherwise_body, _) =
-            crate::source::java::extract_balanced(else_tail, 0, '{', '}').ok()?;
-
-        let true_duration = source_constant_method_argument(&equals_body, "setCooldown")?;
-        let false_duration = source_constant_method_argument(&otherwise_body, "setCooldown")?;
+        let true_duration = durations[0];
+        let false_duration = durations[1];
         if true_duration == false_duration
             || !(1..=3_600_000).contains(&true_duration)
             || !(1..=3_600_000).contains(&false_duration) {
@@ -3385,6 +3372,11 @@ mod tests {
         assert_eq!(source_dynamic_cooldown_field(source).as_deref(), Some("cooldown"));
         assert!(declared_method_body(source, "getFireMode")
             .is_some_and(|body| body.contains("\"firemode_data\"")));
+        let use_body = expanded_method_body(source, &["func_77659_a"])
+            .expect("Comet Cannon right-click declaration");
+        assert!(use_body.contains("if (mode == 1)"));
+        assert_eq!(source_constant_method_arguments(&use_body, "setCooldown"),
+            Some(vec![5_000, 500]));
         let plan = source_held_plan(
             "comet_cannon", "ItemCometCannon", source, &BTreeSet::new()
         ).expect("mode-dependent ItemCooldown behavior should be recovered");
