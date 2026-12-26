@@ -3264,8 +3264,8 @@ pub fn generate_held_item_java(
         let expression = match behavior {
             "always_true" => "true",
             "always_false" => "false",
-            "same_item" => "oldStack.is(newStack.getItem())",
-            "different_item" => "!oldStack.is(newStack.getItem())",
+            "same_item" => "oldStack.getItem() == newStack.getItem()",
+            "different_item" => "oldStack.getItem() != newStack.getItem()",
             _ => return String::new(),
         };
         format!(r#"
@@ -3732,7 +3732,7 @@ mod tests {
             "com.example", "SameItemContinuationItem", &plan, &[]
         );
         assert!(java.contains("public boolean canContinueUsing(ItemStack oldStack, ItemStack newStack)"));
-        assert!(java.contains("return oldStack.is(newStack.getItem());"));
+        assert!(java.contains("return oldStack.getItem() == newStack.getItem();"));
 
         let constant_source = r#"
             public class NeverContinue extends Item {
