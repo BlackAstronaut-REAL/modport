@@ -158,6 +158,10 @@ pub mod player_life;
 pub use self::player_life::{generate_player_life_events_java, write_player_life_events_java};
 
 
+/// NeoForge 1.21.1 client-key and serverbound payload support for legacy IModeSelect items.
+pub mod item_mode_key;
+
+
 /// NeoForge 1.21.1 runtime writer for pickle-man stack buff behavior.
 pub mod pickle_man_buff;
 pub use self::pickle_man_buff::{generate_pickle_man_buff_java, write_pickle_man_buff_java};

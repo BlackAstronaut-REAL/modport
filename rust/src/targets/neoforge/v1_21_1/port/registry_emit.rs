@@ -448,6 +448,51 @@ pub(super) fn write_native_registries(
                 crate::source::forge::common::items::held_items::generate_held_item_events_java(package, held_items, effect_ticks)
             )?;
             generated.push(format!("src/main/java/{}/item/LegacyHeldItemEvents.java", package.replace('.', "/")));
+            let mode_update_plans = held_items.iter()
+                .filter_map(|plan| plan.mode_update.clone())
+                .collect::<Vec<_>>();
+            if !mode_update_plans.is_empty() {
+                for (relative_path, source) in crate::targets::neoforge::v1_21_1::runtime::item_mode_key::generate_item_mode_key_java(
+                    package, mod_id, &mode_update_plans
+                ) {
+                    let path = java_base.join(&relative_path);
+                    if let Some(parent) = path.parent() {
+                        fs::create_dir_all(parent)?;
+                    }
+                    fs::write(&path, source)?;
+                    generated.push(format!(
+                        "src/main/java/{}/{}",
+                        package.replace('.', "/"),
+                        relative_path.replace('\\', "/")
+                    ));
+                }
+
+                let lang_path = output_root.join("src/main/resources/assets")
+                    .join(mod_id).join("lang/en_us.json");
+                if let Some(parent) = lang_path.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+                let mut lang = match fs::read(&lang_path) {
+                    Ok(bytes) => serde_json::from_slice::<serde_json::Value>(&bytes)
+                        .unwrap_or_else(|_| serde_json::json!({})),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound =>
+                        serde_json::json!({}),
+                    Err(error) => return Err(error.into()),
+                };
+                if !lang.is_object() {
+                    lang = serde_json::json!({});
+                }
+                let translations = lang.as_object_mut().expect("language object");
+                translations.entry(format!("key.{mod_id}.item_mode.desc"))
+                    .or_insert_with(|| serde_json::json!("Item Mode"));
+                translations.entry(format!("key.{mod_id}.category"))
+                    .or_insert_with(|| serde_json::json!("Lost Infinity"));
+                fs::write(&lang_path, serde_json::to_vec_pretty(&lang)?)?;
+                generated.push(format!(
+                    "src/main/resources/assets/{mod_id}/lang/en_us.json"
+                ));
+            }
+
             for plan in held_items {
                 let Some(item) = items.iter().find(|item| item.id == plan.registry_name) else { continue };
                 let class_name = crate::source::forge::common::items::held_items::held_item_class_name(&item.id);

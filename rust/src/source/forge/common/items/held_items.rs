@@ -9,6 +9,14 @@ use walkdir::WalkDir;
 use crate::source::forge::common::items::source::EquipmentSource;
 use crate::bytecode::{decode_instructions, ClassFile, ConstantValue, Instruction};
 
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct LegacyItemModeUpdatePlan {
+    pub registry_name: String,
+    pub tag: String,
+    /// True for a two-state integer mode (0 <-> 1); false for a boolean toggle.
+    pub integer_mode: bool,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct LegacyStackCooldownMode {
     pub tag: String,
@@ -43,6 +51,8 @@ pub struct LegacyHeldItemPlan {
     pub stack_cooldown_millis: Option<u32>,
     /// Branch-selected ItemCooldown duration captured into the stack at use time.
     pub stack_cooldown_mode: Option<LegacyStackCooldownMode>,
+    /// Dedicated client-key mode update recovered from IModeSelect.
+    pub mode_update: Option<LegacyItemModeUpdatePlan>,
     /// The legacy use hook only activates while the durability bar is hidden.
     pub use_requires_bar_hidden: bool,
     /// The legacy use action is only active while the player is sneaking.
@@ -336,6 +346,110 @@ fn source_stack_cooldown_mode(
         });
     }
     None
+}
+
+fn source_mode_update_helper_bodies(source: &str, root_body: &str) -> Vec<String> {
+    let call_pattern = Regex::new(
+        r"(?is)\b(?:this\s*\.\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*"
+    ).expect("constant source method-call pattern");
+    let mut bodies = vec![root_body.to_owned()];
+    let mut pending = call_pattern.captures_iter(root_body)
+        .filter_map(|capture| capture.get(1).map(|value| value.as_str().to_owned()))
+        .collect::<Vec<_>>();
+    let mut visited = BTreeSet::<String>::new();
+    for _ in 0..4 {
+        let mut next = Vec::new();
+        for name in pending {
+            if !visited.insert(name.clone()) {
+                continue;
+            }
+            let Some(body) = declared_method_body(source, &name) else {
+                continue;
+            };
+            next.extend(call_pattern.captures_iter(&body)
+                .filter_map(|capture| capture.get(1).map(|value| value.as_str().to_owned())));
+            bodies.push(body);
+        }
+        pending = next;
+        if pending.is_empty() {
+            break;
+        }
+    }
+    bodies
+}
+
+fn source_item_mode_update_plan(
+    registry_name: &str,
+    source: &str,
+) -> Option<LegacyItemModeUpdatePlan> {
+    if !source.contains("IModeSelect") {
+        return None;
+    }
+    let root_body = declared_method_body(source, "modeUpdate")?;
+    let bodies = source_mode_update_helper_bodies(source, &root_body);
+
+    let boolean_getter = Regex::new(
+        r#"(?is)(?:func_74767_n|getBoolean)\s*\(\s*"([^"]+)"\s*\)"#
+    ).ok()?;
+    let boolean_setter = Regex::new(
+        r#"(?is)(?:func_74757_a|putBoolean|setBoolean)\s*\(\s*"([^"]+)"\s*,"#
+    ).ok()?;
+    let negated_call = Regex::new(
+        r"(?is)!\s*(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*\s*\("
+    ).ok()?.is_match(&bodies.join("\n"));
+
+    let mut boolean_reads = BTreeSet::<String>::new();
+    let mut boolean_writes = BTreeSet::<String>::new();
+    for body in &bodies {
+        boolean_reads.extend(boolean_getter.captures_iter(body)
+            .filter_map(|capture| capture.get(1).map(|value| value.as_str().to_owned())));
+        boolean_writes.extend(boolean_setter.captures_iter(body)
+            .filter_map(|capture| capture.get(1).map(|value| value.as_str().to_owned())));
+    }
+    let boolean_candidates = if negated_call {
+        boolean_reads.intersection(&boolean_writes).cloned().collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
+
+    let integer_getter = Regex::new(
+        r#"(?is)(?:func_74762_e|getInteger|getInt)\s*\(\s*"([^"]+)"\s*\)"#
+    ).ok()?;
+    let integer_setter = Regex::new(
+        r#"(?is)(?:func_74768_a|putInt|setInteger)\s*\(\s*"([^"]+)"\s*,\s*([+-]?\d+)\s*\)"#
+    ).ok()?;
+    let mut integer_reads = BTreeSet::<String>::new();
+    let mut integer_writes = BTreeMap::<String, BTreeSet<i32>>::new();
+    for body in &bodies {
+        integer_reads.extend(integer_getter.captures_iter(body)
+            .filter_map(|capture| capture.get(1).map(|value| value.as_str().to_owned())));
+        for capture in integer_setter.captures_iter(body) {
+            let Some(tag) = capture.get(1).map(|value| value.as_str().to_owned()) else {
+                continue;
+            };
+            let Some(value) = capture.get(2).and_then(|value| value.as_str().parse::<i32>().ok()) else {
+                continue;
+            };
+            integer_writes.entry(tag).or_default().insert(value);
+        }
+    }
+    let integer_candidates = integer_writes.into_iter().filter_map(|(tag, values)| {
+        (integer_reads.contains(&tag) && values == BTreeSet::from([0, 1])).then_some(tag)
+    }).collect::<Vec<_>>();
+
+    match (boolean_candidates.as_slice(), integer_candidates.as_slice()) {
+        ([tag], []) => Some(LegacyItemModeUpdatePlan {
+            registry_name: registry_name.rsplit(':').next().unwrap_or(registry_name).to_owned(),
+            tag: tag.clone(),
+            integer_mode: false,
+        }),
+        ([], [tag]) => Some(LegacyItemModeUpdatePlan {
+            registry_name: registry_name.rsplit(':').next().unwrap_or(registry_name).to_owned(),
+            tag: tag.clone(),
+            integer_mode: true,
+        }),
+        _ => None,
+    }
 }
 
 fn source_constant_bool_return(source: &str) -> Option<bool> {
@@ -985,6 +1099,7 @@ fn source_held_plan_with_blocks(
     let finish_returns_empty = source_finish_returns_empty(&finish_body);
     let finish_behavior = finish_effect_field.is_some()
         || finish_consumes_item || finish_returns_empty;
+    let mode_update = source_item_mode_update_plan(registry_name, &source);
     let use_sound = sound_call(&use_body);
     let use_requires_bar_hidden = Regex::new(
         r"(?is)!\s*(?:this\s*\.\s*)?showDurabilityBar\s*\("
@@ -1091,7 +1206,8 @@ fn source_held_plan_with_blocks(
                 || use_consumes_item || use_damage_amount > 0
                 || use_integer_mode_tag.is_some() || use_starts_active_use
                 || stack_cooldown_mode.is_some()
-        )) || use_animation.is_some() || use_duration_ticks.is_some();
+        )) || use_animation.is_some() || use_duration_ticks.is_some()
+        || mode_update.is_some();
     if !has_held_tick && !has_use_behavior {
         return None;
     }
@@ -1155,6 +1271,7 @@ fn source_held_plan_with_blocks(
         },
         stack_cooldown_millis,
         stack_cooldown_mode,
+        mode_update,
         use_requires_bar_hidden,
         use_requires_sneaking,
         use_requires_not_sneaking,
@@ -2260,6 +2377,7 @@ fn compiled_held_plan_with_blocks(
         cooldown_ticks,
         stack_cooldown_millis,
         stack_cooldown_mode: None,
+        mode_update: None,
         use_requires_bar_hidden,
         use_requires_sneaking: mode_requires_sneaking,
         use_requires_not_sneaking: mode_requires_not_sneaking,
@@ -3349,7 +3467,7 @@ mod tests {
     #[test]
     fn recovers_mode_dependent_comet_cannon_cooldown_per_stack() {
         let source = r#"
-            public class ItemCometCannon extends ItemCooldown {
+            public class ItemCometCannon extends ItemCooldown implements IModeSelect {
                 private int cooldown = 5000;
                 public ActionResult<ItemStack> func_77659_a(World world, EntityPlayer player, EnumHand hand) {
                     ItemStack stack = player.func_184586_b(hand);
@@ -3370,6 +3488,17 @@ mod tests {
                     return stack.func_77942_o()
                         ? stack.func_77978_p().func_74762_e("firemode_data") : 0;
                 }
+                public void modeUpdate(ItemStack stack, EntityPlayer player) {
+                    if (!stack.func_77942_o()) {
+                        stack.func_77982_d(new NBTTagCompound());
+                    }
+                    int attack_style = stack.func_77978_p().func_74762_e("firemode_data");
+                    if (attack_style == 0) {
+                        stack.func_77978_p().func_74768_a("firemode_data", 1);
+                    } else {
+                        stack.func_77978_p().func_74768_a("firemode_data", 0);
+                    }
+                }
             }
         "#;
         assert_eq!(source_dynamic_cooldown_field(source).as_deref(), Some("cooldown"));
@@ -3385,6 +3514,9 @@ mod tests {
         ).expect("mode-dependent ItemCooldown behavior should be recovered");
         assert!(plan.use_requires_bar_hidden);
         assert_eq!(plan.stack_cooldown_millis, None);
+        let mode_update = plan.mode_update.as_ref().expect("integer IModeSelect update");
+        assert_eq!(mode_update.tag, "firemode_data");
+        assert!(mode_update.integer_mode);
         let mode = plan.stack_cooldown_mode.as_ref().expect("mode duration plan");
         assert_eq!(mode.tag, "firemode_data");
         assert_eq!(mode.compare_value, 1);
@@ -3399,6 +3531,32 @@ mod tests {
         assert!(generated.contains("if (player.getCooldowns().isOnCooldown(this) || !(true && !this.isBarVisible(stack)))") == false);
         assert!(generated.contains("if (!(true && !this.isBarVisible(stack)))"));
         assert!(!generated.contains("player.getCooldowns().addCooldown(this"));
+    }
+
+    #[test]
+    fn recovers_nested_boolean_item_mode_select_updates() {
+        let source = r#"
+            public class ItemCaneOfVenoms extends Item implements IModeSelect {
+                public void modeUpdate(ItemStack stack, EntityPlayer player) {
+                    this.toggleBaneMode(stack);
+                }
+                private void toggleBaneMode(ItemStack stack) {
+                    this.setBaneMode(stack, !this.isBaneMode(stack));
+                }
+                private void setBaneMode(ItemStack stack, boolean flag) {
+                    stack.getTagCompound().setBoolean("bane_mode", flag);
+                }
+                private boolean isBaneMode(ItemStack stack) {
+                    return stack.getTagCompound().getBoolean("bane_mode");
+                }
+            }
+        "#;
+        let plan = source_held_plan(
+            "cane_of_venoms", "ItemCaneOfVenoms", source, &BTreeSet::new()
+        ).expect("IModeSelect-only items should still get a held-item wrapper plan");
+        let mode = plan.mode_update.as_ref().expect("boolean mode update");
+        assert_eq!(mode.tag, "bane_mode");
+        assert!(!mode.integer_mode);
     }
 
     #[test]
