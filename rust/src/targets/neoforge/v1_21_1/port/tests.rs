@@ -5039,7 +5039,7 @@ mod native_projectile_visual_tests {
         let projectile = fixture_projectile("EntityCustomArrow", true);
         let entity = generate_projectile_java("com.example", &projectile);
         assert!(entity.contains("extends AbstractArrow"));
-        assert!(entity.contains("new ItemStack(Items.ARROW), ItemStack.EMPTY"));
+        assert!(entity.contains("new ItemStack(Items.ARROW), null"));
         assert!(!entity.contains("getDefaultItem()"));
 
         let renderers = generate_entity_renderers_java(

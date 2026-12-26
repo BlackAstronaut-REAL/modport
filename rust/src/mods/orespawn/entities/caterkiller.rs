@@ -8,9 +8,59 @@ use std::path::Path;
 const CODE: &str = r#"
     private int legacyTicker;
 
+
+    // --- multipart hitbox: head and rear segments follow the rendered body ---
+    private final Seg[] legacySegs = new Seg[] { new Seg(this, 1.6F, 1.8F), new Seg(this, 2.6F, 2.4F), new Seg(this, 2.6F, 2.4F) };
+
+    public static final class Seg extends net.neoforged.neoforge.entity.PartEntity<ConvertedCaterKiller> {
+        private final net.minecraft.world.entity.EntityDimensions size;
+
+        public Seg(ConvertedCaterKiller parent, float w, float h) {
+            super(parent);
+            this.size = net.minecraft.world.entity.EntityDimensions.scalable(w, h);
+            this.refreshDimensions();
+        }
+
+        @Override protected void defineSynchedData(net.minecraft.network.syncher.SynchedEntityData.Builder builder) { }
+        @Override protected void readAdditionalSaveData(net.minecraft.nbt.CompoundTag tag) { }
+        @Override protected void addAdditionalSaveData(net.minecraft.nbt.CompoundTag tag) { }
+        @Override public boolean isPickable() { return true; }
+        @Override public boolean hurt(net.minecraft.world.damagesource.DamageSource source, float amount) {
+            return !this.isInvulnerableTo(source) && this.getParent().hurt(source, amount);
+        }
+        @Override public boolean is(net.minecraft.world.entity.Entity other) { return this == other || this.getParent() == other; }
+        @Override public net.minecraft.world.entity.EntityDimensions getDimensions(net.minecraft.world.entity.Pose pose) { return this.size; }
+        @Override public boolean shouldBeSaved() { return false; }
+    }
+
+    @Override
+    public boolean isMultipartEntity() { return true; }
+
+    @Override
+    public net.neoforged.neoforge.entity.PartEntity<?>[] getParts() { return this.legacySegs; }
+
+    @Override
+    public void setId(int id) {
+        super.setId(id);
+        for (int i = 0; i < this.legacySegs.length; i++) this.legacySegs[i].setId(id + i + 1);
+    }
+
+    private void moveSegments() {
+        double yaw = Math.toRadians(this.yBodyRot);
+        double fx = -Math.sin(yaw), fz = Math.cos(yaw);
+        double[] along = { 1.7D, -1.0D, -2.2D };
+        for (int i = 0; i < this.legacySegs.length; i++) {
+            Seg seg = this.legacySegs[i];
+            seg.xo = seg.getX(); seg.yo = seg.getY(); seg.zo = seg.getZ();
+            seg.setPos(this.getX() + fx * along[i], this.getY(), this.getZ() + fz * along[i]);
+            seg.xOld = seg.xo; seg.yOld = seg.yo; seg.zOld = seg.zo;
+        }
+    }
+
     @Override
     public void aiStep() {
         super.aiStep();
+        this.moveSegments();
         if (this.level().isClientSide || this.isRemoved()) return;
         var level = (net.minecraft.server.level.ServerLevel) this.level();
         var rnd = this.getRandom();

@@ -78,6 +78,18 @@ use crate::registries::block_ids::block_state_for_key;
 /// features that is far denser and overlaps, so every structure chance is stretched by this factor.
 const STRUCTURE_RARITY: i32 = 4;
 
+static LIST_LOOT: std::sync::Mutex<BTreeMap<String, crate::source::forge::v1_7_10::worldgen::chest_loot::LootTable>> = std::sync::Mutex::new(BTreeMap::new());
+
+/// Remembers the loot table of every named list a recorded structure rolled into its chests, so each chest can
+/// keep the list (for example a castle floor's level list) that filled it.
+fn register_lists(loot: &crate::source::forge::v1_7_10::worldgen::chest_loot::LootIndex, class: &str, recorded: &Recorded) {
+    for field in recorded.chest_lists.values() {
+        let key = format!("list_{}", field.to_lowercase());
+        if LIST_LOOT.lock().unwrap().contains_key(&key) { continue; }
+        if let Some(table) = loot.table_for_list(class, field) { LIST_LOOT.lock().unwrap().insert(key, table); }
+    }
+}
+
 static STRUCTURE_LOOT: std::sync::Mutex<BTreeMap<String, crate::source::forge::v1_7_10::worldgen::chest_loot::LootTable>> = std::sync::Mutex::new(BTreeMap::new());
 
 static ENTITY_IDS: std::sync::Mutex<BTreeMap<String, String>> = std::sync::Mutex::new(BTreeMap::new());
@@ -164,7 +176,8 @@ fn bake(index: &CompiledRegistryIndex, mod_id: &str, recorded: &Recorded, forced
         if let (Some(table), true) = (&recorded.loot, key == "field_150486_ae") {
             let mut chest = BTreeMap::new();
             chest.insert("id".to_owned(), Value::String("minecraft:chest".into()));
-            chest.insert("LootTable".to_owned(), Value::String(table.clone()));
+            let own = recorded.chest_lists.get(&(x, y, z)).map(|f| format!("{mod_id}:chests/list_{}", f.to_lowercase()));
+            chest.insert("LootTable".to_owned(), Value::String(own.unwrap_or_else(|| table.clone())));
             entry.insert("nbt".to_owned(), Value::Compound(chest.into_iter().collect()));
         }
         blocks.push(Value::Compound(entry.into_iter().collect()));
@@ -389,6 +402,7 @@ pub fn recover_code_structures(index: &CompiledRegistryIndex, mod_id: &str) -> V
             };
             let name = structure_name(class, method);
             let table = loot.table_for(class, method);
+            register_lists(&loot, class, &recorded);
             if table.is_some() { recorded.loot = Some(format!("{mod_id}:chests/{name}")); }
             let result = bake(index, mod_id, &recorded, None);
             if result.is_none() && std::env::var_os("MODPORT_STRUCT_DEBUG").is_some() { eprintln!("[structure-unbaked] {class}.{method}"); }
@@ -433,6 +447,7 @@ pub fn recover_code_structures(index: &CompiledRegistryIndex, mod_id: &str) -> V
         let tries: Vec<((i32, i32, i32), Vec<u8>, (i32, i32, i32))> = (1u64..=48).into_par_iter().filter_map(|seed| {
             let mut recorded = crate::source::forge::common::worldgen::fixed_placements::record_builder(index, &class, &method, seed * 7919, &[], false)?;
             if has_loot { recorded.loot = Some(loot_name.clone()); }
+            register_lists(&loot, &class, &recorded);
             let (nbt, size, offset) = bake(index, mod_id, &recorded, None)?;
             Some((size, nbt, offset))
         }).collect();
@@ -546,8 +561,11 @@ pub fn recover_huge_trees(index: &CompiledRegistryIndex, mod_id: &str) -> Vec<Co
         let Some(lo) = runs.iter().filter_map(kept_min).reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.min(b.2))) else { continue };
         // The original dropped The King (gold tree) or The Queen (ruby tree) at the foot of the trunk when it grew.
         let boss = if style == "gem_gold" { "the_king" } else { "the_queen" };
-        let baked: Vec<_> = runs.iter().filter_map(|r| bake(index, mod_id, r, Some(lo))).filter_map(|(nbt, size, off)| {
-            let nbt = add_template_entity(&nbt, &format!("{mod_id}:{boss}"), (0 - lo.0, 4 - lo.1, 0 - lo.2))?;
+        let baked: Vec<_> = runs.iter().filter_map(|r| {
+            let (nbt, size, off) = bake(index, mod_id, r, Some(lo))?;
+            // The boss stands on top of the crown, above the highest block near the trunk's axis.
+            let top = r.blocks.iter().filter(|(p, (k, _))| p.0.abs() <= 1 && p.2.abs() <= 1 && !is_air(k)).map(|(p, _)| p.1).max().unwrap_or(4) + 1;
+            let nbt = add_template_entity(&nbt, &format!("{mod_id}:{boss}"), (0 - lo.0, top - lo.1, 0 - lo.2))?;
             Some((nbt, size, off))
         }).collect();
         if std::env::var_os("MODPORT_STRUCT_DEBUG").is_some() { eprintln!("[gem] {style}: {} baked", baked.len()); }
@@ -556,7 +574,7 @@ pub fn recover_huge_trees(index: &CompiledRegistryIndex, mod_id: &str) -> Vec<Co
         out.push(CodeStructure {
             name: format!("huge_tree_{style}"), class: class.to_owned(), method: "MakeBigSquareTree".to_owned(),
             // Rare: the original roll was about 1 in 5000 trees; each style gets 1-in-9000 chunks.
-            chance: 9000, biomes: Vec::new(), biome_tag: None, size, origin_offset: lo,
+            chance: 40000, biomes: Vec::new(), biome_tag: None, size, origin_offset: lo,
             provider: None, dims: dims.iter().cloned().collect(), base_world: false, shared_with: Vec::new(), as_structure: false,
             nbt: baked.into_iter().map(|b| b.0).collect(),
         });
@@ -835,7 +853,7 @@ public class CodeStructureFeature extends Feature<CodeStructureFeature.Config> {
         StructurePlaceSettings settings = new StructurePlaceSettings().setIgnoreEntities(true);
         BoundingBox full = template.getBoundingBox(settings, origin);
         boolean placed = template.placeInWorld(context.level(), origin, origin,
-            new StructurePlaceSettings().setIgnoreEntities(true).setBoundingBox(clip), RandomSource.create(seed), 2);
+            new StructurePlaceSettings().setIgnoreEntities(false).setBoundingBox(clip), RandomSource.create(seed), 2);
         int minCx = full.minX() >> 4, maxCx = full.maxX() >> 4, minCz = full.minZ() >> 4, maxCz = full.maxZ() >> 4;
         if (minCx < chunk.x - 1 || maxCx > chunk.x + 1 || minCz < chunk.z - 1 || maxCz > chunk.z + 1) {{
             Entry entry = new Entry(id, origin, seed, minCx, maxCx, minCz, maxCz);
@@ -1124,6 +1142,13 @@ pub fn write_code_structures(
         let path = resources_root.join(&relative);
         if let Some(parent) = path.parent() { fs::create_dir_all(parent)?; }
         fs::write(&path, serde_json::to_vec_pretty(&set)?)?;
+        written.push(relative);
+    }
+    for (key, table) in LIST_LOOT.lock().unwrap().iter() {
+        let relative = format!("data/{mod_id}/loot_table/chests/{key}.json");
+        let path = resources_root.join(&relative);
+        if let Some(parent) = path.parent() { fs::create_dir_all(parent)?; }
+        fs::write(&path, serde_json::to_vec_pretty(&crate::source::forge::v1_7_10::worldgen::chest_loot::table_json(table))?)?;
         written.push(relative);
     }
     Ok(written)

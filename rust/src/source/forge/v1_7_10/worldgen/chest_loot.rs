@@ -192,6 +192,17 @@ impl LootIndex {
         out
     }
 
+    /// The table for one named loot list (`Class#field`), used when a recorded chest knows which list filled it.
+    pub fn table_for_list(&self, class: &str, field: &str) -> Option<LootTable> {
+        let key = format!("{class}#{field}");
+        let entries = self.lists.get(&key)?.clone();
+        let mut seen = std::collections::BTreeSet::new();
+        let entries: Vec<LootEntry> = entries.into_iter().filter(|e| seen.insert(e.item.clone())).collect();
+        if entries.is_empty() { return None; }
+        let rolls = self.sites.values().flatten().find(|(k, _)| *k == key).map(|(_, r)| *r).unwrap_or((3, 8));
+        Some(LootTable { entries, guaranteed: Vec::new(), rolls })
+    }
+
     /// The loot table for chests placed by a builder: every list its call graph rolls into a chest.
     pub fn table_for(&self, class: &str, method: &str) -> Option<LootTable> {
         let mut seen = BTreeSet::new();

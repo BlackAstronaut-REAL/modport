@@ -911,7 +911,7 @@ pub(super) fn generate_projectile_java(package: &str, projectile: &ProjectileRec
     }}
 
     public {class_name}(EntityType<? extends {class_name}> entityType, LivingEntity shooter, Level level) {{
-        super(entityType, shooter, level, new ItemStack(Items.ARROW), ItemStack.EMPTY);
+        super(entityType, shooter, level, new ItemStack(Items.ARROW), null);
     }}
 
     @Override

@@ -248,10 +248,15 @@ fn translate_method_mode(ctx: &Context, method: &MemberInfo, java_name: &str, fl
     let mut slot = 1usize;
     let mut locals: Vec<Option<Ex>> = vec![None; code.max_locals as usize + 2];
     for parameter in &descriptor.parameters {
-        let jt = java_type(parameter).ok_or("unsupported parameter type")?;
+        let is_part = matches!(parameter, JvmType::Object(name) if name == "net/minecraft/client/model/ModelRenderer");
+        let jt = if is_part { "net.minecraft.client.model.geom.ModelPart" } else { java_type(parameter).ok_or("unsupported parameter type")? };
         params.push(format!("{jt} {}", local_name(slot)));
         if slot < locals.len() {
-            locals[slot] = Some(Ex::new(local_name(slot), ty_of(parameter).ok_or("param")?));
+            locals[slot] = Some(if is_part {
+                Ex { code: local_name(slot), ty: Ty::R, part: true }
+            } else {
+                Ex::new(local_name(slot), ty_of(parameter).ok_or("param")?)
+            });
         }
         slot += parameter.slots();
     }
@@ -592,7 +597,7 @@ fn translate_method_mode(ctx: &Context, method: &MemberInfo, java_name: &str, fl
                     if ctx.available.contains(&key) {
                         let java = ctx.method_names.get(&key).ok_or("method name")?;
                         let rendered: Vec<String> = args.iter().zip(&parsed.parameters).map(|(arg, p)| {
-                            if matches!(p, JvmType::Object(_)) && !arg.code.starts_with('l') { "null".to_owned() } else { arg.code.clone() }
+                            if matches!(p, JvmType::Object(_)) && !arg.part && !arg.code.starts_with('l') { "null".to_owned() } else { arg.code.clone() }
                         }).collect();
                         let call = format!("this.{java}({})", rendered.join(", "));
                         if returns { result = Some(Ex::new(call, ty_of(&parsed.return_type).ok_or("ret")?)); }

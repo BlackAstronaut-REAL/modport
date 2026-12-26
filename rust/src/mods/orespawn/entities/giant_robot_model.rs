@@ -18,7 +18,7 @@ const BODY: &str = r#"
 		shin[0] = (float) ((double) ((float) (Math.cos((double) (-f2 * ws) + Math.PI) * Math.PI * 0.2D * (double) movescale)) + 0.6283185400806344D * (double) movescale);
 		shin[1] = (float) ((double) ((float) (Math.cos((double) (-f2 * ws)) * Math.PI * 0.2D * (double) movescale)) + 0.6283185400806344D * (double) movescale);
 		float newangle = (float) (Math.cos((double) (-f2 * ws * 2.0F)) * (double) movescale);
-		this.Hip.y = this.lm_hipy + newangle * 4.0F;
+		this.Hip.y = -60.0F + newangle * 4.0F;
 		this.Hip.xRot = hipx;
 		this.Hip.yRot = (float) ((double) hipyA + (Math.PI / 2D));
 		this.lm_draw(this.Hip);

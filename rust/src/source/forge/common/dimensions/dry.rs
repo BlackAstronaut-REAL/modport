@@ -75,9 +75,8 @@ public final class LegacyDryDimensions {
             if (section.hasOnlyAir() || !section.maybeHas(state -> state.is(Blocks.WATER) || state.is(Blocks.KELP) || state.is(Blocks.KELP_PLANT) || state.is(Blocks.SEAGRASS) || state.is(Blocks.TALL_SEAGRASS) || state.getFluidState().is(net.minecraft.tags.FluidTags.WATER))) continue;
             int minY = chunk.getSectionYFromSectionIndex(s) << 4;
             for (int y = 0; y < 16; y++) for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
-                pos.set(minX + x, minY + y, minZ + z);
-                var state = chunk.getBlockState(pos);
-                if (state.getFluidState().is(net.minecraft.tags.FluidTags.WATER) || state.is(Blocks.KELP) || state.is(Blocks.KELP_PLANT) || state.is(Blocks.SEAGRASS) || state.is(Blocks.TALL_SEAGRASS)) chunk.setBlockState(pos, air, false);
+                var state = section.getBlockState(x, y, z);
+                if (state.getFluidState().is(net.minecraft.tags.FluidTags.WATER) || state.is(Blocks.KELP) || state.is(Blocks.KELP_PLANT) || state.is(Blocks.SEAGRASS) || state.is(Blocks.TALL_SEAGRASS)) section.setBlockState(x, y, z, air, false);
             }
         }
         chunk.setUnsaved(true);

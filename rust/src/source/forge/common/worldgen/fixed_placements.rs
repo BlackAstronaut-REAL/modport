@@ -91,6 +91,8 @@ pub struct Recorded {
     pub spawners: Vec<(i32, i32, i32, String)>,
     /// Loot table id given to every chest the structure places (set after recording).
     pub loot: Option<String>,
+    /// Chest position -> name of the builder field holding the loot list rolled into it (`level3ContentsList`).
+    pub chest_lists: BTreeMap<(i32, i32, i32), String>,
 }
 
 #[derive(Default)]
@@ -98,6 +100,7 @@ struct Rec {
     out: Recorded,
     seed: u64,
     random: Option<V>,
+    this_obj: Option<V>,
 }
 
 impl Rec {
@@ -248,6 +251,16 @@ impl<'a> Machine<'a> {
                     for (k, n) in ["x", "y", "z"].iter().zip(0..3) { o.fields.insert((*k).into(), V::I(int(n)?)); }
                 }
                 ret(te)
+            }
+            ("WeightedRandomChestContent", "func_76293_a") => {
+                if let (Some(V::Arr(list)), Some(V::Obj(te)), Some(V::Obj(this))) = (args.get(1), args.get(2), &self.rec.this_obj) {
+                    let pos = { let t = te.borrow(); (t.fields.get("x").and_then(|v| v.int().ok()), t.fields.get("y").and_then(|v| v.int().ok()), t.fields.get("z").and_then(|v| v.int().ok())) };
+                    if let (Some(x), Some(y), Some(z)) = pos {
+                        let name = this.borrow().fields.iter().find(|(_, v)| matches!(v, V::Arr(a) if Rc::ptr_eq(a, list))).map(|(k, _)| k.clone());
+                        if let Some(name) = name { self.rec.out.chest_lists.insert((x, y, z), name); }
+                    }
+                }
+                Some(None)
             }
             ("TileEntityMobSpawner", "func_145881_a") => ret(receiver.clone()?),
             ("MobSpawnerBaseLogic", "func_98272_a") => {
@@ -862,6 +875,7 @@ pub fn record_builder(index: &CompiledRegistryIndex, class_simple: &str, method:
     let name = class.this_name()?.to_owned();
     let mut machine = Machine { classes, cache: HashMap::new(), found: BTreeSet::new(), steps: 0, step_limit: STEP_LIMIT, fail: String::new(), last: (0, 0), rec: Rec { seed: (seed ^ 0x5DEECE66D) & ((1u64 << 48) - 1), ..Rec::default() } };
     let mut args = vec![new_obj(&name), new_obj("net/minecraft/world/World"), V::I(0), V::I(0), V::I(0)];
+    machine.rec.this_obj = Some(args[0].clone());
     if with_chunk { args.push(new_obj("net/minecraft/world/chunk/Chunk")); }
     args.extend(extra_ints.iter().map(|v| V::I(*v)));
     machine.steps = 0;

@@ -157,6 +157,24 @@ pub fn write(output_root: &Path, package: &str, mod_id: &str, java_files: &BTree
             }
         }
     }
+    // The generic spawn-rule pass writes `spawn_<id>[_rule_N].json` with a broad overworld/tag fallback for the same
+    // `addSpawn` calls; for mobs the exact per-biome files above cover, those only duplicate (and widen) the spawn.
+    let covered: BTreeSet<String> = fs::read_dir(&dir)?.filter_map(|e| e.ok())
+        .filter_map(|e| e.file_name().to_str().map(str::to_owned))
+        .filter_map(|n| n.strip_prefix("legacy_spawn_").map(str::to_owned))
+        .filter_map(|n| n.rsplitn(4, '_').nth(3).map(str::to_owned))
+        .collect();
+    let own_marker = format!("\"{mod_id}:");
+    for entry in fs::read_dir(&dir)?.filter_map(|e| e.ok()) {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(rest) = name.strip_prefix("spawn_").and_then(|n| n.strip_suffix(".json")) else { continue };
+        let id = rest.split("_rule_").next().unwrap_or(rest);
+        if !covered.contains(id) { continue; }
+        let body = fs::read_to_string(entry.path()).unwrap_or_default();
+        let biomes_part = body.split("\"spawners\"").next().unwrap_or("");
+        if biomes_part.contains(&own_marker) { continue; }
+        let _ = fs::remove_file(entry.path());
+    }
     if placements.is_empty() { return Ok((done, missed)); }
 
     let mut lines = String::new();

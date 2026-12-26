@@ -456,6 +456,11 @@ match crate::mods::orespawn::entities::stats::write(output_root, &target_package
                     Ok(_) => warnings.push("Mod-specific: OreSpawn Jeffery walk-cycle model animation restored.".to_owned()),
                     Err(error) => warnings.push(format!("Could not fix Jeffery model: {error:#}")),
                 }
+                match crate::mods::orespawn::entities::mob_heads::write(output_root, &target_package, &target_mod_id) {
+                    Ok(0) => {}
+                    Ok(done) => warnings.push(format!("Mod-specific: OreSpawn {done} boss head entit(ies) locked to their body's head.")),
+                    Err(error) => warnings.push(format!("Could not lock boss heads: {error:#}")),
+                }
                 match crate::mods::orespawn::entities::zoo_items::write(output_root, &target_package, &target_mod_id) {
                     Ok(0) => {}
                     Ok(_) => warnings.push("Mod-specific: OreSpawn Zoo Keeper and Zoo Cage items now do their original jobs.".to_owned()),
