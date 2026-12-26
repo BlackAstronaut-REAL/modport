@@ -10,6 +10,14 @@ use crate::source::forge::common::items::source::EquipmentSource;
 use crate::bytecode::{decode_instructions, ClassFile, ConstantValue, Instruction};
 
 #[derive(Debug, Clone, Serialize)]
+pub struct LegacyStackCooldownMode {
+    pub tag: String,
+    pub compare_value: i32,
+    pub equals_millis: u32,
+    pub otherwise_millis: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct LegacyHeldItemPlan {
     pub registry_name: String,
     pub source_class: String,
@@ -33,6 +41,8 @@ pub struct LegacyHeldItemPlan {
     pub cooldown_ticks: u32,
     /// Static per-stack ItemCooldown duration, in milliseconds, when use writes lastUse.
     pub stack_cooldown_millis: Option<u32>,
+    /// Branch-selected ItemCooldown duration captured into the stack at use time.
+    pub stack_cooldown_mode: Option<LegacyStackCooldownMode>,
     /// The legacy use hook only activates while the durability bar is hidden.
     pub use_requires_bar_hidden: bool,
     /// The legacy use action is only active while the player is sneaking.
@@ -205,6 +215,125 @@ fn source_constant_int_return(source: &str) -> Option<u32> {
         selected = Some(value);
     }
     if found { selected } else { None }
+}
+
+fn source_dynamic_cooldown_field(source: &str) -> Option<String> {
+    let getter = expanded_method_body(source, &["getCooldown"])?;
+    let setter = expanded_method_body(source, &["setCooldown"])?;
+    let getter_field = Regex::new(
+        r"(?is)\breturn\s+(?:this\s*\.\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\s*;"
+    ).ok()?.captures(&getter)?.get(1)?.as_str().to_owned();
+    let setter_field = Regex::new(
+        r"(?is)(?:this\s*\.\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*[A-Za-z_$][A-Za-z0-9_$]*\s*;"
+    ).ok()?.captures(&setter)?.get(1)?.as_str().to_owned();
+    (getter_field == setter_field).then_some(getter_field)
+}
+
+fn source_constant_method_argument(body: &str, method: &str) -> Option<u32> {
+    let pattern = Regex::new(&format!(
+        r"(?is)\b(?:this\s*\.\s*)?{}\s*\(\s*(\d+)\s*\)",
+        regex::escape(method)
+    )).ok()?;
+    let mut selected = None::<u32>;
+    let mut found = false;
+    for capture in pattern.captures_iter(body) {
+        found = true;
+        let value = capture.get(1)?.as_str().parse::<u32>().ok()?;
+        if selected.is_some_and(|previous| previous != value) {
+            return None;
+        }
+        selected = Some(value);
+    }
+    if found { selected } else { None }
+}
+
+fn source_stack_cooldown_mode(
+    source: &str,
+    use_body: &str,
+    requires_bar_hidden: bool,
+) -> Option<LegacyStackCooldownMode> {
+    let item_cooldown_base = Regex::new(
+        r"(?is)\bextends\s+(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)*ItemCooldown\b"
+    ).ok()?.is_match(source);
+    if !item_cooldown_base || !requires_bar_hidden {
+        return None;
+    }
+    let writes_last_use = Regex::new(
+        r#"(?is)(?:func_74772_a|putLong|setLong)\s*\(\s*"lastUse"\s*,"#
+    ).ok()?.is_match(use_body);
+    if !writes_last_use || source_dynamic_cooldown_field(source).is_none() {
+        return None;
+    }
+    if let Some(simple_body) = expanded_method_body(source, &["hasSimpleCooldown"]) {
+        if source_constant_bool_return(&simple_body) != Some(true) {
+            return None;
+        }
+    }
+
+    let mode_variable = Regex::new(
+        r"(?is)\b(?:int|short|byte)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:this\s*\.\s*)?getFireMode\s*\("
+    ).ok()?.captures(use_body)?.get(1)?.as_str().to_owned();
+    let getter_body = expanded_method_body(source, &["getFireMode"])?;
+    let mode_tag = Regex::new(
+        r#"(?is)(?:func_74762_e|getInteger|getInt)\s*\(\s*"([^"]+)"\s*\)"#
+    ).ok()?.captures(&getter_body)?.get(1)?.as_str().to_owned();
+
+    let setter_pattern = Regex::new(r"(?is)\b(?:this\s*\.\s*)?setCooldown\s*\(").ok()?;
+    if setter_pattern.find_iter(use_body).count() != 2 {
+        return None;
+    }
+
+    let if_pattern = Regex::new(r"(?is)\bif\s*\(").ok()?;
+    for found in if_pattern.find_iter(use_body) {
+        let open = found.end().checked_sub(1)?;
+        let (condition, condition_end) =
+            crate::source::java::extract_balanced(use_body, open, '(', ')').ok()?;
+        let comparison = Regex::new(&format!(
+            r"(?is)^\s*{}\s*(==|!=)\s*(\d+)\s*$",
+            regex::escape(&mode_variable)
+        )).ok()?.captures(&condition);
+        let Some(comparison) = comparison else { continue; };
+        let operator = comparison.get(1)?.as_str();
+        let compare_value = comparison.get(2)?.as_str().parse::<i32>().ok()?;
+        if !(0..=256).contains(&compare_value) {
+            return None;
+        }
+
+        let branch_tail = use_body[condition_end..].trim_start();
+        if !branch_tail.starts_with('{') {
+            return None;
+        }
+        let (equals_body, equals_end) =
+            crate::source::java::extract_balanced(branch_tail, 0, '{', '}').ok()?;
+        let after_equals = branch_tail[equals_end..].trim_start();
+        let else_tail = after_equals.strip_prefix("else")?.trim_start();
+        if !else_tail.starts_with('{') {
+            return None;
+        }
+        let (otherwise_body, _) =
+            crate::source::java::extract_balanced(else_tail, 0, '{', '}').ok()?;
+
+        let true_duration = source_constant_method_argument(&equals_body, "setCooldown")?;
+        let false_duration = source_constant_method_argument(&otherwise_body, "setCooldown")?;
+        if true_duration == false_duration
+            || !(1..=3_600_000).contains(&true_duration)
+            || !(1..=3_600_000).contains(&false_duration) {
+            return None;
+        }
+
+        let (equals_millis, otherwise_millis) = if operator == "==" {
+            (true_duration, false_duration)
+        } else {
+            (false_duration, true_duration)
+        };
+        return Some(LegacyStackCooldownMode {
+            tag: mode_tag,
+            compare_value,
+            equals_millis,
+            otherwise_millis,
+        });
+    }
+    None
 }
 
 fn source_constant_bool_return(source: &str) -> Option<bool> {
@@ -855,8 +984,13 @@ fn source_held_plan_with_blocks(
     let use_requires_bar_hidden = Regex::new(
         r"(?is)!\s*(?:this\s*\.\s*)?showDurabilityBar\s*\("
     ).ok()?.is_match(&use_body);
-    let stack_cooldown_millis =
-        source_stack_cooldown_millis(&source, &use_body, use_requires_bar_hidden);
+    let stack_cooldown_mode =
+        source_stack_cooldown_mode(&source, &use_body, use_requires_bar_hidden);
+    let stack_cooldown_millis = if stack_cooldown_mode.is_some() {
+        None
+    } else {
+        source_stack_cooldown_millis(&source, &use_body, use_requires_bar_hidden)
+    };
     let (use_requires_sneaking, use_requires_not_sneaking) =
         source_sneaking_requirements(&use_body);
     let effect_field = Regex::new(r"(?is)\bPotionInit\s*\.\s*([A-Z0-9_]+)")
@@ -951,6 +1085,7 @@ fn source_held_plan_with_blocks(
                 || use_toggle_boolean_tag.is_some()
                 || use_consumes_item || use_damage_amount > 0
                 || use_integer_mode_tag.is_some() || use_starts_active_use
+                || stack_cooldown_mode.is_some()
         )) || use_animation.is_some() || use_duration_ticks.is_some();
     if !has_held_tick && !has_use_behavior {
         return None;
@@ -1008,12 +1143,13 @@ fn source_held_plan_with_blocks(
         use_animation,
         use_duration_ticks,
         use_starts_active_use,
-        cooldown_ticks: if stack_cooldown_millis.is_some() {
+        cooldown_ticks: if stack_cooldown_millis.is_some() || stack_cooldown_mode.is_some() {
             0
         } else {
             ((cooldown_ms + 49) / 50).min(72_000)
         },
         stack_cooldown_millis,
+        stack_cooldown_mode,
         use_requires_bar_hidden,
         use_requires_sneaking,
         use_requires_not_sneaking,
@@ -2118,6 +2254,7 @@ fn compiled_held_plan_with_blocks(
         use_starts_active_use,
         cooldown_ticks,
         stack_cooldown_millis,
+        stack_cooldown_mode: None,
         use_requires_bar_hidden,
         use_requires_sneaking: mode_requires_sneaking,
         use_requires_not_sneaking: mode_requires_not_sneaking,
@@ -2627,7 +2764,7 @@ pub fn generate_held_item_java(
     }
     if dynamic_lore_tag.is_some() || plan.use_integer_mode_tag.is_some()
         || plan.inventory_tick.is_some() || plan.held_state_tick.is_some()
-        || plan.stack_cooldown_millis.is_some() {
+        || plan.stack_cooldown_millis.is_some() || plan.stack_cooldown_mode.is_some() {
         imports.push_str("import net.minecraft.core.component.DataComponents;\nimport net.minecraft.nbt.CompoundTag;\nimport net.minecraft.world.item.component.CustomData;\nimport net.minecraft.world.item.component.CustomModelData;\n");
     }
     if plan.use_damage_amount > 0
@@ -2639,7 +2776,32 @@ pub fn generate_held_item_java(
         || plan.held_state_tick.as_ref().is_some_and(|tick| tick.integer_tag.is_some()) {
         imports.push_str("import java.util.List;\nimport net.minecraft.ChatFormatting;\nimport net.minecraft.network.chat.Component;\nimport net.minecraft.world.item.TooltipFlag;\n");
     }
-    let stack_cooldown_methods = plan.stack_cooldown_millis.map(|cooldown| format!(r#"
+    let stack_cooldown_methods = if plan.stack_cooldown_mode.is_some() {
+        r#"
+    @Override
+    public boolean isBarVisible(ItemStack stack) {
+        CompoundTag cooldownData = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+        long lastUse = cooldownData.getLong("lastUse");
+        int cooldown = cooldownData.getInt("CooldownDuration");
+        long elapsed = System.currentTimeMillis() - lastUse;
+        return cooldown > 0 && elapsed <= cooldown;
+    }
+
+    @Override
+    public int getBarWidth(ItemStack stack) {
+        CompoundTag cooldownData = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+        long lastUse = cooldownData.getLong("lastUse");
+        int cooldown = cooldownData.getInt("CooldownDuration");
+        if (cooldown <= 0) return 0;
+        long elapsed = System.currentTimeMillis() - lastUse;
+        if (elapsed > cooldown) return 0;
+        return (int) Math.max(0L, Math.min(13L,
+            Math.round(13.0D * (double) elapsed / (double) cooldown)));
+    }
+"#
+        .to_owned()
+    } else {
+        plan.stack_cooldown_millis.map(|cooldown| format!(r#"
     @Override
     public boolean isBarVisible(ItemStack stack) {{
         long lastUse = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY)
@@ -2656,7 +2818,8 @@ pub fn generate_held_item_java(
         return (int) Math.max(0L, Math.min(13L,
             Math.round(13.0D * (double) elapsed / {cooldown}.0D)));
     }}
-"#, cooldown=cooldown)).unwrap_or_default();
+"#, cooldown=cooldown)).unwrap_or_default()
+    };
 
     let held_effect_call = plan.held_effect_registry_id.as_ref()
         .filter(|_| plan.held_effect_duration_ticks > 0).map(|effect_id| {
@@ -2744,7 +2907,7 @@ pub fn generate_held_item_java(
 
     let has_use = plan.use_sound_id.is_some() || plan.effect_field.is_some()
         || plan.use_starts_active_use || plan.cooldown_ticks > 0 || plan.stack_cooldown_millis.is_some()
-        || plan.use_requires_bar_hidden
+        || plan.stack_cooldown_mode.is_some() || plan.use_requires_bar_hidden
         || plan.use_requires_sneaking || plan.use_requires_not_sneaking
         || plan.use_toggle_boolean_tag.is_some() || plan.use_consumes_item
         || plan.use_damage_amount > 0 || plan.use_integer_mode_tag.is_some();
@@ -2769,7 +2932,8 @@ pub fn generate_held_item_java(
         )).unwrap_or_default();
         let has_custom_state = plan.use_toggle_boolean_tag.is_some()
             || plan.use_integer_mode_tag.is_some()
-            || plan.stack_cooldown_millis.is_some();
+            || plan.stack_cooldown_millis.is_some()
+            || plan.stack_cooldown_mode.is_some();
         let mut use_state_call = if has_custom_state {
             "            CompoundTag customData = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();\n".to_owned()
         } else { String::new() };
@@ -2793,7 +2957,13 @@ pub fn generate_held_item_java(
                 tag=java_string(tag), step=plan.use_integer_mode_step, wrap=wrap
             ));
         }
-        if plan.stack_cooldown_millis.is_some() {
+        if let Some(mode) = plan.stack_cooldown_mode.as_ref() {
+            use_state_call.push_str(&format!(
+                "            customData.putInt(\"CooldownDuration\", customData.getInt({}) == {} ? {} : {});\n",
+                java_string(&mode.tag), mode.compare_value, mode.equals_millis, mode.otherwise_millis
+            ));
+        }
+        if plan.stack_cooldown_millis.is_some() || plan.stack_cooldown_mode.is_some() {
             use_state_call.push_str(
                 "            customData.putLong(\"lastUse\", System.currentTimeMillis());\n"
             );
@@ -2813,12 +2983,12 @@ pub fn generate_held_item_java(
         let start_use_call = if plan.use_starts_active_use {
             "        player.startUsingItem(hand);\n"
         } else { "" };
-        let cooldown_guard = if plan.stack_cooldown_millis.is_some() {
+        let cooldown_guard = if plan.stack_cooldown_millis.is_some() || plan.stack_cooldown_mode.is_some() {
             ""
         } else {
             "player.getCooldowns().isOnCooldown(this) || "
         };
-        let cooldown_call = if plan.stack_cooldown_millis.is_some() {
+        let cooldown_call = if plan.stack_cooldown_millis.is_some() || plan.stack_cooldown_mode.is_some() {
             String::new()
         } else {
             format!("        player.getCooldowns().addCooldown(this, {});\n", plan.cooldown_ticks)
@@ -3169,6 +3339,53 @@ mod tests {
         assert!(generated.contains("import com.example.registry.ModEntities;"));
         assert!(generated.contains("ModEntities.SND_MAGIC_WEAPON_20.get()"));
         assert!(generated.contains("ModEntities.SND_HEART_BEAT.get()"));
+    }
+
+    #[test]
+    fn recovers_mode_dependent_comet_cannon_cooldown_per_stack() {
+        let source = r#"
+            public class ItemCometCannon extends ItemCooldown {
+                private int cooldown = 5000;
+                public ActionResult<ItemStack> func_77659_a(World world, EntityPlayer player, EnumHand hand) {
+                    ItemStack stack = player.func_184586_b(hand);
+                    if (!this.showDurabilityBar(stack)) {
+                        int mode = this.getFireMode(stack);
+                        if (mode == 1) {
+                            this.setCooldown(5000);
+                        } else {
+                            this.setCooldown(500);
+                        }
+                        stack.func_77978_p().func_74772_a("lastUse", System.currentTimeMillis());
+                    }
+                    return super.func_77659_a(world, player, hand);
+                }
+                protected int getCooldown() { return this.cooldown; }
+                private void setCooldown(int newC) { this.cooldown = newC; }
+                private int getFireMode(ItemStack stack) {
+                    return stack.func_77942_o()
+                        ? stack.func_77978_p().func_74762_e("firemode_data") : 0;
+                }
+            }
+        "#;
+        let plan = source_held_plan(
+            "comet_cannon", "ItemCometCannon", source, &BTreeSet::new()
+        ).expect("mode-dependent ItemCooldown behavior should be recovered");
+        assert!(plan.use_requires_bar_hidden);
+        assert_eq!(plan.stack_cooldown_millis, None);
+        let mode = plan.stack_cooldown_mode.as_ref().expect("mode duration plan");
+        assert_eq!(mode.tag, "firemode_data");
+        assert_eq!(mode.compare_value, 1);
+        assert_eq!(mode.equals_millis, 5_000);
+        assert_eq!(mode.otherwise_millis, 500);
+        assert_eq!(plan.cooldown_ticks, 0);
+
+        let generated = generate_held_item_java("com.example", "HeldCometCannon", &plan, &[]);
+        assert!(generated.contains("customData.putInt(\"CooldownDuration\", customData.getInt(\"firemode_data\") == 1 ? 5000 : 500)"));
+        assert!(generated.contains("customData.putLong(\"lastUse\", System.currentTimeMillis())"));
+        assert!(generated.contains("int cooldown = cooldownData.getInt(\"CooldownDuration\")"));
+        assert!(generated.contains("if (player.getCooldowns().isOnCooldown(this) || !(true && !this.isBarVisible(stack)))") == false);
+        assert!(generated.contains("if (!(true && !this.isBarVisible(stack)))"));
+        assert!(!generated.contains("player.getCooldowns().addCooldown(this"));
     }
 
     #[test]
