@@ -961,6 +961,9 @@ fn source_held_plan_with_blocks(
     let use_duration_ticks = source_item_use_duration(&source);
     let use_body = expanded_method_body(&source, &["func_77659_a", "onItemRightClick", "use"])
         .unwrap_or_default();
+    let mode_use_body = ["func_77659_a", "onItemRightClick", "use"].iter()
+        .find_map(|name| declared_method_body(&source, name))
+        .unwrap_or_else(|| use_body.clone());
     let use_starts_active_use = use_duration_ticks.is_some() && Regex::new(
         r"(?is)\b(?:func_184598_c|setActiveHand|startUsingItem)\s*\("
     ).ok()?.is_match(&use_body);
@@ -987,7 +990,7 @@ fn source_held_plan_with_blocks(
         r"(?is)!\s*(?:this\s*\.\s*)?showDurabilityBar\s*\("
     ).ok()?.is_match(&use_body);
     let stack_cooldown_mode =
-        source_stack_cooldown_mode(&source, &use_body, use_requires_bar_hidden);
+        source_stack_cooldown_mode(&source, &mode_use_body, use_requires_bar_hidden);
     let stack_cooldown_millis = if stack_cooldown_mode.is_some() {
         None
     } else {
@@ -3372,7 +3375,7 @@ mod tests {
         assert_eq!(source_dynamic_cooldown_field(source).as_deref(), Some("cooldown"));
         assert!(declared_method_body(source, "getFireMode")
             .is_some_and(|body| body.contains("\"firemode_data\"")));
-        let use_body = expanded_method_body(source, &["func_77659_a"])
+        let use_body = declared_method_body(source, "func_77659_a")
             .expect("Comet Cannon right-click declaration");
         assert!(use_body.contains("if (mode == 1)"));
         assert_eq!(source_constant_method_arguments(&use_body, "setCooldown"),
