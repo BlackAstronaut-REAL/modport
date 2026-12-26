@@ -135,6 +135,21 @@ pub struct LegacyEffectTickPlan {
     pub warnings: Vec<String>,
 }
 
+fn declared_method_body(source: &str, name: &str) -> Option<String> {
+    let source = crate::source::java::strip_java_comments(source);
+    let pattern = Regex::new(&format!(
+        r"(?is)\b(?:public|protected|private)\s+(?:(?:static|final|synchronized|native)\s+)*(?:[A-Za-z_$][A-Za-z0-9_$.]*(?:\s*<[^;{{}}]+>)?(?:\s*\[\])?\s+)+{}\s*\([^;{{}}]*\)\s*\{{",
+        regex::escape(name)
+    )).ok()?;
+    for found in pattern.find_iter(&source) {
+        let open = source[found.start()..found.end()].rfind('{')? + found.start();
+        if let Ok((body, _)) = crate::source::java::extract_balanced(&source, open, '{', '}') {
+            return Some(body);
+        }
+    }
+    None
+}
+
 fn method_body(source: &str, names: &[&str]) -> Option<String> {
     for name in names {
         let pattern = Regex::new(&format!(r"(?s)\b{}\s*\(", regex::escape(name))).ok()?;
@@ -218,8 +233,8 @@ fn source_constant_int_return(source: &str) -> Option<u32> {
 }
 
 fn source_dynamic_cooldown_field(source: &str) -> Option<String> {
-    let getter = expanded_method_body(source, &["getCooldown"])?;
-    let setter = expanded_method_body(source, &["setCooldown"])?;
+    let getter = declared_method_body(source, "getCooldown")?;
+    let setter = declared_method_body(source, "setCooldown")?;
     let getter_field = Regex::new(
         r"(?is)\breturn\s+(?:this\s*\.\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\s*;"
     ).ok()?.captures(&getter)?.get(1)?.as_str().to_owned();
@@ -264,7 +279,7 @@ fn source_stack_cooldown_mode(
     if !writes_last_use || source_dynamic_cooldown_field(source).is_none() {
         return None;
     }
-    if let Some(simple_body) = expanded_method_body(source, &["hasSimpleCooldown"]) {
+    if let Some(simple_body) = declared_method_body(source, "hasSimpleCooldown") {
         if source_constant_bool_return(&simple_body) != Some(true) {
             return None;
         }
@@ -273,7 +288,7 @@ fn source_stack_cooldown_mode(
     let mode_variable = Regex::new(
         r"(?is)\b(?:int|short|byte)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:this\s*\.\s*)?getFireMode\s*\("
     ).ok()?.captures(use_body)?.get(1)?.as_str().to_owned();
-    let getter_body = expanded_method_body(source, &["getFireMode"])?;
+    let getter_body = declared_method_body(source, "getFireMode")?;
     let mode_tag = Regex::new(
         r#"(?is)(?:func_74762_e|getInteger|getInt)\s*\(\s*"([^"]+)"\s*\)"#
     ).ok()?.captures(&getter_body)?.get(1)?.as_str().to_owned();
@@ -372,12 +387,12 @@ fn source_stack_cooldown_millis(
     if !writes_last_use {
         return None;
     }
-    if let Some(simple_body) = expanded_method_body(source, &["hasSimpleCooldown"]) {
+    if let Some(simple_body) = declared_method_body(source, "hasSimpleCooldown") {
         if source_constant_bool_return(&simple_body) != Some(true) {
             return None;
         }
     }
-    let cooldown = match expanded_method_body(source, &["getCooldown"]) {
+    let cooldown = match declared_method_body(source, "getCooldown") {
         Some(body) => source_constant_int_return(&body)?,
         None => 5_000,
     };
@@ -3367,6 +3382,9 @@ mod tests {
                 }
             }
         "#;
+        assert_eq!(source_dynamic_cooldown_field(source).as_deref(), Some("cooldown"));
+        assert!(declared_method_body(source, "getFireMode")
+            .is_some_and(|body| body.contains("\"firemode_data\"")));
         let plan = source_held_plan(
             "comet_cannon", "ItemCometCannon", source, &BTreeSet::new()
         ).expect("mode-dependent ItemCooldown behavior should be recovered");
