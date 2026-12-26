@@ -63,6 +63,18 @@ Directly using `Item` only allows for very basic items. If you want to add funct
 
 The two most common use cases for items are left-clicking and right-clicking. For left-clicking, see [Breaking a Block][breaking] and Attacking an Entity (WIP). For right-clicking, see [The Interaction Pipeline][interactionpipeline].
 
+### Continuous item-use callbacks
+
+Continuous use has separate start, tick, early-release, continuation, and completion phases. Keep these callbacks distinct when porting charged weapons:
+
+- Start an active-use session only when the legacy use method explicitly starts it (for example, through `setActiveHand`). Preserve the source use duration through `Item#getUseDuration(ItemStack, LivingEntity)` and start the session with the actual `InteractionHand`.
+- Legacy `onUsingTick(ItemStack, EntityLivingBase, int count)` receives **elapsed continuous-use ticks**. NeoForge `Item#onUseTick(Level, LivingEntity, ItemStack, int remainingUseDuration)` receives the **remaining** duration. When adapting a legacy `count` expression, derive it as `getUseDuration(stack, livingEntity) - remainingUseDuration`; keep comparisons and side effects at their original tick.
+- Legacy `onPlayerStoppedUsing(ItemStack, World, EntityLivingBase, int timeLeft)` is the **early-release** callback. Map it to `Item#releaseUsing(ItemStack, Level, LivingEntity, int timeLeft)`, preserving the remaining-time argument. Do not replace it with `IItemExtension#onStopUsing`: that supplementary callback reports elapsed use time and can also run for other stop causes, such as changing the selected item.
+- Legacy `canContinueUsing(ItemStack oldStack, ItemStack newStack)` maps to `IItemExtension#canContinueUsing(ItemStack oldStack, ItemStack newStack)`. Preserve the old-stack/new-stack order and the decision when damage or custom data changes during use.
+- Full-duration completion is separate: use `Item#finishUsingItem(ItemStack, Level, LivingEntity)` only for the completion path. It must not stand in for early release.
+
+The callback signatures above describe the target API contract; a signature mapping alone does not mean that a converter has recovered or generated the callback body. Source/compiled body recovery, hand/stack identity, logical-side behavior, and generated-world timing still require separate implementation and verification.
+
 ### `DeferredRegister.Items`
 
 All registries use `DeferredRegister` to register their contents, and items are no exceptions. However, due to the fact that adding new items is such an essential feature of an overwhelming amount of mods, NeoForge provides the `DeferredRegister.Items` helper class that extends `DeferredRegister<Item>` and provides some item-specific helpers:
