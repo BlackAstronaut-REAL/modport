@@ -732,6 +732,96 @@ fn source_projectile_child_spawns(
     found
 }
 
+
+/// Recognize a projectile that collects nearby living targets and homes them
+/// one at a time. This is intentionally stricter than ordinary area damage:
+/// the impact hook must populate a collection, while the tick hook indexes it,
+/// skips targets at close range, and steers the projectile toward each target.
+fn source_projectile_chain_behavior(
+    source: &str,
+    impact_body: &str,
+    has_area_radius: bool,
+) -> (bool, Option<String>) {
+    if !has_area_radius {
+        return (false, None);
+    }
+    let Some(collection_field) = Regex::new(
+        r"(?is)\b(?:java\.util\.)?(?:ArrayList|List|Collection)\s*<[^<>]+>\s*([A-Za-z_$][A-Za-z0-9_$]*)"
+    ).ok().and_then(|pattern| pattern.captures(source))
+        .and_then(|capture| capture.get(1)).map(|value| value.as_str().to_owned()) else {
+        return (false, None);
+    };
+    let Some(index_field) = Regex::new(
+        r"(?is)\bint\s+([A-Za-z_$][A-Za-z0-9_$]*(?:index|Index))\s*=\s*0\b"
+    ).ok().and_then(|pattern| pattern.captures(source))
+        .and_then(|capture| capture.get(1)).map(|value| value.as_str().to_owned()) else {
+        return (false, None);
+    };
+    let collection_add = Regex::new(&format!(
+        r"(?is)\b{}\s*\.\s*add\s*\(",
+        regex::escape(&collection_field)
+    )).ok();
+    if !collection_add.as_ref().is_some_and(|pattern| pattern.is_match(impact_body))
+        || !impact_body.contains(&collection_field)
+    {
+        return (false, None);
+    }
+
+    let Some(tick_method) = Regex::new(
+        r"(?is)\b(?:func_70071_h_|onUpdate|tick)\s*\("
+    ).ok().and_then(|pattern| pattern.find(source)) else {
+        return (false, None);
+    };
+    let Some(signature_open) = tick_method.end().checked_sub(1) else {
+        return (false, None);
+    };
+    let Ok((_, signature_end)) =
+        crate::source::java::extract_balanced(source, signature_open, '(', ')') else {
+            return (false, None);
+        };
+    let Some(body_open) = source[signature_end..].find('{')
+        .map(|offset| signature_end + offset) else {
+            return (false, None);
+        };
+    let Ok((tick_body, _)) =
+        crate::source::java::extract_balanced(source, body_open, '{', '}') else {
+            return (false, None);
+        };
+
+    let indexed_lookup = Regex::new(&format!(
+        r"(?is)\b{}\s*\.\s*get\s*\(\s*{}\s*\)",
+        regex::escape(&collection_field),
+        regex::escape(&index_field),
+    )).ok().is_some_and(|pattern| pattern.is_match(&tick_body));
+    let close_range = Regex::new(
+        r"(?is)(?:func_70032_d|distanceTo)\s*\([^)]*\)\s*<\s*(?:\(\s*double\s*\)\s*)?0\.5(?:[fFdD])?"
+    ).ok().is_some_and(|pattern| pattern.is_match(&tick_body));
+    let normalized_direction = tick_body.contains("func_72432_b")
+        || tick_body.contains(".normalize(");
+    let velocity_updates = tick_body.contains("setDeltaMovement")
+        || ["field_70159_w", "field_70181_x", "field_70179_y"]
+            .iter().all(|field| tick_body.contains(field));
+    let chain_speed = Regex::new(
+        r"(?is)\bspeed\s*=\s*(?:\(\s*double\s*\)\s*)?1(?:\.0+)?[fFdD]?"
+    ).ok().is_some_and(|pattern| pattern.is_match(&tick_body));
+    if !indexed_lookup || !close_range || !normalized_direction
+        || !velocity_updates || !chain_speed
+    {
+        return (false, None);
+    }
+
+    let exclusion_pattern = Regex::new(r"(?is)\binstanceof\s+([A-Za-z_$][A-Za-z0-9_$.]*)").ok();
+    let exclusion = collection_add.and_then(|pattern| {
+        let add_start = pattern.find(impact_body)?.start();
+        let loop_start = impact_body[..add_start].rfind("for").unwrap_or(0);
+        exclusion_pattern.as_ref()?.captures_iter(&impact_body[loop_start..add_start])
+            .filter_map(|capture| capture.get(1))
+            .last()
+            .map(|value| value.as_str().rsplit('.').next().unwrap_or(value.as_str()).to_owned())
+    });
+    (true, exclusion)
+}
+
 pub(crate) fn projectile_impact_profile(source_text: &str) -> Option<ProjectileImpactProfile> {
     projectile_impact_profile_with_effects(source_text, &BTreeMap::new())
 }
@@ -1125,14 +1215,18 @@ pub(crate) fn projectile_impact_profile_with_effects(
     }
     rules.sort_by_key(|rule| rule.form);
     let block_impact_only = body.contains("Type.BLOCK") || body.contains(".BLOCK");
-    let accumulate_pierced_targets = block_impact_only
+    let (sequential_chain, chain_exclusion) =
+        source_projectile_chain_behavior(&source, &body, area_radius.is_some());
+    let accumulate_pierced_targets = (block_impact_only
         && source.contains("hitCreatures")
-        && source.contains("func_72872_a");
-    let excluded_entity_class = crate::parsing::regex_cache::cached_regex(
-        r"(?is)instanceof\s+([A-Za-z_$][A-Za-z0-9_$.]*ParticleTrojan)"
-    ).ok().and_then(|pattern| pattern.captures(&source))
-        .and_then(|capture| capture.get(1))
-        .map(|value| value.as_str().rsplit('.').next().unwrap_or(value.as_str()).to_owned());
+        && source.contains("func_72872_a")) || sequential_chain;
+    let excluded_entity_class = chain_exclusion.or_else(|| {
+        crate::parsing::regex_cache::cached_regex(
+            r"(?is)instanceof\s+([A-Za-z_$][A-Za-z0-9_$.]*ParticleTrojan)"
+        ).ok().and_then(|pattern| pattern.captures(&source))
+            .and_then(|capture| capture.get(1))
+            .map(|value| value.as_str().rsplit('.').next().unwrap_or(value.as_str()).to_owned())
+    });
     let selection_patterns = projectile_selection_patterns(&source);
     let zero_gravity = projectile_zero_gravity(&source);
     Some(ProjectileImpactProfile {
@@ -2455,6 +2549,134 @@ fn compiled_projectile_impact_methods(
     bodies
 }
 
+
+/// Recover sequential target homing from the projectile's tick bytecode. The
+/// collection and index are class fields referenced by both impact and tick
+/// methods, and the tick must combine indexed target lookup, a close-range
+/// threshold, normalized steering, and projectile-velocity writes.
+fn compiled_projectile_chain_behavior(
+    class: &crate::bytecode::ClassFile,
+    impact_bodies: &[Vec<crate::bytecode::Instruction>],
+    has_area_radius: bool,
+) -> (bool, Option<String>) {
+    if !has_area_radius {
+        return (false, None);
+    }
+    let collection_fields = class.fields.iter()
+        .filter(|field| {
+            field.descriptor.contains("java/util/ArrayList")
+                || field.descriptor.contains("java/util/List")
+                || field.descriptor.contains("java/util/Collection")
+        })
+        .map(|field| field.name.as_str())
+        .collect::<BTreeSet<_>>();
+    let index_fields = class.fields.iter()
+        .filter(|field| field.descriptor == "I"
+            && field.name.to_ascii_lowercase().contains("index"))
+        .map(|field| field.name.as_str())
+        .collect::<BTreeSet<_>>();
+    if collection_fields.is_empty() || index_fields.is_empty() {
+        return (false, None);
+    }
+
+    let Some(tick_method) = class.methods.iter().find(|method| {
+        matches!(method.name.as_str(), "func_70071_h_" | "onUpdate" | "tick")
+    }) else {
+        return (false, None);
+    };
+    let Some(tick_code) = tick_method.code.as_ref() else {
+        return (false, None);
+    };
+    let Ok(tick) = crate::bytecode::decode_instructions(&tick_code.code) else {
+        return (false, None);
+    };
+    let this_name = class.this_name().unwrap_or_default();
+    let tick_refs = tick.iter().filter_map(|instruction| {
+        compiled_instruction_member(class, instruction)
+            .map(|member| (instruction.opcode, member))
+    }).collect::<Vec<_>>();
+    let references_collection = tick_refs.iter().any(|(_, (owner, name, _))| {
+        owner == this_name && collection_fields.contains(name.as_str())
+    });
+    let references_index = tick_refs.iter().any(|(_, (owner, name, _))| {
+        owner == this_name && index_fields.contains(name.as_str())
+    });
+    let indexed_get = tick_refs.iter().any(|(_, (owner, name, _))| {
+        name == "get" && (owner.contains("ArrayList") || owner.contains("List"))
+    });
+    let measures_target_distance = tick_refs.iter().any(|(_, (_, name, _))| {
+        matches!(name.as_str(), "func_70032_d" | "distanceTo")
+    });
+    let normalizes_direction = tick_refs.iter().any(|(_, (_, name, _))| {
+        matches!(name.as_str(), "func_72432_b" | "normalize")
+    });
+    let velocity_writes = tick_refs.iter().filter_map(|(opcode, (_, name, _))| {
+        (*opcode == 0xb5).then_some(name.as_str())
+    }).collect::<BTreeSet<_>>();
+    let writes_xyz_motion = [
+        "field_70159_w", "field_70181_x", "field_70179_y",
+    ].iter().all(|field| velocity_writes.contains(field));
+    let close_range = tick.iter().any(|instruction| {
+        compiled_instruction_number(class, instruction)
+            .is_some_and(|value| (value - 0.5).abs() < 0.0001)
+    });
+    let speed_field = class.fields.iter().find(|field| {
+        field.name.eq_ignore_ascii_case("speed")
+            && matches!(field.descriptor.as_str(), "D" | "F")
+    });
+    let writes_unit_speed = speed_field.is_some_and(|field| {
+        tick.iter().enumerate().any(|(index, instruction)| {
+            compiled_instruction_member(class, instruction).is_some_and(|(_, name, _)| {
+                instruction.opcode == 0xb5 && name == field.name
+            }) && tick[index.saturating_sub(8)..index].iter().any(|candidate| {
+                compiled_instruction_number(class, candidate)
+                    .is_some_and(|value| (value - 1.0).abs() < 0.0001)
+            })
+        })
+    });
+    let impact_refs = impact_bodies.iter().flatten().filter_map(|instruction| {
+        compiled_instruction_member(class, instruction)
+            .map(|member| (instruction.opcode, member))
+    }).collect::<Vec<_>>();
+    let impact_uses_collection = impact_refs.iter().any(|(_, (owner, name, _))| {
+        owner == this_name && collection_fields.contains(name.as_str())
+    });
+    let impact_adds_targets = impact_refs.iter().any(|(_, (owner, name, _))| {
+        name == "add" && (owner.contains("ArrayList") || owner.contains("List"))
+    });
+    if !references_collection || !references_index || !indexed_get
+        || !measures_target_distance || !normalizes_direction || !writes_xyz_motion
+        || !close_range || !writes_unit_speed || !impact_uses_collection
+        || !impact_adds_targets
+    {
+        return (false, None);
+    }
+
+    let exclusion = impact_bodies.iter().find_map(|instructions| {
+        // Use the nearest external instanceof guard preceding the collection
+        // append. Earlier checks may only validate the direct collision entity.
+        let append_index = instructions.iter().position(|instruction| {
+            compiled_instruction_member(class, instruction).is_some_and(|(owner, name, _)| {
+                name == "add" && (owner.contains("ArrayList") || owner.contains("List"))
+            })
+        })?;
+        instructions[..append_index].iter().rev().find_map(|instruction| {
+            if instruction.opcode != 0xc1 || instruction.operands.len() < 2 {
+                return None;
+            }
+            let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+            let class_name = class.class_name(index)?;
+            if class_name.starts_with("java/") || class_name.starts_with("javax/")
+                || class_name.starts_with("net/minecraft/")
+            {
+                return None;
+            }
+            class_name.rsplit('/').next().map(str::to_owned)
+        })
+    });
+    (true, exclusion)
+}
+
 fn compiled_projectile_area_effects(
     class: &crate::bytecode::ClassFile,
     bodies: &[Vec<crate::bytecode::Instruction>],
@@ -2593,6 +2815,8 @@ pub(crate) fn compiled_projectile_impact_profile_with_effects(
     let area_effects = compiled_projectile_area_effects(class, &bodies, effect_registry_names);
     let (direct_hit_damage, kill_target_on_direct_hit) =
         compiled_direct_projectile_hit_behavior(class, &bodies);
+    let (sequential_chain, chain_exclusion) =
+        compiled_projectile_chain_behavior(class, &bodies, area_radius.is_some());
 
     let mut rules = Vec::new();
     for instructions in &bodies {
@@ -2633,8 +2857,8 @@ pub(crate) fn compiled_projectile_impact_profile_with_effects(
         boost_negative_effects_on_hit: false,
         return_behavior: None,
         block_impact_only: false,
-        accumulate_pierced_targets: false,
-        excluded_entity_class: None,
+        accumulate_pierced_targets: sequential_chain,
+        excluded_entity_class: chain_exclusion,
         selection_patterns: Vec::new(),
         zero_gravity: false,
         split_behavior,
