@@ -789,7 +789,7 @@ fn source_projectile_chain_behavior(
         };
 
     let indexed_lookup = Regex::new(&format!(
-        r"(?is)\b{}\s*\.\s*get\s*\(\s*{}\s*\)",
+        r"(?is)\b{}\s*\.\s*get\s*\(\s*(?:this\s*\.\s*)?{}\s*\)",
         regex::escape(&collection_field),
         regex::escape(&index_field),
     )).ok().is_some_and(|pattern| pattern.is_match(&tick_body));
