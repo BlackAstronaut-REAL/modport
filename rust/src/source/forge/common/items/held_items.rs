@@ -4083,6 +4083,8 @@ mod tests {
         assert_eq!(plan.stack_cooldown_millis, Some(750));
 
         let projectile = LegacyHeldProjectileUse {
+            mode_tag: None,
+            variants: Vec::new(),
             projectile_registry_name: "astral_shot".to_owned(),
             generated_projectile_class: "ConvertedProjectileEntityAstralShot".to_owned(),
             shot_count: 1,

@@ -200,16 +200,27 @@ fn held_projectile_use_for_item(
     if linked.len() > 1 {
         let (mode_tag, variants) =
             source_mode_projectile_variants(item_source, &linked)?;
-        let first = variants.first()?;
+        let (projectile_registry_name, generated_projectile_class,
+            shot_count, pitch_offset, velocity, inaccuracy) = {
+            let first = variants.first()?;
+            (
+                first.projectile_registry_name.clone(),
+                first.generated_projectile_class.clone(),
+                first.shot_count,
+                first.pitch_offset,
+                first.velocity,
+                first.inaccuracy,
+            )
+        };
         return Some(LegacyHeldProjectileUse {
             mode_tag: Some(mode_tag),
             variants,
-            projectile_registry_name: first.projectile_registry_name.clone(),
-            generated_projectile_class: first.generated_projectile_class.clone(),
-            shot_count: first.shot_count,
-            pitch_offset: first.pitch_offset,
-            velocity: first.velocity,
-            inaccuracy: first.inaccuracy,
+            projectile_registry_name,
+            generated_projectile_class,
+            shot_count,
+            pitch_offset,
+            velocity,
+            inaccuracy,
         });
     }
 
