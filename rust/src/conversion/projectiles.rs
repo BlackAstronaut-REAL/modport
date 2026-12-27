@@ -2976,3 +2976,56 @@ mod child_projectile_spawn_tests {
         assert!(recovered[0].randomized_spawn_direction);
     }
 }
+
+
+#[cfg(test)]
+mod sequential_projectile_chain_tests {
+    use super::*;
+
+    #[test]
+    fn recognizes_source_backed_sequential_projectile_homing() {
+        let source = r#"
+            public class EntityChainProjectile {
+                private ArrayList<EntityLivingBase> entitiesToHit = new ArrayList<>();
+                private int curIndex = 0;
+                private double speed = 0.1;
+
+                protected void func_70184_a(RayTraceResult result) {
+                    if (result.field_72308_g != null) {
+                        EntityLivingBase target = (EntityLivingBase) result.field_72308_g;
+                        if (this.entitiesToHit.isEmpty()) {
+                            IMaxAttack.dealTrueDamage(this, target,
+                                target.func_110138_aP() * 1.0F, Arrays.asList("Aquatic"));
+                            for (EntityLivingBase near : this.world.func_72872_a(
+                                EntityLivingBase.class,
+                                new AxisAlignedBB(this.func_180425_c()).func_186662_g(15.0F))) {
+                                if (!(near instanceof EntityImmaterial)) this.entitiesToHit.add(near);
+                            }
+                        }
+                    }
+                }
+
+                public void onUpdate() {
+                    if (!this.entitiesToHit.isEmpty()) {
+                        this.speed = (double)1.0F;
+                        EntityLivingBase cur = this.entitiesToHit.get(this.curIndex);
+                        if ((double)this.func_70032_d(cur) < (double)0.5F) {
+                            ++this.curIndex;
+                            return;
+                        }
+                        Vec3d dir = cur.func_174791_d()
+                            .func_178788_d(this.func_174791_d()).func_72432_b();
+                        this.field_70159_w = dir.field_72450_a * this.speed;
+                        this.field_70181_x = dir.field_72448_b * this.speed;
+                        this.field_70179_y = dir.field_72449_c * this.speed;
+                    }
+                }
+            }
+        "#;
+        let impact = projectile_impact_profile(source).expect("source projectile impact profile");
+        assert!((impact.area_radius.expect("chain radius") - 15.0).abs() < 0.001);
+        assert!(impact.accumulate_pierced_targets);
+        assert!(!impact.block_impact_only);
+        assert_eq!(impact.excluded_entity_class.as_deref(), Some("EntityImmaterial"));
+    }
+}

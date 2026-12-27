@@ -4333,6 +4333,32 @@ mod projectile_launcher_profile_tests {
         assert!((mk2_impact.area_radius.unwrap() - 15.0).abs() < 0.001);
 
         let mk2_return = compiled_projectile_return_profile(&trident_mk2).unwrap();
+        assert!(mk2_impact.accumulate_pierced_targets,
+            "compiled MK2 impact and tick hooks form a sequential homing chain");
+        assert!(!mk2_impact.block_impact_only);
+        assert_eq!(mk2_impact.excluded_entity_class.as_deref(), Some("EntityImmaterial"));
+        let mut mk2_chain_impact = mk2_impact.clone();
+        mk2_chain_impact.return_behavior = Some(mk2_return.clone());
+        let mk2_chain_projectile = ProjectileRecord {
+            id: "infinity_trident_mk2_projectile".into(),
+            class_name: "EntityInfinityTridentMK2".into(),
+            source_path: "EntityInfinityTridentMK2.class".into(),
+            bound_item: Some("infinity_trident_mk2".into()),
+            bound_items: vec!["infinity_trident_mk2".into()],
+            primary_bound_items: vec!["infinity_trident_mk2".into()],
+            is_arrow: false,
+            is_fireball: false,
+            impact: Some(mk2_chain_impact),
+        };
+        let mk2_chain_java = generate_projectile_java("com.example", &mk2_chain_projectile);
+        assert!(mk2_chain_java.contains("modportChainTargets"));
+        assert!(mk2_chain_java.contains("tickSequentialChain()"));
+        assert!(mk2_chain_java.contains("distanceTo(this) < 0.5D"));
+        assert!(mk2_chain_java.contains("scale(1.0D)"));
+        assert!(mk2_chain_java.contains("ConvertedEntityImmaterial"));
+        assert!(!mk2_chain_java.contains("targets.size() - 1"),
+            "the MK2 chain must not damage the entire radius as an immediate AOE");
+
         assert_eq!(mk2_return.item_lock_tag, "empty_data");
         assert_eq!(mk2_return.essence_tag, None);
         assert!((mk2_return.return_distance - 3.5).abs() < 0.001);

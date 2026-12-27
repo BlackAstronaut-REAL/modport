@@ -902,6 +902,15 @@ pub(super) fn generate_tool_projectile_launcher_java_with_classes(
 pub(super) fn generate_projectile_return_methods(projectile: &ProjectileRecord) -> String {
     let Some(profile) = projectile.impact.as_ref()
         .and_then(|impact| impact.return_behavior.as_ref()) else { return String::new(); };
+    let has_sequential_chain = projectile.impact.as_ref().is_some_and(|impact| {
+        impact.accumulate_pierced_targets && !impact.block_impact_only
+            && impact.area_radius.is_some()
+    });
+    let chain_tick_call = if has_sequential_chain {
+        "        if (!this.level().isClientSide() && !this.modportReturning) this.tickSequentialChain();\n"
+    } else {
+        ""
+    };
     let mut items = projectile.bound_items.clone();
     if items.is_empty() {
         if let Some(item) = projectile.bound_item.as_ref() { items.push(item.clone()); }
@@ -1000,7 +1009,7 @@ pub(super) fn generate_projectile_return_methods(projectile: &ProjectileRecord) 
     public void tick() {{
         if (!this.level().isClientSide() && this.modportReturning) tickReturning();
         super.tick();
-        if (!this.level().isClientSide()) {{
+{chain_tick_call}        if (!this.level().isClientSide()) {{
             if (!this.modportReturning && this.tickCount > {timeout}) beginReturning();
             else if (this.modportReturning && this.getOwner() instanceof Player player
                 && player.isAlive()
@@ -1012,7 +1021,8 @@ pub(super) fn generate_projectile_return_methods(projectile: &ProjectileRecord) 
         initial_speed=profile.initial_speed, max_speed=profile.maximum_speed,
         increment=profile.speed_increment, distance=profile.return_distance,
         timeout=profile.flight_timeout_ticks, tag=tag, save_essence=save_essence,
-        item_cases=item_cases, default_item=default_item, essence_methods=essence_methods
+        item_cases=item_cases, default_item=default_item, essence_methods=essence_methods,
+        chain_tick_call=chain_tick_call
     )
 }
 
@@ -1129,6 +1139,14 @@ pub(super) fn generate_projectile_impact_methods(projectile: &ProjectileRecord) 
         format!("candidate -> candidate != attacker && !(candidate instanceof Converted{})",
             java_type_identifier(class_name))
     }).unwrap_or_else(|| "candidate -> candidate != attacker".to_owned());
+    let sequential_chain = profile.accumulate_pierced_targets
+        && !profile.block_impact_only && profile.area_radius.is_some();
+    let chain_target_filter = profile.excluded_entity_class.as_ref().map(|class_name| {
+        format!(
+            "candidate -> candidate != attacker && !candidate.getClass().getSimpleName().equals({})",
+            java_string_literal(&format!("Converted{}", java_type_identifier(class_name)))
+        )
+    }).unwrap_or_else(|| "candidate -> candidate != attacker".to_owned());
     let on_hit = if profile.block_impact_only && profile.accumulate_pierced_targets {
         r#"    private final java.util.Map<java.util.UUID, LivingEntity> modportPiercedTargets =
         new java.util.LinkedHashMap<>();
@@ -1164,6 +1182,84 @@ pub(super) fn generate_projectile_impact_methods(projectile: &ProjectileRecord) 
         }
     }
 "#.to_owned()
+    } else if sequential_chain {
+        let radius = profile.area_radius.unwrap_or(0.0);
+        format!(r#"    private final java.util.List<LivingEntity> modportChainTargets =
+        new java.util.ArrayList<>();
+    private int modportChainIndex = 0;
+    private boolean modportChainStarted = false;
+
+    private LivingEntity modportCurrentChainTarget() {{
+        while (this.modportChainIndex < this.modportChainTargets.size()) {{
+            LivingEntity target = this.modportChainTargets.get(this.modportChainIndex);
+            if (target != null && target.isAlive() && !target.isRemoved()) return target;
+            this.modportChainIndex++;
+        }}
+        return null;
+    }}
+
+    private void tickSequentialChain() {{
+        if (!this.modportChainStarted) return;
+        LivingEntity target = this.modportCurrentChainTarget();
+        if (target == null) {{
+            {finish}
+            return;
+        }}
+        if (target.distanceTo(this) < 0.5D) {{
+            this.modportChainIndex++;
+            if (this.modportCurrentChainTarget() == null) {finish}
+            return;
+        }}
+        var direction = target.position()
+            .add(0.0D, target.getBbHeight() / 2.2D, 0.0D)
+            .subtract(this.position()).normalize();
+        this.setDeltaMovement(direction.scale(1.0D));
+        this.setNoGravity(true);
+        this.hasImpulse = true;
+    }}
+
+    @Override
+    protected void onHit(HitResult result) {{
+        super.onHit(result);
+        if (this.level().isClientSide()) return;
+        if (!(this.getOwner() instanceof LivingEntity attacker)) {{
+            {finish}
+            return;
+        }}
+        if (result instanceof EntityHitResult entityHit
+            && entityHit.getEntity() instanceof LivingEntity target) {{
+            if (target == attacker) {{
+                if (this.modportChainStarted) {finish}
+                return;
+            }}
+            if (!this.modportChainStarted) {{
+                applyImpactRules(attacker, target, 0);
+{area_effect_calls}                this.modportChainTargets.addAll(this.level().getEntitiesOfClass(
+                    LivingEntity.class,
+                    new AABB(this.position(), this.position()).inflate({radius}D),
+                    {chain_target_filter}
+                ));
+                this.modportChainStarted = true;
+                return;
+            }}
+            LivingEntity current = this.modportCurrentChainTarget();
+            if (current != null && current.getUUID().equals(target.getUUID())) {{
+                applyImpactRules(attacker, current, 0);
+{area_effect_calls}                this.modportChainIndex++;
+                if (this.modportCurrentChainTarget() == null) {finish}
+            }}
+            return;
+        }}
+        if (result instanceof net.minecraft.world.phys.BlockHitResult) {{
+            {finish}
+        }}
+    }}
+"#,
+            finish=finish,
+            radius=radius,
+            area_effect_calls=area_effect_calls,
+            chain_target_filter=chain_target_filter,
+        )
     } else if let Some(radius) = profile.area_radius {
         format!(r#"    @Override
     protected void onHit(HitResult result) {{
@@ -1285,7 +1381,12 @@ pub(super) fn generate_projectile_split_methods(
     let Some(profile) = projectile.impact.as_ref() else { return String::new(); };
     let split = profile.split_behavior.as_ref();
     let child_spawns = &profile.child_spawns;
-    if split.is_none() && child_spawns.is_empty() { return String::new(); }
+    let sequential_chain_tick = profile.accumulate_pierced_targets
+        && !profile.block_impact_only && profile.area_radius.is_some()
+        && profile.return_behavior.is_none();
+    if split.is_none() && child_spawns.is_empty() && !sequential_chain_tick {
+        return String::new();
+    }
 
     let mut child_spawn_calls = String::new();
     for (spawn_index, child_spawn) in child_spawns.iter().enumerate() {
@@ -1356,8 +1457,9 @@ pub(super) fn generate_projectile_split_methods(
     }).unwrap_or_default();
 
     format!(
-        "{split_setter}    @Override\n    public void tick() {{\n        super.tick();\n        if (this.level().isClientSide() || this.isRemoved()) return;\n{child_spawn_calls}{split_body}    }}\n\n",
+        "{split_setter}    @Override\n    public void tick() {{\n        super.tick();\n        if (this.level().isClientSide() || this.isRemoved()) return;\n{chain_tick_call}{child_spawn_calls}{split_body}    }}\n\n",
         split_setter=split_setter,
+        chain_tick_call=if sequential_chain_tick { "        this.tickSequentialChain();\n" } else { "" },
         child_spawn_calls=child_spawn_calls,
         split_body=split_body
     )
