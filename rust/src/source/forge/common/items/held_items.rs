@@ -46,9 +46,25 @@ pub struct LegacyUseTickPlan {
     pub interval_ticks: Option<u32>,
 }
 
-/// A single unambiguous projectile launch that must be retained by a held-item wrapper.
+/// One mode-selected projectile variant retained by a held-item wrapper.
+#[derive(Debug, Clone)]
+pub struct LegacyHeldProjectileVariant {
+    pub mode_value: i32,
+    pub projectile_registry_name: String,
+    pub generated_projectile_class: String,
+    pub shot_count: u32,
+    pub pitch_offset: f32,
+    pub velocity: f32,
+    pub inaccuracy: f32,
+}
+
+/// Projectile launch behavior retained by a held-item wrapper.
 #[derive(Debug, Clone)]
 pub struct LegacyHeldProjectileUse {
+    /// Set when the launch is selected by a legacy integer NBT mode.
+    pub mode_tag: Option<String>,
+    /// Empty for one direct launch; populated for mode-selected launches.
+    pub variants: Vec<LegacyHeldProjectileVariant>,
     pub projectile_registry_name: String,
     pub generated_projectile_class: String,
     pub shot_count: u32,
@@ -3170,10 +3186,16 @@ pub fn generate_held_item_java_with_projectile(
         }
     }
     if let Some(projectile) = projectile_use {
-        imports.push_str(&format!(
-            "import {package}.entity.{};\n",
-            projectile.generated_projectile_class
-        ));
+        let classes = if projectile.variants.is_empty() {
+            BTreeSet::from([projectile.generated_projectile_class.clone()])
+        } else {
+            projectile.variants.iter()
+                .map(|variant| variant.generated_projectile_class.clone())
+                .collect::<BTreeSet<_>>()
+        };
+        for class_name in classes {
+            imports.push_str(&format!("import {package}.entity.{class_name};\n"));
+        }
     }
     if plan.effect_field.is_some()
         || plan.release_using.as_ref().is_some_and(|release| release.effect_field.is_some())
@@ -3205,7 +3227,8 @@ pub fn generate_held_item_java_with_projectile(
     }
     if dynamic_lore_tag.is_some() || plan.use_integer_mode_tag.is_some()
         || plan.inventory_tick.is_some() || plan.held_state_tick.is_some()
-        || plan.stack_cooldown_millis.is_some() || plan.stack_cooldown_mode.is_some() {
+        || plan.stack_cooldown_millis.is_some() || plan.stack_cooldown_mode.is_some()
+        || projectile_use.as_ref().is_some_and(|projectile| projectile.mode_tag.is_some()) {
         imports.push_str("import net.minecraft.core.component.DataComponents;\nimport net.minecraft.nbt.CompoundTag;\nimport net.minecraft.world.item.component.CustomData;\nimport net.minecraft.world.item.component.CustomModelData;\n");
     }
     if plan.use_damage_amount > 0
@@ -3373,17 +3396,51 @@ pub fn generate_held_item_java_with_projectile(
             java_field_name(field, "EFFECT"), plan.effect_duration_ticks, plan.effect_amplifier
         )).unwrap_or_default();
         let projectile_use_call = projectile_use.map(|projectile| {
-            let projectile_class = &projectile.generated_projectile_class;
-            let projectile_field = projectile_field_name(&projectile.projectile_registry_name);
-            format!(
-                "            for (int shotIndex = 0; shotIndex < {shot_count}; shotIndex++) {{\n                {projectile_class} projectile = new {projectile_class}(\n                    ModEntities.{projectile_field}.get(), player, level\n                );\n                projectile.shootFromRotation(\n                    player, player.getXRot(), player.getYRot(), {pitch_offset}F, {velocity}F, {inaccuracy}F\n                );\n                projectile.setDeltaMovement(projectile.getDeltaMovement().add(player.getDeltaMovement()));\n                projectile.hasImpulse = true;\n                level.addFreshEntity(projectile);\n            }}\n",
-                shot_count=projectile.shot_count.max(1),
-                projectile_class=projectile_class,
-                projectile_field=projectile_field,
-                pitch_offset=format!("{:?}", projectile.pitch_offset),
-                velocity=format!("{:?}", projectile.velocity),
-                inaccuracy=format!("{:?}", projectile.inaccuracy),
-            )
+            let launch_body = |projectile_class: &str, projectile_id: &str,
+                               shot_count: u32, pitch_offset: f32,
+                               velocity: f32, inaccuracy: f32| {
+                let projectile_field = projectile_field_name(projectile_id);
+                format!(
+                    "                    for (int shotIndex = 0; shotIndex < {shot_count}; shotIndex++) {{\\n                        {projectile_class} projectile = new {projectile_class}(\\n                            ModEntities.{projectile_field}.get(), player, level\\n                        );\\n                        projectile.shootFromRotation(\\n                            player, player.getXRot(), player.getYRot(), {pitch_offset}F, {velocity}F, {inaccuracy}F\\n                        );\\n                        projectile.setDeltaMovement(projectile.getDeltaMovement().add(player.getDeltaMovement()));\\n                        projectile.hasImpulse = true;\\n                        level.addFreshEntity(projectile);\\n                    }}\\n",
+                    shot_count=shot_count.max(1),
+                    projectile_class=projectile_class,
+                    projectile_field=projectile_field,
+                    pitch_offset=format!("{:?}", pitch_offset),
+                    velocity=format!("{:?}", velocity),
+                    inaccuracy=format!("{:?}", inaccuracy),
+                )
+            };
+            if let Some(tag) = projectile.mode_tag.as_deref()
+                .filter(|_| !projectile.variants.is_empty()) {
+                let cases = projectile.variants.iter().map(|variant| {
+                    format!(
+                        "                case {} -> {{\\n{}                }}\\n",
+                        variant.mode_value,
+                        launch_body(
+                            &variant.generated_projectile_class,
+                            &variant.projectile_registry_name,
+                            variant.shot_count,
+                            variant.pitch_offset,
+                            variant.velocity,
+                            variant.inaccuracy
+                        )
+                    )
+                }).collect::<String>();
+                format!(
+                    "            CompoundTag projectileModeData = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();\\n            switch (projectileModeData.getInt({})) {{\\n{}                default -> {{}}\\n            }}\\n",
+                    java_string(tag), cases
+                )
+            } else {
+                launch_body(
+                    &projectile.generated_projectile_class,
+                    &projectile.projectile_registry_name,
+                    projectile.shot_count,
+                    projectile.pitch_offset,
+                    projectile.velocity,
+                    projectile.inaccuracy
+                ).replace("                    for (", "            for (")
+                    .replace("                        ", "                ")
+            }
         }).unwrap_or_default();
         let has_custom_state = plan.use_toggle_boolean_tag.is_some()
             || plan.use_integer_mode_tag.is_some()
@@ -4045,6 +4102,65 @@ mod tests {
         ));
         assert!(generated.contains("level.addFreshEntity(projectile);"));
         assert!(generated.contains("customData.putLong(\"lastUse\", System.currentTimeMillis())"));
+    }
+
+    #[test]
+    fn generates_mode_selected_projectile_launches_with_variant_volley_counts() {
+        let source = r#"
+            public class ItemModeBow extends ItemCooldown {
+                public ActionResult<ItemStack> onItemRightClick(World world, EntityPlayer player, EnumHand hand) {
+                    ItemStack stack = player.getHeldItem(hand);
+                    if (!this.showDurabilityBar(stack)) {
+                        stack.getTagCompound().setLong("lastUse", System.currentTimeMillis());
+                    }
+                    return super.onItemRightClick(world, player, hand);
+                }
+                protected int getCooldown() { return 500; }
+            }
+        "#;
+        let plan = source_held_plan(
+            "mode_bow", "ItemModeBow", source, &BTreeSet::new()
+        ).expect("cooldown held-item wrapper");
+        let projectile = LegacyHeldProjectileUse {
+            mode_tag: Some("elements_data".to_owned()),
+            variants: vec![
+                LegacyHeldProjectileVariant {
+                    mode_value: 0,
+                    projectile_registry_name: "elementium_air".to_owned(),
+                    generated_projectile_class: "ConvertedProjectileEntityElementiumAir".to_owned(),
+                    shot_count: 1,
+                    pitch_offset: 0.0,
+                    velocity: 4.0,
+                    inaccuracy: 0.0,
+                },
+                LegacyHeldProjectileVariant {
+                    mode_value: 1,
+                    projectile_registry_name: "elementium_water".to_owned(),
+                    generated_projectile_class: "ConvertedProjectileEntityElementiumWater".to_owned(),
+                    shot_count: 8,
+                    pitch_offset: 0.0,
+                    velocity: 2.0,
+                    inaccuracy: 8.0,
+                },
+            ],
+            projectile_registry_name: "elementium_air".to_owned(),
+            generated_projectile_class: "ConvertedProjectileEntityElementiumAir".to_owned(),
+            shot_count: 1,
+            pitch_offset: 0.0,
+            velocity: 4.0,
+            inaccuracy: 0.0,
+        };
+        let generated = generate_held_item_java_with_projectile(
+            "com.example", "HeldItemModeBow", &plan, &[], Some(&projectile)
+        );
+        assert!(generated.contains("import com.example.entity.ConvertedProjectileEntityElementiumAir;"));
+        assert!(generated.contains("import com.example.entity.ConvertedProjectileEntityElementiumWater;"));
+        assert!(generated.contains("switch (projectileModeData.getInt(\\"elements_data\\"))"));
+        assert!(generated.contains("case 0 -> {"));
+        assert!(generated.contains("case 1 -> {"));
+        assert!(generated.contains("for (int shotIndex = 0; shotIndex < 8; shotIndex++)"));
+        assert!(generated.contains("ModEntities.PROJECTILE_ELEMENTIUM_WATER.get()"));
+        assert!(generated.contains("player, player.getXRot(), player.getYRot(), 0.0F, 2.0F, 8.0F"));
     }
 
     #[test]

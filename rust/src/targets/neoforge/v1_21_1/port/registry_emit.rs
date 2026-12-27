@@ -6,8 +6,176 @@
 use super::*;
 use crate::conversion::items::stack_size::recover_stack_limit_override;
 
-/// Preserve the normal projectile launcher behavior when a held-item wrapper
-/// would otherwise shadow a single, uniquely linked projectile item.
+/// Parse one mode switch whose direct branches each launch exactly one linked projectile
+/// class. Loops with literal bounds preserve multi-shot variants such as Elementium Water.
+fn source_mode_projectile_variants(
+    item_source: &str,
+    linked: &[&ProjectileRecord],
+) -> Option<(String, Vec<crate::source::forge::common::items::held_items::LegacyHeldProjectileVariant>)> {
+    use crate::source::forge::common::items::held_items::LegacyHeldProjectileVariant;
+
+    let source = crate::source::java::strip_java_comments(item_source);
+    let switch_pattern = regex::Regex::new(r"(?is)\\bswitch\\s*\\(").ok()?;
+    let mode_pattern = regex::Regex::new(
+        r#"(?is)(?:func_74762_e|getInteger|getInt)\\s*\\(\\s*"([^"]+)"\\s*\\)"#
+    ).ok()?;
+    let case_pattern = regex::Regex::new(r"(?is)\\bcase\\s+(-?\\d+)\\s*:").ok()?;
+    let mut selected = None;
+
+    for switch_match in switch_pattern.find_iter(&source) {
+        let expression_open = switch_match.end().checked_sub(1)?;
+        let (expression, expression_end) =
+            crate::source::java::extract_balanced(&source, expression_open, '(', ')').ok()?;
+        let Some(mode_tag) = mode_pattern.captures(&expression)
+            .and_then(|capture| capture.get(1)).map(|capture| capture.as_str().to_owned())
+        else { continue; };
+        let body_open = expression_end
+            + source[expression_end..].find('{')?;
+        let (switch_body, _) =
+            crate::source::java::extract_balanced(&source, body_open, '{', '}').ok()?;
+        let labels = case_pattern.captures_iter(&switch_body)
+            .filter_map(|capture| {
+                Some((
+                    capture.get(0)?.start(),
+                    capture.get(0)?.end(),
+                    capture.get(1)?.as_str().parse::<i32>().ok()?,
+                ))
+            }).collect::<Vec<_>>();
+        if labels.is_empty() { continue; }
+
+        let mut variants = Vec::new();
+        let mut used_ids = BTreeSet::new();
+        let mut seen_modes = BTreeSet::new();
+        let mut unsupported_branch = false;
+        for (index, (_, label_end, mode_value)) in labels.iter().enumerate() {
+            if !seen_modes.insert(*mode_value) {
+                unsupported_branch = true;
+                break;
+            }
+            let branch_end = labels.get(index + 1).map(|label| label.0)
+                .unwrap_or(switch_body.len());
+            let branch = &switch_body[*label_end..branch_end];
+            let matched = linked.iter().filter(|projectile| {
+                let simple = projectile.class_name.rsplit(['/', '.']).next()
+                    .unwrap_or(&projectile.class_name);
+                regex::Regex::new(&format!(
+                    r"(?is)\\bnew\\s+{}\\s*\\(",
+                    regex::escape(simple)
+                )).is_ok_and(|pattern| pattern.is_match(branch))
+            }).copied().collect::<Vec<_>>();
+            if matched.is_empty() { continue; }
+            if matched.len() != 1 || matched[0].is_fireball {
+                unsupported_branch = true;
+                break;
+            }
+            let projectile = matched[0];
+            let simple = projectile.class_name.rsplit(['/', '.']).next()
+                .unwrap_or(&projectile.class_name);
+            let constructor = regex::Regex::new(&format!(
+                r"(?is)\\bnew\\s+{}\\s*\\(",
+                regex::escape(simple)
+            )).ok()?;
+            let constructor_count = constructor.find_iter(branch).count();
+            if constructor_count == 0 { continue; }
+            let variable = regex::Regex::new(&format!(
+                r"(?is)\\b([A-Za-z_$][A-Za-z0-9_$]*)\\s*=\\s*new\\s+{}\\s*\\(",
+                regex::escape(simple)
+            )).ok()?.captures(branch)
+                .and_then(|capture| capture.get(1)).map(|capture| capture.as_str().to_owned());
+            let Some(variable) = variable else {
+                unsupported_branch = true;
+                break;
+            };
+            let shoot_pattern = regex::Regex::new(&format!(
+                r"(?is)\\b{}\\s*\\.\\s*(?:func_184538_a|shootFromRotation)\\s*\\(",
+                regex::escape(&variable)
+            )).ok()?;
+            let shoot_matches = shoot_pattern.find_iter(branch).collect::<Vec<_>>();
+            if shoot_matches.len() != 1 {
+                unsupported_branch = true;
+                break;
+            }
+            let shoot_open = shoot_matches[0].end().checked_sub(1)?;
+            let (arguments, _) =
+                crate::source::java::extract_balanced(branch, shoot_open, '(', ')').ok()?;
+            let args = crate::source::java::split_top_level(&arguments, ',');
+            if args.len() < 6 {
+                unsupported_branch = true;
+                break;
+            }
+            let parse_float = |value: &str| {
+                value.trim().trim_end_matches(|ch: char| {
+                    matches!(ch, 'f' | 'F' | 'd' | 'D')
+                }).parse::<f32>().ok()
+                    .filter(|number| number.is_finite() && number.abs() <= 1024.0)
+            };
+            let Some(pitch_offset) = parse_float(&args[3]) else {
+                unsupported_branch = true;
+                break;
+            };
+            let Some(velocity) = parse_float(&args[4]) else {
+                unsupported_branch = true;
+                break;
+            };
+            let Some(inaccuracy) = parse_float(&args[5]) else {
+                unsupported_branch = true;
+                break;
+            };
+
+            let loop_pattern = regex::Regex::new(
+                r"(?is)\\bfor\\s*\\(\\s*(?:int|var)\\s+[A-Za-z_$][A-Za-z0-9_$]*\\s*=\\s*0\\s*;\\s*[A-Za-z_$][A-Za-z0-9_$]*\\s*<\\s*(\\d+)"
+            ).ok()?;
+            let loops = loop_pattern.captures_iter(branch).collect::<Vec<_>>();
+            let shot_count = if loops.len() == 1 {
+                if constructor_count != 1 {
+                    unsupported_branch = true;
+                    break;
+                }
+                loops[0].get(1).and_then(|value| value.as_str().parse::<u32>().ok())
+                    .filter(|count| (1..=128).contains(count))
+            } else if loops.is_empty() {
+                u32::try_from(constructor_count).ok().filter(|count| (1..=128).contains(count))
+            } else {
+                None
+            };
+            let Some(shot_count) = shot_count else {
+                unsupported_branch = true;
+                break;
+            };
+
+            if !used_ids.insert(projectile.id.clone()) {
+                unsupported_branch = true;
+                break;
+            }
+            variants.push(LegacyHeldProjectileVariant {
+                mode_value: *mode_value,
+                projectile_registry_name: projectile.id.clone(),
+                generated_projectile_class: super::projectile_emit::generated_projectile_class(projectile),
+                shot_count,
+                pitch_offset,
+                velocity,
+                inaccuracy,
+            });
+        }
+        if unsupported_branch || variants.is_empty() {
+            continue;
+        }
+        let all_linked = linked.iter().map(|projectile| projectile.id.clone())
+            .collect::<BTreeSet<_>>();
+        if used_ids != all_linked {
+            continue;
+        }
+        variants.sort_by_key(|variant| variant.mode_value);
+        if selected.is_some() {
+            return None;
+        }
+        selected = Some((mode_tag, variants));
+    }
+    selected
+}
+
+/// Preserve uniquely linked single launches, or recover an explicit integer-mode switch
+/// when every linked projectile appears in exactly one literal case branch.
 fn held_projectile_use_for_item(
     item_id: &str,
     item_source: &str,
@@ -16,18 +184,33 @@ fn held_projectile_use_for_item(
     projectiles: &[ProjectileRecord],
     class_files: &BTreeMap<String, PathBuf>,
 ) -> Option<crate::source::forge::common::items::held_items::LegacyHeldProjectileUse> {
-    let mut linked = projectiles.iter().filter(|projectile| {
+    use crate::source::forge::common::items::held_items::LegacyHeldProjectileUse;
+
+    let linked = projectiles.iter().filter(|projectile| {
         projectile.bound_items.iter().any(|bound| bound == item_id)
             || projectile.bound_item.as_deref() == Some(item_id)
-    });
-    let projectile = linked.next()?;
-    // Mode-switching bows (such as Elementium Bow) can have several projectiles.
-    // Do not guess one projectile and silently erase the other modes.
-    if linked.next().is_some()
-        || linked_projectile_id != Some(projectile.id.as_str())
-        || projectile.is_fireball
-    {
+    }).collect::<Vec<_>>();
+    let primary = linked.iter().find(|projectile| {
+        linked_projectile_id == Some(projectile.id.as_str())
+    }).copied()?;
+    if linked.is_empty() || linked.iter().any(|projectile| projectile.is_fireball) {
         return None;
+    }
+
+    if linked.len() > 1 {
+        let (mode_tag, variants) =
+            source_mode_projectile_variants(item_source, &linked)?;
+        let first = variants.first()?;
+        return Some(LegacyHeldProjectileUse {
+            mode_tag: Some(mode_tag),
+            variants,
+            projectile_registry_name: first.projectile_registry_name.clone(),
+            generated_projectile_class: first.generated_projectile_class.clone(),
+            shot_count: first.shot_count,
+            pitch_offset: first.pitch_offset,
+            velocity: first.velocity,
+            inaccuracy: first.inaccuracy,
+        });
     }
 
     let source_profile =
@@ -39,10 +222,11 @@ fn held_projectile_use_for_item(
     } else {
         source_profile
     };
-
-    Some(crate::source::forge::common::items::held_items::LegacyHeldProjectileUse {
-        projectile_registry_name: projectile.id.clone(),
-        generated_projectile_class: super::projectile_emit::generated_projectile_class(projectile),
+    Some(LegacyHeldProjectileUse {
+        mode_tag: None,
+        variants: Vec::new(),
+        projectile_registry_name: primary.id.clone(),
+        generated_projectile_class: super::projectile_emit::generated_projectile_class(primary),
         shot_count: profile.shot_count.max(1),
         pitch_offset: profile.pitch_offset,
         velocity: profile.velocity,
@@ -845,6 +1029,8 @@ mod held_projectile_use_tests {
             "astral_bow", source, "ItemAstralBow", Some("astral_shot"),
             &projectiles, &BTreeMap::new()
         ).expect("one linked projectile should be preserved");
+        assert_eq!(resolved.mode_tag, None);
+        assert!(resolved.variants.is_empty());
         assert_eq!(resolved.projectile_registry_name, "astral_shot");
         assert_eq!(resolved.generated_projectile_class, "ConvertedProjectileEntityAstralShot");
         assert_eq!(resolved.shot_count, 1);
@@ -854,14 +1040,52 @@ mod held_projectile_use_tests {
     }
 
     #[test]
-    fn refuses_to_guess_for_multi_projectile_mode_bows() {
+    fn resolves_elementium_bow_integer_mode_projectiles_and_eight_shot_water_volley() {
         let projectiles = vec![
             projectile("elementium_air", "EntityElementiumAir", "elementium_bow"),
             projectile("elementium_water", "EntityElementiumWater", "elementium_bow"),
         ];
-        assert!(held_projectile_use_for_item(
-            "elementium_bow", "class ItemElementiumBow {}", "ItemElementiumBow",
-            Some("elementium_air"), &projectiles, &BTreeMap::new()
-        ).is_none());
+        let source = r#"
+            public class ItemElementiumBow extends ItemCooldown implements IModeSelect {
+                public ActionResult<ItemStack> onItemRightClick(World world, EntityPlayer player, EnumHand hand) {
+                    ItemStack stack = player.getHeldItem(hand);
+                    if (!this.showDurabilityBar(stack)) {
+                        switch (stack.getTagCompound().getInteger("elements_data")) {
+                            case 0:
+                                EntityElementiumAir air = new EntityElementiumAir(world, player);
+                                air.setThrower(player);
+                                air.func_184538_a(player, player.rotationPitch, player.rotationYaw, 0.0F, 4.0F, 0.0F);
+                                world.spawnEntity(air);
+                                break;
+                            case 1:
+                                for (int shot = 0; shot < 8; ++shot) {
+                                    EntityElementiumWater water = new EntityElementiumWater(world, player);
+                                    water.setThrower(player);
+                                    water.func_184538_a(player, player.rotationPitch, player.rotationYaw, 0.0F, 2.0F, 8.0F);
+                                    world.spawnEntity(water);
+                                }
+                                break;
+                        }
+                        stack.getTagCompound().setLong("lastUse", System.currentTimeMillis());
+                    }
+                    return super.onItemRightClick(world, player, hand);
+                }
+            }
+        "#;
+        let resolved = held_projectile_use_for_item(
+            "elementium_bow", source, "ItemElementiumBow", Some("elementium_air"),
+            &projectiles, &BTreeMap::new()
+        ).expect("integer-mode projectile switch should be preserved");
+        assert_eq!(resolved.mode_tag.as_deref(), Some("elements_data"));
+        assert_eq!(resolved.variants.len(), 2);
+        assert_eq!(resolved.variants[0].mode_value, 0);
+        assert_eq!(resolved.variants[0].projectile_registry_name, "elementium_air");
+        assert_eq!(resolved.variants[0].velocity, 4.0);
+        assert_eq!(resolved.variants[1].mode_value, 1);
+        assert_eq!(resolved.variants[1].projectile_registry_name, "elementium_water");
+        assert_eq!(resolved.variants[1].shot_count, 8);
+        assert_eq!(resolved.variants[1].velocity, 2.0);
+        assert_eq!(resolved.variants[1].inaccuracy, 8.0);
     }
+
 }
