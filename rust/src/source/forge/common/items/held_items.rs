@@ -4873,7 +4873,7 @@ mod tests {
                     player.setActiveHand(hand);
                     return ActionResult.SUCCESS;
                 }
-                public int getMaxItemUseDuration(ItemStack stack) { return 72_000; }
+                public int getMaxItemUseDuration(ItemStack stack) { return 72000; }
                 public void onUsingTick(ItemStack stack, EntityLivingBase entity, int count) {
                     entity.addPotionEffect(new PotionEffect(PotionInit.UNLEASHING, 40, 1));
                 }
@@ -4907,7 +4907,7 @@ mod tests {
     fn converts_using_tick_modulo_guard_from_elapsed_to_remaining_duration() {
         let source = r#"
             public class ItemTickCadence extends Item {
-                public int getMaxItemUseDuration(ItemStack stack) { return 72_000; }
+                public int getMaxItemUseDuration(ItemStack stack) { return 72000; }
                 public void onUsingTick(ItemStack stack, EntityLivingBase entity, int elapsed) {
                     if (elapsed % 5 == 0) {
                         entity.addPotionEffect(new PotionEffect(PotionInit.UNLEASHING, 20, 0));
