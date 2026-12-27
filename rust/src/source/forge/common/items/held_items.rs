@@ -35,6 +35,15 @@ pub struct LegacyUseReleasePlan {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct LegacyUseTickPlan {
+    pub effect_field: String,
+    pub effect_duration_ticks: u32,
+    pub effect_amplifier: u32,
+    /// Optional cadence expressed in elapsed use ticks (legacy callback count).
+    pub interval_ticks: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct LegacyHeldItemPlan {
     pub registry_name: String,
     pub source_class: String,
@@ -57,6 +66,8 @@ pub struct LegacyHeldItemPlan {
     pub use_starts_active_use: bool,
     /// Straight-line early-release effects and fixed stack consumption.
     pub release_using: Option<LegacyUseReleasePlan>,
+    /// A source-recovered held-use tick effect with an elapsed-count cadence.
+    pub use_tick: Option<LegacyUseTickPlan>,
     /// A conservative recovered Item#canContinueUsing predicate.
     pub can_continue_using: Option<String>,
     pub cooldown_ticks: u32,
@@ -622,6 +633,81 @@ fn source_item_release_behavior(
         effect_amplifier,
         consumes_item,
         consume_count,
+    })
+}
+
+fn source_item_use_tick_behavior(
+    source: &str,
+    effect_fields: &BTreeSet<String>,
+) -> Option<LegacyUseTickPlan> {
+    let signature = Regex::new(
+        r"(?is)\bvoid\s+onUsingTick\s*\(\s*(?:[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*)*ItemStack\s+[A-Za-z_$][A-Za-z0-9_$]*\s*,\s*(?:[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*)*(?:EntityLivingBase|EntityPlayer)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*int\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\)"
+    ).ok()?;
+    let parameters = signature.captures(source)?;
+    let entity_name = parameters.get(1)?.as_str();
+    let count_name = parameters.get(2)?.as_str();
+    let body = declared_method_body(source, "onUsingTick")?;
+
+    let effect_pattern = Regex::new(&format!(
+        r"(?is)\b{}\s*\.\s*(?:addPotionEffect|func_70690_d)\s*\(\s*new\s+PotionEffect\s*\(\s*PotionInit\s*\.\s*([A-Z0-9_]+)\s*,\s*(\d+)(?:\s*,\s*(\d+))?\s*\)\s*\)\s*;?",
+        regex::escape(entity_name)
+    )).ok()?;
+    let effects = effect_pattern.captures_iter(&body).collect::<Vec<_>>();
+    if effects.len() != 1 {
+        return None;
+    }
+    let effect = effects.first()?;
+    let effect_field = effect.get(1)?.as_str().to_owned();
+    if !effect_fields.contains(&effect_field) {
+        return None;
+    }
+    let effect_duration_ticks = effect.get(2)?.as_str().parse::<u32>().ok()
+        .filter(|value| (1..=72_000).contains(value))?;
+    let effect_amplifier = effect.get(3)
+        .and_then(|value| value.as_str().parse::<u32>().ok())
+        .unwrap_or(0);
+    if effect_amplifier > 255 {
+        return None;
+    }
+
+    // Removing the single supported effect must leave either no code (every
+    // held-use tick) or one empty modulo guard. Any other branch/side effect
+    // is rejected so the callback cannot become unconditional by accident.
+    let remainder = effect_pattern.replace_all(&body, "");
+    let compact = remainder.chars()
+        .filter(|character| !character.is_whitespace())
+        .collect::<String>();
+    let interval_ticks = if compact.is_empty() {
+        None
+    } else {
+        let escaped_count = regex::escape(count_name);
+        let forward = Regex::new(&format!(
+            r"(?is)^if\(\(?{escaped_count}%(\d+)\)?==0\)\{{\}}$"
+        )).ok()?;
+        let reversed = Regex::new(&format!(
+            r"(?is)^if\(0==\(?{escaped_count}%(\d+)\)?\)\{{\}}$"
+        )).ok()?;
+        let forward_inline = Regex::new(&format!(
+            r"(?is)^if\(\(?{escaped_count}%(\d+)\)?==0\)$"
+        )).ok()?;
+        let reversed_inline = Regex::new(&format!(
+            r"(?is)^if\(0==\(?{escaped_count}%(\d+)\)?\)$"
+        )).ok()?;
+        let interval = forward.captures(&compact)
+            .or_else(|| reversed.captures(&compact))
+            .or_else(|| forward_inline.captures(&compact))
+            .or_else(|| reversed_inline.captures(&compact))
+            .and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<u32>().ok())
+            .filter(|value| (1..=72_000).contains(value))?;
+        Some(interval)
+    };
+
+    Some(LegacyUseTickPlan {
+        effect_field,
+        effect_duration_ticks,
+        effect_amplifier,
+        interval_ticks,
     })
 }
 
@@ -1221,6 +1307,7 @@ fn source_held_plan_with_blocks(
     let use_duration_ticks = source_item_use_duration(&source);
     let can_continue_using = source_item_continue_use_behavior(&source);
     let release_using = source_item_release_behavior(&source, effect_fields);
+    let use_tick = source_item_use_tick_behavior(&source, effect_fields);
     let use_body = expanded_method_body(&source, &["func_77659_a", "onItemRightClick", "use"])
         .unwrap_or_default();
     let mode_use_body = ["func_77659_a", "onItemRightClick", "use"].iter()
@@ -1356,7 +1443,7 @@ fn source_held_plan_with_blocks(
                 || stack_cooldown_mode.is_some()
         )) || use_animation.is_some() || use_duration_ticks.is_some()
         || mode_update.is_some() || can_continue_using.is_some()
-        || release_using.is_some();
+        || release_using.is_some() || use_tick.is_some();
     if !has_held_tick && !has_use_behavior {
         return None;
     }
@@ -1415,6 +1502,7 @@ fn source_held_plan_with_blocks(
         use_starts_active_use,
         can_continue_using,
         release_using,
+        use_tick,
         cooldown_ticks: if stack_cooldown_millis.is_some() || stack_cooldown_mode.is_some() {
             0
         } else {
@@ -2530,6 +2618,7 @@ fn compiled_held_plan_with_blocks(
         use_starts_active_use,
         can_continue_using,
         release_using: None,
+        use_tick: None,
         cooldown_ticks,
         stack_cooldown_millis,
         stack_cooldown_mode: None,
@@ -3017,7 +3106,8 @@ pub fn generate_held_item_java(
         imports.push_str("import net.minecraft.sounds.SoundSource;\n");
     }
     if plan.effect_field.is_some()
-        || plan.release_using.as_ref().is_some_and(|release| release.effect_field.is_some()) {
+        || plan.release_using.as_ref().is_some_and(|release| release.effect_field.is_some())
+        || plan.use_tick.is_some() {
         imports.push_str(&format!("import {package}.registry.ModEffects;\n"));
         imports.push_str("import net.minecraft.world.effect.MobEffectInstance;\n");
     }
@@ -3029,7 +3119,8 @@ pub fn generate_held_item_java(
         imports.push_str("import net.minecraft.core.BlockPos;\nimport net.minecraft.world.InteractionResult;\nimport net.minecraft.world.item.context.UseOnContext;\n");
     }
     if plan.finish_effect_field.is_some() || plan.finish_consumes_item || plan.finish_returns_empty
-        || plan.release_using.is_some() || plan.use_duration_ticks.is_some() {
+        || plan.release_using.is_some() || plan.use_tick.is_some()
+        || plan.use_duration_ticks.is_some() {
         imports.push_str("import net.minecraft.world.entity.LivingEntity;\n");
     }
     if plan.use_animation.is_some() {
@@ -3365,6 +3456,25 @@ pub fn generate_held_item_java(
 "#, expression=expression)
     }).unwrap_or_default();
 
+    let use_tick_method = plan.use_tick.as_ref().map(|tick| {
+        let cadence_guard = tick.interval_ticks.map(|interval| format!(
+            "        int elapsedUseTicks = this.getUseDuration(stack, entity) - remainingUseDuration;\n        if (elapsedUseTicks % {interval} != 0) return;\n",
+            interval=interval
+        )).unwrap_or_default();
+        format!(r#"
+    @Override
+    public void onUseTick(Level level, LivingEntity entity, ItemStack stack, int remainingUseDuration) {{
+        if (level.isClientSide()) return;
+{cadence_guard}        entity.addEffect(new MobEffectInstance(ModEffects.{effect}, {duration}, {amplifier}));
+    }}
+"#,
+            cadence_guard=cadence_guard,
+            effect=java_field_name(&tick.effect_field, "EFFECT"),
+            duration=tick.effect_duration_ticks,
+            amplifier=tick.effect_amplifier
+        )
+    }).unwrap_or_default();
+
     let release_effect_call = plan.release_using.as_ref()
         .and_then(|release| release.effect_field.as_deref()
             .filter(|_| release.effect_duration_ticks > 0)
@@ -3511,7 +3621,7 @@ public class {class_name} extends Item implements LegacyHeldItem {{
     public {class_name}(Item.Properties properties) {{
         super(properties);
     }}
-{stack_cooldown_methods}{use_animation_method}{use_duration_method}{can_continue_using_method}{held_method}{use_method}{use_on_block_method}{release_using_method}{finish_using_item_method}{inventory_tick_method}{lore_method}}}
+{stack_cooldown_methods}{use_animation_method}{use_duration_method}{use_tick_method}{can_continue_using_method}{held_method}{use_method}{use_on_block_method}{release_using_method}{finish_using_item_method}{inventory_tick_method}{lore_method}}}
 "#)
 }
 
@@ -4753,6 +4863,89 @@ mod tests {
         assert!(!generated.contains("return stack;"));
     }
 
+
+
+    #[test]
+    fn recovers_source_using_tick_effect_every_tick() {
+        let source = r#"
+            public class ItemTickEffect extends Item {
+                public ActionResult<ItemStack> onItemRightClick(World world, EntityPlayer player, EnumHand hand) {
+                    player.setActiveHand(hand);
+                    return ActionResult.SUCCESS;
+                }
+                public int getMaxItemUseDuration(ItemStack stack) { return 72_000; }
+                public void onUsingTick(ItemStack stack, EntityLivingBase entity, int count) {
+                    entity.addPotionEffect(new PotionEffect(PotionInit.UNLEASHING, 40, 1));
+                }
+            }
+        "#;
+        let effects = BTreeSet::from(["UNLEASHING".to_owned()]);
+        let plan = source_held_plan(
+            "tick_effect", "ItemTickEffect", source, &effects
+        ).expect("straight-line onUsingTick effect should be adapted");
+        let tick = plan.use_tick.as_ref().expect("held-use tick plan");
+        assert_eq!(tick.effect_field, "UNLEASHING");
+        assert_eq!(tick.effect_duration_ticks, 40);
+        assert_eq!(tick.effect_amplifier, 1);
+        assert_eq!(tick.interval_ticks, None);
+        assert!(plan.use_starts_active_use);
+
+        let generated = generate_held_item_java(
+            "com.example", "HeldTickEffect", &plan, &[]
+        );
+        assert!(generated.contains(
+            "public void onUseTick(Level level, LivingEntity entity, ItemStack stack, int remainingUseDuration)"
+        ));
+        assert!(generated.contains("if (level.isClientSide()) return;"));
+        assert!(generated.contains(
+            "entity.addEffect(new MobEffectInstance(ModEffects.EFFECT_UNLEASHING, 40, 1))"
+        ));
+        assert!(generated.contains("player.startUsingItem(hand)"));
+    }
+
+    #[test]
+    fn converts_using_tick_modulo_guard_from_elapsed_to_remaining_duration() {
+        let source = r#"
+            public class ItemTickCadence extends Item {
+                public int getMaxItemUseDuration(ItemStack stack) { return 72_000; }
+                public void onUsingTick(ItemStack stack, EntityLivingBase entity, int elapsed) {
+                    if (elapsed % 5 == 0) {
+                        entity.addPotionEffect(new PotionEffect(PotionInit.UNLEASHING, 20, 0));
+                    }
+                }
+            }
+        "#;
+        let effects = BTreeSet::from(["UNLEASHING".to_owned()]);
+        let plan = source_held_plan(
+            "tick_cadence", "ItemTickCadence", source, &effects
+        ).expect("modulo-gated use tick should be recovered");
+        assert_eq!(plan.use_tick.as_ref().and_then(|tick| tick.interval_ticks), Some(5));
+        let generated = generate_held_item_java(
+            "com.example", "HeldTickCadence", &plan, &[]
+        );
+        assert!(generated.contains(
+            "int elapsedUseTicks = this.getUseDuration(stack, entity) - remainingUseDuration;"
+        ));
+        assert!(generated.contains("if (elapsedUseTicks % 5 != 0) return;"));
+    }
+
+    #[test]
+    fn rejects_unsupported_using_tick_conditions_without_flattening_them() {
+        let source = r#"
+            public class ItemConditionalTick extends Item {
+                public void onUsingTick(ItemStack stack, EntityLivingBase entity, int count) {
+                    if (count >= 20) {
+                        entity.addPotionEffect(new PotionEffect(PotionInit.UNLEASHING, 20, 0));
+                    }
+                }
+            }
+        "#;
+        let effects = BTreeSet::from(["UNLEASHING".to_owned()]);
+        assert!(source_item_use_tick_behavior(source, &effects).is_none());
+        assert!(source_held_plan(
+            "conditional_tick", "ItemConditionalTick", source, &effects
+        ).is_none());
+    }
 
     #[test]
     fn recovers_straight_line_early_release_effect_and_stack_consumption() {
