@@ -558,6 +558,7 @@ pub(super) fn collect_native_projectile_models(
     package: &str,
     warnings: &mut Vec<String>,
 ) -> Vec<NativeProjectileModelSource> {
+    crate::targets::neoforge::v1_21_1::runtime::model_motion::scan_model_ctor_args(&graph.class_files);
     let texture_index = crate::texture::TextureIndex::new(roots, &graph.source_roots).ok();
     let mut output = Vec::new();
     for projectile in projectiles {
@@ -775,6 +776,7 @@ pub(super) fn collect_native_entity_models(
     package: &str,
     warnings: &mut Vec<String>,
 ) -> Vec<NativeEntityModelSource> {
+    crate::targets::neoforge::v1_21_1::runtime::model_motion::scan_model_ctor_args(&graph.class_files);
     // Every entity's model is parsed and emitted independently, so they run on all cores; per-entity warnings are
     // merged back in entity order.
     use rayon::prelude::*;

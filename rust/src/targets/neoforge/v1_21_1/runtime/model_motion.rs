@@ -680,6 +680,45 @@ fn translate_method_mode(ctx: &Context, method: &MemberInfo, java_name: &str, fl
 
 /// Constant assignments to primitive fields in the original constructor
 /// (`this.wingspeed = 1.0F;`), used as field initializers.
+
+static MODEL_CTOR_ARGS: std::sync::Mutex<BTreeMap<String, String>> = std::sync::Mutex::new(BTreeMap::new());
+
+/// Legacy renderers construct models as `new ModelX(0.22F)`, and the model keeps that float as its animation speed.
+/// Scans the registration classes once so the translated motion can start from the real value.
+pub fn scan_model_ctor_args(class_files: &BTreeMap<String, std::path::PathBuf>) {
+    let mut map = MODEL_CTOR_ARGS.lock().unwrap();
+    if !map.is_empty() { return; }
+    for (name, path) in class_files {
+        if !(name.contains("Proxy") || name.contains("Main") || name.contains("Client")) { continue; }
+        let Ok(bytes) = std::fs::read(path) else { continue };
+        let Ok(class) = ClassFile::parse(&bytes) else { continue };
+        for method in &class.methods {
+            let Some(code) = method.code.as_ref() else { continue };
+            let Ok(instructions) = decode_instructions(&code.code) else { continue };
+            let mut last_float: Option<String> = None;
+            for instruction in &instructions {
+                match instruction.opcode {
+                    0x0b..=0x0d => last_float = Some(format!("{}.0F", instruction.opcode - 0x0b)),
+                    0x12 | 0x13 => {
+                        let idx = if instruction.opcode == 0x12 { instruction.operands.first().copied().map(u16::from) } else { u16_at(&instruction.operands, 0) };
+                        last_float = idx.and_then(|i| match class.constant(i) { Some(ConstantValue::Float(v)) => float_literal(v), _ => None });
+                    }
+                    0xb7 => {
+                        if let (Some(value), Some(idx)) = (last_float.take(), u16_at(&instruction.operands, 0)) {
+                            if let Some((owner, member, desc)) = class.member_reference(idx) {
+                                if member == "<init>" && desc == "(F)V" { map.entry(owner.rsplit('/').next().unwrap_or(&owner).to_owned()).or_insert(value); }
+                            }
+                        }
+                    }
+                    0x59 => {}
+                    _ => last_float = None,
+                }
+            }
+        }
+    }
+    if map.is_empty() { map.insert(String::new(), String::new()); }
+}
+
 fn constructor_defaults(
     class: &ClassFile,
     this_name: &str,
@@ -688,12 +727,15 @@ fn constructor_defaults(
     let mut output = BTreeMap::new();
     let Some(init) = class.methods.iter().find(|m| m.name == "<init>" && m.code.is_some()) else { return output };
     let Ok(instructions) = decode_instructions(&init.code.as_ref().unwrap().code) else { return output };
+    let ctor_arg = MODEL_CTOR_ARGS.lock().unwrap().get(this_name.rsplit('/').next().unwrap_or(this_name)).cloned();
     let mut receiver_loaded = false;
     let mut constant: Option<String> = None;
     for instruction in &instructions {
         let op = instruction.opcode;
         match op {
             0x2a => { receiver_loaded = true; constant = None; }
+            // `this.field = f1` stores the constructor's float argument.
+            0x22..=0x25 if receiver_loaded => constant = ctor_arg.clone(),
             0x02..=0x08 if receiver_loaded => constant = Some(format!("{}", op as i32 - 3)),
             0x0b..=0x0d if receiver_loaded => constant = Some(format!("{}.0F", op - 0x0b)),
             0x0e | 0x0f if receiver_loaded => constant = Some(format!("{}.0D", op - 0x0e)),
