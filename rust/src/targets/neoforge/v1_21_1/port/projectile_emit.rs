@@ -548,9 +548,6 @@ public class {class_name} extends {parent_class} {{
         }
         source.push_str("    );\n");
     }
-    // Keep launch parameters shared, but preserve branch-local entity classes,
-    // upgrade flags, return metadata and stack resets.
-    let variant_launch_code = launcher_variant_launch_code(item, profile, variants, &form_setup);
     let form_setup = profile.random_weapon_form_bound
         .map(|bound| format!("projectile.setWeaponForm(level.getRandom().nextInt({bound}));"))
         .or_else(|| profile.weapon_form.map(|form| format!("projectile.setWeaponForm({form});")))
@@ -563,6 +560,9 @@ public class {class_name} extends {parent_class} {{
             java_string_literal(tag)
         )))
         .unwrap_or_default();
+    // Keep launch parameters shared, but preserve branch-local entity classes,
+    // upgrade flags, return metadata and stack resets.
+    let variant_launch_code = launcher_variant_launch_code(item, profile, variants, &form_setup);
     source.push_str(&format!(r#"
     public {class_name}({constructor_parameters}) {{
         {constructor_body}
