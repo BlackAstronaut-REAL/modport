@@ -767,7 +767,7 @@ pub(crate) fn projectile_impact_profile_with_effects(
         && has_any(&["addEffect", "addPotionEffect", "func_70690_d"]);
     let area_radius = if body.contains("func_72872_a") || body.contains("getEntitiesOfClass") {
         crate::parsing::regex_cache::cached_regex(
-            r"(?is)(?:func_72314_b|inflate|grow)\s*\(\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)[fFdD]?"
+            r"(?is)(?:func_72314_b|func_186662_g|inflate|grow)\s*\(\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)[fFdD]?"
         ).ok().and_then(|regex| regex.captures(&body))
             .and_then(|capture| capture.get(1))
             .and_then(|capture| capture.as_str().parse::<f32>().ok())
