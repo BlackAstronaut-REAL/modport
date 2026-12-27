@@ -3401,7 +3401,7 @@ pub fn generate_held_item_java_with_projectile(
                                velocity: f32, inaccuracy: f32| {
                 let projectile_field = projectile_field_name(projectile_id);
                 format!(
-                    "                    for (int shotIndex = 0; shotIndex < {shot_count}; shotIndex++) {{\\n                        {projectile_class} projectile = new {projectile_class}(\\n                            ModEntities.{projectile_field}.get(), player, level\\n                        );\\n                        projectile.shootFromRotation(\\n                            player, player.getXRot(), player.getYRot(), {pitch_offset}F, {velocity}F, {inaccuracy}F\\n                        );\\n                        projectile.setDeltaMovement(projectile.getDeltaMovement().add(player.getDeltaMovement()));\\n                        projectile.hasImpulse = true;\\n                        level.addFreshEntity(projectile);\\n                    }}\\n",
+                    "                    for (int shotIndex = 0; shotIndex < {shot_count}; shotIndex++) {{\n                        {projectile_class} projectile = new {projectile_class}(\n                            ModEntities.{projectile_field}.get(), player, level\n                        );\n                        projectile.shootFromRotation(\n                            player, player.getXRot(), player.getYRot(), {pitch_offset}F, {velocity}F, {inaccuracy}F\n                        );\n                        projectile.setDeltaMovement(projectile.getDeltaMovement().add(player.getDeltaMovement()));\n                        projectile.hasImpulse = true;\n                        level.addFreshEntity(projectile);\n                    }}\n",
                     shot_count=shot_count.max(1),
                     projectile_class=projectile_class,
                     projectile_field=projectile_field,
@@ -3414,7 +3414,7 @@ pub fn generate_held_item_java_with_projectile(
                 .filter(|_| !projectile.variants.is_empty()) {
                 let cases = projectile.variants.iter().map(|variant| {
                     format!(
-                        "                case {} -> {{\\n{}                }}\\n",
+                        "                case {} -> {{\n{}                }}\n",
                         variant.mode_value,
                         launch_body(
                             &variant.generated_projectile_class,
@@ -3427,7 +3427,7 @@ pub fn generate_held_item_java_with_projectile(
                     )
                 }).collect::<String>();
                 format!(
-                    "            CompoundTag projectileModeData = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();\\n            switch (projectileModeData.getInt({})) {{\\n{}                default -> {{}}\\n            }}\\n",
+                    "            CompoundTag projectileModeData = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();\n            switch (projectileModeData.getInt({})) {{\n{}                default -> {{}}\n            }}\n",
                     java_string(tag), cases
                 )
             } else {
@@ -4155,7 +4155,7 @@ mod tests {
         );
         assert!(generated.contains("import com.example.entity.ConvertedProjectileEntityElementiumAir;"));
         assert!(generated.contains("import com.example.entity.ConvertedProjectileEntityElementiumWater;"));
-        assert!(generated.contains("switch (projectileModeData.getInt(\\"elements_data\\"))"));
+        assert!(generated.contains("switch (projectileModeData.getInt(\"elements_data\"))"));
         assert!(generated.contains("case 0 -> {"));
         assert!(generated.contains("case 1 -> {"));
         assert!(generated.contains("for (int shotIndex = 0; shotIndex < 8; shotIndex++)"));

@@ -15,11 +15,11 @@ fn source_mode_projectile_variants(
     use crate::source::forge::common::items::held_items::LegacyHeldProjectileVariant;
 
     let source = crate::source::java::strip_java_comments(item_source);
-    let switch_pattern = regex::Regex::new(r"(?is)\\bswitch\\s*\\(").ok()?;
+    let switch_pattern = regex::Regex::new(r"(?is)\bswitch\s*\(").ok()?;
     let mode_pattern = regex::Regex::new(
-        r#"(?is)(?:func_74762_e|getInteger|getInt)\\s*\\(\\s*"([^"]+)"\\s*\\)"#
+        r#"(?is)(?:func_74762_e|getInteger|getInt)\s*\(\s*"([^"]+)"\s*\)"#
     ).ok()?;
-    let case_pattern = regex::Regex::new(r"(?is)\\bcase\\s+(-?\\d+)\\s*:").ok()?;
+    let case_pattern = regex::Regex::new(r"(?is)\bcase\s+(-?\d+)\s*:").ok()?;
     let mut selected = None;
 
     for switch_match in switch_pattern.find_iter(&source) {
@@ -59,7 +59,7 @@ fn source_mode_projectile_variants(
                 let simple = projectile.class_name.rsplit(['/', '.']).next()
                     .unwrap_or(&projectile.class_name);
                 regex::Regex::new(&format!(
-                    r"(?is)\\bnew\\s+{}\\s*\\(",
+                    r"(?is)\bnew\s+{}\s*\(",
                     regex::escape(simple)
                 )).is_ok_and(|pattern| pattern.is_match(branch))
             }).copied().collect::<Vec<_>>();
@@ -72,13 +72,13 @@ fn source_mode_projectile_variants(
             let simple = projectile.class_name.rsplit(['/', '.']).next()
                 .unwrap_or(&projectile.class_name);
             let constructor = regex::Regex::new(&format!(
-                r"(?is)\\bnew\\s+{}\\s*\\(",
+                r"(?is)\bnew\s+{}\s*\(",
                 regex::escape(simple)
             )).ok()?;
             let constructor_count = constructor.find_iter(branch).count();
             if constructor_count == 0 { continue; }
             let variable = regex::Regex::new(&format!(
-                r"(?is)\\b([A-Za-z_$][A-Za-z0-9_$]*)\\s*=\\s*new\\s+{}\\s*\\(",
+                r"(?is)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*new\s+{}\s*\(",
                 regex::escape(simple)
             )).ok()?.captures(branch)
                 .and_then(|capture| capture.get(1)).map(|capture| capture.as_str().to_owned());
@@ -87,7 +87,7 @@ fn source_mode_projectile_variants(
                 break;
             };
             let shoot_pattern = regex::Regex::new(&format!(
-                r"(?is)\\b{}\\s*\\.\\s*(?:func_184538_a|shootFromRotation)\\s*\\(",
+                r"(?is)\b{}\s*\.\s*(?:func_184538_a|shootFromRotation)\s*\(",
                 regex::escape(&variable)
             )).ok()?;
             let shoot_matches = shoot_pattern.find_iter(branch).collect::<Vec<_>>();
@@ -123,7 +123,7 @@ fn source_mode_projectile_variants(
             };
 
             let loop_pattern = regex::Regex::new(
-                r"(?is)\\bfor\\s*\\(\\s*(?:int|var)\\s+[A-Za-z_$][A-Za-z0-9_$]*\\s*=\\s*0\\s*;\\s*[A-Za-z_$][A-Za-z0-9_$]*\\s*<\\s*(\\d+)"
+                r"(?is)\bfor\s*\(\s*(?:int|var)\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*0\s*;\s*[A-Za-z_$][A-Za-z0-9_$]*\s*<\s*(\d+)"
             ).ok()?;
             let loops = loop_pattern.captures_iter(branch).collect::<Vec<_>>();
             let shot_count = if loops.len() == 1 {
