@@ -78,6 +78,40 @@ use crate::registries::block_ids::block_state_for_key;
 /// features that is far denser and overlaps, so every structure chance is stretched by this factor.
 const STRUCTURE_RARITY: i32 = 4;
 
+/// Guaranteed-item chests (the castles' bottom-floor reward chests), written as small loot tables at the end.
+static FIXED_LOOT: std::sync::Mutex<BTreeMap<String, Vec<String>>> = std::sync::Mutex::new(BTreeMap::new());
+
+/// The four reward chests of the tallest castles each get their own share of the set: the Royal (king) castle gives
+/// the Royal armor and sword, the Queen castle the Queen armor and battle axe.
+fn castle_reward_tables(mod_id: &str, recorded: &Recorded) -> BTreeMap<(i32, i32, i32), String> {
+    let mut out = BTreeMap::new();
+    let Some(loot) = recorded.loot.as_deref() else { return out };
+    let queen = if loot.ends_with("chests/enormous_castle_q") { true } else if loot.ends_with("chests/enormous_castle") { false } else { return out };
+    let name = if queen { "queen_castle" } else { "royal_castle" };
+    let mut by_floor: BTreeMap<i32, Vec<(i32, i32)>> = BTreeMap::new();
+    for ((x, y, z), (key, _)) in &recorded.blocks {
+        if key == "field_150486_ae" && !recorded.chest_lists.contains_key(&(*x, *y, *z)) { by_floor.entry(*y).or_default().push((*x, *z)); }
+    }
+    for (y, chests) in by_floor {
+        if chests.len() != 4 { continue; }
+        let (min_x, max_x) = (chests.iter().map(|c| c.0).min().unwrap(), chests.iter().map(|c| c.0).max().unwrap());
+        let (min_z, max_z) = (chests.iter().map(|c| c.1).min().unwrap(), chests.iter().map(|c| c.1).max().unwrap());
+        for (x, z) in chests {
+            let slot = if x == min_x && z != min_z && z != max_z { 0 } else if x == max_x && z != min_z && z != max_z { 1 } else if z == min_z { 2 } else { 3 };
+            let items: Vec<&str> = match (queen, slot) {
+                (false, 0) => vec!["theprinceegg"], (true, 0) => vec!["theprincessegg"],
+                (false, 1) => vec!["royalhelmet", "royalbody"], (true, 1) => vec!["queenhelmet", "queenbody"],
+                (false, 2) => vec!["royallegs", "royalboots"], (true, 2) => vec!["queenlegs", "queenboots"],
+                (false, _) => vec!["royal"], (true, _) => vec!["queenbattleaxe"],
+            };
+            let table = format!("fixed_{name}_{slot}");
+            FIXED_LOOT.lock().unwrap().insert(table.clone(), items.iter().map(|i| format!("{mod_id}:orespawn_{i}")).collect());
+            out.insert((x, y, z), format!("{mod_id}:chests/{table}"));
+        }
+    }
+    out
+}
+
 static LIST_LOOT: std::sync::Mutex<BTreeMap<String, crate::source::forge::v1_7_10::worldgen::chest_loot::LootTable>> = std::sync::Mutex::new(BTreeMap::new());
 
 /// Remembers the loot table of every named list a recorded structure rolled into its chests, so each chest can
@@ -151,6 +185,7 @@ fn bake(index: &CompiledRegistryIndex, mod_id: &str, recorded: &Recorded, forced
     let size = (hi.0 - lo.0 + 1, hi.1 - lo.1 + 1, hi.2 - lo.2 + 1);
     if size.0 > 192 || size.1 > 192 || size.2 > 192 { return None; }
     let spawners: BTreeMap<(i32, i32, i32), &str> = recorded.spawners.iter().map(|(x, y, z, n)| ((*x, *y, *z), n.as_str())).collect();
+    let castle_rewards = castle_reward_tables(mod_id, recorded);
     let mut palette: Vec<String> = Vec::new();
     let mut blocks = Vec::new();
     for (&(x, y, z), (key, meta)) in &recorded.blocks {
@@ -176,7 +211,8 @@ fn bake(index: &CompiledRegistryIndex, mod_id: &str, recorded: &Recorded, forced
         if let (Some(table), true) = (&recorded.loot, key == "field_150486_ae") {
             let mut chest = BTreeMap::new();
             chest.insert("id".to_owned(), Value::String("minecraft:chest".into()));
-            let own = recorded.chest_lists.get(&(x, y, z)).map(|f| format!("{mod_id}:chests/list_{}", f.to_lowercase()));
+            let own = castle_rewards.get(&(x, y, z)).cloned()
+                .or_else(|| recorded.chest_lists.get(&(x, y, z)).map(|f| format!("{mod_id}:chests/list_{}", f.to_lowercase())));
             chest.insert("LootTable".to_owned(), Value::String(own.unwrap_or_else(|| table.clone())));
             entry.insert("nbt".to_owned(), Value::Compound(chest.into_iter().collect()));
         }
@@ -1172,7 +1208,7 @@ pub fn write_code_structures(
         let islands = dim == "dim_islands";
         let (spacing, separation) = if islands { (12, 7) } else { (spacing, separation) };
         // Extreme (the mountain dimension) is meant to be mostly empty wilderness, so everything there is rarer.
-        let (spacing, separation) = if dim.contains("extreme") { (spacing * 3, separation * 3) } else { (spacing, separation) };
+        let (spacing, separation) = if dim.contains("extreme") { (spacing * 5, separation * 5) } else { (spacing, separation) };
         let entries: Vec<serde_json::Value> = members.iter().map(|(name, chance)| json!({
             "structure": format!("{mod_id}:code_{name}"),
             "weight": if islands {
@@ -1195,6 +1231,14 @@ pub fn write_code_structures(
         let path = resources_root.join(&relative);
         if let Some(parent) = path.parent() { fs::create_dir_all(parent)?; }
         fs::write(&path, serde_json::to_vec_pretty(&set)?)?;
+        written.push(relative);
+    }
+    for (key, items) in FIXED_LOOT.lock().unwrap().iter() {
+        let relative = format!("data/{mod_id}/loot_table/chests/{key}.json");
+        let path = resources_root.join(&relative);
+        if let Some(parent) = path.parent() { fs::create_dir_all(parent)?; }
+        let pools: Vec<_> = items.iter().map(|item| serde_json::json!({ "rolls": 1, "entries": [{ "type": "minecraft:item", "name": item }] })).collect();
+        fs::write(&path, serde_json::to_vec_pretty(&serde_json::json!({ "type": "minecraft:chest", "pools": pools }))?)?;
         written.push(relative);
     }
     for (key, table) in LIST_LOOT.lock().unwrap().iter() {

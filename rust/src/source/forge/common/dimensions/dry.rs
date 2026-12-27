@@ -63,6 +63,14 @@ public final class LegacyDryDimensions {
         return result;
     }
 
+    private static LevelChunkSection section(ChunkAccess chunk, int y) {
+        return chunk.getSection(chunk.getSectionIndex(y));
+    }
+
+    private static boolean isWet(net.minecraft.world.level.block.state.BlockState state) {
+        return state.getFluidState().is(net.minecraft.tags.FluidTags.WATER) || state.is(Blocks.KELP) || state.is(Blocks.KELP_PLANT) || state.is(Blocks.SEAGRASS) || state.is(Blocks.TALL_SEAGRASS);
+    }
+
     private static void onChunk(ChunkEvent.Load event) {
         if (!event.isNewChunk() || !(event.getLevel() instanceof ServerLevel level)) return;
         if (!dimensions(level).contains(level.dimension().location().toString())) return;
@@ -70,6 +78,18 @@ public final class LegacyDryDimensions {
         int minX = chunk.getPos().getMinBlockX(), minZ = chunk.getPos().getMinBlockZ();
         var air = Blocks.AIR.defaultBlockState();
         var pos = new BlockPos.MutableBlockPos();
+        // Surface water becomes land at the old water surface, so oceans and lakes do not leave empty basins behind.
+        int bottomY = chunk.getMinBuildHeight(), topY = chunk.getMaxBuildHeight() - 1;
+        var dirt = Blocks.DIRT.defaultBlockState();
+        var grass = Blocks.GRASS_BLOCK.defaultBlockState();
+        for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
+            int y = topY;
+            while (y > bottomY && section(chunk, y).getBlockState(x, y & 15, z).isAir()) y--;
+            if (y <= bottomY || !isWet(section(chunk, y).getBlockState(x, y & 15, z))) continue;
+            int top = y;
+            while (y > bottomY && isWet(section(chunk, y).getBlockState(x, y & 15, z))) y--;
+            for (int fill = y + 1; fill <= top; fill++) section(chunk, fill).setBlockState(x, fill & 15, z, fill == top ? grass : dirt, false);
+        }
         for (int s = 0; s < chunk.getSectionsCount(); s++) {
             LevelChunkSection section = chunk.getSection(s);
             if (section.hasOnlyAir() || !section.maybeHas(state -> state.is(Blocks.WATER) || state.is(Blocks.KELP) || state.is(Blocks.KELP_PLANT) || state.is(Blocks.SEAGRASS) || state.is(Blocks.TALL_SEAGRASS) || state.getFluidState().is(net.minecraft.tags.FluidTags.WATER))) continue;
