@@ -4557,8 +4557,14 @@ mod projectile_launcher_profile_tests {
             &recovered,
             &class_files,
         );
-        assert!(mk1_launcher.contains("new ConvertedProjectileEntityInfinityTrident("));
-        assert!(!mk1_launcher.contains("new ConvertedProjectileEntityInfinityTridentMK2("));
+        let mk1_projectile_java_class = generated_projectile_class(mk1_projectile);
+        let mk2_projectile_java_class = generated_projectile_class(
+            recovered.iter().find(|projectile| {
+                projectile.class_name.ends_with("EntityInfinityTridentMK2")
+            }).expect("MK2 projectile record")
+        );
+        assert!(mk1_launcher.contains(&format!("new {mk1_projectile_java_class}(")));
+        assert!(!mk1_launcher.contains(&format!("new {mk2_projectile_java_class}(")));
         assert!(mk1_launcher.contains("0.0F, 2F, 0F"));
         assert!(mk1_launcher.contains("weaponState.getInt(\"empty_data\") != 0"));
         assert!(mk1_launcher.contains("projectile.setReturnItem(\"infinity_trident\")"));
@@ -4614,8 +4620,8 @@ mod projectile_launcher_profile_tests {
             &class_files,
         );
         assert!(mk2_launcher.contains("if (launchVariantValue >= 10)"));
-        assert!(mk2_launcher.contains("new ConvertedProjectileEntityInfinityTridentMK2("));
-        assert!(mk2_launcher.contains("new ConvertedProjectileEntityInfinityTrident("));
+        assert!(mk2_launcher.contains(&format!("new {mk2_projectile_java_class}(")));
+        assert!(mk2_launcher.contains(&format!("new {mk1_projectile_java_class}(")));
         assert!(mk2_launcher.contains("branchState.putInt(\"essence\", 0)"));
         assert!(mk2_launcher.contains("projectile.setReturnItem(\"infinity_trident_mk2\")"));
         let fallback = mk2_launcher.find("} else {").expect("compiled low-essence branch");
