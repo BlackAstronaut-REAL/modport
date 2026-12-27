@@ -1,0 +1,1099 @@
+//! NeoForge 1.21.1 projectile Java emitters.
+//!
+//! These generators consume recovered projectile plans from the parent port
+//! module. Source and compiled projectile interpretation remains in the port
+//! recovery path and will be separated independently.
+
+use super::*;
+
+pub(super) fn generated_projectile_class(projectile: &ProjectileRecord) -> String {
+    format!("ConvertedProjectile{}", java_type_identifier(&projectile.class_name))
+}
+
+pub(super) fn projectile_entity_field(projectile: &ProjectileRecord) -> String {
+    java_field_name(&projectile.id, "PROJECTILE")
+}
+
+pub(super) fn projectile_launcher_class(item_id: &str) -> String {
+    format!("ProjectileLauncher{}", java_type_identifier(item_id))
+}
+
+pub(super) fn projectile_for_launcher_item<'a>(
+    item_id: &str,
+    projectiles: &'a [ProjectileRecord],
+) -> Option<&'a ProjectileRecord> {
+    projectiles.iter()
+        .find(|projectile| projectile.primary_bound_items.iter().any(|bound| bound == item_id))
+        .or_else(|| projectiles.iter()
+            .find(|projectile| projectile.bound_items.iter().any(|bound| bound == item_id)))
+}
+
+
+pub(super) fn generate_projectile_launcher_java(
+    package: &str,
+    class_name: &str,
+    item: &ItemRecord,
+    projectile: &ProjectileRecord,
+) -> String {
+    let profile = projectile_launch_profile(&item.id, &item.source_text);
+    generate_projectile_launcher_java_with_profile(
+        package, class_name, item, projectile, &profile
+    )
+}
+
+pub(super) fn generate_projectile_launcher_java_with_classes(
+    package: &str,
+    class_name: &str,
+    item: &ItemRecord,
+    projectile: &ProjectileRecord,
+    class_files: &BTreeMap<String, PathBuf>,
+) -> String {
+    let has_source_use_hook = Regex::new(
+        r"(?is)\b(?:func_77659_a|onItemRightClick|use|chargeStart)\s*\("
+    ).is_ok_and(|pattern| pattern.is_match(&item.source_text));
+    let source_profile = projectile_launch_profile(&item.id, &item.source_text);
+    let profile = if has_source_use_hook {
+        source_profile
+    } else {
+        compiled_projectile_launch_profile(&item.class_name, class_files)
+            .unwrap_or(source_profile)
+    };
+    generate_projectile_launcher_java_with_profile(
+        package, class_name, item, projectile, &profile
+    )
+}
+
+pub(super) fn generate_projectile_launcher_java_with_profile(
+    package: &str,
+    class_name: &str,
+    item: &ItemRecord,
+    projectile: &ProjectileRecord,
+    profile: &ProjectileLaunchProfile,
+) -> String {
+    generate_projectile_launcher_java_with_profile_and_parent(
+        package,
+        class_name,
+        item,
+        projectile,
+        profile,
+        "Item",
+        "Item.Properties properties",
+        "super(properties);",
+        "",
+    )
+}
+
+pub(super) fn generate_projectile_launcher_java_with_profile_and_parent(
+    package: &str,
+    class_name: &str,
+    item: &ItemRecord,
+    projectile: &ProjectileRecord,
+    profile: &ProjectileLaunchProfile,
+    parent_class: &str,
+    constructor_parameters: &str,
+    constructor_body: &str,
+    parent_imports: &str,
+) -> String {
+    let projectile_class = generated_projectile_class(projectile);
+    let entity_field = projectile_entity_field(projectile);
+    let components: Vec<String> = item.lore.iter()
+        .flat_map(|line| lore_component_expressions(line))
+        .collect();
+    let has_ammo = profile.ammo_tag.is_some() && profile.maximum_ammo.is_some();
+    let has_boolean_mode = profile.boolean_mode_tag.is_some();
+    let has_integer_mode = profile.integer_mode_tag.is_some();
+    let has_mode_state = has_boolean_mode || has_integer_mode;
+    let selection_type_tag = projectile_selection_type_tag(&item.source_text);
+    let has_selection_type = selection_type_tag.is_some();
+    let return_behavior = projectile.impact.as_ref().and_then(|impact| impact.return_behavior.as_ref());
+    let has_return_state = return_behavior.is_some();
+    let ammo_import = if has_ammo || has_return_state || has_selection_type || has_mode_state {
+        let mut imports = "import net.minecraft.nbt.CompoundTag;\nimport net.minecraft.core.component.DataComponents;\nimport net.minecraft.world.item.component.CustomData;\n".to_owned();
+        if has_return_state || has_mode_state {
+            imports.push_str("import net.minecraft.world.item.component.CustomModelData;\n");
+        }
+        imports
+    } else { String::new() };
+    let mut mode_state_setup = String::new();
+    if let Some(tag) = profile.boolean_mode_tag.as_deref() {
+        let default_value = if profile.boolean_mode_default.unwrap_or(false) { "true" } else { "false" };
+        mode_state_setup.push_str(&format!(
+            "            boolean modeEnabled = modeData.contains({tag}) ? !modeData.getBoolean({tag}) : {default_value};\n            modeData.putBoolean({tag}, modeEnabled);\n            stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(modeEnabled ? 1 : 0));\n",
+            tag=java_string_literal(tag), default_value=default_value
+        ));
+    }
+    if let Some(tag) = profile.integer_mode_tag.as_deref() {
+        let wrap_code = profile.integer_mode_wrap.map(|(bound, inclusive)| {
+            let upper = if inclusive { bound.saturating_sub(1) } else { bound };
+            let op = if inclusive { ">=" } else { ">" };
+            format!("            if (modeValue {op} {bound}) modeValue = 0;\n            if (modeValue < 0) modeValue = {upper};\n",
+                op=op, bound=bound, upper=upper)
+        }).unwrap_or_default();
+        mode_state_setup.push_str(&format!(
+            "            int modeValue = modeData.getInt({tag}) + ({step});\n{wrap_code}            modeData.putInt({tag}, modeValue);\n            stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(modeValue));\n",
+            tag=java_string_literal(tag), step=profile.integer_mode_step, wrap_code=wrap_code
+        ));
+    }
+    let mode_toggle_before_launch = if profile.mode_requires_sneaking && has_mode_state {
+        format!(
+            "        if (player.isShiftKeyDown()) {{\n            if (!level.isClientSide) {{\n                CompoundTag modeData = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();\n{mode_state_setup}                stack.set(DataComponents.CUSTOM_DATA, CustomData.of(modeData));\n            }}\n            return InteractionResultHolder.sidedSuccess(stack, level.isClientSide());\n        }}\n",
+            mode_state_setup=mode_state_setup
+        )
+    } else { String::new() };
+    let mode_state_in_launch = if has_mode_state && !profile.mode_requires_sneaking {
+        format!(
+            "            CompoundTag modeData = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();\n{mode_state_setup}            stack.set(DataComponents.CUSTOM_DATA, CustomData.of(modeData));\n",
+            mode_state_setup=mode_state_setup
+        )
+    } else { String::new() };
+    let activation_guard = if profile.requires_bar_hidden {
+        "        if (this.isBarVisible(stack)) return InteractionResultHolder.fail(stack);\n"
+    } else { "" };
+    let consume_one = if profile.consume_one_on_use && !has_ammo {
+        "            stack.shrink(1);\n"
+    } else { "" };
+    let boolean_mode_hover = profile.boolean_mode_tag.as_deref().map(|tag| format!(
+        "        tooltipComponents.add(Component.literal(\"Mode: \" + (modeTooltipData.getBoolean({}) ? \"Enabled\" : \"Disabled\")));\n",
+        java_string_literal(tag)
+    )).unwrap_or_default();
+    let integer_mode_hover = profile.integer_mode_tag.as_deref().map(|tag| format!(
+        "        tooltipComponents.add(Component.literal(\"Mode: \" + modeTooltipData.getInt({})));\n",
+        java_string_literal(tag)
+    )).unwrap_or_default();
+    let (return_state_setup, essence_setup) = if let Some(return_profile) = return_behavior {
+        let tag = java_string_literal(&return_profile.item_lock_tag);
+        let lock = format!(r#"            CompoundTag weaponState = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+            if (!weaponState.contains({tag})) weaponState.putInt({tag}, 0);
+            if (weaponState.getInt({tag}) != 0) return InteractionResultHolder.fail(stack);
+            weaponState.putInt({tag}, 1);
+            stack.set(DataComponents.CUSTOM_DATA, CustomData.of(weaponState));
+            stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(1));
+"#);
+        let mut projectile_setup = format!("                projectile.setReturnItem({});\n", java_string_literal(&item.id));
+        if let Some(key) = return_profile.essence_tag.as_deref() {
+            projectile_setup.push_str(&format!("                projectile.setEssence(stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().getInt({}));\n", java_string_literal(key)));
+        }
+        (lock, projectile_setup)
+    } else { (String::new(), String::new()) };
+    let (ammo_setup, ammo_consume, ammo_hover) = if let (Some(tag), Some(maximum)) =
+        (profile.ammo_tag.as_deref(), profile.maximum_ammo) {
+        let tag = tag.replace('\\', "\\\\").replace('"', "\\\"");
+        (
+            format!(r#"            CompoundTag ammoData = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+            if (!ammoData.contains("{tag}")) ammoData.putInt("{tag}", {maximum});
+            int ammoRemaining = ammoData.getInt("{tag}");
+            if (ammoRemaining <= 0) {{
+                stack.shrink(1);
+                return InteractionResultHolder.fail(stack);
+            }}
+            ammoData.putInt("{tag}", ammoRemaining - 1);
+            stack.set(DataComponents.CUSTOM_DATA, CustomData.of(ammoData));
+            boolean consumeExhaustedStack = ammoRemaining <= 1;
+"#),
+            "            if (consumeExhaustedStack) stack.shrink(1);\n".to_owned(),
+            format!(r#"
+        CompoundTag ammoTooltipData = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+        if (ammoTooltipData.contains("{tag}")) {{
+            tooltipComponents.add(Component.literal("{tag} Remaining: " + ammoTooltipData.getInt("{tag}"))
+                .withStyle(ChatFormatting.RED));
+        }}
+"#)
+        )
+    } else {
+        (String::new(), String::new(), String::new())
+    };
+    let mut source = format!(r#"package {package}.item;
+
+import java.util.List;
+import {package}.entity.{projectile_class};
+import {package}.registry.ModEntities;
+{parent_imports}{ammo_import}import net.minecraft.ChatFormatting;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResultHolder;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.TooltipFlag;
+import net.minecraft.world.level.Level;
+
+public class {class_name} extends {parent_class} {{
+"#, ammo_import=ammo_import, parent_imports=parent_imports, parent_class=parent_class);
+    if !components.is_empty() {
+        source.push_str("    private static final List<Component> LEGACY_LORE = List.of(\n");
+        for (index, component) in components.iter().enumerate() {
+            source.push_str(&format!(
+                "        {component}{}\n",
+                if index + 1 == components.len() { "" } else { "," }
+            ));
+        }
+        source.push_str("    );\n");
+    }
+    let split_setup = if profile.split_on_launch
+        && projectile.impact.as_ref().is_some_and(|impact| impact.split_behavior.is_some()) {
+        "projectile.setSplitting();"
+    } else {
+        ""
+    };
+    // Keep zero-degree values as 0.0F to preserve readable generated Java, and
+    // format nonzero offsets with the same numeric literal helper as other emitters.
+    let pitch_offset = crate::targets::neoforge::v1_21_1::runtime::java::java_float_literal(
+        profile.pitch_offset
+    );
+    let form_setup = profile.random_weapon_form_bound
+        .map(|bound| format!("projectile.setWeaponForm(level.getRandom().nextInt({bound}));"))
+        .or_else(|| profile.weapon_form.map(|form| format!("projectile.setWeaponForm({form});")))
+        .or_else(|| selection_type_tag.as_deref().map(|tag| format!(
+            "projectile.setWeaponForm(stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().getInt({}));",
+            java_string_literal(tag)
+        )))
+        .or_else(|| profile.integer_mode_tag.as_deref().map(|tag| format!(
+            "projectile.setWeaponForm(stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().getInt({}));",
+            java_string_literal(tag)
+        )))
+        .unwrap_or_default();
+    source.push_str(&format!(r#"
+    public {class_name}({constructor_parameters}) {{
+        {constructor_body}
+    }}
+
+    @Override
+    public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {{
+        ItemStack stack = player.getItemInHand(hand);
+{activation_guard}        if ({cooldown_ticks} > 0 && player.getCooldowns().isOnCooldown(this)) {{
+            return InteractionResultHolder.fail(stack);
+        }}
+{mode_toggle_before_launch}        if (!level.isClientSide) {{
+{mode_state_in_launch}
+{return_state_setup}{ammo_setup}            for (int shot = 0; shot < {shot_count}; shot++) {{
+                {projectile_class} projectile = new {projectile_class}(
+                    ModEntities.{entity_field}.get(), player, level
+                );
+                {form_setup}
+                {upgrade_setup}
+                {split_setup}
+                {essence_setup}projectile.shootFromRotation(
+                    player, player.getXRot(), player.getYRot(), {pitch_offset}, {velocity}F, {inaccuracy}F
+                );
+                projectile.setDeltaMovement(projectile.getDeltaMovement().add(player.getDeltaMovement()));
+                projectile.hasImpulse = true;
+                level.addFreshEntity(projectile);
+            }}
+{ammo_consume}{consume_one}            if ({cooldown_ticks} > 0) {{
+                player.getCooldowns().addCooldown(this, {cooldown_ticks});
+            }}
+        }}
+        return InteractionResultHolder.sidedSuccess(stack, level.isClientSide());
+    }}
+"#,
+        shot_count=profile.shot_count,
+        velocity=profile.velocity,
+        pitch_offset=pitch_offset,
+        inaccuracy=profile.inaccuracy,
+        cooldown_ticks=profile.cooldown_ticks,
+        return_state_setup=return_state_setup,
+        ammo_setup=ammo_setup,
+        essence_setup=essence_setup,
+        ammo_consume=ammo_consume,
+        activation_guard=activation_guard,
+        mode_toggle_before_launch=mode_toggle_before_launch,
+        mode_state_in_launch=mode_state_in_launch,
+        consume_one=consume_one,
+        form_setup=form_setup,
+        split_setup=split_setup,
+        upgrade_setup=if profile.upgraded { "projectile.setUpgraded();".to_owned() } else { String::new() }
+    ));
+    if !components.is_empty() || has_ammo || has_mode_state {
+        source.push_str(r#"
+    @Override
+    public void appendHoverText(
+        ItemStack stack,
+        Item.TooltipContext context,
+        List<Component> tooltipComponents,
+        TooltipFlag tooltipFlag
+    ) {
+        super.appendHoverText(stack, context, tooltipComponents, tooltipFlag);
+"#);
+        if !components.is_empty() {
+            source.push_str("        tooltipComponents.addAll(LEGACY_LORE);\n");
+        }
+        source.push_str(&ammo_hover);
+        if has_mode_state {
+            source.push_str("        CompoundTag modeTooltipData = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();\n");
+            source.push_str(&boolean_mode_hover);
+            source.push_str(&integer_mode_hover);
+        }
+        source.push_str("    }\n");
+    }
+    source.push_str("}\n");
+    source
+}
+
+
+pub(super) fn generate_tool_projectile_launcher_java_with_classes(
+    package: &str,
+    class_name: &str,
+    tool: &ToolRecord,
+    projectile: &ProjectileRecord,
+    class_files: &BTreeMap<String, PathBuf>,
+) -> String {
+    let has_source_use_hook = Regex::new(
+        r"(?is)\b(?:func_77659_a|onItemRightClick|use|chargeStart)\s*\("
+    ).is_ok_and(|pattern| pattern.is_match(&tool.source_text));
+    let source_profile = projectile_launch_profile(&tool.id, &tool.source_text);
+    let profile = if has_source_use_hook {
+        source_profile
+    } else {
+        compiled_projectile_launch_profile(&tool.class_name, class_files)
+            .unwrap_or(source_profile)
+    };
+    let item = ItemRecord {
+        id: tool.id.clone(),
+        class_name: tool.class_name.clone(),
+        source_path: tool.source_path.clone(),
+        source_text: tool.source_text.clone(),
+        stack_size: 1,
+        kind: "tool".to_owned(),
+        lore: tool.lore.clone(),
+        projectile_entity: Some(projectile.id.clone()),
+        food: None,
+        durability: Some(tool.durability),
+        rarity: None,
+        fire_resistant: false,
+        craft_remainder: None,
+        no_repair: false,
+        warnings: tool.warnings.clone(),
+    };
+    let parent_class = generated_tool_item_type(tool);
+    let tiered = matches!(tool.kind.as_str(), "Sword" | "Axe" | "Pickaxe" | "Shovel" | "Hoe");
+    let (constructor_parameters, constructor_body) = if tiered {
+        ("Tier tier, Item.Properties properties", "super(tier, properties);")
+    } else {
+        ("Item.Properties properties", "super(properties);")
+    };
+    let mut parent_imports = format!("import net.minecraft.world.item.{parent_class};\n");
+    if tiered {
+        parent_imports.push_str("import net.minecraft.world.item.Tier;\n");
+    }
+    generate_projectile_launcher_java_with_profile_and_parent(
+        package,
+        class_name,
+        &item,
+        projectile,
+        &profile,
+        parent_class,
+        constructor_parameters,
+        constructor_body,
+        &parent_imports,
+    )
+}
+
+
+pub(super) fn generate_projectile_return_methods(projectile: &ProjectileRecord) -> String {
+    let Some(profile) = projectile.impact.as_ref()
+        .and_then(|impact| impact.return_behavior.as_ref()) else { return String::new(); };
+    let mut items = projectile.bound_items.clone();
+    if items.is_empty() {
+        if let Some(item) = projectile.bound_item.as_ref() { items.push(item.clone()); }
+    }
+    items.sort();
+    items.dedup();
+    let item_cases = items.iter().map(|id| {
+        let field = java_field_name(id, "ITEM");
+        format!("            case {} -> ModItems.{}.get();\n",
+            java_string_literal(id), field)
+    }).collect::<Vec<_>>().join("");
+    let default_item = items.first().map(|id| {
+        format!("ModItems.{}.get()", java_field_name(id, "ITEM"))
+    }).unwrap_or_else(|| if projectile.is_arrow { "Items.ARROW".to_owned() } else { "Items.ENDER_PEARL".to_owned() });
+
+    let tag = java_string_literal(&profile.item_lock_tag);
+    let save_essence = profile.essence_tag.as_deref().map(|key| {
+        format!("        data.putInt({}, this.getEssence());\n", java_string_literal(key))
+    }).unwrap_or_default();
+    let essence_methods = if profile.essence_tag.is_some() {
+        r#"
+    public int getEssence() {
+        return this.getPersistentData().getInt("modport_essence");
+    }
+    public void setEssence(int essence) {
+        this.getPersistentData().putInt("modport_essence", Math.max(0, essence));
+    }
+"#
+    } else { "" };
+
+    format!(r#"    private boolean modportReturning = false;
+    private float modportReturnSpeed = {initial_speed}F;
+
+    public void setReturnItem(String itemId) {{
+        this.getPersistentData().putString("modport_return_item", itemId);
+    }}
+
+    private Item getReturnItem() {{
+        return switch (this.getPersistentData().getString("modport_return_item")) {{
+{item_cases}            default -> {default_item};
+        }};
+    }}
+
+    private void beginReturning() {{
+        this.modportReturning = true;
+        this.setNoGravity(true);
+        this.noPhysics = true;
+        this.setDeltaMovement(0.0D, 0.0D, 0.0D);
+    }}
+
+    private void restoreReturnedStack(ItemStack stack) {{
+        CompoundTag data = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+        data.putInt({tag}, 0);
+{save_essence}        stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
+        stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(0));
+    }}
+
+    private void finishReturn(Player player) {{
+        boolean restored = false;
+        for (int slot = 0; slot < player.getInventory().getContainerSize(); slot++) {{
+            ItemStack existing = player.getInventory().getItem(slot);
+            if (existing.is(getReturnItem())) {{
+                restoreReturnedStack(existing);
+                restored = true;
+                break;
+            }}
+        }}
+        if (!restored) {{
+            ItemStack returned = new ItemStack(getReturnItem());
+            restoreReturnedStack(returned);
+            if (!player.getInventory().add(returned)) player.drop(returned, false);
+        }}
+        this.discard();
+    }}
+
+    private void tickReturning() {{
+        if (!(this.getOwner() instanceof Player player) || !player.isAlive()) {{
+            this.discard();
+            return;
+        }}
+        Vec3 destination = player.position().add(0.0D, player.getBbHeight() / 1.5D, 0.0D);
+        Vec3 difference = destination.subtract(this.position());
+        if (difference.length() <= {distance}D) {{
+            finishReturn(player);
+            return;
+        }}
+        this.setDeltaMovement(difference.normalize().scale(this.modportReturnSpeed));
+        this.setNoGravity(true);
+        this.noPhysics = true;
+        this.modportReturnSpeed = Math.min({max_speed}F,
+            this.modportReturnSpeed + {increment}F);
+        this.hasImpulse = true;
+    }}
+
+    @Override
+    public void tick() {{
+        if (!this.level().isClientSide() && this.modportReturning) tickReturning();
+        super.tick();
+        if (!this.level().isClientSide()) {{
+            if (!this.modportReturning && this.tickCount > {timeout}) beginReturning();
+            else if (this.modportReturning && this.getOwner() instanceof Player player
+                && player.isAlive()
+                && player.position().add(0.0D, player.getBbHeight() / 1.5D, 0.0D)
+                    .distanceTo(this.position()) <= {distance}D) finishReturn(player);
+        }}
+    }}
+{essence_methods}"#,
+        initial_speed=profile.initial_speed, max_speed=profile.maximum_speed,
+        increment=profile.speed_increment, distance=profile.return_distance,
+        timeout=profile.flight_timeout_ticks, tag=tag, save_essence=save_essence,
+        item_cases=item_cases, default_item=default_item, essence_methods=essence_methods
+    )
+}
+
+pub(super) fn generate_projectile_impact_methods(projectile: &ProjectileRecord) -> String {
+    let Some(profile) = projectile.impact.as_ref() else { return String::new(); };
+    let finish = if profile.return_behavior.is_some() { "this.beginReturning();" } else { "this.discard();" };
+    let essence_increment = if profile.return_behavior.as_ref().is_some_and(|ret| ret.essence_tag.is_some()) {
+        "this.setEssence(this.getEssence() + 1);"
+    } else { "" };
+    let selection_patterns = profile.selection_patterns.iter()
+        .map(|pattern| java_string_literal(pattern))
+        .collect::<Vec<_>>().join(", ");
+    let area_effect_calls = profile.area_effects.iter().map(|effect| format!(
+        "            target.addEffect(new net.minecraft.world.effect.MobEffectInstance(\n                net.minecraft.core.registries.BuiltInRegistries.MOB_EFFECT.getHolderOrThrow(net.minecraft.resources.ResourceKey.create(net.minecraft.core.registries.Registries.MOB_EFFECT, net.minecraft.resources.ResourceLocation.parse({}))),\n                {}, {}));\n",
+        java_string_literal(&effect.effect_registry_name),
+        effect.duration_ticks,
+        effect.amplifier,
+    )).collect::<String>();
+    let mut direct_hit_actions = String::new();
+    if let Some(amount) = profile.direct_hit_damage.filter(|value| value.is_finite() && *value > 0.0) {
+        direct_hit_actions.push_str(&format!(
+            "            target.hurt(this.damageSources().thrown(this, attacker), {amount:?}F);\n"
+        ));
+    }
+    if profile.kill_target_on_direct_hit {
+        direct_hit_actions.push_str("            target.kill();\n");
+    }
+    let rules = profile.rules.iter().map(|rule| {
+        let nullable = |value: Option<f32>| value.map(|number| format!("{number}F"))
+            .unwrap_or_else(|| "null".to_owned());
+        let classes = rule.damage_classes.iter()
+            .map(|class| format!("\"{}\"", class.replace('\\', "").replace('"', "")))
+            .collect::<Vec<_>>().join(", ");
+        format!(
+            "        new ImpactRule({}, {}, {}F, {}F, {}, {}, java.util.List.of({}), {}, {}, {}, {}, {}, {}, {}, {})",
+            rule.form,
+            rule.divisor,
+            rule.multiplier,
+            rule.additional_target_multiplier,
+            nullable(rule.true_damage_multiplier),
+            nullable(rule.upgraded_true_damage_multiplier),
+            classes,
+            nullable(rule.attacker_min_fraction),
+            nullable(rule.attacker_max_fraction),
+            nullable(rule.target_min_fraction),
+            nullable(rule.target_max_fraction),
+            rule.target_effect.as_ref().map(|value| java_string_literal(value))
+                .unwrap_or_else(|| "null".to_owned()),
+            rule.target_effect_required.map(|value| value.to_string())
+                .unwrap_or_else(|| "null".to_owned()),
+            rule.consume_target_effect,
+            rule.apply_target_effect_duration.unwrap_or(0)
+        )
+    }).collect::<Vec<_>>().join(",\n");
+
+    let has_success_actions = profile.boost_negative_effects_on_hit || profile.rules.iter().any(|rule| {
+        rule.consume_target_effect || rule.apply_target_effect_duration.is_some()
+    });
+    let mut success_actions = String::new();
+    if profile.rules.iter().any(|rule| rule.consume_target_effect) {
+        success_actions.push_str("                    if (rule.consumeTargetEffect() && targetEffect != null) target.removeEffect(targetEffect);\n");
+    }
+    if profile.rules.iter().any(|rule| rule.apply_target_effect_duration.is_some()) {
+        success_actions.push_str("                    if (rule.applyTargetEffectDuration() > 0 && targetEffect != null) target.addEffect(new MobEffectInstance(targetEffect, rule.applyTargetEffectDuration(), 0));\n");
+    }
+    if profile.boost_negative_effects_on_hit {
+        success_actions.push_str("                    boostNegativeEffects(target);\n");
+    }
+    let true_damage_call = if has_success_actions {
+        format!(r#"                var damageResult = CombatDamage.dealTrueDamage(
+                    this, target, target.getMaxHealth() * fraction, rule.damageClasses()
+                );
+                if (damageResult.didSuccessfulHit()) {{
+{success_actions}                }}"#)
+    } else {
+        "                CombatDamage.dealTrueDamage(this, target, target.getMaxHealth() * fraction, rule.damageClasses());".to_owned()
+    };
+    let max_health_call = if has_success_actions {
+        format!(r#"                float scaledMultiplier = (rule.multiplier()
+                    + rule.additionalTargetMultiplier() * additionalTargets) * (this.getUpgraded() ? 2.0F : 1.0F);
+                var damageResult = rule.damageClasses().isEmpty()
+                    ? CombatDamage.dealMaxHealthDamage(this, target, rule.divisor(), scaledMultiplier)
+                    : CombatDamage.dealMaxHealthDamage(this, target, rule.divisor(), scaledMultiplier, rule.damageClasses());
+                if (damageResult.didSuccessfulHit()) {{
+{success_actions}                }}"#)
+    } else {
+        "                float scaledMultiplier = (rule.multiplier() + rule.additionalTargetMultiplier() * additionalTargets) * (this.getUpgraded() ? 2.0F : 1.0F);\n                if (rule.damageClasses().isEmpty()) {\n                    CombatDamage.dealMaxHealthDamage(this, target, rule.divisor(), scaledMultiplier);\n                } else {\n                    CombatDamage.dealMaxHealthDamage(this, target, rule.divisor(), scaledMultiplier, rule.damageClasses());\n                }".to_owned()
+    };
+    let boost_method = if profile.boost_negative_effects_on_hit {
+        r#"
+    private static void boostNegativeEffects(LivingEntity target) {
+        for (MobEffectInstance effect : new ArrayList<>(target.getActiveEffects())) {
+            boolean negative = effect.getEffect().value().getCategory() == MobEffectCategory.HARMFUL;
+            if (!negative) {
+                try {
+                    Object marker = effect.getEffect().value().getClass()
+                        .getMethod("negativeLostEffect").invoke(effect.getEffect().value());
+                    negative = Boolean.TRUE.equals(marker);
+                } catch (ReflectiveOperationException ignored) {
+                    // Ordinary effects without the legacy negative marker are unchanged.
+                }
+            }
+            if (!negative) continue;
+            target.addEffect(new MobEffectInstance(
+                effect.getEffect(), effect.getDuration() + 100,
+                Math.min(9, effect.getAmplifier() + 1)
+            ));
+        }
+    }
+"#.to_owned()
+    } else { String::new() };
+
+    let target_filter = profile.excluded_entity_class.as_ref().map(|class_name| {
+        format!("candidate -> candidate != attacker && !(candidate instanceof Converted{})",
+            java_type_identifier(class_name))
+    }).unwrap_or_else(|| "candidate -> candidate != attacker".to_owned());
+    let on_hit = if profile.block_impact_only && profile.accumulate_pierced_targets {
+        r#"    private final java.util.Map<java.util.UUID, LivingEntity> modportPiercedTargets =
+        new java.util.LinkedHashMap<>();
+
+    @Override
+    public void tick() {
+        super.tick();
+        if (!this.level().isClientSide()) {
+            for (LivingEntity target : this.level().getEntitiesOfClass(
+                LivingEntity.class, this.getBoundingBox().inflate(0.5D),
+                candidate -> candidate != this.getOwner())) {
+                this.modportPiercedTargets.putIfAbsent(target.getUUID(), target);
+            }
+        }
+    }
+
+    @Override
+    protected void onHit(HitResult result) {
+        if (this.level().isClientSide()) return;
+        if (result instanceof EntityHitResult entityHit
+            && entityHit.getEntity() instanceof LivingEntity target && target != this.getOwner()) {
+            this.modportPiercedTargets.putIfAbsent(target.getUUID(), target);
+            return;
+        }
+        if (result instanceof net.minecraft.world.phys.BlockHitResult) {
+            if (this.getOwner() instanceof LivingEntity attacker) {
+                int additionalTargets = Math.max(0, this.modportPiercedTargets.size() - 1);
+                for (LivingEntity target : this.modportPiercedTargets.values()) {
+                    applyImpactRules(attacker, target, additionalTargets);
+                }
+            }
+            this.discard();
+        }
+    }
+"#.to_owned()
+    } else if let Some(radius) = profile.area_radius {
+        format!(r#"    @Override
+    protected void onHit(HitResult result) {{
+        super.onHit(result);
+        if (this.level().isClientSide()) return;
+        if (!(this.getOwner() instanceof LivingEntity attacker)) {{
+            {finish}
+            return;
+        }}
+        AABB area = this.getBoundingBox().inflate({radius}D);
+        java.util.List<LivingEntity> targets = this.level().getEntitiesOfClass(
+            LivingEntity.class, area, {target_filter}
+        );
+        int additionalTargets = Math.max(0, targets.size() - 1);
+        for (LivingEntity target : targets) {{
+            applyImpactRules(attacker, target, additionalTargets);
+{area_effect_calls}            {essence_increment}
+        }}
+        if (result instanceof EntityHitResult entityHit
+            && entityHit.getEntity() instanceof LivingEntity target && target != attacker) {{
+{direct_hit_actions}        }}
+        {finish}
+    }}
+"#, finish=finish, essence_increment=essence_increment, target_filter=target_filter,
+            direct_hit_actions=direct_hit_actions)
+    } else {
+        format!(r#"    @Override
+    protected void onHit(HitResult result) {{
+        super.onHit(result);
+        if (this.level().isClientSide()) return;
+        if (!(this.getOwner() instanceof LivingEntity attacker)) {{
+            {finish}
+            return;
+        }}
+        if (result instanceof EntityHitResult entityHit
+            && entityHit.getEntity() instanceof LivingEntity target && target != attacker) {{
+            applyImpactRules(attacker, target, 0);
+{area_effect_calls}{direct_hit_actions}            {essence_increment}
+        }}
+        {finish}
+    }}
+"#, finish=finish, essence_increment=essence_increment,
+            direct_hit_actions=direct_hit_actions)
+    };
+    let on_hit = if projectile.is_fireball {
+        on_hit
+            .replace(
+                "    @Override\n    protected void onHit(HitResult result) {",
+                "    private void applyRecoveredImpact(HitResult result) {",
+            )
+            .replace("        super.onHit(result);\n", "")
+    } else {
+        on_hit
+    };
+    format!(r#"    private record ImpactRule(int form, int divisor, float multiplier, float additionalTargetMultiplier,
+        Float trueDamageMultiplier, Float upgradedTrueDamageMultiplier, java.util.List<String> damageClasses,
+        Float attackerMin, Float attackerMax, Float targetMin, Float targetMax,
+        String targetEffect, Boolean targetEffectRequired, boolean consumeTargetEffect,
+        int applyTargetEffectDuration) {{}}
+
+    private static final java.util.List<String> SELECTION_PATTERNS = java.util.List.of({selection_patterns});
+    private static final java.util.List<ImpactRule> IMPACT_RULES = java.util.List.of(
+{rules}
+    );
+
+    private void applyImpactRules(LivingEntity attacker, LivingEntity target, int additionalTargets) {{
+        float attackerRatio = attacker.getMaxHealth() <= 0.0F ? 0.0F
+            : attacker.getHealth() / attacker.getMaxHealth();
+        float targetRatio = target.getMaxHealth() <= 0.0F ? 0.0F
+            : target.getHealth() / target.getMaxHealth();
+        for (ImpactRule rule : IMPACT_RULES) {{
+            if (!SELECTION_PATTERNS.isEmpty()) {{
+                int selectedGroup = this.getWeaponForm();
+                String targetName = target.getName().getString().toLowerCase(java.util.Locale.ROOT);
+                if (selectedGroup < 0 || selectedGroup >= SELECTION_PATTERNS.size()
+                    || targetName.isEmpty()
+                    || !targetName.substring(0, 1).matches(SELECTION_PATTERNS.get(selectedGroup))) continue;
+            }}
+            if (rule.form() != this.getWeaponForm()) continue;
+            if (rule.attackerMin() != null && attackerRatio < rule.attackerMin()) continue;
+            if (rule.attackerMax() != null && attackerRatio > rule.attackerMax()) continue;
+            if (rule.targetMin() != null && targetRatio < rule.targetMin()) continue;
+            if (rule.targetMax() != null && targetRatio > rule.targetMax()) continue;
+            net.minecraft.core.Holder<net.minecraft.world.effect.MobEffect> targetEffect = null;
+            if (rule.targetEffect() != null) {{
+                var effectHolder = net.minecraft.core.registries.BuiltInRegistries.MOB_EFFECT.getHolder(
+                    net.minecraft.resources.ResourceLocation.parse(rule.targetEffect())
+                );
+                if (effectHolder.isEmpty()) continue;
+                targetEffect = effectHolder.get();
+            }}
+            if (rule.targetEffectRequired() != null
+                && (targetEffect == null || target.hasEffect(targetEffect) != rule.targetEffectRequired())) continue;
+            if (rule.trueDamageMultiplier() != null) {{
+                float fraction = rule.upgradedTrueDamageMultiplier() != null && this.getUpgraded()
+                    ? rule.upgradedTrueDamageMultiplier() : rule.trueDamageMultiplier();
+                if (rule.upgradedTrueDamageMultiplier() == null && this.getUpgraded()) fraction *= 2.0F;
+{true_damage_call}
+            }} else {{
+{max_health_call}
+            }}
+        }}
+    }}
+
+{boost_method}
+{on_hit}"#,
+        rules=if rules.is_empty() { "        // No source-backed form rules were recovered.".to_owned() } else { rules },
+        true_damage_call=true_damage_call,
+        max_health_call=max_health_call,
+        boost_method=boost_method,
+        on_hit=on_hit
+    ) + &generate_projectile_return_methods(projectile)
+}
+
+pub(super) fn generate_projectile_split_methods(
+    package: &str,
+    projectile: &ProjectileRecord,
+) -> String {
+    let Some(profile) = projectile.impact.as_ref() else { return String::new(); };
+    let split = profile.split_behavior.as_ref();
+    let child_spawns = &profile.child_spawns;
+    if split.is_none() && child_spawns.is_empty() { return String::new(); }
+
+    let mut child_spawn_calls = String::new();
+    for (spawn_index, child_spawn) in child_spawns.iter().enumerate() {
+        let child_class = format!(
+            "ConvertedProjectile{}",
+            java_type_identifier(&child_spawn.child_class_name)
+        );
+        let child_field = java_field_name(&child_spawn.child_registry_name, "PROJECTILE");
+        let offset = child_spawn.spawn_height_offset;
+        let direction_setup = if child_spawn.randomized_spawn_direction {
+            format!(
+                "                var childMotion{index} = this.getDeltaMovement().normalize()\n                    .xRot((float)(this.getRandom().nextDouble() * Math.PI / 2.0D - Math.PI / 4.0D))\n                    .yRot((float)(this.getRandom().nextDouble() * Math.PI / 2.0D - Math.PI / 4.0D));\n",
+                index=spawn_index
+            )
+        } else {
+            format!("                var childMotion{index} = this.getDeltaMovement();\n", index=spawn_index)
+        };
+        let radius = child_spawn.randomized_spawn_offset_radius;
+        let motion_scale = child_spawn.spawn_motion_offset_scale;
+        let position = if radius > 0.0 {
+            format!(
+                "                child{index}.setPos(this.getX() + childMotion{index}.x * {motion_scale}D + (this.getRandom().nextDouble() * 2.0D - 1.0D) * {radius}D,\n                    this.getY() + {offset}D + (this.getRandom().nextDouble() * 2.0D - 1.0D) * {radius}D,\n                    this.getZ() + childMotion{index}.z * {motion_scale}D + (this.getRandom().nextDouble() * 2.0D - 1.0D) * {radius}D);\n",
+                index=spawn_index,
+                motion_scale=motion_scale,
+                offset=offset,
+                radius=radius
+            )
+        } else {
+            format!(
+                "                child{index}.setPos(this.getX() + childMotion{index}.x * {motion_scale}D, this.getY() + {offset}D, this.getZ() + childMotion{index}.z * {motion_scale}D);\n",
+                index=spawn_index,
+                motion_scale=motion_scale,
+                offset=offset
+            )
+        };
+        child_spawn_calls.push_str(&format!(
+            "        if (this.tickCount % {interval} == 0 && this.getOwner() != null) {{\n            for (int childIndex{index} = 0; childIndex{index} < {count}; childIndex{index}++) {{\n                {child_class} child{index} = new {child_class}(ModEntities.{child_field}.get(), this.level());\n                child{index}.setOwner(this.getOwner());\n{direction_setup}{position}                child{index}.shoot(childMotion{index}.x, childMotion{index}.y, childMotion{index}.z, {velocity}F, {inaccuracy}F);\n                child{index}.hasImpulse = true;\n                this.level().addFreshEntity(child{index});\n            }}\n        }}\n",
+            interval=child_spawn.interval_ticks.max(1),
+            index=spawn_index,
+            count=child_spawn.child_count.max(1),
+            child_class=child_class,
+            child_field=child_field,
+            direction_setup=direction_setup,
+            position=position,
+            velocity=child_spawn.child_velocity,
+            inaccuracy=child_spawn.child_inaccuracy
+        ));
+    }
+
+    let split_setter = split.map(|_| String::from(
+        "    public void setSplitting() {\n        this.getPersistentData().putBoolean(\"modport_splitting\", true);\n    }\n\n"
+    )).unwrap_or_default();
+    let split_body = split.map(|split| {
+        let sound = split.sound_id.as_deref().map(|id| format!(
+            "            this.level().playSound(null, this.blockPosition(), {package}.registry.ModEntities.{}.get(), net.minecraft.sounds.SoundSource.NEUTRAL, {:?}F, {:?}F);\n",
+            entity_sound_field(id), split.sound_volume, split.sound_pitch
+        )).unwrap_or_default();
+        format!(
+            "        if (this.getPersistentData().getBoolean(\"modport_splitting\")\n                && this.tickCount >= {delay} && this.getOwner() != null) {{\n            var motion = this.getDeltaMovement();\n            for (int childIndex = 0; childIndex < {children}; childIndex++) {{\n                {class_name} child = new {class_name}(ModEntities.{entity_field}.get(), this.level());\n                child.setOwner(this.getOwner());\n                child.setPos(this.getX(), this.getY(), this.getZ());\n                child.shoot(motion.x, motion.y, motion.z, {velocity}F, {inaccuracy}F);\n                child.hasImpulse = true;\n                this.level().addFreshEntity(child);\n            }}\n{sound}            this.discard();\n        }}\n",
+            delay=split.delay_ticks,
+            children=split.child_count,
+            class_name=generated_projectile_class(projectile),
+            entity_field=projectile_entity_field(projectile),
+            velocity=split.child_velocity,
+            inaccuracy=split.child_inaccuracy,
+            sound=sound
+        )
+    }).unwrap_or_default();
+
+    format!(
+        "{split_setter}    @Override\n    public void tick() {{\n        super.tick();\n        if (this.level().isClientSide() || this.isRemoved()) return;\n{child_spawn_calls}{split_body}    }}\n\n",
+        split_setter=split_setter,
+        child_spawn_calls=child_spawn_calls,
+        split_body=split_body
+    )
+}
+
+pub(super) fn generate_projectile_java(package: &str, projectile: &ProjectileRecord) -> String {
+    let class_name = generated_projectile_class(projectile);
+    // bound_item is the launcher/weapon that creates this entity, not the
+    // projectile's rendered payload. Never display the launcher as the flying
+    // projectile merely because it was the source of a constructor call.
+    let class = compact(&projectile.class_name);
+    let default_item = if class.contains("snowball") {
+        "Items.SNOWBALL".to_owned()
+    } else if class.contains("egg") {
+        "Items.EGG".to_owned()
+    } else if class.contains("enderpearl") {
+        "Items.ENDER_PEARL".to_owned()
+    } else if class.contains("experiencebottle") {
+        "Items.EXPERIENCE_BOTTLE".to_owned()
+    } else if class.contains("lingeringpotion") {
+        "Items.LINGERING_POTION".to_owned()
+    } else if class.contains("potion") {
+        "Items.SPLASH_POTION".to_owned()
+    } else if class.contains("fireball") || class.contains("firecharge") {
+        "Items.FIRE_CHARGE".to_owned()
+    } else {
+        "Items.ENDER_PEARL".to_owned()
+    };
+    let item_import = String::new();
+    let has_projectile_tick_behavior = projectile.impact.as_ref().is_some_and(|impact| {
+        impact.split_behavior.is_some() || !impact.child_spawns.is_empty()
+    });
+    let has_split_sound = projectile.impact.as_ref()
+        .and_then(|impact| impact.split_behavior.as_ref())
+        .is_some_and(|split| split.sound_id.is_some());
+    let split_imports = if has_projectile_tick_behavior {
+        let mut imports = format!("import {package}.registry.ModEntities;\n");
+        if has_split_sound {
+            imports.push_str("import net.minecraft.sounds.SoundSource;\n");
+        }
+        imports
+    } else {
+        String::new()
+    };
+    let projectile_base_imports = if projectile.is_arrow {
+        "import net.minecraft.world.entity.projectile.AbstractArrow;\nimport net.minecraft.world.item.ItemStack;\nimport net.minecraft.world.item.Items;\n"
+    } else if projectile.is_fireball {
+        "import net.minecraft.world.entity.projectile.LargeFireball;\nimport net.minecraft.world.phys.Vec3;\nimport net.minecraft.world.item.Items;\n"
+    } else {
+        "import net.minecraft.world.entity.projectile.ThrowableItemProjectile;\nimport net.minecraft.world.item.Items;\n"
+    };
+    let fireball_impact_call = if projectile.impact.is_some() {
+        "        this.applyRecoveredImpact(result);\n"
+    } else {
+        ""
+    };
+    let projectile_base = if projectile.is_arrow {
+        format!(r#"public final class {class_name} extends AbstractArrow {{
+    public {class_name}(EntityType<? extends {class_name}> entityType, Level level) {{
+        super(entityType, level);
+    }}
+
+    public {class_name}(EntityType<? extends {class_name}> entityType, LivingEntity shooter, Level level) {{
+        super(entityType, shooter, level, new ItemStack(Items.ARROW), null);
+    }}
+
+    @Override
+    protected ItemStack getDefaultPickupItem() {{
+        return new ItemStack(Items.ARROW);
+    }}
+
+    /**
+     * Public compatibility bridge for generated launchers that attach their
+     * source item to an arrow projectile. AbstractArrow exposes only the
+     * protected setPickupItemStack method.
+     */
+    public void setItem(ItemStack stack) {{
+        this.setPickupItemStack(stack);
+    }}
+"#)
+    } else if projectile.is_fireball {
+        format!(r#"public final class {class_name} extends LargeFireball {{
+    public {class_name}(EntityType<? extends {class_name}> entityType, Level level) {{
+        super(entityType, level);
+    }}
+
+    private int legacyDamageDivisor;
+    private int legacyExplosionPower = 4;
+
+    public {class_name}(EntityType<? extends {class_name}> entityType, Level level,
+            LivingEntity shooter, Vec3 movement, int explosionPower) {{
+        this(entityType, level, shooter, movement, explosionPower, 0);
+    }}
+
+    public {class_name}(EntityType<? extends {class_name}> entityType, Level level,
+            LivingEntity shooter, Vec3 movement, int explosionPower, int legacyDamageDivisor) {{
+        super(level, shooter, movement, explosionPower);
+        this.legacyExplosionPower = Math.max(0, explosionPower);
+        this.legacyDamageDivisor = Math.max(0, legacyDamageDivisor);
+    }}
+
+    public int getLegacyDamageDivisor() {{
+        return this.legacyDamageDivisor;
+    }}
+
+    @Override
+    protected void onHit(HitResult result) {{
+        if (this.level().isClientSide()) return;
+        if (this.legacyDamageDivisor <= 0) {{
+            super.onHit(result);
+{fireball_impact_call}            return;
+        }}
+        if (result instanceof EntityHitResult entityHit) {{
+            net.minecraft.world.entity.Entity target = entityHit.getEntity();
+            if (!target.isRemoved()) {{
+                target.hurt(this.damageSources().fireball(this, this.getOwner()), 0.5F);
+                if (target instanceof LivingEntity livingTarget) {{
+                    {package}.combat.CombatDamage.dealMaxHealthDamage(
+                        this, livingTarget, this.legacyDamageDivisor
+                    );
+                }}
+            }}
+        }}
+{fireball_impact_call}        this.level().explode(
+            null, this.getX(), this.getY(), this.getZ(), this.legacyExplosionPower,
+            false, net.minecraft.world.level.Level.ExplosionInteraction.NONE
+        );
+        this.discard();
+    }}
+
+    @Override
+    public void addAdditionalSaveData(net.minecraft.nbt.CompoundTag tag) {{
+        super.addAdditionalSaveData(tag);
+        tag.putInt("ModPortLegacyDamageDivisor", this.legacyDamageDivisor);
+        tag.putInt("ModPortLegacyExplosionPower", this.legacyExplosionPower);
+    }}
+
+    @Override
+    public void readAdditionalSaveData(net.minecraft.nbt.CompoundTag tag) {{
+        super.readAdditionalSaveData(tag);
+        if (tag.contains("ModPortLegacyDamageDivisor")) {{
+            this.legacyDamageDivisor = Math.max(0, tag.getInt("ModPortLegacyDamageDivisor"));
+        }}
+        if (tag.contains("ModPortLegacyExplosionPower")) {{
+            this.legacyExplosionPower = Math.max(0, tag.getInt("ModPortLegacyExplosionPower"));
+        }}
+    }}
+"#)
+    } else {
+        format!(r#"public final class {class_name} extends ThrowableItemProjectile {{
+    public {class_name}(EntityType<? extends ThrowableItemProjectile> entityType, Level level) {{
+        super(entityType, level);
+    }}
+
+    public {class_name}(EntityType<? extends ThrowableItemProjectile> entityType, LivingEntity shooter, Level level) {{
+        super(entityType, shooter, level);
+    }}
+
+    @Override
+    protected Item getDefaultItem() {{
+        return {default_item};
+    }}
+"#)
+    };
+    let gravity_override = if projectile.impact.as_ref().is_some_and(|profile| profile.zero_gravity)
+        && !projectile.is_arrow {
+        "    @Override\n    protected double getDefaultGravity() { return 0.0D; }\n".to_owned()
+    } else {
+        String::new()
+    };
+    let impact_import = if projectile.impact.is_some() {
+        let mut imports = format!("import {package}.combat.CombatDamage;\n");
+        if projectile.impact.as_ref().is_some_and(|profile| profile.boost_negative_effects_on_hit) {
+            imports.push_str("import java.util.ArrayList;\nimport net.minecraft.world.effect.MobEffectCategory;\nimport net.minecraft.world.effect.MobEffectInstance;\n");
+        } else if projectile.impact.as_ref().is_some_and(|profile| profile.rules.iter().any(|rule| rule.apply_target_effect_duration.is_some())) {
+            imports.push_str("import net.minecraft.world.effect.MobEffectInstance;\n");
+        }
+        if projectile.impact.as_ref().is_some_and(|profile| profile.return_behavior.is_some()) {
+            imports.push_str(&format!("import {package}.registry.ModItems;\n"));
+            imports.push_str("import net.minecraft.nbt.CompoundTag;\nimport net.minecraft.core.component.DataComponents;\nimport net.minecraft.world.item.component.CustomData;\nimport net.minecraft.world.item.component.CustomModelData;\nimport net.minecraft.world.item.ItemStack;\nimport net.minecraft.world.item.Items;\nimport net.minecraft.world.phys.Vec3;\n");
+        }
+        imports
+    } else {
+        String::new()
+    };
+    format!(r#"package {package}.entity;
+
+{item_import}{impact_import}{split_imports}import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
+{projectile_base_imports}import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.EntityHitResult;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.level.Level;
+
+{projectile_base}
+{gravity_override}    public void setWeaponForm(int form) {{
+        this.getPersistentData().putInt("modport_weapon_form", form);
+    }}
+
+    public int getWeaponForm() {{
+        return this.getPersistentData().getInt("modport_weapon_form");
+    }}
+
+    public void setUpgraded() {{
+        this.getPersistentData().putBoolean("modport_upgraded", true);
+    }}
+
+    public boolean getUpgraded() {{
+        return this.getPersistentData().getBoolean("modport_upgraded");
+    }}
+
+{impact_methods}
+{split_methods}}}
+"#,
+        impact_methods=generate_projectile_impact_methods(projectile),
+        split_imports=split_imports,
+        split_methods=generate_projectile_split_methods(package, projectile),
+        projectile_base_imports=projectile_base_imports,
+        projectile_base=projectile_base,
+        gravity_override=gravity_override
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arrow_projectiles_expose_item_payload_setter_for_generated_launchers() {
+        let projectile = ProjectileRecord {
+            id: "irukandji_arrow".to_owned(),
+            class_name: "IrukandjiArrow".to_owned(),
+            source_path: "EntityIrukandjiArrow.java".to_owned(),
+            bound_item: Some("orespawn_skatebow".to_owned()),
+            bound_items: vec!["orespawn_skatebow".to_owned(), "orespawn_ultimatebow".to_owned()],
+            primary_bound_items: vec!["orespawn_skatebow".to_owned()],
+            is_arrow: true,
+            is_fireball: false,
+            impact: None,
+        };
+        let java = generate_projectile_java("com.modport.orespawn", &projectile);
+        assert!(java.contains("extends AbstractArrow"));
+        assert!(java.contains("public void setItem(ItemStack stack)"));
+        assert!(java.contains("this.setPickupItemStack(stack);"));
+        assert!(java.contains("import net.minecraft.world.item.ItemStack;"));
+    }
+}
