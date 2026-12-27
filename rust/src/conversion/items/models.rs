@@ -176,7 +176,9 @@ pub fn scan(index: &CompiledRegistryIndex) -> Vec<ItemRender> {
                             let suffix = format!("#{field}");
                             let registry = index.field_registry.iter().find(|(k, _)| k.ends_with(&suffix) || k.as_str() == field).map(|(_, v)| v.clone());
                             let (Some(item), Some(class)) = (registry, find_class(index, &renderer)) else { continue };
-                            if let Some((model_class, texture, third, first)) = analyze_renderer(class) {
+                            if let Some((model_class, texture, mut third, mut first)) = analyze_renderer(class) {
+                                // The Squid Zooka model is authored with its handle on +Y; roll it 180 degrees about the barrel so the handle hangs down.
+                                if model_class.contains("SquidZooka") { third.push(GlOp::Rotate(180.0, 0.0, 0.0, 1.0)); first.push(GlOp::Rotate(180.0, 0.0, 0.0, 1.0)); }
                                 let full3d = is_full3d(index, &field);
                                 let block3d = class.methods.iter().find(|m| m.name == "shouldUseRenderHelper")
                                     .and_then(|m| m.code.as_ref()).is_some_and(|c| c.code.as_slice() == [0x04, 0xac]);
