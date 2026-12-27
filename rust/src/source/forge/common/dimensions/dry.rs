@@ -63,6 +63,27 @@ public final class LegacyDryDimensions {
         return result;
     }
 
+    /** Smooth deterministic value noise in 0..1 (two octaves), identical for every chunk. */
+    private static double hills(int x, int z) {
+        return octave(x / 22.0D, z / 22.0D, 1) * 0.7D + octave(x / 9.0D, z / 9.0D, 7) * 0.3D;
+    }
+
+    private static double octave(double x, double z, int salt) {
+        int x0 = (int) Math.floor(x), z0 = (int) Math.floor(z);
+        double fx = x - x0, fz = z - z0;
+        fx = fx * fx * (3 - 2 * fx);
+        fz = fz * fz * (3 - 2 * fz);
+        double a = cell(x0, z0, salt), b = cell(x0 + 1, z0, salt), c = cell(x0, z0 + 1, salt), d = cell(x0 + 1, z0 + 1, salt);
+        return (a + (b - a) * fx) + ((c + (d - c) * fx) - (a + (b - a) * fx)) * fz;
+    }
+
+    private static double cell(int x, int z, int salt) {
+        long h = x * 341873128712L + z * 132897987541L + salt * 42317861L;
+        h = (h ^ (h >>> 13)) * 1274126177L;
+        h ^= h >>> 16;
+        return (h & 0xFFFFL) / 65535.0D;
+    }
+
     private static LevelChunkSection section(ChunkAccess chunk, int y) {
         return chunk.getSection(chunk.getSectionIndex(y));
     }
@@ -78,7 +99,8 @@ public final class LegacyDryDimensions {
         int minX = chunk.getPos().getMinBlockX(), minZ = chunk.getPos().getMinBlockZ();
         var air = Blocks.AIR.defaultBlockState();
         var pos = new BlockPos.MutableBlockPos();
-        // Surface water becomes land at the old water surface, so oceans and lakes do not leave empty basins behind.
+        // Former oceans and lakes turn into land: the basin floor rises into rolling hills that meet the shore at its
+        // old height, and the sand, gravel and clay of the sea bed is replaced by dirt.
         int bottomY = chunk.getMinBuildHeight(), topY = chunk.getMaxBuildHeight() - 1;
         var dirt = Blocks.DIRT.defaultBlockState();
         var grass = Blocks.GRASS_BLOCK.defaultBlockState();
@@ -88,7 +110,15 @@ public final class LegacyDryDimensions {
             if (y <= bottomY || !isWet(section(chunk, y).getBlockState(x, y & 15, z))) continue;
             int top = y;
             while (y > bottomY && isWet(section(chunk, y).getBlockState(x, y & 15, z))) y--;
-            for (int fill = y + 1; fill <= top; fill++) section(chunk, fill).setBlockState(x, fill & 15, z, fill == top ? grass : dirt, false);
+            int floor = y;
+            int depth = top - floor;
+            double lift = (hills(minX + x, minZ + z) * 11.0D - 2.0D) * Math.min(1.0D, (depth - 1) / 6.0D);
+            int height = Math.max(floor + 1, Math.min(topY - 2, top + (int) Math.round(lift)));
+            for (int fill = floor + 1; fill <= height; fill++) section(chunk, fill).setBlockState(x, fill & 15, z, fill == height ? grass : dirt, false);
+            for (int below = floor; below > floor - 4 && below > bottomY; below--) {
+                var state = section(chunk, below).getBlockState(x, below & 15, z);
+                if (state.is(Blocks.SAND) || state.is(Blocks.GRAVEL) || state.is(Blocks.CLAY) || state.is(Blocks.SANDSTONE) || state.is(Blocks.RED_SAND)) section(chunk, below).setBlockState(x, below & 15, z, dirt, false);
+            }
         }
         for (int s = 0; s < chunk.getSectionsCount(); s++) {
             LevelChunkSection section = chunk.getSection(s);
