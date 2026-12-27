@@ -26,6 +26,15 @@ pub struct LegacyStackCooldownMode {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct LegacyUseReleasePlan {
+    pub effect_field: Option<String>,
+    pub effect_duration_ticks: u32,
+    pub effect_amplifier: u32,
+    pub consumes_item: bool,
+    pub consume_count: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct LegacyHeldItemPlan {
     pub registry_name: String,
     pub source_class: String,
@@ -46,6 +55,8 @@ pub struct LegacyHeldItemPlan {
     pub use_duration_ticks: Option<u32>,
     /// The legacy use hook explicitly starts the active-use session.
     pub use_starts_active_use: bool,
+    /// Straight-line early-release effects and fixed stack consumption.
+    pub release_using: Option<LegacyUseReleasePlan>,
     /// A conservative recovered Item#canContinueUsing predicate.
     pub can_continue_using: Option<String>,
     pub cooldown_ticks: u32,
@@ -539,6 +550,79 @@ fn source_item_continue_use_behavior(source: &str) -> Option<String> {
     if compact == different_item { return Some("different_item".to_owned()); }
 
     None
+}
+
+fn source_item_release_behavior(
+    source: &str,
+    effect_fields: &BTreeSet<String>,
+) -> Option<LegacyUseReleasePlan> {
+    let signature = Regex::new(
+        r"(?is)\bvoid\s+(?:onPlayerStoppedUsing|func_77615_a)\s*\(\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)*ItemStack\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)*World\s+[A-Za-z_$][A-Za-z0-9_$]*\s*,\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)*EntityLivingBase\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*int\s+[A-Za-z_$][A-Za-z0-9_$]*\s*\)"
+    ).ok()?;
+    let parameters = signature.captures(source)?;
+    let stack_name = parameters.get(1)?.as_str();
+    let entity_name = parameters.get(2)?.as_str();
+    let body = declared_method_body(source, "onPlayerStoppedUsing")
+        .or_else(|| declared_method_body(source, "func_77615_a"))?;
+
+    let effect_pattern = Regex::new(&format!(
+        r"(?is)\b{}\s*\.\s*(?:addPotionEffect|func_70690_d)\s*\(\s*new\s+PotionEffect\s*\(\s*PotionInit\s*\.\s*([A-Z0-9_]+)\s*,\s*(\d+)(?:\s*,\s*(\d+))?\s*\)\s*\)\s*;?",
+        regex::escape(entity_name)
+    )).ok()?;
+    let effect_matches = effect_pattern.captures_iter(&body).collect::<Vec<_>>();
+    if effect_matches.len() > 1 {
+        return None;
+    }
+    let (effect_field, effect_duration_ticks, effect_amplifier) =
+        if let Some(capture) = effect_matches.first() {
+            let field = capture.get(1)?.as_str().to_owned();
+            if !effect_fields.contains(&field) {
+                return None;
+            }
+            let duration = capture.get(2)?.as_str().parse::<u32>().ok()
+                .filter(|value| (1..=72_000).contains(value))?;
+            let amplifier = capture.get(3)
+                .and_then(|value| value.as_str().parse::<u32>().ok())
+                .unwrap_or(0);
+            if amplifier > 255 {
+                return None;
+            }
+            (Some(field), duration, amplifier)
+        } else {
+            (None, 0, 0)
+        };
+
+    let mut remainder = effect_pattern.replace_all(&body, "").into_owned();
+    let consumes_item = source_has_stack_consumption(&body);
+    let consume_count = if consumes_item {
+        source_stack_consume_count(&body)?
+    } else {
+        0
+    };
+    if consumes_item {
+        let stack_name = regex::escape(stack_name);
+        let shrink = Regex::new(&format!(
+            r"(?is)\b{stack_name}\s*\.\s*(?:func_190918_g|shrink)\s*\(\s*\d+\s*\)\s*;?"
+        )).ok()?;
+        remainder = shrink.replace_all(&remainder, "").into_owned();
+        let stack_size = Regex::new(&format!(
+            r"(?is)(?:\b{stack_name}\s*\.\s*stackSize\s*(?:--|-\s*=\s*\d+|=\s*{stack_name}\s*\.\s*stackSize\s*-\s*\d+)\s*;?|--\s*{stack_name}\s*\.\s*stackSize\s*;?)"
+        )).ok()?;
+        remainder = stack_size.replace_all(&remainder, "").into_owned();
+    }
+    let residue = Regex::new(r"[\s{};]+").ok()?
+        .replace_all(&remainder, "");
+    if !residue.is_empty() || (effect_field.is_none() && !consumes_item) {
+        return None;
+    }
+
+    Some(LegacyUseReleasePlan {
+        effect_field,
+        effect_duration_ticks,
+        effect_amplifier,
+        consumes_item,
+        consume_count,
+    })
 }
 
 fn source_item_use_animation(source: &str) -> Option<String> {
@@ -1136,6 +1220,7 @@ fn source_held_plan_with_blocks(
     let use_animation = source_item_use_animation(&source);
     let use_duration_ticks = source_item_use_duration(&source);
     let can_continue_using = source_item_continue_use_behavior(&source);
+    let release_using = source_item_release_behavior(&source, effect_fields);
     let use_body = expanded_method_body(&source, &["func_77659_a", "onItemRightClick", "use"])
         .unwrap_or_default();
     let mode_use_body = ["func_77659_a", "onItemRightClick", "use"].iter()
@@ -1270,7 +1355,8 @@ fn source_held_plan_with_blocks(
                 || use_integer_mode_tag.is_some() || use_starts_active_use
                 || stack_cooldown_mode.is_some()
         )) || use_animation.is_some() || use_duration_ticks.is_some()
-        || mode_update.is_some() || can_continue_using.is_some();
+        || mode_update.is_some() || can_continue_using.is_some()
+        || release_using.is_some();
     if !has_held_tick && !has_use_behavior {
         return None;
     }
@@ -1328,6 +1414,7 @@ fn source_held_plan_with_blocks(
         use_duration_ticks,
         use_starts_active_use,
         can_continue_using,
+        release_using,
         cooldown_ticks: if stack_cooldown_millis.is_some() || stack_cooldown_mode.is_some() {
             0
         } else {
@@ -2442,6 +2529,7 @@ fn compiled_held_plan_with_blocks(
         use_duration_ticks,
         use_starts_active_use,
         can_continue_using,
+        release_using: None,
         cooldown_ticks,
         stack_cooldown_millis,
         stack_cooldown_mode: None,
@@ -2928,7 +3016,8 @@ pub fn generate_held_item_java(
         imports.push_str(&format!("import {package}.registry.ModEntities;\n"));
         imports.push_str("import net.minecraft.sounds.SoundSource;\n");
     }
-    if plan.effect_field.is_some() {
+    if plan.effect_field.is_some()
+        || plan.release_using.as_ref().is_some_and(|release| release.effect_field.is_some()) {
         imports.push_str(&format!("import {package}.registry.ModEffects;\n"));
         imports.push_str("import net.minecraft.world.effect.MobEffectInstance;\n");
     }
@@ -2940,7 +3029,7 @@ pub fn generate_held_item_java(
         imports.push_str("import net.minecraft.core.BlockPos;\nimport net.minecraft.world.InteractionResult;\nimport net.minecraft.world.item.context.UseOnContext;\n");
     }
     if plan.finish_effect_field.is_some() || plan.finish_consumes_item || plan.finish_returns_empty
-        || plan.use_duration_ticks.is_some() {
+        || plan.release_using.is_some() || plan.use_duration_ticks.is_some() {
         imports.push_str("import net.minecraft.world.entity.LivingEntity;\n");
     }
     if plan.use_animation.is_some() {
@@ -3276,6 +3365,30 @@ pub fn generate_held_item_java(
 "#, expression=expression)
     }).unwrap_or_default();
 
+    let release_effect_call = plan.release_using.as_ref()
+        .and_then(|release| release.effect_field.as_deref()
+            .filter(|_| release.effect_duration_ticks > 0)
+            .map(|field| format!(
+                "            entity.addEffect(new MobEffectInstance(ModEffects.{}, {}, {}));\n",
+                java_field_name(field, "EFFECT"),
+                release.effect_duration_ticks,
+                release.effect_amplifier
+            )))
+        .unwrap_or_default();
+    let release_consume_call = plan.release_using.as_ref()
+        .filter(|release| release.consumes_item)
+        .map(|release| format!("            stack.shrink({});\n", release.consume_count))
+        .unwrap_or_default();
+    let release_using_method = if !release_effect_call.is_empty() || !release_consume_call.is_empty() {
+        format!(r#"
+    @Override
+    public void releaseUsing(ItemStack stack, Level level, LivingEntity entity, int timeLeft) {{
+        if (!level.isClientSide()) {{
+{release_effect_call}{release_consume_call}        }}
+    }}
+"#, release_effect_call=release_effect_call, release_consume_call=release_consume_call)
+    } else { String::new() };
+
     let finish_effect_call = plan.finish_effect_field.as_deref()
         .filter(|_| plan.finish_effect_duration_ticks > 0)
         .map(|field| format!(
@@ -3398,7 +3511,7 @@ public class {class_name} extends Item implements LegacyHeldItem {{
     public {class_name}(Item.Properties properties) {{
         super(properties);
     }}
-{stack_cooldown_methods}{use_animation_method}{use_duration_method}{can_continue_using_method}{held_method}{use_method}{use_on_block_method}{finish_using_item_method}{inventory_tick_method}{lore_method}}}
+{stack_cooldown_methods}{use_animation_method}{use_duration_method}{can_continue_using_method}{held_method}{use_method}{use_on_block_method}{release_using_method}{finish_using_item_method}{inventory_tick_method}{lore_method}}}
 "#)
 }
 
@@ -4638,6 +4751,62 @@ mod tests {
         let generated = generate_held_item_java("com.example", "HeldEmptyFinish", &plan, &[]);
         assert!(generated.contains("return ItemStack.EMPTY;"));
         assert!(!generated.contains("return stack;"));
+    }
+
+
+    #[test]
+    fn recovers_straight_line_early_release_effect_and_stack_consumption() {
+        let source = r#"
+            public class ItemEarlyRelease extends Item {
+                public void onPlayerStoppedUsing(ItemStack stack, World world,
+                        EntityLivingBase entity, int timeLeft) {
+                    entity.addPotionEffect(new PotionEffect(PotionInit.UNLEASHING, 200, 2));
+                    stack.shrink(3);
+                }
+            }
+        "#;
+        let effects = BTreeSet::from(["UNLEASHING".to_owned()]);
+        let plan = source_held_plan(
+            "early_release", "ItemEarlyRelease", source, &effects
+        ).expect("straight-line release callback should be adapted");
+        let release = plan.release_using.as_ref().expect("release plan");
+        assert_eq!(release.effect_field.as_deref(), Some("UNLEASHING"));
+        assert_eq!(release.effect_duration_ticks, 200);
+        assert_eq!(release.effect_amplifier, 2);
+        assert!(release.consumes_item);
+        assert_eq!(release.consume_count, 3);
+
+        let generated = generate_held_item_java(
+            "com.example", "HeldEarlyRelease", &plan, &[]
+        );
+        assert!(generated.contains(
+            "public void releaseUsing(ItemStack stack, Level level, LivingEntity entity, int timeLeft)"
+        ));
+        assert!(generated.contains(
+            "entity.addEffect(new MobEffectInstance(ModEffects.EFFECT_UNLEASHING, 200, 2))"
+        ));
+        assert!(generated.contains("stack.shrink(3)"));
+        assert!(!generated.contains("finishUsingItem(ItemStack stack"));
+    }
+
+    #[test]
+    fn rejects_conditional_early_release_body_instead_of_dropping_its_gate() {
+        let source = r#"
+            public class ItemConditionalRelease extends Item {
+                public void onPlayerStoppedUsing(ItemStack stack, World world,
+                        EntityLivingBase entity, int timeLeft) {
+                    if (timeLeft < 10) {
+                        entity.addPotionEffect(new PotionEffect(PotionInit.UNLEASHING, 200, 2));
+                    }
+                    stack.shrink(1);
+                }
+            }
+        "#;
+        let effects = BTreeSet::from(["UNLEASHING".to_owned()]);
+        assert!(source_item_release_behavior(source, &effects).is_none());
+        assert!(source_held_plan(
+            "conditional_release", "ItemConditionalRelease", source, &effects
+        ).is_none());
     }
 
     #[test]
