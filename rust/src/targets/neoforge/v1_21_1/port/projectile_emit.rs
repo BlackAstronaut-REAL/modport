@@ -207,6 +207,224 @@ fn source_launcher_projectile_variants<'a>(
     None
 }
 
+
+fn compiled_integer_local_load(instruction: &crate::bytecode::Instruction) -> Option<u16> {
+    match instruction.opcode {
+        0x15 => instruction.operands.first().map(|local| *local as u16),
+        0x1a..=0x1d => Some((instruction.opcode - 0x1a) as u16),
+        _ => None,
+    }
+}
+
+fn compiled_integer_local_store(instruction: &crate::bytecode::Instruction) -> Option<u16> {
+    match instruction.opcode {
+        0x36 => instruction.operands.first().map(|local| *local as u16),
+        0x3b..=0x3e => Some((instruction.opcode - 0x3b) as u16),
+        _ => None,
+    }
+}
+
+fn compiled_fallthrough_comparison(opcode: u8) -> Option<&'static str> {
+    match opcode {
+        0x9f => Some("!="), // if_icmpeq branches away
+        0xa0 => Some("=="), // if_icmpne branches away
+        0xa1 => Some(">="), // if_icmplt branches away
+        0xa2 => Some("<"),  // if_icmpge branches away
+        0xa3 => Some("<="), // if_icmpgt branches away
+        0xa4 => Some(">"),  // if_icmple branches away
+        _ => None,
+    }
+}
+
+fn compiled_branch_target(instruction: &crate::bytecode::Instruction) -> Option<usize> {
+    if instruction.operands.len() < 2 {
+        return None;
+    }
+    let displacement = i16::from_be_bytes([instruction.operands[0], instruction.operands[1]]) as isize;
+    (instruction.offset as isize).checked_add(displacement)
+        .and_then(|target| usize::try_from(target).ok())
+}
+
+fn compiled_branch_reset_tag(
+    class: &crate::bytecode::ClassFile,
+    instructions: &[crate::bytecode::Instruction],
+    start: usize,
+    end: usize,
+    wanted_tag: &str,
+) -> Option<String> {
+    for (index, instruction) in instructions.iter().enumerate().filter(|(_, instruction)| {
+        instruction.offset >= start && instruction.offset < end
+    }) {
+        let Some((_, name, _)) = compiled_instruction_member(class, instruction) else {
+            continue;
+        };
+        if !matches!(name.as_str(), "func_74768_a" | "putInt" | "setInteger") {
+            continue;
+        }
+        let value = index.checked_sub(1)
+            .and_then(|previous| instructions.get(previous))
+            .and_then(|previous| compiled_instruction_number(class, previous));
+        if value != Some(0.0) {
+            continue;
+        }
+        let tag = instructions[..index].iter().rev().take(4)
+            .find_map(|previous| compiled_instruction_string(class, previous))?;
+        if tag == wanted_tag {
+            return Some(tag);
+        }
+    }
+    None
+}
+
+fn compiled_branch_upgrades_projectile(
+    class: &crate::bytecode::ClassFile,
+    instructions: &[crate::bytecode::Instruction],
+    projectile: &ProjectileRecord,
+) -> bool {
+    let wanted = projectile.class_name.rsplit(['/', '.']).next().unwrap_or(&projectile.class_name);
+    instructions.iter().any(|instruction| {
+        compiled_instruction_member(class, instruction).is_some_and(|(owner, name, _)| {
+            name == "setUpgraded"
+                && owner.rsplit('/').next().unwrap_or(&owner) == wanted
+        })
+    })
+}
+
+/// Recover one two-way integer threshold selection from compiled item-use
+/// bytecode. It intentionally accepts only adjacent local/constant comparisons
+/// and exactly two registered projectile constructors, rejecting ambiguous CFGs.
+fn compiled_launcher_projectile_variants<'a>(
+    item: &ItemRecord,
+    projectiles: &'a [ProjectileRecord],
+    class_files: &BTreeMap<String, PathBuf>,
+) -> Option<Vec<LauncherProjectileVariant<'a>>> {
+    let path = compiled_class_path(class_files, &item.class_name)?;
+    let bytes = fs::read(path).ok()?;
+    let class = crate::bytecode::ClassFile::parse(&bytes).ok()?;
+    let use_method_names = ["func_77659_a", "onItemRightClick", "use", "useItem"];
+    let linked = projectiles.iter().filter(|projectile| {
+        projectile.bound_items.iter().any(|bound| bound == &item.id)
+            || projectile.primary_bound_items.iter().any(|bound| bound == &item.id)
+    }).collect::<Vec<_>>();
+    if linked.len() != 2 || linked[0].id == linked[1].id {
+        return None;
+    }
+
+    for method in class.methods.iter().filter(|method| {
+        use_method_names.contains(&method.name.as_str())
+    }) {
+        let Some(code) = method.code.as_ref() else { continue; };
+        let Ok(instructions) = crate::bytecode::decode_instructions(&code.code) else {
+            continue;
+        };
+
+        let mut integer_tag_locals = BTreeMap::<u16, String>::new();
+        for (index, instruction) in instructions.iter().enumerate() {
+            let Some((_, name, _)) = compiled_instruction_member(&class, instruction) else {
+                continue;
+            };
+            if !matches!(name.as_str(), "func_74762_e" | "getInt") {
+                continue;
+            }
+            let tag = instructions[..index].iter().rev().take(4)
+                .find_map(|previous| compiled_instruction_string(&class, previous));
+            let local = instructions.iter().skip(index + 1).take(3)
+                .find_map(compiled_integer_local_store);
+            if let (Some(tag), Some(local)) = (tag, local) {
+                integer_tag_locals.insert(local, tag);
+            }
+        }
+
+        let constructors = instructions.iter().filter_map(|instruction| {
+            if instruction.opcode != 0xbb || instruction.operands.len() < 2 {
+                return None;
+            }
+            let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+            let class_name = class.class_name(index)?;
+            let projectile = linked.iter().copied().find(|projectile| {
+                projectile.class_name.rsplit(['/', '.']).next()
+                    == class_name.rsplit('/').next()
+            })?;
+            Some((instruction.offset, projectile))
+        }).collect::<Vec<_>>();
+        if constructors.len() != 2 || constructors[0].1.id == constructors[1].1.id {
+            continue;
+        }
+
+        for (index, branch) in instructions.iter().enumerate() {
+            let Some(operator) = compiled_fallthrough_comparison(branch.opcode) else {
+                continue;
+            };
+            let Some(target) = compiled_branch_target(branch) else {
+                continue;
+            };
+            if target <= branch.offset {
+                continue;
+            }
+            let Some(load) = index.checked_sub(2).and_then(|previous| instructions.get(previous)) else {
+                continue;
+            };
+            let Some(constant) = index.checked_sub(1).and_then(|previous| instructions.get(previous)) else {
+                continue;
+            };
+            let Some(local) = compiled_integer_local_load(load) else {
+                continue;
+            };
+            let Some(tag) = integer_tag_locals.get(&local).cloned() else {
+                continue;
+            };
+            let Some(value) = compiled_instruction_number(&class, constant)
+                .filter(|value| value.is_finite() && value.fract() == 0.0
+                    && *value >= i32::MIN as f64 && *value <= i32::MAX as f64)
+                .map(|value| value as i32) else {
+                continue;
+            };
+
+            let fallthrough = constructors.iter().find(|(offset, _)| {
+                *offset > branch.offset && *offset < target
+            }).copied();
+            let taken = constructors.iter().find(|(offset, _)| *offset >= target).copied();
+            let (Some((fallthrough_offset, fallthrough_projectile)),
+                Some((taken_offset, taken_projectile))) = (fallthrough, taken) else {
+                continue;
+            };
+            if fallthrough_projectile.id == taken_projectile.id {
+                continue;
+            }
+
+            let reset_essence_tag = compiled_branch_reset_tag(
+                &class, &instructions, branch.offset.saturating_add(1),
+                fallthrough_offset, &tag
+            );
+            return Some(vec![
+                LauncherProjectileVariant {
+                    projectile: fallthrough_projectile,
+                    upgraded: compiled_branch_upgrades_projectile(
+                        &class, &instructions, fallthrough_projectile
+                    ),
+                    condition: Some(LauncherProjectileCondition {
+                        tag: tag.clone(),
+                        operator: operator.to_owned(),
+                        value,
+                    }),
+                    reset_essence_tag,
+                },
+                LauncherProjectileVariant {
+                    projectile: taken_projectile,
+                    upgraded: compiled_branch_upgrades_projectile(
+                        &class, &instructions, taken_projectile
+                    ),
+                    condition: None,
+                    reset_essence_tag: compiled_branch_reset_tag(
+                        &class, &instructions, taken_offset, usize::MAX, &tag
+                    ),
+                },
+            ]);
+        }
+    }
+    None
+}
+
 fn launcher_variant_launch_code(
     item: &ItemRecord,
     profile: &ProjectileLaunchProfile,
@@ -330,7 +548,8 @@ pub(super) fn generate_projectile_launcher_java_for_item_with_projectiles(
         compiled_projectile_launch_profile(&item.class_name, class_files)
             .unwrap_or(source_profile)
     };
-    let recovered = source_launcher_projectile_variants(item, projectiles);
+    let recovered = source_launcher_projectile_variants(item, projectiles)
+        .or_else(|| compiled_launcher_projectile_variants(item, projectiles, class_files));
     let variants = recovered.unwrap_or_else(|| vec![LauncherProjectileVariant {
         projectile: primary_projectile,
         upgraded: profile.upgraded,

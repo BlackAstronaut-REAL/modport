@@ -4467,6 +4467,164 @@ mod projectile_launcher_profile_tests {
     }
 
     #[test]
+    fn links_compiled_infinity_trident_items_to_their_launchers_end_to_end() {
+        let fixture_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/lost-infinity-1.12.2");
+        let item_root = fixture_root.join("xol/lostinfinity/item/weapon");
+        let entity_root = fixture_root.join("xol/lostinfinity/projectile/entity");
+        let mk1_item_class = item_root.join("ItemInfinityTrident.class");
+        let mk2_item_class = item_root.join("ItemInfinityTridentMK2.class");
+        let base_projectile_class = entity_root.join("EntityInfinityTrident.class");
+        let mk2_projectile_class = entity_root.join("EntityInfinityTridentMK2.class");
+        let class_files = BTreeMap::from([
+            ("ItemInfinityTrident".to_owned(), mk1_item_class.clone()),
+            ("ItemInfinityTridentMK2".to_owned(), mk2_item_class.clone()),
+            ("EntityInfinityTrident".to_owned(), base_projectile_class),
+            ("EntityInfinityTridentMK2".to_owned(), mk2_projectile_class),
+        ]);
+
+        let projectile_sources = vec![
+            ProjectileSourceInput {
+                class_name: "xol/lostinfinity/projectile/entity/EntityInfinityTrident".into(),
+                superclass: "xol/lostinfinity/projectile/entity/EntityBaseThrowable".into(),
+                registry_name: "lostinfinity:infinity_trident_projectile".into(),
+                source_path: "EntityInfinityTrident.class".into(),
+                source_text: String::new(),
+            },
+            ProjectileSourceInput {
+                class_name: "xol/lostinfinity/projectile/entity/EntityInfinityTridentMK2".into(),
+                superclass: "xol/lostinfinity/projectile/entity/EntityBaseThrowable".into(),
+                registry_name: "lostinfinity:infinity_trident_mk2_projectile".into(),
+                source_path: "EntityInfinityTridentMK2.class".into(),
+                source_text: String::new(),
+            },
+        ];
+        let equipment = vec![
+            ProjectileLauncherInput {
+                class_name: "ItemInfinityTrident".into(),
+                registry_name: "lostinfinity:infinity_trident".into(),
+                source_text: String::new(),
+                is_tool: false,
+            },
+            ProjectileLauncherInput {
+                class_name: "ItemInfinityTridentMK2".into(),
+                registry_name: "lostinfinity:infinity_trident_mk2".into(),
+                source_text: String::new(),
+                is_tool: false,
+            },
+        ];
+        let launchable_item_ids = BTreeSet::from([
+            "infinity_trident".to_owned(),
+            "infinity_trident_mk2".to_owned(),
+        ]);
+        let recovered = recover_projectile_records(
+            &projectile_sources,
+            &equipment,
+            &launchable_item_ids,
+            &BTreeMap::new(),
+            &class_files,
+        );
+        assert_eq!(recovered.len(), 2, "both compiled trident entities should be recovered");
+
+        let mut mk1_item = ItemRecord {
+            id: "infinity_trident".into(),
+            class_name: "ItemInfinityTrident".into(),
+            source_path: "ItemInfinityTrident.class".into(),
+            source_text: String::new(),
+            stack_size: 1,
+            kind: "item".into(),
+            lore: Vec::new(),
+            projectile_entity: None,
+            food: None,
+            durability: None,
+            rarity: None,
+            fire_resistant: false,
+            craft_remainder: None,
+            no_repair: false,
+            warnings: Vec::new(),
+        };
+        let mk1_projectile = projectile_for_launcher_item(&mk1_item.id, &recovered)
+            .expect("compiled MK1 should bind to its base returning trident");
+        assert_eq!(mk1_projectile.class_name, "xol/lostinfinity/projectile/entity/EntityInfinityTrident");
+        assert!(mk1_projectile.primary_bound_items.contains(&mk1_item.id));
+        mk1_item.projectile_entity = Some(mk1_projectile.id.clone());
+
+        let mk1_launcher = generate_projectile_launcher_java_for_item_with_projectiles(
+            "com.example",
+            "ProjectileLauncherInfinityTrident",
+            &mk1_item,
+            mk1_projectile,
+            &recovered,
+            &class_files,
+        );
+        assert!(mk1_launcher.contains("new ConvertedProjectileEntityInfinityTrident("));
+        assert!(!mk1_launcher.contains("new ConvertedProjectileEntityInfinityTridentMK2("));
+        assert!(mk1_launcher.contains("0.0F, 2F, 0F"));
+        assert!(mk1_launcher.contains("weaponState.getInt(\"empty_data\") != 0"));
+        assert!(mk1_launcher.contains("projectile.setReturnItem(\"infinity_trident\")"));
+
+        let mk1_registration = generate_items_java(
+            "com.example",
+            "example",
+            std::slice::from_ref(&mk1_item),
+            &[],
+            &[],
+            &[],
+            &recovered,
+            &[],
+            &[],
+            &[],
+        );
+        assert!(mk1_registration.contains(
+            "DeferredItem<com.example.item.ProjectileLauncherInfinityTrident>"
+        ));
+        assert!(mk1_registration.contains(
+            "new com.example.item.ProjectileLauncherInfinityTrident(new Item.Properties().stacksTo(1))"
+        ));
+
+        let mut mk2_item = ItemRecord {
+            id: "infinity_trident_mk2".into(),
+            class_name: "ItemInfinityTridentMK2".into(),
+            source_path: "ItemInfinityTridentMK2.class".into(),
+            source_text: String::new(),
+            stack_size: 1,
+            kind: "item".into(),
+            lore: Vec::new(),
+            projectile_entity: None,
+            food: None,
+            durability: None,
+            rarity: None,
+            fire_resistant: false,
+            craft_remainder: None,
+            no_repair: false,
+            warnings: Vec::new(),
+        };
+        let mk2_projectile = projectile_for_launcher_item(&mk2_item.id, &recovered)
+            .expect("compiled MK2 should choose its full-essence projectile as primary");
+        assert_eq!(mk2_projectile.class_name, "xol/lostinfinity/projectile/entity/EntityInfinityTridentMK2");
+        assert!(mk2_projectile.primary_bound_items.contains(&mk2_item.id));
+        mk2_item.projectile_entity = Some(mk2_projectile.id.clone());
+
+        let mk2_launcher = generate_projectile_launcher_java_for_item_with_projectiles(
+            "com.example",
+            "ProjectileLauncherInfinityTridentMK2",
+            &mk2_item,
+            mk2_projectile,
+            &recovered,
+            &class_files,
+        );
+        assert!(mk2_launcher.contains("if (launchVariantValue >= 10)"));
+        assert!(mk2_launcher.contains("new ConvertedProjectileEntityInfinityTridentMK2("));
+        assert!(mk2_launcher.contains("new ConvertedProjectileEntityInfinityTrident("));
+        assert!(mk2_launcher.contains("branchState.putInt(\"essence\", 0)"));
+        assert!(mk2_launcher.contains("projectile.setReturnItem(\"infinity_trident_mk2\")"));
+        let fallback = mk2_launcher.find("} else {").expect("compiled low-essence branch");
+        assert!(!mk2_launcher[..fallback].contains("projectile.setUpgraded()"));
+        assert!(mk2_launcher[fallback..].contains("projectile.setUpgraded()"));
+        assert!(mk2_launcher[fallback..].contains("projectile.setEssence("));
+    }
+
+    #[test]
     fn recovers_compiled_astral_bow_launch_parameters_and_generated_cooldown() {
         let fixture_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/lost-infinity-1.12.2");
