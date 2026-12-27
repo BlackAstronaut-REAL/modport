@@ -32,6 +32,9 @@ pub struct LegacyUseReleasePlan {
     pub effect_amplifier: u32,
     pub consumes_item: bool,
     pub consume_count: u32,
+    /// Optional single literal comparison guarding the entire early-release action.
+    pub time_left_operator: Option<String>,
+    pub time_left_threshold: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -568,19 +571,53 @@ fn source_item_release_behavior(
     effect_fields: &BTreeSet<String>,
 ) -> Option<LegacyUseReleasePlan> {
     let signature = Regex::new(
-        r"(?is)\bvoid\s+(?:onPlayerStoppedUsing|func_77615_a)\s*\(\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)*ItemStack\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)*World\s+[A-Za-z_$][A-Za-z0-9_$]*\s*,\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)*EntityLivingBase\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*int\s+[A-Za-z_$][A-Za-z0-9_$]*\s*\)"
+        r"(?is)\bvoid\s+(?:onPlayerStoppedUsing|func_77615_a)\s*\(\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)*ItemStack\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)*World\s+[A-Za-z_$][A-Za-z0-9_$]*\s*,\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)*EntityLivingBase\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*int\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\)"
     ).ok()?;
     let parameters = signature.captures(source)?;
     let stack_name = parameters.get(1)?.as_str();
     let entity_name = parameters.get(2)?.as_str();
+    let time_left_name = parameters.get(3)?.as_str();
     let body = declared_method_body(source, "onPlayerStoppedUsing")
         .or_else(|| declared_method_body(source, "func_77615_a"))?;
+
+    // A single top-level literal timeLeft comparison may guard the complete
+    // action body. No else branch, compound predicate, or mixed gated/ungated
+    // action is accepted.
+    let mut time_left_condition = None::<(String, u32)>;
+    let action_body = if let Some(found) = Regex::new(r"(?is)^\s*if\s*\(")
+        .ok()?.find(&body) {
+        let condition_open = found.end().checked_sub(1)?;
+        let (condition, condition_end) =
+            crate::source::java::extract_balanced(&body, condition_open, '(', ')').ok()?;
+        let condition_pattern = Regex::new(&format!(
+            r"(?is)^\s*{}\s*(==|!=|<=|>=|<|>)\s*(\d+)\s*$",
+            regex::escape(time_left_name)
+        )).ok()?;
+        let captures = condition_pattern.captures(&condition)?;
+        let operator = captures.get(1)?.as_str().to_owned();
+        let threshold = captures.get(2)?.as_str().parse::<u32>().ok()
+            .filter(|value| *value <= 72_000)?;
+        let after_condition = body.get(condition_end..)?.trim_start();
+        let block_open = body.len().checked_sub(after_condition.len())?;
+        if !body.get(block_open..)?.starts_with('{') {
+            return None;
+        }
+        let (guarded_body, branch_end) =
+            crate::source::java::extract_balanced(&body, block_open, '{', '}').ok()?;
+        if !body.get(branch_end..)?.trim().is_empty() {
+            return None;
+        }
+        time_left_condition = Some((operator, threshold));
+        guarded_body
+    } else {
+        body.clone()
+    };
 
     let effect_pattern = Regex::new(&format!(
         r"(?is)\b{}\s*\.\s*(?:addPotionEffect|func_70690_d)\s*\(\s*new\s+PotionEffect\s*\(\s*PotionInit\s*\.\s*([A-Z0-9_]+)\s*,\s*(\d+)(?:\s*,\s*(\d+))?\s*\)\s*\)\s*;?",
         regex::escape(entity_name)
     )).ok()?;
-    let effect_matches = effect_pattern.captures_iter(&body).collect::<Vec<_>>();
+    let effect_matches = effect_pattern.captures_iter(&action_body).collect::<Vec<_>>();
     if effect_matches.len() > 1 {
         return None;
     }
@@ -603,8 +640,8 @@ fn source_item_release_behavior(
             (None, 0, 0)
         };
 
-    let mut remainder = effect_pattern.replace_all(&body, "").into_owned();
-    let consumes_item = source_has_stack_consumption(&body);
+    let mut remainder = effect_pattern.replace_all(&action_body, "").into_owned();
+    let consumes_item = source_has_stack_consumption(&action_body);
     let consume_count = if consumes_item {
         source_stack_consume_count(&body)?
     } else {
@@ -633,6 +670,8 @@ fn source_item_release_behavior(
         effect_amplifier,
         consumes_item,
         consume_count,
+        time_left_operator: time_left_condition.as_ref().map(|(operator, _)| operator.clone()),
+        time_left_threshold: time_left_condition.map(|(_, threshold)| threshold),
     })
 }
 
@@ -3489,14 +3528,27 @@ pub fn generate_held_item_java(
         .filter(|release| release.consumes_item)
         .map(|release| format!("            stack.shrink({});\n", release.consume_count))
         .unwrap_or_default();
+    let release_guard_open = plan.release_using.as_ref()
+        .and_then(|release| release.time_left_operator.as_ref()
+            .zip(release.time_left_threshold)
+            .map(|(operator, threshold)| format!(
+                "            if (timeLeft {operator} {threshold}) {{\n"
+            )))
+        .unwrap_or_default();
+    let release_guard_close = if release_guard_open.is_empty() {
+        String::new()
+    } else {
+        "            }\n".to_owned()
+    };
     let release_using_method = if !release_effect_call.is_empty() || !release_consume_call.is_empty() {
         format!(r#"
     @Override
     public void releaseUsing(ItemStack stack, Level level, LivingEntity entity, int timeLeft) {{
         if (!level.isClientSide()) {{
-{release_effect_call}{release_consume_call}        }}
+{release_guard_open}{release_effect_call}{release_consume_call}{release_guard_close}        }}
     }}
-"#, release_effect_call=release_effect_call, release_consume_call=release_consume_call)
+"#, release_effect_call=release_effect_call, release_consume_call=release_consume_call,
+        release_guard_open=release_guard_open, release_guard_close=release_guard_close)
     } else { String::new() };
 
     let finish_effect_call = plan.finish_effect_field.as_deref()
@@ -4980,6 +5032,56 @@ mod tests {
         ));
         assert!(generated.contains("stack.shrink(3)"));
         assert!(!generated.contains("finishUsingItem(ItemStack stack"));
+    }
+
+    #[test]
+    fn preserves_literal_time_left_threshold_for_guarded_early_release() {
+        let source = r#"
+            public class ItemThresholdRelease extends Item {
+                public void onPlayerStoppedUsing(ItemStack stack, World world,
+                        EntityLivingBase entity, int timeLeft) {
+                    if (timeLeft <= 8) {
+                        entity.addPotionEffect(new PotionEffect(PotionInit.UNLEASHING, 200, 2));
+                        stack.shrink(2);
+                    }
+                }
+            }
+        "#;
+        let effects = BTreeSet::from(["UNLEASHING".to_owned()]);
+        let plan = source_held_plan(
+            "threshold_release", "ItemThresholdRelease", source, &effects
+        ).expect("single literal release threshold should be adapted");
+        let release = plan.release_using.as_ref().expect("release plan");
+        assert_eq!(release.time_left_operator.as_deref(), Some("<="));
+        assert_eq!(release.time_left_threshold, Some(8));
+        assert_eq!(release.effect_field.as_deref(), Some("UNLEASHING"));
+        assert_eq!(release.consume_count, 2);
+
+        let generated = generate_held_item_java(
+            "com.example", "HeldThresholdRelease", &plan, &[]
+        );
+        assert!(generated.contains("if (timeLeft <= 8) {"));
+        assert!(generated.contains(
+            "entity.addEffect(new MobEffectInstance(ModEffects.EFFECT_UNLEASHING, 200, 2))"
+        ));
+        assert!(generated.contains("stack.shrink(2)"));
+        assert!(!generated.contains("finishUsingItem(ItemStack stack"));
+    }
+
+    #[test]
+    fn rejects_compound_time_left_release_predicates() {
+        let source = r#"
+            public class ItemCompoundRelease extends Item {
+                public void onPlayerStoppedUsing(ItemStack stack, World world,
+                        EntityLivingBase entity, int timeLeft) {
+                    if (timeLeft < 10 && entity.isSneaking()) {
+                        entity.addPotionEffect(new PotionEffect(PotionInit.UNLEASHING, 20, 0));
+                    }
+                }
+            }
+        "#;
+        let effects = BTreeSet::from(["UNLEASHING".to_owned()]);
+        assert!(source_item_release_behavior(source, &effects).is_none());
     }
 
     #[test]
