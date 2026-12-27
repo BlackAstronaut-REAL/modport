@@ -159,7 +159,9 @@ fn entity_call(name: &str, desc: &str, receiver: &str) -> Option<Ex> {
         (n, "()F") if n.starts_with("get") && n.ends_with("Health") => Some(Ex::new(format!("(({receiver} instanceof net.minecraft.world.entity.LivingEntity h_) ? h_.getHealth() : 0.0F)"), Ty::F)),
         ("getBeingRidden", "()I") => Some(Ex::new(format!("({receiver}.isVehicle() ? 1 : 0)"), Ty::I)),
         // Legacy "activity"/"activated"/head-extension flags are 1 while the mob is attacking or alert.
-        ("getActivity" | "getAttacking" | "get_is_activated" | "getHead1Ext" | "getHead2Ext" | "getHead3Ext", "()I") => Some(Ex::new(format!("(({receiver} instanceof net.minecraft.world.entity.Mob m_ && m_.isAggressive()) ? 1 : 0)"), Ty::I)),
+        // Flying mobs count as active while airborne, so their wings keep beating when they are not attacking.
+        ("getActivity", "()I") => Some(Ex::new(format!("(({receiver} instanceof net.minecraft.world.entity.Mob m_ && (m_.isAggressive() || (m_.getMoveControl() instanceof net.minecraft.world.entity.ai.control.FlyingMoveControl && !m_.onGround()))) ? 1 : 0)"), Ty::I)),
+        ("getAttacking" | "get_is_activated" | "getHead1Ext" | "getHead2Ext" | "getHead3Ext", "()I") => Some(Ex::new(format!("(({receiver} instanceof net.minecraft.world.entity.Mob m_ && m_.isAggressive()) ? 1 : 0)"), Ty::I)),
         ("func_70906_o", "()Z") => Some(Ex::new(format!("(({receiver} instanceof net.minecraft.world.entity.TamableAnimal t_ && t_.isInSittingPose()) ? 1 : 0)"), Ty::I)),
         ("func_70631_g_", "()Z") => Some(Ex::new(format!("(({receiver} instanceof net.minecraft.world.entity.LivingEntity e_ && e_.isBaby()) ? 1 : 0)"), Ty::I)),
         ("func_70090_H", "()Z") => Some(Ex::new(format!("({receiver}.isInWater() ? 1 : 0)"), Ty::I)),
