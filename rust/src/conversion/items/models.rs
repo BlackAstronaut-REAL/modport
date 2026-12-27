@@ -28,6 +28,8 @@ pub struct ItemRender {
     pub first: Vec<GlOp>,
     /// `Item.isFull3D()`: swords, tools and anything calling `setFull3D()` take the rotated "tool" hand pose.
     pub full3d: bool,
+    /// `shouldUseRenderHelper` is constantly true: Forge then holds the item with the block transform and shifts by -0.5.
+    pub block3d: bool,
 }
 
 fn find_class<'a>(index: &'a CompiledRegistryIndex, simple_name: &str) -> Option<&'a ClassFile> {
@@ -176,7 +178,9 @@ pub fn scan(index: &CompiledRegistryIndex) -> Vec<ItemRender> {
                             let (Some(item), Some(class)) = (registry, find_class(index, &renderer)) else { continue };
                             if let Some((model_class, texture, third, first)) = analyze_renderer(class) {
                                 let full3d = is_full3d(index, &field);
-                                out.push(ItemRender { item, renderer, model_class, texture, third, first, full3d });
+                                let block3d = class.methods.iter().find(|m| m.name == "shouldUseRenderHelper")
+                                    .and_then(|m| m.code.as_ref()).is_some_and(|c| c.code.as_slice() == [0x04, 0xac]);
+                                out.push(ItemRender { item, renderer, model_class, texture, third, first, full3d, block3d });
                             }
                         }
                     }
@@ -256,8 +260,8 @@ pub fn write_item_models(
         fs::write(&model_json, "{\n  \"parent\": \"minecraft:builtin/entity\",\n  \"gui_light\": \"front\"\n}\n")?;
         flats.push_str(&format!("        event.register(ModelResourceLocation.standalone(ResourceLocation.fromNamespaceAndPath(\"{mod_id}\", \"item/{}_flat\")));\n", r.item));
         entries.push_str(&format!(
-            "        ENTRIES.put(\"{}\", new Entry({generated}.class, \"{lower}\", {}, new float[][]{{{}}}, new float[][]{{{}}}));\n",
-            r.item, r.full3d, ops_java(&r.third), ops_java(&r.first)
+            "        ENTRIES.put(\"{}\", new Entry({generated}.class, \"{lower}\", {}, {}, new float[][]{{{}}}, new float[][]{{{}}}));\n",
+            r.item, r.full3d, r.block3d, ops_java(&r.third), ops_java(&r.first)
         ));
     }
     if entries.is_empty() { return Ok(written); }
@@ -295,7 +299,7 @@ import org.joml.Quaternionf;
 /** Draws legacy IItemRenderer models while held; GUI, ground and frame views use the flat item model. */
 @EventBusSubscriber(modid = "{mod_id}", bus = EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
 public final class LegacyHeldItemRenderer extends BlockEntityWithoutLevelRenderer {{
-    private record Entry(Class<?> model, String texture, boolean full3d, float[][] third, float[][] first) {{}}
+    private record Entry(Class<?> model, String texture, boolean full3d, boolean block3d, float[][] third, float[][] first) {{}}
 
     private static final Map<String, Entry> ENTRIES = new HashMap<>();
     /** Live adjustment of the held pose: dx, dy, dz, rotX, rotY, rotZ (degrees), uniform scale. See /legacyheld. */
@@ -400,7 +404,11 @@ public final class LegacyHeldItemRenderer extends BlockEntityWithoutLevelRendere
                 .rotateX((float) Math.toRadians(-90.0D)).rotateY((float) Math.toRadians(180.0D))
                 .translate(left ? -0.0625F : 0.0625F, 0.125F, -0.625F);
             org.joml.Matrix4f legacy = new org.joml.Matrix4f().translate(-0.0625F, 0.4375F, 0.0625F);
-            if (entry.full3d()) {{
+            if (entry.block3d()) {{
+                // Forge's "render helper" hold: the block-in-hand transform, then the item origin moves to the corner.
+                legacy.translate(0.0F, 0.1875F, -0.3125F).rotateX((float) Math.toRadians(20.0D)).rotateY((float) Math.toRadians(45.0D))
+                    .scale(-0.375F, -0.375F, 0.375F).translate(-0.5F, -0.5F, -0.5F);
+            }} else if (entry.full3d()) {{
                 legacy.translate(0.0F, 0.1875F, 0.0F).scale(0.625F, -0.625F, 0.625F)
                     .rotateX((float) Math.toRadians(-100.0D)).rotateY((float) Math.toRadians(45.0D));
             }} else {{

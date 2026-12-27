@@ -496,6 +496,11 @@ match crate::mods::orespawn::entities::stats::write(output_root, &target_package
                     Ok(_) => warnings.push("Mod-specific: OreSpawn Ultimate Bow and Skate Bow are real draw-and-release bows again.".to_owned()),
                     Err(error) => warnings.push(format!("Could not add bows: {error:#}")),
                 }
+                match crate::mods::orespawn::items::melee_reach::write(output_root, &target_package, &target_mod_id) {
+                    Ok(0) => {}
+                    Ok(done) => warnings.push(format!("Mod-specific: OreSpawn {done} swing-projectile sword(s) turned into extra-reach melee.")),
+                    Err(error) => warnings.push(format!("Could not patch swing swords: {error:#}")),
+                }
                 match crate::mods::orespawn::items::armor_glide::write(output_root, &target_package, &target_mod_id) {
                     Ok(0) => {}
                     Ok(_) => warnings.push("Mod-specific: OreSpawn glide boots (Royal, Peacock Feather, Queen) now slow falls.".to_owned()),

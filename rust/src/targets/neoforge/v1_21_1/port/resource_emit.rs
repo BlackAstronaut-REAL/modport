@@ -600,7 +600,23 @@ pub(super) fn write_native_resources(
 
         let item_model = namespace_root.join(format!("models/item/{}.json", block.id));
         if !item_model.exists() {
-            write_json_file(&item_model, &json!({"parent":format!("{mod_id}:block/{}", block.id)}))?;
+            // Legacy blocks with a non-cube render type (crosses, crops, custom shapes) show their flat icon as an
+            // item; only plain cube models are held and dropped as the block model.
+            let flat_texture = fs::read_to_string(&block_model).ok()
+                .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+                .and_then(|model| {
+                    let parent = model.get("parent").and_then(Value::as_str).unwrap_or("");
+                    let flat = matches!(parent, "minecraft:block/cross" | "minecraft:block/crop" | "minecraft:block/tinted_cross" | "minecraft:block/block");
+                    if !flat { return None; }
+                    model.get("textures").and_then(Value::as_object).and_then(|t| {
+                        t.values().filter_map(Value::as_str)
+                            .find(|v| !v.contains("missingno") && !v.starts_with('#')).map(str::to_owned)
+                    })
+                });
+            match flat_texture {
+                Some(texture) => write_json_file(&item_model, &json!({"parent":"minecraft:item/generated","textures":{"layer0":texture}}))?,
+                None => write_json_file(&item_model, &json!({"parent":format!("{mod_id}:block/{}", block.id)}))?,
+            }
             written.push(relative_to(resources_root, &item_model));
         }
     }
