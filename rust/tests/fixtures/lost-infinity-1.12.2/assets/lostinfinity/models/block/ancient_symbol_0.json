@@ -1,6 +1,0 @@
-{
-	"parent": "block/cube_all",
-	"textures": {
-		"all": "lostinfinity:blocks/ancient_symbol_0"
-	}
-}

@@ -46,6 +46,17 @@ pub struct LegacyUseTickPlan {
     pub interval_ticks: Option<u32>,
 }
 
+/// A single unambiguous projectile launch that must be retained by a held-item wrapper.
+#[derive(Debug, Clone)]
+pub struct LegacyHeldProjectileUse {
+    pub projectile_registry_name: String,
+    pub generated_projectile_class: String,
+    pub shot_count: u32,
+    pub pitch_offset: f32,
+    pub velocity: f32,
+    pub inaccuracy: f32,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct LegacyHeldItemPlan {
     pub registry_name: String,
@@ -3136,13 +3147,33 @@ pub fn generate_held_item_java(
     plan: &LegacyHeldItemPlan,
     lore: &[String],
 ) -> String {
+    generate_held_item_java_with_projectile(package, class_name, plan, lore, None)
+}
+
+/// Generate a held-item wrapper without dropping an unambiguous single-projectile
+/// launch discovered in the same legacy right-click method.
+pub fn generate_held_item_java_with_projectile(
+    package: &str,
+    class_name: &str,
+    plan: &LegacyHeldItemPlan,
+    lore: &[String],
+    projectile_use: Option<&LegacyHeldProjectileUse>,
+) -> String {
     let dynamic_lore_tag = plan.use_toggle_boolean_tag.as_ref()
         .or(plan.held_effect_tag.as_ref())
         .or_else(|| plan.held_state_tick.as_ref().and_then(|tick| tick.boolean_tag.as_ref()));
     let mut imports = String::new();
-    if plan.held_sound_id.is_some() || plan.use_sound_id.is_some() {
+    if plan.held_sound_id.is_some() || plan.use_sound_id.is_some() || projectile_use.is_some() {
         imports.push_str(&format!("import {package}.registry.ModEntities;\n"));
-        imports.push_str("import net.minecraft.sounds.SoundSource;\n");
+        if plan.held_sound_id.is_some() || plan.use_sound_id.is_some() {
+            imports.push_str("import net.minecraft.sounds.SoundSource;\n");
+        }
+    }
+    if let Some(projectile) = projectile_use {
+        imports.push_str(&format!(
+            "import {package}.entity.{};\n",
+            projectile.generated_projectile_class
+        ));
     }
     if plan.effect_field.is_some()
         || plan.release_using.as_ref().is_some_and(|release| release.effect_field.is_some())
@@ -3320,7 +3351,8 @@ pub fn generate_held_item_java(
         || plan.stack_cooldown_mode.is_some() || plan.use_requires_bar_hidden
         || plan.use_requires_sneaking || plan.use_requires_not_sneaking
         || plan.use_toggle_boolean_tag.is_some() || plan.use_consumes_item
-        || plan.use_damage_amount > 0 || plan.use_integer_mode_tag.is_some();
+        || plan.use_damage_amount > 0 || plan.use_integer_mode_tag.is_some()
+        || projectile_use.is_some();
     let use_method = if has_use {
         let mut activation_guard = String::new();
         if plan.use_requires_sneaking {
@@ -3340,6 +3372,19 @@ pub fn generate_held_item_java(
             "            player.addEffect(new MobEffectInstance(ModEffects.{}, {}, {}));\n",
             java_field_name(field, "EFFECT"), plan.effect_duration_ticks, plan.effect_amplifier
         )).unwrap_or_default();
+        let projectile_use_call = projectile_use.map(|projectile| {
+            let projectile_class = &projectile.generated_projectile_class;
+            let projectile_field = projectile_field_name(&projectile.projectile_registry_name);
+            format!(
+                "            for (int shotIndex = 0; shotIndex < {shot_count}; shotIndex++) {{\n                {projectile_class} projectile = new {projectile_class}(\n                    ModEntities.{projectile_field}.get(), player, level\n                );\n                projectile.shootFromRotation(\n                    player, player.getXRot(), player.getYRot(), {pitch_offset}F, {velocity}F, {inaccuracy}F\n                );\n                projectile.setDeltaMovement(projectile.getDeltaMovement().add(player.getDeltaMovement()));\n                projectile.hasImpulse = true;\n                level.addFreshEntity(projectile);\n            }}\n",
+                shot_count=projectile.shot_count.max(1),
+                projectile_class=projectile_class,
+                projectile_field=projectile_field,
+                pitch_offset=format!("{:?}", projectile.pitch_offset),
+                velocity=format!("{:?}", projectile.velocity),
+                inaccuracy=format!("{:?}", projectile.inaccuracy),
+            )
+        }).unwrap_or_default();
         let has_custom_state = plan.use_toggle_boolean_tag.is_some()
             || plan.use_integer_mode_tag.is_some()
             || plan.stack_cooldown_millis.is_some()
@@ -3411,12 +3456,13 @@ pub fn generate_held_item_java(
             return InteractionResultHolder.pass(stack);
         }}
 {cooldown_call}{start_use_call}        if (!level.isClientSide()) {{
-{use_state_call}{sound_call}{effect_call}{damage_call}{consume_call}        }}
+{use_state_call}{sound_call}{effect_call}{projectile_use_call}{damage_call}{consume_call}        }}
         return InteractionResultHolder.sidedSuccess(stack, level.isClientSide());
     }}
 "#, cooldown_guard=cooldown_guard, cooldown_call=cooldown_call,
         activation_guard=activation_guard, start_use_call=start_use_call,
         use_state_call=use_state_call, sound_call=sound_call, effect_call=effect_call,
+        projectile_use_call=projectile_use_call,
         damage_call=damage_call, consume_call=consume_call)
     } else { String::new() };
 
@@ -3950,6 +3996,55 @@ mod tests {
         assert!(generated.contains("putLong(\"lastUse\", System.currentTimeMillis())"));
         assert!(generated.contains("if (!(true && !this.isBarVisible(stack)))"));
         assert!(!generated.contains("player.getCooldowns().addCooldown(this"));
+    }
+
+    #[test]
+    fn preserves_unique_astral_bow_projectile_inside_held_cooldown_wrapper() {
+        let source = r#"
+            public class ItemAstralBow extends ItemCooldown {
+                public ActionResult<ItemStack> onItemRightClick(World world, EntityPlayer player, EnumHand hand) {
+                    ItemStack stack = player.getHeldItem(hand);
+                    if (!this.showDurabilityBar(stack)) {
+                        if (!world.isRemote) {
+                            EntityAstralShot shot = new EntityAstralShot(world, player);
+                            shot.setThrower(player);
+                            shot.func_184538_a(player, player.field_70125_A, player.field_70177_z,
+                                    0.0F, 1.0F, 0.0F);
+                            world.spawnEntity(shot);
+                        }
+                        stack.getTagCompound().setLong("lastUse", System.currentTimeMillis());
+                    }
+                    return super.onItemRightClick(world, player, hand);
+                }
+                protected int getCooldown() { return 750; }
+            }
+        "#;
+        let plan = source_held_plan(
+            "astral_bow", "ItemAstralBow", source, &BTreeSet::new()
+        ).expect("Astral Bow held cooldown should be recovered");
+        assert!(plan.use_requires_bar_hidden);
+        assert_eq!(plan.stack_cooldown_millis, Some(750));
+
+        let projectile = LegacyHeldProjectileUse {
+            projectile_registry_name: "astral_shot".to_owned(),
+            generated_projectile_class: "ConvertedProjectileEntityAstralShot".to_owned(),
+            shot_count: 1,
+            pitch_offset: 0.0,
+            velocity: 1.0,
+            inaccuracy: 0.0,
+        };
+        let generated = generate_held_item_java_with_projectile(
+            "com.example", "HeldItemAstralBow", &plan, &[], Some(&projectile)
+        );
+        assert!(generated.contains("import com.example.entity.ConvertedProjectileEntityAstralShot;"));
+        assert!(generated.contains("import com.example.registry.ModEntities;"));
+        assert!(generated.contains("if (!(true && !this.isBarVisible(stack)))"));
+        assert!(generated.contains("ModEntities.PROJECTILE_ASTRAL_SHOT.get(), player, level"));
+        assert!(generated.contains(
+            "projectile.shootFromRotation(\n                    player, player.getXRot(), player.getYRot(), 0.0F, 1.0F, 0.0F"
+        ));
+        assert!(generated.contains("level.addFreshEntity(projectile);"));
+        assert!(generated.contains("customData.putLong(\"lastUse\", System.currentTimeMillis())"));
     }
 
     #[test]

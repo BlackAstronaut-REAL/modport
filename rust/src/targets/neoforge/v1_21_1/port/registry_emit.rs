@@ -6,6 +6,50 @@
 use super::*;
 use crate::conversion::items::stack_size::recover_stack_limit_override;
 
+/// Preserve the normal projectile launcher behavior when a held-item wrapper
+/// would otherwise shadow a single, uniquely linked projectile item.
+fn held_projectile_use_for_item(
+    item_id: &str,
+    item_source: &str,
+    item_class_name: &str,
+    linked_projectile_id: Option<&str>,
+    projectiles: &[ProjectileRecord],
+    class_files: &BTreeMap<String, PathBuf>,
+) -> Option<crate::source::forge::common::items::held_items::LegacyHeldProjectileUse> {
+    let mut linked = projectiles.iter().filter(|projectile| {
+        projectile.bound_items.iter().any(|bound| bound == item_id)
+            || projectile.bound_item.as_deref() == Some(item_id)
+    });
+    let projectile = linked.next()?;
+    // Mode-switching bows (such as Elementium Bow) can have several projectiles.
+    // Do not guess one projectile and silently erase the other modes.
+    if linked.next().is_some()
+        || linked_projectile_id != Some(projectile.id.as_str())
+        || projectile.is_fireball
+    {
+        return None;
+    }
+
+    let source_profile =
+        crate::conversion::projectiles::projectile_launch_profile(item_id, item_source);
+    let profile = if item_source.trim().is_empty() {
+        crate::conversion::projectiles::compiled_projectile_launch_profile(
+            item_class_name, class_files
+        ).unwrap_or(source_profile)
+    } else {
+        source_profile
+    };
+
+    Some(crate::source::forge::common::items::held_items::LegacyHeldProjectileUse {
+        projectile_registry_name: projectile.id.clone(),
+        generated_projectile_class: super::projectile_emit::generated_projectile_class(projectile),
+        shot_count: profile.shot_count.max(1),
+        pitch_offset: profile.pitch_offset,
+        velocity: profile.velocity,
+        inaccuracy: profile.inaccuracy,
+    })
+}
+
 pub(super) fn write_native_registries(
     output_root: &Path,
     resources_root: &Path,
@@ -496,9 +540,15 @@ pub(super) fn write_native_registries(
             for plan in held_items {
                 let Some(item) = items.iter().find(|item| item.id == plan.registry_name) else { continue };
                 let class_name = crate::source::forge::common::items::held_items::held_item_class_name(&item.id);
+                let projectile_use = held_projectile_use_for_item(
+                    &item.id, &item.source_text, &item.class_name,
+                    item.projectile_entity.as_deref(), projectiles, class_files
+                );
                 fs::write(
                     item_root.join(format!("{class_name}.java")),
-                    crate::source::forge::common::items::held_items::generate_held_item_java(package, &class_name, plan, &item.lore)
+                    crate::source::forge::common::items::held_items::generate_held_item_java_with_projectile(
+                        package, &class_name, plan, &item.lore, projectile_use.as_ref()
+                    )
                 )?;
                 generated.push(format!("src/main/java/{}/item/{class_name}.java", package.replace('.', "/")));
                 if let Some(stack_limit) = recover_stack_limit_override(&item.source_text) {
@@ -760,4 +810,58 @@ pub(super) fn write_native_registries(
     generated.sort();
     generated.dedup();
     Ok(generated)
+}
+
+#[cfg(test)]
+mod held_projectile_use_tests {
+    use super::*;
+
+    fn projectile(id: &str, class_name: &str, item_id: &str) -> ProjectileRecord {
+        ProjectileRecord {
+            id: id.to_owned(),
+            class_name: class_name.to_owned(),
+            source_path: format!("{class_name}.java"),
+            bound_item: Some(item_id.to_owned()),
+            bound_items: vec![item_id.to_owned()],
+            primary_bound_items: vec![item_id.to_owned()],
+            is_arrow: false,
+            is_fireball: false,
+            impact: None,
+        }
+    }
+
+    #[test]
+    fn resolves_single_projectile_and_uses_legacy_launch_parameters() {
+        let projectiles = vec![projectile("astral_shot", "EntityAstralShot", "astral_bow")];
+        let source = r#"
+            class ItemAstralBow {
+                public void onItemRightClick() {
+                    EntityAstralShot shot = new EntityAstralShot(world, player);
+                    shot.func_184538_a(player, player.rotationPitch, player.rotationYaw, 0.0F, 1.0F, 0.0F);
+                }
+            }
+        "#;
+        let resolved = held_projectile_use_for_item(
+            "astral_bow", source, "ItemAstralBow", Some("astral_shot"),
+            &projectiles, &BTreeMap::new()
+        ).expect("one linked projectile should be preserved");
+        assert_eq!(resolved.projectile_registry_name, "astral_shot");
+        assert_eq!(resolved.generated_projectile_class, "ConvertedProjectileEntityAstralShot");
+        assert_eq!(resolved.shot_count, 1);
+        assert_eq!(resolved.pitch_offset, 0.0);
+        assert_eq!(resolved.velocity, 1.0);
+        assert_eq!(resolved.inaccuracy, 0.0);
+    }
+
+    #[test]
+    fn refuses_to_guess_for_multi_projectile_mode_bows() {
+        let projectiles = vec![
+            projectile("elementium_air", "EntityElementiumAir", "elementium_bow"),
+            projectile("elementium_water", "EntityElementiumWater", "elementium_bow"),
+        ];
+        assert!(held_projectile_use_for_item(
+            "elementium_bow", "class ItemElementiumBow {}", "ItemElementiumBow",
+            Some("elementium_air"), &projectiles, &BTreeMap::new()
+        ).is_none());
+    }
 }
