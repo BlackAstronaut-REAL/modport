@@ -29,6 +29,255 @@ pub(super) fn projectile_for_launcher_item<'a>(
 }
 
 
+
+#[derive(Debug, Clone)]
+struct LauncherProjectileCondition {
+    tag: String,
+    operator: String,
+    value: i32,
+}
+
+#[derive(Clone)]
+struct LauncherProjectileVariant<'a> {
+    projectile: &'a ProjectileRecord,
+    upgraded: bool,
+    condition: Option<LauncherProjectileCondition>,
+    reset_essence_tag: Option<String>,
+}
+
+fn source_if_branch(source: &str, start: usize) -> Option<(String, usize)> {
+    let open = source[start..].find('(').map(|offset| start + offset)?;
+    let (_, signature_end) = crate::source::java::extract_balanced(source, open, '(', ')').ok()?;
+    let body_open = source[signature_end..].find('{').map(|offset| signature_end + offset)?;
+    let (body, body_end) = crate::source::java::extract_balanced(source, body_open, '{', '}').ok()?;
+    Some((body, body_end))
+}
+
+fn source_else_branch(source: &str, body_end: usize) -> Option<String> {
+    let tail = &source[body_end..];
+    let leading = tail.len() - tail.trim_start().len();
+    let after_space = &tail[leading..];
+    if !after_space.starts_with("else") {
+        return None;
+    }
+    let after_else = &after_space[4..];
+    let branch_leading = after_else.len() - after_else.trim_start().len();
+    let after_else_space = &after_else[branch_leading..];
+    let else_offset = body_end + leading + 4 + branch_leading;
+    if after_else_space.starts_with("if") {
+        source_if_branch(source, else_offset + 2).map(|(body, _)| body)
+    } else if after_else_space.starts_with('{') {
+        let open = else_offset + after_else_space.find('{')?;
+        crate::source::java::extract_balanced(source, open, '{', '}')
+            .ok()
+            .map(|(body, _)| body)
+    } else {
+        None
+    }
+}
+
+fn single_branch_projectile_class(body: &str) -> Option<String> {
+    let constructors = Regex::new(r"(?is)\bnew\s+([A-Za-z_$][A-Za-z0-9_$.]*)\s*\(").ok()?;
+    let matches = constructors.captures_iter(body).collect::<Vec<_>>();
+    if matches.len() != 1 {
+        return None;
+    }
+    matches.first()?.get(1).map(|value| {
+        value.as_str().rsplit('.').next().unwrap_or(value.as_str()).to_owned()
+    })
+}
+
+/// Recover a narrow, source-backed two-way projectile choice from an integer
+/// stack value. Both branches must contain exactly one distinct registered
+/// projectile class, and the selector must be loaded from one literal NBT tag.
+fn source_launcher_projectile_variants<'a>(
+    item: &ItemRecord,
+    projectiles: &'a [ProjectileRecord],
+) -> Option<Vec<LauncherProjectileVariant<'a>>> {
+    if item.source_text.trim().is_empty() {
+        return None;
+    }
+    let source = crate::source::java::strip_java_comments(&item.source_text);
+    let method = Regex::new(
+        r"(?is)\b(?:func_77659_a|onItemRightClick|use)\s*\("
+    ).ok()?.find(&source)?;
+    let signature_open = method.end().checked_sub(1)?;
+    let (_, signature_end) = crate::source::java::extract_balanced(
+        &source, signature_open, '(', ')'
+    ).ok()?;
+    let method_open = source[signature_end..].find('{')
+        .map(|offset| signature_end + offset)?;
+    let (method_body, _) = crate::source::java::extract_balanced(
+        &source, method_open, '{', '}'
+    ).ok()?;
+
+    let mut integer_tags = BTreeMap::<String, String>::new();
+    let tag_declarations = Regex::new(
+        r#"(?is)\b(?:int|Integer)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*[^;]{0,400}?(?:func_74762_e|getInt)\s*\(\s*"([^"]+)"\s*\)"#
+    ).ok()?;
+    for capture in tag_declarations.captures_iter(&method_body) {
+        if let (Some(variable), Some(tag)) = (capture.get(1), capture.get(2)) {
+            integer_tags.insert(variable.as_str().to_owned(), tag.as_str().to_owned());
+        }
+    }
+
+    let if_pattern = Regex::new(r"(?is)\bif\s*\(").ok()?;
+    let condition_pattern = Regex::new(
+        r"(?is)^\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*(>=|<=|==|!=|>|<)\s*(-?\d+)\s*$"
+    ).ok()?;
+    let reset_pattern = Regex::new(
+        r#"(?is)(?:func_74768_a|putInt|setInteger)\s*\(\s*"([^"]+)"\s*,\s*0\s*\)"#
+    ).ok()?;
+    let upgraded_pattern = Regex::new(r"(?is)\.\s*setUpgraded\s*\(\s*\)").ok()?;
+
+    for matched in if_pattern.find_iter(&method_body) {
+        let Some((when_true, body_end)) = source_if_branch(&method_body, matched.start()) else {
+            continue;
+        };
+        let Some(when_false) = source_else_branch(&method_body, body_end) else {
+            continue;
+        };
+        let Some(true_class) = single_branch_projectile_class(&when_true) else {
+            continue;
+        };
+        let Some(false_class) = single_branch_projectile_class(&when_false) else {
+            continue;
+        };
+        if true_class == false_class {
+            continue;
+        }
+
+        let Some(condition_open) = method_body[matched.start()..].find('(')
+            .map(|offset| matched.start() + offset) else { continue; };
+        let Ok((condition_text, _)) = crate::source::java::extract_balanced(
+            &method_body, condition_open, '(', ')'
+        ) else { continue; };
+        let Some(condition_match) = condition_pattern.captures(&condition_text) else {
+            continue;
+        };
+        let Some(variable) = condition_match.get(1).map(|value| value.as_str()) else {
+            continue;
+        };
+        let Some(tag) = integer_tags.get(variable).cloned() else {
+            continue;
+        };
+        let Some(operator) = condition_match.get(2).map(|value| value.as_str().to_owned()) else {
+            continue;
+        };
+        let Some(value) = condition_match.get(3).and_then(|value| value.as_str().parse::<i32>().ok()) else {
+            continue;
+        };
+
+        let Some(true_projectile) = projectiles.iter().find(|projectile| {
+            projectile.class_name.rsplit(['/', '.']).next().unwrap_or(&projectile.class_name)
+                == true_class
+        }) else { continue; };
+        let Some(false_projectile) = projectiles.iter().find(|projectile| {
+            projectile.class_name.rsplit(['/', '.']).next().unwrap_or(&projectile.class_name)
+                == false_class
+        }) else { continue; };
+        if true_projectile.id == false_projectile.id {
+            continue;
+        }
+
+        let condition = LauncherProjectileCondition { tag, operator, value };
+        let true_reset = reset_pattern.captures(&when_true)
+            .and_then(|capture| capture.get(1))
+            .map(|value| value.as_str().to_owned())
+            .filter(|tag| tag == &condition.tag);
+        let false_reset = reset_pattern.captures(&when_false)
+            .and_then(|capture| capture.get(1))
+            .map(|value| value.as_str().to_owned())
+            .filter(|tag| tag == &condition.tag);
+        return Some(vec![
+            LauncherProjectileVariant {
+                projectile: true_projectile,
+                upgraded: upgraded_pattern.is_match(&when_true),
+                condition: Some(condition),
+                reset_essence_tag: true_reset,
+            },
+            LauncherProjectileVariant {
+                projectile: false_projectile,
+                upgraded: upgraded_pattern.is_match(&when_false),
+                condition: None,
+                reset_essence_tag: false_reset,
+            },
+        ]);
+    }
+    None
+}
+
+fn launcher_variant_launch_code(
+    item: &ItemRecord,
+    profile: &ProjectileLaunchProfile,
+    variants: &[LauncherProjectileVariant<'_>],
+    form_setup: &str,
+) -> String {
+    let pitch_offset = crate::targets::neoforge::v1_21_1::runtime::java::java_float_literal(
+        profile.pitch_offset
+    );
+    let render_branch = |variant: &LauncherProjectileVariant<'_>, indent: &str| {
+        let projectile = variant.projectile;
+        let class_name = generated_projectile_class(projectile);
+        let entity_field = projectile_entity_field(projectile);
+        let mut code = String::new();
+        if let Some(tag) = variant.reset_essence_tag.as_deref() {
+            code.push_str(&format!(
+                "{indent}CompoundTag branchState = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();\n{indent}branchState.putInt({}, 0);\n{indent}stack.set(DataComponents.CUSTOM_DATA, CustomData.of(branchState));\n",
+                java_string_literal(tag)
+            ));
+        }
+        code.push_str(&format!(
+            "{indent}for (int shot = 0; shot < {}; shot++) {{\n{indent}    {class_name} projectile = new {class_name}(\n{indent}        ModEntities.{entity_field}.get(), player, level\n{indent}    );\n",
+            profile.shot_count
+        ));
+        if variant.upgraded {
+            code.push_str(&format!("{indent}    projectile.setUpgraded();\n"));
+        }
+        if let Some(returning) = projectile.impact.as_ref()
+            .and_then(|impact| impact.return_behavior.as_ref()) {
+            code.push_str(&format!(
+                "{indent}    projectile.setReturnItem({});\n",
+                java_string_literal(&item.id)
+            ));
+            if let Some(tag) = returning.essence_tag.as_deref() {
+                code.push_str(&format!(
+                    "{indent}    projectile.setEssence(stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().getInt({}));\n",
+                    java_string_literal(tag)
+                ));
+            }
+        }
+        if profile.split_on_launch && projectile.impact.as_ref()
+            .is_some_and(|impact| impact.split_behavior.is_some()) {
+            code.push_str(&format!("{indent}    projectile.setSplitting();\n"));
+        }
+        if !form_setup.is_empty() {
+            code.push_str(&format!("{indent}    {form_setup}\n"));
+        }
+        code.push_str(&format!(
+            "{indent}    projectile.shootFromRotation(\n{indent}        player, player.getXRot(), player.getYRot(), {pitch_offset}, {}F, {}F\n{indent}    );\n{indent}    projectile.setDeltaMovement(projectile.getDeltaMovement().add(player.getDeltaMovement()));\n{indent}    projectile.hasImpulse = true;\n{indent}    level.addFreshEntity(projectile);\n{indent}}}\n",
+            profile.velocity, profile.inaccuracy
+        ));
+        code
+    };
+
+    if variants.len() <= 1 {
+        let variant = variants.first().expect("launcher always has a projectile variant");
+        return render_branch(variant, "            ");
+    }
+    let condition = variants[0].condition.as_ref()
+        .expect("multi-projectile source variant has a selector condition");
+    let mut code = format!(
+        "            int launchVariantValue = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().getInt({});\n            if (launchVariantValue {} {}) {{\n",
+        java_string_literal(&condition.tag), condition.operator, condition.value
+    );
+    code.push_str(&render_branch(&variants[0], "                "));
+    code.push_str("            } else {\n");
+    code.push_str(&render_branch(&variants[1], "                "));
+    code.push_str("            }\n");
+    code
+}
+
 pub(super) fn generate_projectile_launcher_java(
     package: &str,
     class_name: &str,
@@ -63,6 +312,49 @@ pub(super) fn generate_projectile_launcher_java_with_classes(
     )
 }
 
+pub(super) fn generate_projectile_launcher_java_for_item_with_projectiles(
+    package: &str,
+    class_name: &str,
+    item: &ItemRecord,
+    primary_projectile: &ProjectileRecord,
+    projectiles: &[ProjectileRecord],
+    class_files: &BTreeMap<String, PathBuf>,
+) -> String {
+    let has_source_use_hook = Regex::new(
+        r"(?is)\b(?:func_77659_a|onItemRightClick|use|chargeStart)\s*\("
+    ).is_ok_and(|pattern| pattern.is_match(&item.source_text));
+    let source_profile = projectile_launch_profile(&item.id, &item.source_text);
+    let mut profile = if has_source_use_hook {
+        source_profile
+    } else {
+        compiled_projectile_launch_profile(&item.class_name, class_files)
+            .unwrap_or(source_profile)
+    };
+    let recovered = source_launcher_projectile_variants(item, projectiles);
+    let variants = recovered.unwrap_or_else(|| vec![LauncherProjectileVariant {
+        projectile: primary_projectile,
+        upgraded: profile.upgraded,
+        condition: None,
+        reset_essence_tag: None,
+    }]);
+    if variants.len() > 1 {
+        // Upgrade semantics belong only to the source branch that calls setUpgraded().
+        profile.upgraded = false;
+    }
+    generate_projectile_launcher_java_with_variants_and_parent(
+        package,
+        class_name,
+        item,
+        primary_projectile,
+        &profile,
+        "Item",
+        "Item.Properties properties",
+        "super(properties);",
+        "",
+        &variants,
+    )
+}
+
 pub(super) fn generate_projectile_launcher_java_with_profile(
     package: &str,
     class_name: &str,
@@ -94,8 +386,38 @@ pub(super) fn generate_projectile_launcher_java_with_profile_and_parent(
     constructor_body: &str,
     parent_imports: &str,
 ) -> String {
-    let projectile_class = generated_projectile_class(projectile);
-    let entity_field = projectile_entity_field(projectile);
+    let variant = LauncherProjectileVariant {
+        projectile,
+        upgraded: profile.upgraded,
+        condition: None,
+        reset_essence_tag: None,
+    };
+    generate_projectile_launcher_java_with_variants_and_parent(
+        package, class_name, item, projectile, profile, parent_class,
+        constructor_parameters, constructor_body, parent_imports, &[variant]
+    )
+}
+
+fn generate_projectile_launcher_java_with_variants_and_parent(
+    package: &str,
+    class_name: &str,
+    item: &ItemRecord,
+    projectile: &ProjectileRecord,
+    profile: &ProjectileLaunchProfile,
+    parent_class: &str,
+    constructor_parameters: &str,
+    constructor_body: &str,
+    parent_imports: &str,
+    variants: &[LauncherProjectileVariant<'_>],
+) -> String {
+    let projectile_imports = {
+        let mut class_names = BTreeSet::new();
+        variants.iter().filter_map(|variant| {
+            let class_name = generated_projectile_class(variant.projectile);
+            class_names.insert(class_name.clone()).then_some(class_name)
+        }).map(|class_name| format!("import {package}.entity.{class_name};\n"))
+            .collect::<Vec<_>>().join("")
+    };
     let components: Vec<String> = item.lore.iter()
         .flat_map(|line| lore_component_expressions(line))
         .collect();
@@ -103,11 +425,14 @@ pub(super) fn generate_projectile_launcher_java_with_profile_and_parent(
     let has_boolean_mode = profile.boolean_mode_tag.is_some();
     let has_integer_mode = profile.integer_mode_tag.is_some();
     let has_mode_state = has_boolean_mode || has_integer_mode;
+    let has_variant_selection = variants.len() > 1;
     let selection_type_tag = projectile_selection_type_tag(&item.source_text);
     let has_selection_type = selection_type_tag.is_some();
-    let return_behavior = projectile.impact.as_ref().and_then(|impact| impact.return_behavior.as_ref());
+    let return_behavior = variants.iter().find_map(|variant| {
+        variant.projectile.impact.as_ref().and_then(|impact| impact.return_behavior.as_ref())
+    });
     let has_return_state = return_behavior.is_some();
-    let ammo_import = if has_ammo || has_return_state || has_selection_type || has_mode_state {
+    let ammo_import = if has_ammo || has_return_state || has_selection_type || has_mode_state || has_variant_selection {
         let mut imports = "import net.minecraft.nbt.CompoundTag;\nimport net.minecraft.core.component.DataComponents;\nimport net.minecraft.world.item.component.CustomData;\n".to_owned();
         if has_return_state || has_mode_state {
             imports.push_str("import net.minecraft.world.item.component.CustomModelData;\n");
@@ -160,21 +485,16 @@ pub(super) fn generate_projectile_launcher_java_with_profile_and_parent(
         "        tooltipComponents.add(Component.literal(\"Mode: \" + modeTooltipData.getInt({})));\n",
         java_string_literal(tag)
     )).unwrap_or_default();
-    let (return_state_setup, essence_setup) = if let Some(return_profile) = return_behavior {
+    let return_state_setup = if let Some(return_profile) = return_behavior {
         let tag = java_string_literal(&return_profile.item_lock_tag);
-        let lock = format!(r#"            CompoundTag weaponState = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+        format!(r#"            CompoundTag weaponState = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
             if (!weaponState.contains({tag})) weaponState.putInt({tag}, 0);
             if (weaponState.getInt({tag}) != 0) return InteractionResultHolder.fail(stack);
             weaponState.putInt({tag}, 1);
             stack.set(DataComponents.CUSTOM_DATA, CustomData.of(weaponState));
             stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(1));
-"#);
-        let mut projectile_setup = format!("                projectile.setReturnItem({});\n", java_string_literal(&item.id));
-        if let Some(key) = return_profile.essence_tag.as_deref() {
-            projectile_setup.push_str(&format!("                projectile.setEssence(stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().getInt({}));\n", java_string_literal(key)));
-        }
-        (lock, projectile_setup)
-    } else { (String::new(), String::new()) };
+"#)
+    } else { String::new() };
     let (ammo_setup, ammo_consume, ammo_hover) = if let (Some(tag), Some(maximum)) =
         (profile.ammo_tag.as_deref(), profile.maximum_ammo) {
         let tag = tag.replace('\\', "\\\\").replace('"', "\\\"");
@@ -205,8 +525,7 @@ pub(super) fn generate_projectile_launcher_java_with_profile_and_parent(
     let mut source = format!(r#"package {package}.item;
 
 import java.util.List;
-import {package}.entity.{projectile_class};
-import {package}.registry.ModEntities;
+{projectile_imports}import {package}.registry.ModEntities;
 {parent_imports}{ammo_import}import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.InteractionHand;
@@ -229,17 +548,9 @@ public class {class_name} extends {parent_class} {{
         }
         source.push_str("    );\n");
     }
-    let split_setup = if profile.split_on_launch
-        && projectile.impact.as_ref().is_some_and(|impact| impact.split_behavior.is_some()) {
-        "projectile.setSplitting();"
-    } else {
-        ""
-    };
-    // Keep zero-degree values as 0.0F to preserve readable generated Java, and
-    // format nonzero offsets with the same numeric literal helper as other emitters.
-    let pitch_offset = crate::targets::neoforge::v1_21_1::runtime::java::java_float_literal(
-        profile.pitch_offset
-    );
+    // Keep launch parameters shared, but preserve branch-local entity classes,
+    // upgrade flags, return metadata and stack resets.
+    let variant_launch_code = launcher_variant_launch_code(item, profile, variants, &form_setup);
     let form_setup = profile.random_weapon_form_bound
         .map(|bound| format!("projectile.setWeaponForm(level.getRandom().nextInt({bound}));"))
         .or_else(|| profile.weapon_form.map(|form| format!("projectile.setWeaponForm({form});")))
@@ -265,20 +576,7 @@ public class {class_name} extends {parent_class} {{
         }}
 {mode_toggle_before_launch}        if (!level.isClientSide) {{
 {mode_state_in_launch}
-{return_state_setup}{ammo_setup}            for (int shot = 0; shot < {shot_count}; shot++) {{
-                {projectile_class} projectile = new {projectile_class}(
-                    ModEntities.{entity_field}.get(), player, level
-                );
-                {form_setup}
-                {upgrade_setup}
-                {split_setup}
-                {essence_setup}projectile.shootFromRotation(
-                    player, player.getXRot(), player.getYRot(), {pitch_offset}, {velocity}F, {inaccuracy}F
-                );
-                projectile.setDeltaMovement(projectile.getDeltaMovement().add(player.getDeltaMovement()));
-                projectile.hasImpulse = true;
-                level.addFreshEntity(projectile);
-            }}
+{return_state_setup}{ammo_setup}{variant_launch_code}
 {ammo_consume}{consume_one}            if ({cooldown_ticks} > 0) {{
                 player.getCooldowns().addCooldown(this, {cooldown_ticks});
             }}
@@ -286,22 +584,15 @@ public class {class_name} extends {parent_class} {{
         return InteractionResultHolder.sidedSuccess(stack, level.isClientSide());
     }}
 "#,
-        shot_count=profile.shot_count,
-        velocity=profile.velocity,
-        pitch_offset=pitch_offset,
-        inaccuracy=profile.inaccuracy,
         cooldown_ticks=profile.cooldown_ticks,
         return_state_setup=return_state_setup,
         ammo_setup=ammo_setup,
-        essence_setup=essence_setup,
+        variant_launch_code=variant_launch_code,
         ammo_consume=ammo_consume,
         activation_guard=activation_guard,
         mode_toggle_before_launch=mode_toggle_before_launch,
         mode_state_in_launch=mode_state_in_launch,
-        consume_one=consume_one,
-        form_setup=form_setup,
-        split_setup=split_setup,
-        upgrade_setup=if profile.upgraded { "projectile.setUpgraded();".to_owned() } else { String::new() }
+        consume_one=consume_one
     ));
     if !components.is_empty() || has_ammo || has_mode_state {
         source.push_str(r#"

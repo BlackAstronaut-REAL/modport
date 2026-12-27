@@ -4183,6 +4183,122 @@ mod projectile_launcher_profile_tests {
     }
 
     #[test]
+    fn generates_essence_selected_infinity_trident_mk2_launch_variants() {
+        let source = r#"
+            public class ItemInfinityTridentMK2 extends Item {
+                public ActionResult func_77659_a(World worldIn, EntityPlayer playerIn, EnumHand handIn) {
+                    ItemStack stack = playerIn.func_184586_b(handIn);
+                    int mode = stack.func_77978_p().func_74762_e("empty_data");
+                    int essence = stack.func_77978_p().func_74762_e("essence");
+                    if (mode == 0) {
+                        if (essence >= 10) {
+                            stack.func_77978_p().func_74768_a("essence", 0);
+                            if (!worldIn.field_72995_K) {
+                                EntityInfinityTridentMK2 shot = new EntityInfinityTridentMK2(worldIn, playerIn);
+                                shot.setThrower(playerIn);
+                                shot.func_184538_a(playerIn, playerIn.field_70125_A, playerIn.field_70177_z, 0.0F, 2.0F, 0.0F);
+                            }
+                        } else if (!worldIn.field_72995_K) {
+                            EntityInfinityTrident shot = new EntityInfinityTrident(worldIn, playerIn);
+                            shot.setThrower(playerIn);
+                            shot.setUpgraded();
+                            shot.setEssence(essence);
+                            shot.func_184538_a(playerIn, playerIn.field_70125_A, playerIn.field_70177_z, 0.0F, 2.0F, 0.0F);
+                        }
+                    }
+                    return super.func_77659_a(worldIn, playerIn, handIn);
+                }
+            }
+        "#;
+        let mk2_return = ProjectileReturnProfile {
+            item_lock_tag: "empty_data".into(),
+            return_distance: 3.5,
+            initial_speed: 0.1,
+            maximum_speed: 1.5,
+            speed_increment: 0.1,
+            flight_timeout_ticks: 40,
+            essence_tag: None,
+        };
+        let mut mk2_impact = ProjectileImpactProfile {
+            area_radius: Some(15.0),
+            area_effects: Vec::new(),
+            direct_hit_damage: None,
+            kill_target_on_direct_hit: false,
+            child_spawns: Vec::new(),
+            rules: Vec::new(),
+            boost_negative_effects_on_hit: false,
+            return_behavior: Some(mk2_return),
+            block_impact_only: false,
+            accumulate_pierced_targets: false,
+            excluded_entity_class: None,
+            selection_patterns: Vec::new(),
+            zero_gravity: true,
+            split_behavior: None,
+        };
+        let mk2 = ProjectileRecord {
+            id: "infinity_trident_mk2_projectile".into(),
+            class_name: "EntityInfinityTridentMK2".into(),
+            source_path: "EntityInfinityTridentMK2.java".into(),
+            bound_item: Some("infinity_trident_mk2".into()),
+            bound_items: vec!["infinity_trident_mk2".into()],
+            primary_bound_items: vec!["infinity_trident_mk2".into()],
+            is_arrow: false,
+            is_fireball: false,
+            impact: Some(mk2_impact.clone()),
+        };
+        let mut base_return = mk2_impact.return_behavior.clone().unwrap();
+        base_return.essence_tag = Some("essence".into());
+        mk2_impact.return_behavior = Some(base_return);
+        let base = ProjectileRecord {
+            id: "infinity_trident_projectile".into(),
+            class_name: "EntityInfinityTrident".into(),
+            source_path: "EntityInfinityTrident.java".into(),
+            bound_item: Some("infinity_trident_mk2".into()),
+            bound_items: vec!["infinity_trident_mk2".into()],
+            primary_bound_items: Vec::new(),
+            is_arrow: false,
+            is_fireball: false,
+            impact: Some(mk2_impact),
+        };
+        let item = ItemRecord {
+            id: "infinity_trident_mk2".into(),
+            class_name: "ItemInfinityTridentMK2".into(),
+            source_path: "ItemInfinityTridentMK2.java".into(),
+            source_text: source.into(),
+            stack_size: 1,
+            kind: "item".into(),
+            lore: Vec::new(),
+            projectile_entity: Some(mk2.id.clone()),
+            food: None,
+            durability: None,
+            rarity: None,
+            fire_resistant: false,
+            craft_remainder: None,
+            no_repair: false,
+            warnings: Vec::new(),
+        };
+        let projectiles = vec![mk2.clone(), base];
+        let launcher = generate_projectile_launcher_java_for_item_with_projectiles(
+            "com.example",
+            "ProjectileLauncherInfinityTridentMK2",
+            &item,
+            &mk2,
+            &projectiles,
+            &BTreeMap::new(),
+        );
+
+        assert!(launcher.contains("if (launchVariantValue >= 10)"));
+        assert!(launcher.contains("new ConvertedProjectileEntityInfinityTridentMK2("));
+        assert!(launcher.contains("new ConvertedProjectileEntityInfinityTrident("));
+        assert!(launcher.contains("branchState.putInt(\"essence\", 0)"));
+        assert!(launcher.contains("projectile.setReturnItem(\"infinity_trident_mk2\")"));
+        assert!(launcher.contains("projectile.setEssence(stack.getOrDefault"));
+        let fallback = launcher.find("} else {").expect("fallback branch");
+        assert!(!launcher[..fallback].contains("projectile.setUpgraded()"));
+        assert!(launcher[fallback..].contains("projectile.setUpgraded()"));
+    }
+
+    #[test]
     fn recovers_compiled_lost_infinity_infinity_trident_projectiles() {
         let fixture_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/lost-infinity-1.12.2");

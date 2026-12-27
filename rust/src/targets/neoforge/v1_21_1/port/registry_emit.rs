@@ -796,8 +796,8 @@ pub(super) fn write_native_registries(
             {
                 let projectile = projectiles.iter().find(|projectile| projectile.id == projectile_id).unwrap();
                 let base_class = projectile_launcher_class(&item.id);
-                let source = generate_projectile_launcher_java_with_classes(
-                    package, &base_class, item, projectile, class_files
+                let source = generate_projectile_launcher_java_for_item_with_projectiles(
+                    package, &base_class, item, projectile, projectiles, class_files
                 );
                 fs::write(item_root.join(format!("{base_class}.java")), source)?;
                 generated.push(format!("src/main/java/{}/item/{base_class}.java", package.replace('.', "/")));
