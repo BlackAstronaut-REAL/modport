@@ -3523,6 +3523,55 @@ mod sequential_projectile_chain_tests {
     }
 
     #[test]
+    fn preserves_the_apex_block_impact_piercing_damage_profile() {
+        let source = r#"
+            public class EntityPiercingShot extends EntityBaseThrowable {
+                private List<EntityLivingBase> hitCreatures = new ArrayList();
+
+                protected void func_70184_a(RayTraceResult result) {
+                    if (!this.world.isRemote && result.typeOfHit == RayTraceResult.Type.BLOCK) {
+                        for (EntityLivingBase hit : this.hitCreatures) {
+                            if (hit != null) {
+                                IMaxAttack.dealMaxHealth(
+                                    this, hit, 10,
+                                    (float)(6 + 3 * (this.hitCreatures.size() - 1))
+                                );
+                            }
+                        }
+                        this.setDead();
+                    }
+                }
+
+                protected float func_70185_h() {
+                    return 0.02F;
+                }
+
+                public void func_70071_h_() {
+                    super.func_70071_h_();
+                    if (this.world.isRemote) {
+                        this.world.spawnParticle(ParticleInit.LASER_FIZZLE,
+                            this.posX, this.posY, this.posZ, 0.0D, 0.0D, 0.0D);
+                    } else {
+                        for (EntityLivingBase nearby : this.world.getEntitiesWithinAABB(
+                            EntityLivingBase.class, this.getEntityBoundingBox().grow(0.5F))) {
+                            if (!this.hitCreatures.contains(nearby)) this.hitCreatures.add(nearby);
+                        }
+                    }
+                }
+            }
+        "#;
+        let impact = projectile_impact_profile(source)
+            .expect("The Apex piercing projectile impact profile");
+        assert!(impact.block_impact_only);
+        assert!(impact.accumulate_pierced_targets);
+        assert_eq!(impact.rules.len(), 1);
+        assert_eq!(impact.rules[0].divisor, 10);
+        assert!((impact.rules[0].multiplier - 6.0).abs() < 0.001);
+        assert!((impact.rules[0].additional_target_multiplier - 3.0).abs() < 0.001);
+        assert!(!impact.zero_gravity, "legacy 0.02 gravity must not be replaced with zero gravity");
+    }
+
+    #[test]
     fn recovers_single_target_nearest_entity_homing_profile() {
         let source = r#"
             public class EntityAstralShot {
