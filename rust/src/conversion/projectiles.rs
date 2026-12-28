@@ -3514,6 +3514,30 @@ mod child_projectile_spawn_tests {
                 }
             }
         "#;
+        let stripped = crate::source::java::strip_java_comments(source);
+        let tick_regex = regex::Regex::new(r"(?is)\b(?:func_70071_h_|onUpdate|tick)\s*\(").unwrap();
+        let tick = tick_regex.find(&stripped).expect("readable trail tick method");
+        let signature_open = tick.end() - 1;
+        let (_, signature_end) = crate::source::java::extract_balanced(
+            &stripped, signature_open, '(', ')'
+        ).expect("trail tick signature");
+        let body_open = signature_end + stripped[signature_end..].find('{').unwrap();
+        let (raw_body, _) = crate::source::java::extract_balanced(
+            &stripped, body_open, '{', '}'
+        ).expect("trail tick body");
+        let body = expand_projectile_impact_helpers(&stripped, &raw_body);
+        assert!(body.contains("isRemote"), "client guard was not retained");
+        assert!(body.contains("width"), "readable projectile width was not retained");
+        assert!(body.contains("height"), "readable projectile height was not retained");
+        assert!(regex::Regex::new(
+            r"(?is)\b(?:ParticleInit|ParticleTypes)\s*\.\s*LASER_FIZZLE\b"
+        ).unwrap().is_match(&body), "particle field was not found");
+        assert!(regex::Regex::new(
+            r"(?is)\b(?:func_175688_a|addParticle)\s*\(\s*(?:ParticleInit|ParticleTypes)\s*\.\s*LASER_FIZZLE\b"
+        ).unwrap().is_match(&body), "particle spawn call was not found");
+        assert_eq!(regex::Regex::new(r"(?is)\b(?:func_175688_a|addParticle)\s*\(")
+            .unwrap().find_iter(&body).count(), 1, "expected one particle spawn call");
+
         assert_eq!(
             source_projectile_trail_profile(source),
             Some(("laser_fizzle".to_owned(), 1))
