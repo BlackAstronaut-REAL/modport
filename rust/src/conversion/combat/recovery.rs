@@ -2052,6 +2052,7 @@ pub fn discover_melee_potion_effect_items(
     let living_declaration = Regex::new(
         r"(?is)\b(?:EntityLivingBase|LivingEntity)\s+([A-Za-z_$][A-Za-z0-9_$]*)"
     ).unwrap();
+    let effect_field_set = effect_fields.keys().cloned().collect::<BTreeSet<_>>();
     let mut rules = Vec::new();
     for item in items {
         if item.source_text.trim().is_empty() { continue; }
@@ -2105,6 +2106,18 @@ pub fn discover_melee_potion_effect_items(
                         true_damage_per_effect_level: Some(1.0 / denominator),
                     });
                 }
+            }
+            // A supported left-click callback applies its registered effects
+            // directly in the generated IItemExtension override. Do not also
+            // enqueue those effects for LivingDamageEvent.Post when the attack
+            // continues after the callback returns false. Preserve the event
+            // fallback for unsupported bodies and the dealTrueDamage path above.
+            if matches!(method_name.as_str(), "onLeftClickEntity" | "func_184609_a")
+                && crate::source::forge::common::items::held_items::source_item_left_click_entity_interaction(
+                    &source, &effect_field_set
+                ).is_some()
+            {
+                continue;
             }
             for capture in application.captures_iter(&body) {
                 let Some(receiver) = capture.get(1).map(|value| value.as_str()) else { continue; };

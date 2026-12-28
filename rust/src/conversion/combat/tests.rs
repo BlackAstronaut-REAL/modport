@@ -2390,6 +2390,27 @@ mod tests {
 
 
     #[test]
+    fn left_click_potion_effects_are_not_registered_twice_for_post_damage() {
+        let item = NativeHeldItemReductionInput {
+            registry_name: "lostinfinity:left_click_venom".into(),
+            class_name: "ItemLeftClickVenom".into(),
+            source_text: r#"
+                class ItemLeftClickVenom extends ItemSword {
+                    public boolean onLeftClickEntity(ItemStack stack, EntityPlayer player,
+                            EntityLivingBase target) {
+                        target.addPotionEffect(new PotionEffect(PotionInit.VENOM, 160, 2));
+                        return false;
+                    }
+                }
+            "#.into(),
+        };
+        let effects = BTreeMap::from([("VENOM".to_owned(), "venom".to_owned())]);
+        let rules = discover_melee_potion_effect_items(&[item], &effects);
+        assert!(rules.is_empty(),
+            "the generated onLeftClickEntity override owns this direct effect; do not add a second LivingDamageEvent.Post application");
+    }
+
+    #[test]
     fn discovers_and_generates_direct_melee_potion_effect_side_effects() {
         let items = vec![NativeHeldItemReductionInput {
             registry_name: "lostinfinity:venom_blade".into(),

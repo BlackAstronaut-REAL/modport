@@ -1654,7 +1654,7 @@ fn source_item_entity_interaction(
 /// Reuse the conservative straight-line entity-use scanner for legacy left-click
 /// callbacks by normalizing only the method name and appending an unused hand
 /// parameter. The actual callback body and local helper declarations are kept.
-fn source_item_left_click_entity_interaction(
+pub(crate) fn source_item_left_click_entity_interaction(
     source: &str,
     effect_fields: &BTreeSet<String>,
 ) -> Option<LegacyLeftClickEntityPlan> {
