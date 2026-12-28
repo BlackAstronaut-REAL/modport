@@ -178,6 +178,8 @@ pub struct LegacyEntityInteractionPlan {
 #[derive(Debug, Clone, Serialize)]
 pub struct LegacyItemBlockPlacement {
     pub block_registry_name: String,
+    /// Literal legacy result returned after a successful placement.
+    pub success_result: String,
     pub place_adjacent_to_clicked_face: bool,
     pub require_air: bool,
     /// Source requires the user to be sneaking before this placement succeeds.
@@ -1673,6 +1675,23 @@ fn source_item_block_placement(
             .and_then(|capture| capture.get(1))
             .and_then(|value| value.as_str().parse::<u32>().ok())
             .filter(|value| (1..=10_000).contains(value)).unwrap_or(0);
+        let enum_result_pattern = Regex::new(
+            r"(?is)\breturn\s+(?:[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*)*EnumActionResult\s*\.\s*(SUCCESS|PASS|FAIL)\s*;"
+        ).ok()?;
+        let enum_results = enum_result_pattern.captures_iter(&body)
+            .filter_map(|capture| capture.get(1).map(|value| value.as_str().to_owned()))
+            .collect::<BTreeSet<_>>();
+        // A single literal result is safe to preserve. Mixed SUCCESS/PASS
+        // branches are only retained through the existing air/sneak guards;
+        // any branch containing FAIL is ambiguous and stays unresolved.
+        if enum_results.len() > 1 && enum_results.contains("FAIL") {
+            continue;
+        }
+        let success_result = if enum_results.len() == 1 {
+            enum_results.iter().next().cloned().unwrap_or_else(|| "SUCCESS".to_owned())
+        } else {
+            "SUCCESS".to_owned()
+        };
         let conditions = Regex::new(r"(?is)\bif\s*\(").ok()?;
         let unsupported_condition = conditions.find_iter(&body).any(|condition| {
             let Some(open) = condition.end().checked_sub(1) else { return true; };
@@ -1691,6 +1710,7 @@ fn source_item_block_placement(
         if unsupported_condition { continue; }
         return Some(LegacyItemBlockPlacement {
             block_registry_name: block.registry_name.clone(),
+            success_result: success_result.clone(),
             place_adjacent_to_clicked_face,
             require_air,
             requires_sneaking,
@@ -2501,6 +2521,7 @@ fn compiled_item_block_placement(
     let consume_count = compiled_stack_consume_count(class, &bodies).unwrap_or(1);
     Some(LegacyItemBlockPlacement {
         block_registry_name: block?,
+        success_result: "SUCCESS".to_owned(),
         place_adjacent_to_clicked_face: adjacent,
         require_air,
         requires_sneaking,
@@ -4327,6 +4348,7 @@ pub fn generate_held_item_java_with_projectile(
                 placement.damage_amount
             )
         } else { String::new() };
+        let success_result = format!("InteractionResult.{}", placement.success_result);
         format!(r#"
     @Override
     public InteractionResult useOn(UseOnContext context) {{
@@ -4336,10 +4358,11 @@ pub fn generate_held_item_java_with_projectile(
         ItemStack stack = context.getItemInHand();
         BlockPos target = {target};
 {air_guard}{sneak_guard}        if (!level.setBlock(target, ModBlocks.{block_field}.get().defaultBlockState(), 3)) return InteractionResult.PASS;
-{damage}{consume}        return InteractionResult.SUCCESS;
+{damage}{consume}        return {success_result};
     }}
 "#, target=target, air_guard=air_guard, block_field=block_field,
-            damage=damage, consume=consume, sneak_guard=sneak_guard)
+            damage=damage, consume=consume, sneak_guard=sneak_guard,
+            success_result=success_result)
     }).unwrap_or_default();
 
     let entity_interaction_method = plan.entity_interaction.as_ref().map(|interaction| {
@@ -6279,6 +6302,35 @@ mod tests {
         assert!(generated.contains("ModBlocks.BLOCK_REINFORCED_BLOCK.get().defaultBlockState()"));
         assert!(generated.contains("if (!level.isEmptyBlock(target)) return InteractionResult.PASS;"));
         assert!(generated.contains("stack.shrink(1)"));
+    }
+
+    #[test]
+    fn preserves_literal_enum_action_result_for_block_use() {
+        let source = r#"
+            public class ItemFailedCrafter extends Item {
+                public EnumActionResult onItemUseFirst(ItemStack stack, EntityPlayer player,
+                        World world, BlockPos pos, EnumFacing facing, float hitX, float hitY, float hitZ) {
+                    world.setBlockState(pos, BlockInit.REINFORCED_BLOCK.getDefaultState());
+                    return EnumActionResult.FAIL;
+                }
+            }
+        "#;
+        let blocks = vec![crate::source::forge::common::blocks::source::BlockSource {
+            class_name: "BlockReinforcedBlock".to_owned(),
+            superclass: "Block".to_owned(),
+            registry_name: "lostinfinity:reinforced_block".to_owned(),
+            source_path: "BlockReinforcedBlock.java".to_owned(),
+            source_text: String::new(),
+        }];
+        let plan = source_held_plan_with_blocks(
+            "failed_crafter", "ItemFailedCrafter", source, &BTreeSet::new(), &blocks
+        ).expect("literal block use result should create a held item plan");
+        let placement = plan.use_on_block.as_ref().unwrap();
+        assert_eq!(placement.success_result, "FAIL");
+        let generated = generate_held_item_java(
+            "com.example", "HeldFailedCrafter", &plan, &[]
+        );
+        assert!(generated.contains("return InteractionResult.FAIL;"));
     }
 
     #[test]

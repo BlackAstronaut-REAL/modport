@@ -39,6 +39,12 @@ ModPort's source adapter currently recovers straight-line callbacks with one lit
 
 For compiled-only items, ModPort preserves straight-line literal SUCCESS/PASS results, optional fixed stack shrink, registered potion effects routed to target/player when the bytecode local slots prove receiver identity, and fixed `damageItem(int, EntityPlayer)` calls when stack local 1, player local 2, and the constant damage amount are verified. Conditional branches, compiled helper-delegated actions, unknown side effects, alternate durability argument layouts, and unverified hand semantics remain unresolved. This is still partial coverage; main/offhand and multiplayer behavior require generated-world testing.
 
+## Porting legacy block-use results
+
+The source block-placement adapter can preserve one unambiguous literal `EnumActionResult.SUCCESS`, `PASS`, or `FAIL` from `onItemUse` / `onItemUseFirst` as the result returned after a successful placement. Existing air/sneak guards still return `PASS` where the recovered plan requires them. A callback with mixed result branches containing `FAIL` is left unresolved rather than flattening failure into success.
+
+Compiled block-use placement currently defaults to `SUCCESS`; compiled enum-result recovery and live client/server, offhand, and multiplayer behavior remain open.
+
 ## Result Types
 
 There are three different types of results: `InteractionResult`s, `ItemInteractionResult`s, and `InteractionResultHolder<T>`s. `InteractionResult` is used most of the time, only `Item#use` uses `InteractionResultHolder<ItemStack>`, and only `BlockBehaviour#useItemOn` and `CauldronInteraction#interact` use `ItemInteractionResult`.
