@@ -3586,6 +3586,31 @@ mod child_projectile_spawn_tests {
     }
 
     #[test]
+    fn split_child_count_ignores_earlier_unbraced_particle_loop() {
+        let source = r#"
+            public class EntityFuryProjectile extends EntityThrowable {
+                private boolean splitting = false;
+                public void onUpdate() {
+                    super.onUpdate();
+                    for (int particle = 0; particle < 2; particle++) this.world.spawnParticle("smoke", this.posX, this.posY, this.posZ, 0, 0, 0);
+                    if (this.splitting && this.ticksExisted >= 15) {
+                        for (int childIndex = 0; childIndex < 12; childIndex++) {
+                            EntityFuryProjectile child = new EntityFuryProjectile(this.world);
+                            child.setThrower(this.getThrower());
+                            child.setThrowableHeading(this.motionX, this.motionY, this.motionZ, 1.5F, 20.0F);
+                            this.world.spawnEntityInWorld(child);
+                        }
+                    }
+                }
+            }
+        "#;
+        let split = source_projectile_split_profile(source)
+            .expect("self-splitting projectile with preceding particle loop");
+        assert_eq!(split.delay_ticks, 15);
+        assert_eq!(split.child_count, 12);
+    }
+
+    #[test]
     fn recovers_single_randomized_laser_particle_per_client_tick() {
         let source = r#"
             public class EntityPiercingShot extends EntityThrowable {
@@ -3623,6 +3648,7 @@ mod child_projectile_spawn_tests {
         let source = r#"
             public class EntityParentAsteroid extends EntityThrowable {
                 public void onUpdate() {
+                    for (int particle = 0; particle < 9; particle++) this.world.spawnParticle("smoke", this.posX, this.posY, this.posZ, 0, 0, 0);
                     if (this.ticksExisted % 12 == 0) {
                         for (int childIndex = 0; childIndex < 3; childIndex++) {
                             EntityMeteor meteor = new EntityMeteor(this.world);
