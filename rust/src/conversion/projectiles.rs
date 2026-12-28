@@ -1942,6 +1942,25 @@ pub(crate) fn compiled_item_projectile_use_offset(
     search_use_graph(item_class_path, wanted, 0, &mut BTreeSet::new())
 }
 
+fn compiled_projectile_has_cooldown_bar_guard(
+    class: &crate::bytecode::ClassFile,
+    instructions: &[crate::bytecode::Instruction],
+) -> bool {
+    instructions.iter().enumerate().any(|(index, instruction)| {
+        let Some((_, name, descriptor)) = compiled_instruction_member(class, instruction) else {
+            return false;
+        };
+        if name != "showDurabilityBar" || !descriptor.ends_with(")Z") {
+            return false;
+        }
+        // Both legacy source polarities are legitimate guards:
+        // if (showDurabilityBar(stack)) return; and
+        // if (!showDurabilityBar(stack)) { fire(); }.
+        instructions.iter().skip(index + 1).take(4)
+            .any(|candidate| matches!(candidate.opcode, 0x99 | 0x9a))
+    })
+}
+
 pub(crate) fn compiled_projectile_launch_profile(
     item_class_name: &str,
     class_files: &BTreeMap<String, PathBuf>,
@@ -1976,6 +1995,7 @@ pub(crate) fn compiled_projectile_launch_profile(
     for method in class.methods.iter().filter(|method| use_methods.contains(&method.name.as_str())) {
         let Some(code) = method.code.as_ref() else { continue; };
         let Ok(instructions) = crate::bytecode::decode_instructions(&code.code) else { continue; };
+        profile.requires_bar_hidden |= compiled_projectile_has_cooldown_bar_guard(&class, &instructions);
         let method_names = instructions.iter().filter_map(|instruction| compiled_instruction_member(&class, instruction))
             .map(|(_, name, _)| name).collect::<BTreeSet<_>>();
         let method_strings = instructions.iter().filter_map(|instruction| compiled_instruction_string(&class, instruction))
@@ -3707,6 +3727,52 @@ mod child_projectile_spawn_tests {
 #[cfg(test)]
 mod sequential_projectile_chain_tests {
     use super::*;
+
+    #[test]
+    fn recognizes_compiled_cooldown_bar_guard_in_both_branch_polarities() {
+        use crate::bytecode::{ClassFile, ConstantPoolEntry, Instruction};
+
+        let mut pool = vec![None; 7];
+        pool[1] = Some(ConstantPoolEntry::Utf8("com/example/ItemApex".into()));
+        pool[2] = Some(ConstantPoolEntry::Class { name_index: 1 });
+        pool[3] = Some(ConstantPoolEntry::Utf8("showDurabilityBar".into()));
+        pool[4] = Some(ConstantPoolEntry::Utf8("(Lnet/minecraft/item/ItemStack;)Z".into()));
+        pool[5] = Some(ConstantPoolEntry::NameAndType { name_index: 3, descriptor_index: 4 });
+        pool[6] = Some(ConstantPoolEntry::Methodref { class_index: 2, name_and_type_index: 5 });
+        let class = ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 1,
+            this_class: 2,
+            super_class: 0,
+            interfaces: Vec::new(),
+            constant_pool: pool,
+            fields: Vec::new(),
+            methods: Vec::new(),
+            attributes: Vec::new(),
+            bootstrap_methods: Vec::new(),
+        };
+        let if_visible_skip_fire = vec![
+            Instruction { opcode: 0xb6, offset: 0, mnemonic: "invokevirtual", operands: vec![0, 6] },
+            Instruction { opcode: 0x9a, offset: 3, mnemonic: "ifne", operands: vec![0, 10] },
+            Instruction { opcode: 0xb1, offset: 6, mnemonic: "return", operands: Vec::new() },
+        ];
+        assert!(compiled_projectile_has_cooldown_bar_guard(&class, &if_visible_skip_fire));
+
+        let if_hidden_fire = vec![
+            Instruction { opcode: 0xb6, offset: 0, mnemonic: "invokevirtual", operands: vec![0, 6] },
+            Instruction { opcode: 0x99, offset: 3, mnemonic: "ifeq", operands: vec![0, 10] },
+            Instruction { opcode: 0xb1, offset: 6, mnemonic: "return", operands: Vec::new() },
+        ];
+        assert!(compiled_projectile_has_cooldown_bar_guard(&class, &if_hidden_fire));
+
+        let unguarded_call = vec![
+            Instruction { opcode: 0xb6, offset: 0, mnemonic: "invokevirtual", operands: vec![0, 6] },
+            Instruction { opcode: 0x57, offset: 3, mnemonic: "pop", operands: Vec::new() },
+            Instruction { opcode: 0xb1, offset: 4, mnemonic: "return", operands: Vec::new() },
+        ];
+        assert!(!compiled_projectile_has_cooldown_bar_guard(&class, &unguarded_call));
+    }
 
     #[test]
     fn recognizes_compiled_successful_hit_gated_projectile_effects_only() {
