@@ -1811,6 +1811,52 @@ mod tests {
     }
 
     #[test]
+    fn generates_delayed_self_splitter_with_exact_child_count_and_ballistics() {
+        let projectile = ProjectileRecord {
+            id: "fury_projectile".to_owned(),
+            class_name: "EntityFuryProjectile".to_owned(),
+            source_path: "EntityFuryProjectile.java".to_owned(),
+            bound_item: Some("fury".to_owned()),
+            bound_items: vec!["fury".to_owned()],
+            primary_bound_items: vec!["fury".to_owned()],
+            is_arrow: false,
+            is_fireball: false,
+            impact: Some(ProjectileImpactProfile {
+                area_radius: None,
+                area_effects: Vec::new(),
+                direct_hit_damage: None,
+                kill_target_on_direct_hit: false,
+                child_spawns: Vec::new(),
+                rules: Vec::new(),
+                boost_negative_effects_on_hit: false,
+                return_behavior: None,
+                block_impact_only: false,
+                accumulate_pierced_targets: false,
+                excluded_entity_class: None,
+                selection_patterns: Vec::new(),
+                zero_gravity: false,
+                homing_behavior: None,
+                split_behavior: Some(ProjectileSplitProfile {
+                    delay_ticks: 15,
+                    child_count: 12,
+                    child_velocity: 1.5,
+                    child_inaccuracy: 20.0,
+                    sound_id: Some("fury_split".to_owned()),
+                    sound_volume: 1.5,
+                    sound_pitch: 1.0,
+                }),
+            }),
+        };
+        let generated = generate_projectile_java("com.example", &projectile);
+        assert!(generated.contains("public void setSplitting()"));
+        assert!(generated.contains("this.tickCount >= 15"));
+        assert!(generated.contains("childIndex < 12"));
+        assert!(generated.contains("child.shoot(motion.x, motion.y, motion.z, 1.5F, 20F)"));
+        assert!(generated.contains("this.discard();"));
+        assert!(generated.contains("ModEntities.FURY_SPLIT.get()"));
+    }
+
+    #[test]
     fn emits_projectile_area_effect_inside_successful_damage_branch() {
         let projectile = ProjectileRecord {
             id: "astral_shot".to_owned(),
