@@ -110,15 +110,22 @@ public final class PuppetMasterEvents {{
     private static void handleControllerInput(ControllerInputPayload payload, IPayloadContext context) {{
         context.enqueueWork(() -> {{
             if (!(context.player() instanceof ServerPlayer controller)) return;
-            UUID targetId = TARGETS_BY_CONTROLLER.get(controller.getUUID());
-            if (targetId == null || controller.getServer() == null) return;
-            ServerPlayer target = controller.getServer().getPlayerList().getPlayer(targetId);
-            if (target == null || target.level() != controller.level()) {{
+            if (!controller.isAlive() || !holdingItem(controller)
+                || !Float.isFinite(payload.forward()) || !Float.isFinite(payload.side())) {{
                 endPair(controller.getUUID());
                 return;
             }}
+            UUID targetId = TARGETS_BY_CONTROLLER.get(controller.getUUID());
+            if (targetId == null || controller.getServer() == null) return;
+            ServerPlayer target = controller.getServer().getPlayerList().getPlayer(targetId);
+            if (target == null || !target.isAlive() || target.level() != controller.level()) {{
+                endPair(controller.getUUID());
+                return;
+            }}
+            float forward = Math.max(-1.0F, Math.min(1.0F, payload.forward()));
+            float side = Math.max(-1.0F, Math.min(1.0F, payload.side()));
             PacketDistributor.sendToPlayer(target, new TargetInputPayload(
-                payload.forward(), payload.side(), payload.jump(), payload.sneak()));
+                forward, side, payload.jump(), payload.sneak()));
         }});
     }}
 
@@ -145,19 +152,24 @@ public final class PuppetMasterEvents {{
         return server == null ? null : server.getPlayerList().getPlayer(id);
     }}
 
+    /** Remove both directions independently; a player can be a controller and a target at once. */
     private static void endPair(UUID id) {{
         UUID targetId = TARGETS_BY_CONTROLLER.remove(id);
+        UUID controllerId = CONTROLLERS_BY_TARGET.remove(id);
+
         if (targetId != null) {{
             CONTROLLERS_BY_TARGET.remove(targetId, id);
-            if (online(targetId) instanceof ServerPlayer target) sendState(target, NONE);
-            if (online(id) instanceof ServerPlayer controller) sendState(controller, NONE);
-            return;
+            ServerPlayer target = online(targetId);
+            if (target != null) sendState(target, NONE);
         }}
-        UUID controllerId = CONTROLLERS_BY_TARGET.remove(id);
         if (controllerId != null) {{
             TARGETS_BY_CONTROLLER.remove(controllerId, id);
-            if (online(id) instanceof ServerPlayer target) sendState(target, NONE);
-            if (online(controllerId) instanceof ServerPlayer controller) sendState(controller, NONE);
+            ServerPlayer controller = online(controllerId);
+            if (controller != null) sendState(controller, NONE);
+        }}
+        if (targetId != null || controllerId != null) {{
+            ServerPlayer player = online(id);
+            if (player != null) sendState(player, NONE);
         }}
     }}
 
@@ -224,9 +236,7 @@ public final class PuppetMasterEvents {{
     }}
 
     private static void cancelIfControlled(Player player, ICancellableEvent event) {{
-        if (!CONTROLLERS_BY_TARGET.containsKey(player.getUUID())) return;
-        event.setCanceled(true);
-        event.setCancellationResult(InteractionResult.PASS);
+        if (CONTROLLERS_BY_TARGET.containsKey(player.getUUID())) event.setCanceled(true);
     }}
 
     @SubscribeEvent
@@ -247,7 +257,33 @@ public final class PuppetMasterEvents {{
     @SubscribeEvent
     public static void onPlayerTick(PlayerTickEvent.Post event) {{
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
-        if (TARGETS_BY_CONTROLLER.containsKey(player.getUUID()) && !holdingItem(player)) endPair(player.getUUID());
+
+        UUID controlledId = TARGETS_BY_CONTROLLER.get(player.getUUID());
+        if (controlledId != null) {{
+            ServerPlayer controlled = online(controlledId);
+            if (!player.isAlive() || !holdingItem(player) || controlled == null
+                || !controlled.isAlive() || controlled.level() != player.level()) {{
+                endPair(player.getUUID());
+            }} else if (player.tickCount % 1 == 0 && player.level() instanceof net.minecraft.server.level.ServerLevel level) {{
+                float rotation = (float)(player.tickCount / 10);
+                double x = 1.5D * Math.cos(rotation);
+                double z = 1.5D * Math.sin(rotation);
+                level.sendParticles(ParticleTypes.WITCH,
+                    controlled.getX() + x,
+                    controlled.getY() + controlled.getBbHeight() * 0.5D,
+                    controlled.getZ() + z,
+                    1, 0.0D, 0.0D, 0.0D, 0.0D);
+            }}
+        }}
+
+        UUID controllerId = CONTROLLERS_BY_TARGET.get(player.getUUID());
+        if (controllerId != null) {{
+            ServerPlayer controller = online(controllerId);
+            if (!player.isAlive() || controller == null || !controller.isAlive()
+                || controller.level() != player.level() || !holdingItem(controller)) {{
+                endPair(player.getUUID());
+            }}
+        }}
     }}
 
     @SubscribeEvent
@@ -261,12 +297,14 @@ public final class PuppetMasterEvents {{
 pub fn generate_puppet_master_client_java(package: &str) -> String {
     format!(r#"package {package}.client;
 
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.Input;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.InputEvent;
 import net.neoforged.neoforge.client.event.MovementInputUpdateEvent;
+import net.neoforged.neoforge.event.tick.ClientTickEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
@@ -327,6 +365,11 @@ public final class PuppetMasterClient {{
         side = Math.max(-1.0F, Math.min(1.0F, newSide));
         jump = newJump;
         sneak = newSneak;
+    }}
+
+    @SubscribeEvent
+    public static void onClientTick(ClientTickEvent.Post event) {{
+        if (Minecraft.getInstance().player == null && state != 0) setState(0);
     }}
 
     @SubscribeEvent
@@ -412,6 +455,11 @@ mod tests {
         assert!(server.contains("scale(60.0D)"));
         assert!(server.contains("PlayerEvent.PlayerLoggedOutEvent"));
         assert!(server.contains("holdingItem(player)"));
+        assert!(server.contains("Float.isFinite(payload.forward())"));
+        assert!(server.contains("!controlled.isAlive()"));
+        assert!(server.contains("CONTROLLERS_BY_TARGET.remove(id)"));
+        assert!(server.contains("ParticleTypes.WITCH"));
+        assert!(client.contains("ClientTickEvent.Post"));
         assert!(client.contains("MovementInputUpdateEvent"));
         assert!(client.contains("PacketDistributor.sendToServer"));
         assert!(client.contains("event.isUseItem()"));
