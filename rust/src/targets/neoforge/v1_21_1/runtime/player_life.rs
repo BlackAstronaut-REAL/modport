@@ -52,8 +52,15 @@ pub fn generate_player_life_events_java(
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.sounds.SoundEvent;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
@@ -66,6 +73,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -82,10 +90,7 @@ import net.minecraft.world.InteractionResult;
 @EventBusSubscriber(modid = "{mod_id}", bus = EventBusSubscriber.Bus.GAME)
 public final class PlayerLifeEvents {{
     public static final String EXTRA_LIVES_KEY = "modport_player_extra_lives";
-    private static final String LIFE_VESSEL_CHARGE_KEY = "modport_life_vessel_charge";
-    private static final String LIFE_VESSEL_BOUND_TO_KEY = "modport_life_vessel_bound_to";
-    private static final String LIFE_VESSEL_BOUND_BY_KEY = "modport_life_vessel_bound_by";
-    private static final String LIFE_VESSEL_REDIRECTING_KEY = "modport_life_vessel_redirecting";
+
     private static final String BLIGHTCYST_STORED_DAMAGE_KEY = "modport_blightcyst_stored_damage";
     private static final String BIONIC_MINION_OWNER_KEY = "modport_bionic_veggitron_owner";
     private static final ResourceLocation LIFE_VESSEL_ITEM = {life_vessel};
@@ -118,17 +123,66 @@ public final class PlayerLifeEvents {{
             && id.equals(BuiltInRegistries.ITEM.getKey(stack.getItem()));
     }}
 
-    private static boolean ownsLifeVessel(Player player) {{
-        if (LIFE_VESSEL_ITEM == null) return false;
-        int hotbarSlots = Math.min(9, player.getInventory().items.size());
-        for (int slot = 0; slot < hotbarSlots; slot++) {{
-            if (isItem(player.getInventory().items.get(slot), LIFE_VESSEL_ITEM)) return true;
+    private static ItemStack findLifeVessel(Player player) {{
+        if (LIFE_VESSEL_ITEM == null) return ItemStack.EMPTY;
+        int slots = Math.min(9, player.getInventory().items.size());
+        for (int slot = 0; slot < slots; slot++) {{
+            ItemStack stack = player.getInventory().items.get(slot);
+            if (isLifeVessel(stack)) return stack;
         }}
-        return false;
+        return ItemStack.EMPTY;
+    }}
+
+    private static ItemStack findBoundLifeVessel(Player player) {{
+        if (LIFE_VESSEL_ITEM == null) return ItemStack.EMPTY;
+        int slots = Math.min(9, player.getInventory().items.size());
+        for (int slot = 0; slot < slots; slot++) {{
+            ItemStack stack = player.getInventory().items.get(slot);
+            if (isLifeVessel(stack) && vesselData(stack).hasUUID("target")) return stack;
+        }}
+        return ItemStack.EMPTY;
     }}
 
     private static boolean isLifeVessel(ItemStack stack) {{
         return isItem(stack, LIFE_VESSEL_ITEM);
+    }}
+
+    private static CompoundTag vesselData(ItemStack stack) {{
+        return stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+    }}
+
+    private static void saveVesselData(ItemStack stack, CompoundTag data) {{
+        if (!stack.isEmpty()) stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
+    }}
+
+    private static float vesselCharge(CompoundTag data) {{
+        return Math.max(0.0F, Math.min(100.0F, data.getFloat("charge")));
+    }}
+
+    private static void clearLifeVesselStack(ItemStack stack) {{
+        if (!isLifeVessel(stack)) return;
+        CompoundTag data = vesselData(stack);
+        data.remove("target");
+        data.remove("targetName");
+        data.remove("targetMost");
+        data.remove("targetLeast");
+        saveVesselData(stack, data);
+    }}
+
+    private static void clearLifeVesselReferences(Player target) {{
+        if (target.getServer() == null) return;
+        UUID targetId = target.getUUID();
+        for (ServerPlayer owner : target.getServer().getPlayerList().getPlayers()) {{
+            int slots = Math.min(9, owner.getInventory().items.size());
+            for (int slot = 0; slot < slots; slot++) {{
+                ItemStack stack = owner.getInventory().items.get(slot);
+                if (!isLifeVessel(stack)) continue;
+                CompoundTag data = vesselData(stack);
+                if (data.hasUUID("target") && targetId.equals(data.getUUID("target"))) {{
+                    clearLifeVesselStack(stack);
+                }}
+            }}
+        }}
     }}
 
     private static int countWorn(Player player, Set<ResourceLocation> pieces) {{
@@ -223,30 +277,69 @@ public final class PlayerLifeEvents {{
         level.addFreshEntity(minion);
     }}
 
-    private static float lifeVesselCharge(Player player) {{
-        return Math.max(0.0F, Math.min(1.0F, player.getPersistentData().getFloat(LIFE_VESSEL_CHARGE_KEY)));
+    private static void playLifeVesselSound(Player player, String soundId, SoundSource source, float volume, float pitch) {{
+        SoundEvent sound = BuiltInRegistries.SOUND_EVENT.get(
+            ResourceLocation.fromNamespaceAndPath("{mod_id}", soundId)
+        );
+        if (sound != null) player.level().playSound(null, player.blockPosition(), sound, source, volume, pitch);
     }}
 
-    /** One fifth of charge is restored for every successful max-health hit while the item is owned. */
-    public static void chargeLifeVessel(LivingEntity target) {{
-        if (!(target instanceof Player player) || !ownsLifeVessel(player)) return;
-        float charge = Math.min(1.0F, lifeVesselCharge(player) + 0.20F);
-        player.getPersistentData().putFloat(LIFE_VESSEL_CHARGE_KEY, charge);
-        player.displayClientMessage(Component.literal("Life Vessel: " + Math.round(charge * 100.0F) + "%"), true);
+    /** Mirrors IMaxAttack.hookPlayerHitEffect: charge on max-health hits or redirect them to the bound player. */
+    public static DamageResult handleLifeVesselMaxHealthHit(Player owner, Entity attacker, float effectiveDamage) {{
+        if (owner == null || owner.level().isClientSide || effectiveDamage <= 0.0F) return null;
+        ItemStack vessel = findLifeVessel(owner);
+        if (vessel.isEmpty()) return null;
+
+        CompoundTag data = vesselData(vessel);
+        if (!data.contains("charge")) data.putFloat("charge", 0.0F);
+        float charge = vesselCharge(data);
+        if (charge == 100.0F) return null;
+
+        if (data.hasUUID("target")) {{
+            UUID targetId = data.getUUID("target");
+            ServerPlayer victim = owner.getServer() == null ? null
+                : owner.getServer().getPlayerList().getPlayer(targetId);
+            if (victim == null || victim.isRemoved() || !victim.isAlive()) {{
+                clearLifeVesselStack(vessel);
+                return null;
+            }}
+
+            if (victim.getHealth() - effectiveDamage <= 0.0F) {{
+                clearLifeVesselStack(vessel);
+                owner.level().playSound(null, owner.blockPosition(), SoundEvents.PLAYER_DEATH,
+                    SoundSource.MASTER, 1.0F, 1.0F);
+            }}
+            return CombatDamage.dealTrueDamage(owner, victim, effectiveDamage);
+        }}
+
+        if (owner.getMaxHealth() > 0.0F) {{
+            float nextCharge = charge + effectiveDamage / owner.getMaxHealth() * 50.0F;
+            if (nextCharge >= 100.0F) {{
+                nextCharge = 100.0F;
+                owner.playSound(SoundEvents.EXPERIENCE_ORB_PICKUP, 1.0F, 1.0F);
+            }}
+            data.putFloat("charge", nextCharge);
+            saveVesselData(vessel, data);
+            owner.displayClientMessage(Component.literal("Life Vessel: " + Math.round(nextCharge) + "%"), true);
+        }}
+        return null;
     }}
 
-    private static boolean activateLifeVessel(Player player) {{
-        if (player.level().isClientSide) return false;
-        if (lifeVesselCharge(player) < 0.999F) {{
+    private static boolean activateLifeVessel(Player player, ItemStack vessel) {{
+        if (player.level().isClientSide || !isLifeVessel(vessel)) return false;
+        CompoundTag data = vesselData(vessel);
+        if (vesselCharge(data) != 100.0F) {{
             player.displayClientMessage(Component.literal("You do not have enough charge to perform this action."), true);
             return false;
         }}
 
         if (player.isShiftKeyDown()) {{
-            player.getPersistentData().putFloat(LIFE_VESSEL_CHARGE_KEY, 0.0F);
+            playLifeVesselSound(player, "lifevessel_damage", SoundSource.MASTER, 3.0F, 1.0F);
+            data.putFloat("charge", 0.0F);
+            saveVesselData(vessel, data);
             AABB area = player.getBoundingBox().inflate(20.0D, 10.0D, 20.0D);
             for (LivingEntity target : player.level().getEntitiesOfClass(
-                LivingEntity.class, area, entity -> entity != player
+                LivingEntity.class, area, entity -> !entity.getUUID().equals(player.getUUID())
             )) {{
                 {life_vessel_burst_damage}
                 Vec3 velocity = target.getDeltaMovement();
@@ -255,97 +348,82 @@ public final class PlayerLifeEvents {{
                     double xBoost = -Math.signum(player.getX() - target.getX()) * 5.0D;
                     double zBoost = -Math.signum(player.getZ() - target.getZ()) * 5.0D;
                     target.push(xBoost, 1.0D, zBoost);
+                    target.hurtMarked = true;
                 }}
             }}
-            player.displayClientMessage(Component.literal("Life Vessel discharged"), true);
             return true;
         }}
 
+        playLifeVesselSound(player, "lifevessel_heal", SoundSource.MASTER, 3.0F, 1.0F);
         if (player.getHealth() >= player.getMaxHealth()) {{
             player.displayClientMessage(Component.literal("You are already at full health."), true);
-            return false;
+            return true;
         }}
 
-        player.getPersistentData().putFloat(LIFE_VESSEL_CHARGE_KEY, 0.0F);
         player.setHealth(player.getMaxHealth());
+        data.putFloat("charge", 0.0F);
+        saveVesselData(vessel, data);
+        if (player.level() instanceof ServerLevel level) {{
+            level.sendParticles(ParticleTypes.HEART, player.getX(), player.getY() + 1.0D, player.getZ(),
+                20, player.getBbWidth(), 0.5D, player.getBbWidth(), 0.0D);
+        }}
         player.displayClientMessage(Component.literal("Your life force has been replenished"), true);
         return true;
     }}
 
-    private static void clearLifeVesselBond(Player owner) {{
-        String boundId = owner.getPersistentData().getString(LIFE_VESSEL_BOUND_TO_KEY);
-        if (boundId.isBlank()) return;
-        try {{
-            UUID targetId = UUID.fromString(boundId);
-            if (owner.getServer() != null) {{
-                ServerPlayer target = owner.getServer().getPlayerList().getPlayer(targetId);
-                if (target != null && target.getPersistentData().getString(LIFE_VESSEL_BOUND_BY_KEY)
-                    .equals(owner.getUUID().toString())) {{
-                    target.getPersistentData().remove(LIFE_VESSEL_BOUND_BY_KEY);
-                }}
-            }}
-        }} catch (IllegalArgumentException ignored) {{}}
-        owner.getPersistentData().remove(LIFE_VESSEL_BOUND_TO_KEY);
-    }}
-
-    private static boolean bindLifeVessel(Player owner, Player target) {{
-        if (owner == target || owner.level().isClientSide) return false;
-        if (lifeVesselCharge(owner) < 0.999F) {{
+    private static boolean bindLifeVessel(Player owner, Player target, ItemStack vessel) {{
+        if (owner == target || owner.level().isClientSide || !isLifeVessel(vessel)) return false;
+        CompoundTag data = vesselData(vessel);
+        if (vesselCharge(data) != 100.0F) {{
             owner.displayClientMessage(Component.literal("You do not have enough charge to perform this action."), true);
             return false;
         }}
-        if (!owner.getPersistentData().getString(LIFE_VESSEL_BOUND_TO_KEY).isBlank()) {{
+        if (data.hasUUID("target")) {{
             owner.displayClientMessage(Component.literal("You already have a victim bound to you."), true);
             return false;
         }}
-        String previousOwner = target.getPersistentData().getString(LIFE_VESSEL_BOUND_BY_KEY);
-        if (!previousOwner.isBlank()) {{
-            try {{
-                UUID previousId = UUID.fromString(previousOwner);
-                if (owner.getServer() != null) {{
-                    ServerPlayer oldOwner = owner.getServer().getPlayerList().getPlayer(previousId);
-                    if (oldOwner != null) oldOwner.getPersistentData().remove(LIFE_VESSEL_BOUND_TO_KEY);
-                }}
-            }} catch (IllegalArgumentException ignored) {{}}
-        }}
-        owner.getPersistentData().putString(LIFE_VESSEL_BOUND_TO_KEY, target.getUUID().toString());
-        target.getPersistentData().putString(LIFE_VESSEL_BOUND_BY_KEY, owner.getUUID().toString());
-        owner.displayClientMessage(Component.literal("Life Vessel soul bound"), true);
+
+        data.putUUID("target", target.getUUID());
+        data.putString("targetName", target.getDisplayName().getString());
+        data.putFloat("charge", 0.0F);
+        saveVesselData(vessel, data);
+        playLifeVesselSound(owner, "lifevessel_bind", SoundSource.MASTER, 3.0F, 1.0F);
+        owner.displayClientMessage(Component.literal(target.getDisplayName().getString() + " has been bound to this vessel."), true);
+        target.displayClientMessage(Component.literal("Your soul has been bound to " + owner.getDisplayName().getString() + "."), true);
         return true;
     }}
 
     private static boolean redirectBoundDamage(LivingIncomingDamageEvent event, Player owner) {{
-        if (owner.getPersistentData().getBoolean(LIFE_VESSEL_REDIRECTING_KEY)) return false;
-        String boundId = owner.getPersistentData().getString(LIFE_VESSEL_BOUND_TO_KEY);
-        if (boundId.isBlank() || owner.getServer() == null) return false;
-        try {{
-            UUID targetId = UUID.fromString(boundId);
-            ServerPlayer target = owner.getServer().getPlayerList().getPlayer(targetId);
-            if (target == null || target.isDeadOrDying()) {{
-                clearLifeVesselBond(owner);
-                return false;
-            }}
-            target.getPersistentData().putBoolean(LIFE_VESSEL_REDIRECTING_KEY, true);
-            try {{
-                target.hurt(event.getSource(), event.getAmount());
-            }} finally {{
-                target.getPersistentData().remove(LIFE_VESSEL_REDIRECTING_KEY);
-            }}
-            event.setCanceled(true);
-            if (target.isDeadOrDying()) clearLifeVesselBond(owner);
-            return true;
-        }} catch (IllegalArgumentException ignored) {{
-            clearLifeVesselBond(owner);
+        ItemStack vessel = findBoundLifeVessel(owner);
+        if (vessel.isEmpty() || owner.getServer() == null) return false;
+        UUID targetId = vesselData(vessel).getUUID("target");
+        ServerPlayer victim = owner.getServer().getPlayerList().getPlayer(targetId);
+        if (victim == null || victim.isRemoved() || !victim.isAlive()) {{
+            clearLifeVesselStack(vessel);
             return false;
         }}
+
+        float newHealth = Math.max(0.0F, victim.getHealth() - event.getAmount());
+        victim.setLastHurtByPlayer(owner);
+        victim.playSound(SoundEvents.PLAYER_HURT, 2.0F, 3.0F);
+        victim.setHealth(newHealth);
+        owner.playSound(SoundEvents.PLAYER_HURT, 1.0F, 1.0F);
+        if (event.getSource().is(DamageTypeTags.IS_FIRE)) victim.setSecondsOnFire(5);
+        if (newHealth <= 0.0F) {{
+            clearLifeVesselStack(vessel);
+            owner.playSound(SoundEvents.PLAYER_DEATH, 1.0F, 1.0F);
+            victim.clearFire();
+            victim.die(event.getSource());
+            victim.discard();
+        }}
+        event.setCanceled(true);
+        return true;
     }}
 
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     public static void onIncomingDamage(LivingIncomingDamageEvent event) {{
         LivingEntity victim = event.getEntity();
         if (victim.level().isClientSide || !(victim instanceof Player player)) return;
-
-        if (redirectBoundDamage(event, player)) return;
 
         boolean trueDamage = isTrueDamage(event.getSource());
         boolean hasBlightcyst = countWorn(player, BLIGHTCYST_PIECES) > 0;
@@ -356,6 +434,8 @@ public final class PlayerLifeEvents {{
             event.setCanceled(true);
             return;
         }}
+
+        if (redirectBoundDamage(event, player)) return;
 
         // A Bionic Veggitron Pickle Man is sacrificed to nullify one max-health/true-damage hit.
         if (hasBionic && trueDamage) {{
@@ -370,21 +450,19 @@ public final class PlayerLifeEvents {{
     @SubscribeEvent
     public static void onAttackEntity(AttackEntityEvent event) {{
         Player player = event.getEntity();
-        if (player.level().isClientSide || !isLifeVessel(player.getMainHandItem())
+        ItemStack vessel = player.getMainHandItem();
+        if (player.level().isClientSide || !isLifeVessel(vessel)
             || !(event.getTarget() instanceof Player target)) return;
-        if (bindLifeVessel(player, target)) {{
-            player.getPersistentData().putFloat(LIFE_VESSEL_CHARGE_KEY, 0.0F);
-            event.setCanceled(true);
-        }}
+        if (bindLifeVessel(player, target, vessel)) event.setCanceled(true);
     }}
 
     @SubscribeEvent
     public static void onRightClickItem(PlayerInteractEvent.RightClickItem event) {{
         Player player = event.getEntity();
         if (player.level().isClientSide || !isLifeVessel(event.getItemStack())) return;
-        activateLifeVessel(player);
+        boolean activated = activateLifeVessel(player, event.getItemStack());
         event.setCanceled(true);
-        event.setCancellationResult(InteractionResult.SUCCESS);
+        event.setCancellationResult(activated ? InteractionResult.SUCCESS : InteractionResult.PASS);
     }}
 
     @SubscribeEvent
@@ -395,39 +473,30 @@ public final class PlayerLifeEvents {{
         }}
 
         if (!(event.getEntity() instanceof Player player)) return;
-        String boundTargetId = player.getPersistentData().getString(LIFE_VESSEL_BOUND_TO_KEY);
-        if (!boundTargetId.isBlank() && player.getServer() != null) {{
-            try {{
-                ServerPlayer boundVictim = player.getServer().getPlayerList().getPlayer(UUID.fromString(boundTargetId));
-                if (boundVictim != null && boundVictim != player && !boundVictim.isDeadOrDying()) {{
-                    clearLifeVesselBond(player);
-                    boundVictim.getPersistentData().remove(LIFE_VESSEL_BOUND_BY_KEY);
-                    CombatDamage.dealMaxHealthDamage(player, boundVictim, 1);
-                    player.setHealth(player.getMaxHealth());
-                    event.setCanceled(true);
-                    return;
-                }}
-            }} catch (IllegalArgumentException ignored) {{}}
+
+        ItemStack vessel = findBoundLifeVessel(player);
+        if (!vessel.isEmpty() && player.getServer() != null) {{
+            ServerPlayer victim = player.getServer().getPlayerList().getPlayer(vesselData(vessel).getUUID("target"));
+            if (victim != null && victim != player && victim.isAlive()) {{
+                clearLifeVesselStack(vessel);
+                player.playSound(SoundEvents.PLAYER_DEATH, 1.0F, 1.0F);
+                CombatDamage.dealMaxHealthDamage(player, victim, 1);
+                player.setHealth(player.getMaxHealth());
+                event.setCanceled(true);
+                return;
+            }}
+            clearLifeVesselStack(vessel);
         }}
 
         int lives = getExtraLives(player);
         if (lives > 0) {{
             setExtraLives(player, lives - 1);
             player.setHealth(Math.max(1.0F, player.getMaxHealth()));
-            player.getPersistentData().putFloat(LIFE_VESSEL_CHARGE_KEY, lifeVesselCharge(player));
             event.setCanceled(true);
             return;
         }}
 
-        clearLifeVesselBond(player);
-        String ownerId = player.getPersistentData().getString(LIFE_VESSEL_BOUND_BY_KEY);
-        if (!ownerId.isBlank() && player.getServer() != null) {{
-            try {{
-                ServerPlayer owner = player.getServer().getPlayerList().getPlayer(UUID.fromString(ownerId));
-                if (owner != null) owner.getPersistentData().remove(LIFE_VESSEL_BOUND_TO_KEY);
-            }} catch (IllegalArgumentException ignored) {{}}
-        }}
-        player.getPersistentData().remove(LIFE_VESSEL_BOUND_BY_KEY);
+        clearLifeVesselReferences(player);
     }}
 
     @SubscribeEvent
@@ -435,7 +504,6 @@ public final class PlayerLifeEvents {{
         var original = event.getOriginal().getPersistentData();
         var clone = event.getEntity().getPersistentData();
         clone.putInt(EXTRA_LIVES_KEY, Math.max(0, original.getInt(EXTRA_LIVES_KEY)));
-        clone.putFloat(LIFE_VESSEL_CHARGE_KEY, Math.max(0.0F, Math.min(1.0F, original.getFloat(LIFE_VESSEL_CHARGE_KEY))));
         clone.putFloat(BLIGHTCYST_STORED_DAMAGE_KEY, Math.max(0.0F, original.getFloat(BLIGHTCYST_STORED_DAMAGE_KEY)));
     }}
 }}
@@ -500,8 +568,9 @@ mod tests {
         let java = generate_player_life_events_java("com.example.ported", "lostinfinity", &plan);
         assert!(java.contains("grantExtraLives(Player player, int amount)"));
         assert!(java.contains("LivingDeathEvent event"));
-        assert!(java.contains("LIFE_VESSEL_CHARGE_KEY"));
-        assert!(java.contains("lifeVesselCharge(player) + 0.20F"));
+        assert!(java.contains("handleLifeVesselMaxHealthHit"));
+        assert!(java.contains("data.putFloat(\"charge\", nextCharge)"));
+        assert!(!java.contains("modport_life_vessel_charge"));
         assert!(java.contains("player.getInventory().items.size()"));
         assert!(java.contains("AttackEntityEvent event"));
         assert!(java.contains("player.getMainHandItem()"));
@@ -511,8 +580,9 @@ mod tests {
         assert!(java.contains("CombatDamage.dealMaxHealthDamage(player, target, 10, 7.0F)"));
         assert!(java.contains("player.getHealth() >= player.getMaxHealth()"));
         assert!(java.contains("You already have a victim bound to you."));
-        assert!(java.contains("LIFE_VESSEL_BOUND_TO_KEY"));
-        assert!(java.contains("CombatDamage.dealMaxHealthDamage(player, boundVictim, 1)"));
+        assert!(java.contains("data.putUUID(\"target\", target.getUUID())"));
+        assert!(java.contains("CombatDamage.dealMaxHealthDamage(player, victim, 1)"));
+        assert!(java.contains("victim.setHealth(newHealth)"));
         assert!(java.contains("event.setCanceled(true)"));
         assert!(java.contains("BLIGHTCYST_STORED_DAMAGE_KEY"));
         assert!(java.contains("actualDamage * 0.25F"));
