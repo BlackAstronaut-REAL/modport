@@ -442,7 +442,6 @@ public final class LegacyDimensionMirrorHandler {{
         MirrorSpec spec = SPECS.get(level.dimension().location().toString());
         if (spec == null) return;
         LevelChunk chunk = event.getChunk();
-        if (!isEntirelyAir(chunk)) return;
 
         ChunkPos pos = event.getPos();
         ServerLevel overworld = level.getServer().getLevel(Level.OVERWORLD);
@@ -460,8 +459,13 @@ public final class LegacyDimensionMirrorHandler {{
     private static void mirrorChunk(
             ServerLevel level, ServerLevel overworld, ChunkPos pos, LevelChunk chunk, MirrorSpec spec
     ) {{
-        // Only reuse an already-loaded source chunk. Never force-load a second chunk from a watch callback.
-        LevelChunk source = overworld.getChunkSource().getChunkNow(pos.x, pos.z);
+        // The dimension generator is configured with the same Overworld noise settings. Its non-empty
+        // sections are already the matching source terrain, so transform them in place. If a legacy
+        // void chunk is encountered, only mirror an Overworld chunk that is already loaded; never
+        // force-load one from a watch callback.
+        LevelChunk source = isEntirelyAir(chunk)
+            ? overworld.getChunkSource().getChunkNow(pos.x, pos.z)
+            : chunk;
         if (source == null) return;
 
         RandomSource random = RandomSource.create(level.getSeed()
@@ -765,7 +769,8 @@ mod tests {
         assert!(source.contains("getChunkSource().getChunkNow(pos.x, pos.z)"));
         assert!(!source.contains("ChunkEvent.Load event"));
         assert!(!source.contains("level.getServer().execute"));
-        assert!(source.contains("section.setBlockState(lx, ly, lz, converted, false)"));
+        assert!(source.contains("targetSection.setBlockState(lx, ly, lz, converted, false)"));
+        assert!(source.contains("isEntirelyAir(chunk) ?"));
         assert!(source.contains("level.getSeed()"));
         assert!(source.contains("resolveTargets(spec)"));
         assert!(source.contains("sourceRules.computeIfAbsent"));
