@@ -234,7 +234,7 @@ pub(crate) fn source_projectile_split_profile(source_text: &str) -> Option<Proje
     // Fear Bomb's client tick has a separate two-particle loop before the
     // server-side split loop. Select the loop that actually constructs children.
     let loop_pattern = crate::parsing::regex_cache::cached_regex(
-        r"(?is)\bfor\s*\(\s*(?:int|var)\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*0\s*;\s*[A-Za-z_$][A-Za-z0-9_$]*\s*<\s*(\d+)"
+        r"(?is)\bfor\s*\(\s*(?:int|var)\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*0\s*;\s*[A-Za-z_$][A-Za-z0-9_$]*\s*<\s*(\d+)\s*\)"
     ).ok()?;
     let child_count = loop_pattern.captures_iter(&body).find_map(|capture| {
         let matched = capture.get(0)?;
@@ -435,8 +435,12 @@ pub(crate) fn source_projectile_trail_profile(source_text: &str) -> Option<(Stri
     let mut loop_values = Vec::new();
     for capture in loop_counts.captures_iter(&body) {
         let Some(matched) = capture.get(0) else { continue; };
-        let Some(open) = body[matched.end()..].find('{').map(|offset| matched.end() + offset)
-            else { continue; };
+        let after_header = &body[matched.end()..];
+        let whitespace = after_header.len() - after_header.trim_start().len();
+        let open = matched.end() + whitespace;
+        if !body[open..].starts_with('{') {
+            continue;
+        }
         let Ok((loop_body, _)) =
             crate::source::java::extract_balanced(&body, open, '{', '}') else { continue; };
         if particle_spawn.is_match(&loop_body) {
@@ -777,7 +781,7 @@ fn source_projectile_child_spawns(
         .and_then(|value| value.as_str().parse::<u32>().ok())
         .filter(|value| (1..=72_000).contains(value)).unwrap_or(1);
     let for_loop = crate::parsing::regex_cache::cached_regex(
-        r"(?is)\bfor\s*\(\s*(?:int|var)\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*0\s*;\s*[A-Za-z_$][A-Za-z0-9_$]*\s*<\s*(\d+)"
+        r"(?is)\bfor\s*\(\s*(?:int|var)\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*0\s*;\s*[A-Za-z_$][A-Za-z0-9_$]*\s*<\s*(\d+)\s*\)"
     ).ok();
     let position_call = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:func_70107_b|setPosition|setPos|moveTo)\s*\("
@@ -1625,8 +1629,12 @@ pub(crate) fn projectile_launch_profile(registry_name: &str, source_text: &str) 
         let mut launch_loop_counts = Vec::new();
         for capture in loop_pattern.captures_iter(&body) {
             let Some(matched) = capture.get(0) else { continue; };
-            let Some(open) = body[matched.end()..].find('{')
-                .map(|offset| matched.end() + offset) else { continue; };
+            let after_header = &body[matched.end()..];
+            let whitespace = after_header.len() - after_header.trim_start().len();
+            let open = matched.end() + whitespace;
+            if !body[open..].starts_with('{') {
+                continue;
+            }
             let Ok((loop_body, _)) =
                 crate::source::java::extract_balanced(&body, open, '{', '}') else { continue; };
             if heading_pattern.is_match(&loop_body) {
