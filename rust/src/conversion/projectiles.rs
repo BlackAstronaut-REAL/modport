@@ -258,20 +258,26 @@ pub(crate) fn source_projectile_split_profile(source_text: &str) -> Option<Proje
         r"(?is)\bSoundInit\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)"
     ).ok()?.captures(&body).and_then(|capture| capture.get(1))
         .and_then(|capture| crate::conversion::sounds::normalize_legacy_sound_id(capture.as_str()));
-    let sound_call = crate::parsing::regex_cache::cached_regex(
+    let sound_calls = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:func_184185_a|playSound)\s*\("
-    ).ok()?.find(&body);
-    let (sound_volume, sound_pitch) = if let Some(call) = sound_call {
+    ).ok()?;
+    let (sound_volume, sound_pitch) = sound_calls.find_iter(&body).find_map(|call| {
         let open = call.end().checked_sub(1)?;
-        let (arguments, _) = crate::source::java::extract_balanced(&body, open, '(', ')').ok()?;
+        let (arguments, _) =
+            crate::source::java::extract_balanced(&body, open, '(', ')').ok()?;
         let arguments = crate::source::java::split_top_level(&arguments, ',');
-        (
-            arguments.get(1).and_then(|value| parse_projectile_number(value)).unwrap_or(1.0),
-            arguments.get(2).and_then(|value| parse_projectile_number(value)).unwrap_or(1.0),
-        )
-    } else {
-        (1.0, 1.0)
-    };
+        // Entity.playSound(SoundEvent, volume, pitch) and world.playSound(
+        // x, y, z, SoundEvent, volume, pitch, distanceDelay) are both common.
+        let sound_index = arguments.iter().position(|argument| {
+            argument.contains("SoundInit.") || argument.contains("SoundEvents.")
+                || argument.contains("SoundEvent")
+        })?;
+        let volume = arguments.get(sound_index + 1)
+            .and_then(|value| parse_projectile_number(value))?;
+        let pitch = arguments.get(sound_index + 2)
+            .and_then(|value| parse_projectile_number(value))?;
+        Some((volume, pitch))
+    }).unwrap_or((1.0, 1.0));
 
     Some(ProjectileSplitProfile {
         delay_ticks, child_count, child_velocity, child_inaccuracy,
@@ -1383,9 +1389,12 @@ pub(crate) fn projectile_impact_profile_with_effects(
     let (sequential_chain, chain_exclusion) =
         source_projectile_chain_behavior(&source, &body, area_radius.is_some());
     let homing_behavior = source_projectile_homing_behavior(&source);
-    let accumulate_pierced_targets = (block_impact_only
+    let accumulates_legacy_targets = block_impact_only
         && source.contains("hitCreatures")
-        && source.contains("func_72872_a")) || sequential_chain;
+        && crate::parsing::regex_cache::cached_regex(
+            r"(?is)\b(?:func_72872_a|getEntitiesWithinAABB|getEntitiesOfClass)\s*\("
+        ).ok().is_some_and(|regex| regex.is_match(&source));
+    let accumulate_pierced_targets = accumulates_legacy_targets || sequential_chain;
     let excluded_entity_class = chain_exclusion.or_else(|| {
         crate::parsing::regex_cache::cached_regex(
             r"(?is)instanceof\s+([A-Za-z_$][A-Za-z0-9_$.]*ParticleTrojan)"
