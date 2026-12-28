@@ -103,19 +103,8 @@ public final class PuppetMasterEvents {{
         @SubscribeEvent
         public static void register(RegisterPayloadHandlersEvent event) {{
             PayloadRegistrar registrar = event.registrar("1");
-            registrar.playToClient(StatePayload.TYPE, StatePayload.STREAM_CODEC, PuppetMasterEvents::handleState);
-            registrar.playToClient(TargetInputPayload.TYPE, TargetInputPayload.STREAM_CODEC, PuppetMasterEvents::handleTargetInput);
             registrar.playToServer(ControllerInputPayload.TYPE, ControllerInputPayload.STREAM_CODEC, PuppetMasterEvents::handleControllerInput);
         }}
-    }}
-
-    private static void handleState(StatePayload payload, IPayloadContext context) {{
-        context.enqueueWork(() -> {package}.client.PuppetMasterClient.setState(payload.state()));
-    }}
-
-    private static void handleTargetInput(TargetInputPayload payload, IPayloadContext context) {{
-        context.enqueueWork(() -> {package}.client.PuppetMasterClient.setInput(
-            payload.forward(), payload.side(), payload.jump(), payload.sneak()));
     }}
 
     private static void handleControllerInput(ControllerInputPayload payload, IPayloadContext context) {{
@@ -279,8 +268,13 @@ import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.InputEvent;
 import net.neoforged.neoforge.client.event.MovementInputUpdateEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
+import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
+import net.neoforged.neoforge.network.handling.IPayloadContext;
+import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 import {package}.NeoForgeMod;
 import {package}.combat.PuppetMasterEvents.ControllerInputPayload;
+import {package}.combat.PuppetMasterEvents.StatePayload;
+import {package}.combat.PuppetMasterEvents.TargetInputPayload;
 
 @EventBusSubscriber(modid = NeoForgeMod.MOD_ID, value = Dist.CLIENT)
 public final class PuppetMasterClient {{
@@ -296,6 +290,26 @@ public final class PuppetMasterClient {{
     private static boolean previousSneak;
 
     private PuppetMasterClient() {{}}
+
+    @EventBusSubscriber(modid = NeoForgeMod.MOD_ID, value = Dist.CLIENT, bus = EventBusSubscriber.Bus.MOD)
+    public static final class PayloadRegistration {{
+        private PayloadRegistration() {{}}
+        @SubscribeEvent
+        public static void register(RegisterPayloadHandlersEvent event) {{
+            PayloadRegistrar registrar = event.registrar("1");
+            registrar.playToClient(StatePayload.TYPE, StatePayload.STREAM_CODEC, PuppetMasterClient::handleState);
+            registrar.playToClient(TargetInputPayload.TYPE, TargetInputPayload.STREAM_CODEC, PuppetMasterClient::handleTargetInput);
+        }}
+    }}
+
+    private static void handleState(StatePayload payload, IPayloadContext context) {{
+        context.enqueueWork(() -> setState(payload.state()));
+    }}
+
+    private static void handleTargetInput(TargetInputPayload payload, IPayloadContext context) {{
+        context.enqueueWork(() -> setInput(
+            payload.forward(), payload.side(), payload.jump(), payload.sneak()));
+    }}
 
     public static void setState(int next) {{
         state = next;
