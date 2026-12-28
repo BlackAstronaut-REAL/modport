@@ -1750,7 +1750,7 @@ fn source_has_stack_consumption(body: &str) -> bool {
 }
 
 fn source_stack_consume_count(body: &str) -> Option<u32> {
-    let mut amounts = BTreeSet::<u32>::new();
+    let mut total_amount = 0u32;
     let mut operation_count = 0usize;
     let shrink = Regex::new(
         r"(?is)(?:func_190918_g|shrink)\s*\(\s*([^)]+?)\s*\)"
@@ -1761,7 +1761,7 @@ fn source_stack_consume_count(body: &str) -> Option<u32> {
             .filter(|value| (1..=1024).contains(value)) else {
                 return None;
             };
-        amounts.insert(amount);
+        total_amount = total_amount.checked_add(amount)?;
     }
 
     let stack_size = Regex::new(
@@ -1773,7 +1773,7 @@ fn source_stack_consume_count(body: &str) -> Option<u32> {
             .and_then(|value| value.as_str().parse::<u32>().ok())
             .unwrap_or(1);
         if !(1..=1024).contains(&amount) { return None; }
-        amounts.insert(amount);
+        total_amount = total_amount.checked_add(amount)?;
     }
 
     let prefix_decrement = Regex::new(
@@ -1781,7 +1781,7 @@ fn source_stack_consume_count(body: &str) -> Option<u32> {
     ).ok()?;
     for _ in prefix_decrement.find_iter(body) {
         operation_count += 1;
-        amounts.insert(1);
+        total_amount = total_amount.checked_add(1)?;
     }
 
     let subtraction_assignment = Regex::new(
@@ -1793,11 +1793,22 @@ fn source_stack_consume_count(body: &str) -> Option<u32> {
             .filter(|value| (1..=1024).contains(value)) else {
                 return None;
             };
-        amounts.insert(amount);
+        total_amount = total_amount.checked_add(amount)?;
     }
 
-    if operation_count == 0 || amounts.len() != 1 { return None; }
-    Some(*amounts.iter().next().expect("one consume count"))
+    if operation_count == 0 {
+        return None;
+    }
+    // Different or repeated decrements in a conditional body may belong to
+    // alternate paths. Sum multiple operations only when the source is
+    // straight-line; preserve the old one-operation behavior under guards.
+    let control_flow = Regex::new(
+        r"(?is)\\b(?:if|else|for|while|switch|try|catch)\\b|&&|\\|\\|"
+    ).ok()?;
+    if operation_count > 1 && control_flow.is_match(body) {
+        return None;
+    }
+    (1..=1024).contains(&total_amount).then_some(total_amount)
 }
 
 fn source_block_use_sneak_requirement(
@@ -3327,9 +3338,13 @@ fn compiled_stack_consume_count(
     class: &ClassFile,
     bodies: &[Vec<crate::bytecode::Instruction>],
 ) -> Option<u32> {
-    let mut amounts = BTreeSet::<u32>::new();
+    let mut total_amount = 0u32;
     let mut operations = 0usize;
+    let mut has_control_flow = false;
     for instructions in bodies {
+        has_control_flow |= instructions.iter().any(|instruction| {
+            matches!(instruction.opcode, 0x99..=0xab | 0xc6..=0xc9)
+        });
         for (index, instruction) in instructions.iter().enumerate() {
             if let Some((_, name, descriptor)) = compiled_item_member_ref(class, instruction) {
                 if matches!(name.as_str(), "func_190918_g" | "shrink")
@@ -3342,7 +3357,7 @@ fn compiled_stack_consume_count(
                         .filter(|value| (1..=1024).contains(value)) else {
                             return None;
                         };
-                    amounts.insert(amount);
+                    total_amount = total_amount.checked_add(amount)?;
                     continue;
                 }
             }
@@ -3379,11 +3394,13 @@ fn compiled_stack_consume_count(
                 .filter(|value| (1..=1024).contains(value)) else {
                     return None;
                 };
-            amounts.insert(amount);
+            total_amount = total_amount.checked_add(amount)?;
         }
     }
-    if operations == 0 || amounts.len() != 1 { return None; }
-    Some(*amounts.iter().next().expect("one consume count"))
+    if operations == 0 || (operations > 1 && has_control_flow) {
+        return None;
+    }
+    (1..=1024).contains(&total_amount).then_some(total_amount)
 }
 
 
@@ -8784,6 +8801,46 @@ mod tests {
     }
 
     #[test]
+    fn sums_repeated_compiled_straight_line_stack_consumption() {
+        use crate::bytecode::{ClassFile, ConstantPoolEntry, decode_instructions};
+
+        let mut pool = vec![None; 7];
+        pool[1] = Some(ConstantPoolEntry::Utf8("net/minecraft/item/ItemStack".into()));
+        pool[2] = Some(ConstantPoolEntry::Class { name_index: 1 });
+        pool[3] = Some(ConstantPoolEntry::Utf8("shrink".into()));
+        pool[4] = Some(ConstantPoolEntry::Utf8("(I)V".into()));
+        pool[5] = Some(ConstantPoolEntry::NameAndType { name_index: 3, descriptor_index: 4 });
+        pool[6] = Some(ConstantPoolEntry::Methodref { class_index: 2, name_and_type_index: 5 });
+        let class = ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 0,
+            this_class: 2,
+            super_class: 0,
+            interfaces: vec![],
+            constant_pool: pool,
+            fields: vec![],
+            methods: vec![],
+            attributes: vec![],
+            bootstrap_methods: vec![],
+        };
+        let repeated = decode_instructions(&[
+            0x2b, 0x04, 0xb6, 0x00, 0x06,
+            0x2b, 0x04, 0xb6, 0x00, 0x06,
+            0xb1,
+        ]).expect("decode two sequential shrink calls");
+        assert_eq!(compiled_stack_consume_count(&class, &[repeated]), Some(2));
+
+        let branchy = decode_instructions(&[
+            0x03, 0x99, 0x00, 0x0c,
+            0x2b, 0x04, 0xb6, 0x00, 0x06,
+            0x2b, 0x04, 0xb6, 0x00, 0x06,
+            0xb1,
+        ]).expect("decode conditional consumption");
+        assert_eq!(compiled_stack_consume_count(&class, &[branchy]), None);
+    }
+
+    #[test]
     fn recovers_compiled_stack_size_decrement_and_subtraction() {
         use crate::bytecode::{ClassFile, ConstantPoolEntry, decode_instructions};
 
@@ -9313,6 +9370,16 @@ mod tests {
         assert!(!generated.contains("living.getDeltaMovement()"));
         assert!(generated.contains("shot.hasImpulse = true"));
     }
+    #[test]
+    fn sums_repeated_straight_line_stack_consumption_without_merging_branch_paths() {
+        assert_eq!(source_stack_consume_count("stack.shrink(1); stack.shrink(1);"), Some(2));
+        assert_eq!(source_stack_consume_count("stack.shrink(2); stack.stackSize -= 3;"), Some(5));
+        assert_eq!(
+            source_stack_consume_count("if (ready) { stack.shrink(1); stack.shrink(1); }"),
+            None
+        );
+    }
+
     #[test]
     fn recovers_literal_stack_size_decrement_counts_and_rejects_dynamic_counts() {
         assert_eq!(source_stack_consume_count("stack.stackSize--"), Some(1));
