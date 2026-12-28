@@ -505,6 +505,65 @@ mod tests {
         let max_health_call = java.find("dealTrueDamage(result, attacker, target, amount, damageClasses, true)").unwrap();
         let fixed_dispatch = java.find("if (!hitReactionsAlreadyHandled && target instanceof Player player)").unwrap();
         assert!(max_health_call < fixed_dispatch);
+
+        // Max-health callbacks are dispatched only after all source-defined
+        // validity/reduction gates and before charge/death-save interception.
+        let max_health_validation = java.find("if (!result.wasHitValid()) return result;").unwrap();
+        let max_health_effect_guard = java.find("if (!effects.allowed())").unwrap();
+        let max_health_dispatch = java.find("LegacyMaxAttackCallbacks.onMaxHealthHit(player, attacker, amount)").unwrap();
+        let charge_intercept = java.find("HotbarDamageCharge.apply(target, amount)").unwrap();
+        let death_save = java.find("HotbarDeathSave.trySave(player, attacker, amount)").unwrap();
+        assert!(max_health_validation < max_health_effect_guard);
+        assert!(max_health_effect_guard < max_health_dispatch);
+        assert!(max_health_dispatch < charge_intercept);
+        assert!(charge_intercept < death_save);
+        assert!(death_save < max_health_call);
+
+        // A direct fixed/potion true-damage attempt is rejected before callback
+        // dispatch when it is invalid, client-side, or already missed.
+        let invalid_guard = java.find("if (target == null || target.isRemoved()").unwrap();
+        let decision_guard = java.find("if (!decision.allowed())").unwrap();
+        let missed_guard = java.find("if (result.wasHitMissed() || amount <= 0.0F)").unwrap();
+        let generic_dispatch = java.find("if (!hitReactionsAlreadyHandled && target instanceof Player player)").unwrap();
+        let damage_application = java.find("boolean accepted = target.hurt(source, amount)").unwrap();
+        assert!(invalid_guard < decision_guard);
+        assert!(decision_guard < missed_guard);
+        assert!(missed_guard < generic_dispatch);
+        assert!(generic_dispatch < damage_application);
+    }
+
+    #[test]
+    fn melee_post_damage_adapters_are_server_guarded_and_reentry_safe() {
+        let true_damage = generate_melee_true_damage_ability_java(
+            "com.example.ported", "ported", &[]
+        );
+        let true_handler = true_damage.split("public static void onLivingDamage")
+            .nth(1).unwrap()
+            .split("private static void grantKillReward").next().unwrap();
+        assert!(true_handler.contains("if (event.getNewDamage() <= 0.0F) return;"));
+        assert!(true_handler.contains("target.level().isClientSide || target.getPersistentData().getBoolean(ACTIVE_KEY)"));
+        let set_active = true_handler.find("target.getPersistentData().putBoolean(ACTIVE_KEY, true)").unwrap();
+        let begin_try = true_handler.find("try {").unwrap();
+        let custom_damage = true_handler.find("CombatDamage.dealTrueDamage(").unwrap();
+        let cleanup = true_handler.find("finally {").unwrap();
+        let clear_active = true_handler.find("target.getPersistentData().remove(ACTIVE_KEY)").unwrap();
+        assert!(set_active < begin_try);
+        assert!(begin_try < custom_damage);
+        assert!(custom_damage < cleanup);
+        assert!(cleanup < clear_active);
+
+        let potion = generate_melee_potion_effects_java(
+            "com.example.ported", "ported", &[]
+        );
+        let potion_handler = potion.split("public static void onLivingDamage")
+            .nth(1).unwrap();
+        assert!(potion_handler.contains("if (target.level().isClientSide) return;"));
+        assert!(potion_handler.contains("if (!(source instanceof Player attacker) || event.getSource().getDirectEntity() != attacker) return;"));
+        let active_check = potion_handler.find("if (active == null || rule.trueDamagePerEffectLevel() == null) return;").unwrap();
+        let remove_effect = potion_handler.find("target.removeEffect(effect)").unwrap();
+        let delegated_damage = potion_handler.find("CombatDamage.dealTrueDamage(attacker, target").unwrap();
+        assert!(active_check < remove_effect);
+        assert!(remove_effect < delegated_damage);
     }
 
     #[test]
