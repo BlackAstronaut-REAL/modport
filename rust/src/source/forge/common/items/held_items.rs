@@ -1147,6 +1147,59 @@ fn compiled_item_continue_use_behavior(
     if found_return { selected } else { None }
 }
 
+
+/// Compiled entity-use fallback is intentionally limited to a literal boolean
+/// return and optional fixed stack shrink. Compiled potion callbacks need
+/// receiver-local tracking before they can safely distinguish target/player.
+fn compiled_item_entity_interaction(
+    class: &ClassFile,
+    method: &crate::bytecode::MemberInfo,
+    effect_fields: &BTreeSet<String>,
+) -> Option<LegacyEntityInteractionPlan> {
+    if !method.descriptor.ends_with(")Z") {
+        return None;
+    }
+    let instructions = method.code.as_ref()
+        .and_then(|code| decode_instructions(&code.code).ok())?;
+    if instructions.iter().any(|instruction| {
+        matches!(instruction.opcode, 0x99..=0xab | 0xbf | 0xc6..=0xc9)
+    }) {
+        return None;
+    }
+    let succeeds = compiled_constant_bool_return(class, method)?;
+    let mut has_calls = false;
+    for instruction in &instructions {
+        let Some((_, name, _)) = compiled_item_member_ref(class, instruction) else { continue; };
+        has_calls = true;
+        if !matches!(name.as_str(), "shrink" | "func_190918_g") {
+            return None;
+        }
+    }
+    let (target_effects, consume_count) = if has_calls {
+        let (effects, consume_count) =
+            compiled_direct_potion_use_callback(class, method, effect_fields)?;
+        if !effects.is_empty() {
+            return None;
+        }
+        (effects, consume_count)
+    } else {
+        (Vec::new(), None)
+    };
+    if !target_effects.is_empty() {
+        // No target/player receiver identity is reconstructed in this first
+        // compiled adapter. Do not route an effect to the wrong entity.
+        return None;
+    }
+    Some(LegacyEntityInteractionPlan {
+        succeeds,
+        target_effects: Vec::new(),
+        player_effects: Vec::new(),
+        consumes_item: consume_count.is_some(),
+        consume_count: consume_count.unwrap_or(0),
+        damage_amount: 0,
+    })
+}
+
 fn compiled_item_use_duration(
     class: &ClassFile,
     method: &crate::bytecode::MemberInfo,
@@ -3059,6 +3112,8 @@ fn compiled_held_plan_with_blocks(
         .and_then(|method| compiled_use_tick_plan(class, method, effect_fields));
     let compiled_release_using = compiled_method(class, &["onPlayerStoppedUsing", "func_77615_a"])
         .and_then(|method| compiled_release_using_plan(class, method, effect_fields));
+    let entity_interaction = compiled_method(class, &["itemInteractionForEntity"])
+        .and_then(|method| compiled_item_entity_interaction(class, method, effect_fields));
     let use_method = compiled_method(class, &["func_77659_a", "onItemRightClick", "use"]);
     let use_helper_bodies = compiled_item_method_call_graph(class, &["func_77659_a", "onItemRightClick", "use"]);
     let use_starts_active_use = use_duration_ticks.is_some()
@@ -3231,6 +3286,7 @@ fn compiled_held_plan_with_blocks(
             && can_continue_using.is_none()
             && compiled_release_using.is_none()
             && compiled_use_tick.is_none()
+            && entity_interaction.is_none()
             && stack_cooldown_millis.is_none()
     ) {
         return None;
@@ -3278,7 +3334,7 @@ fn compiled_held_plan_with_blocks(
         use_integer_mode_step,
         use_integer_mode_wrap,
         use_on_block,
-        entity_interaction: None,
+        entity_interaction,
         inventory_tick,
         finish_effects,
         finish_effect_field,
@@ -5558,6 +5614,62 @@ mod tests {
         assert!(source_item_entity_interaction(
             conditional, &BTreeSet::new()
         ).is_none(), "conditional success/PASS must not become unconditional");
+    }
+
+    #[test]
+    fn recovers_compiled_entity_interaction_literal_result_and_stack_consumption() {
+        use crate::bytecode::{ClassFile, CodeAttribute, ConstantPoolEntry, MemberInfo};
+
+        let mut pool = vec![None; 9];
+        pool[1] = Some(ConstantPoolEntry::Utf8("test/ItemCompiledEntityPass".into()));
+        pool[2] = Some(ConstantPoolEntry::Class { name_index: 1 });
+        pool[3] = Some(ConstantPoolEntry::Utf8("net/minecraft/item/ItemStack".into()));
+        pool[4] = Some(ConstantPoolEntry::Class { name_index: 3 });
+        pool[5] = Some(ConstantPoolEntry::Utf8("shrink".into()));
+        pool[6] = Some(ConstantPoolEntry::Utf8("(I)V".into()));
+        pool[7] = Some(ConstantPoolEntry::NameAndType { name_index: 5, descriptor_index: 6 });
+        pool[8] = Some(ConstantPoolEntry::Methodref { class_index: 4, name_and_type_index: 7 });
+
+        let method = MemberInfo {
+            name: "itemInteractionForEntity".to_owned(),
+            descriptor: "(Lnet/minecraft/item/ItemStack;Lnet/minecraft/entity/player/EntityPlayer;Lnet/minecraft/entity/EntityLivingBase;Lnet/minecraft/util/EnumHand;)Z".to_owned(),
+            code: Some(CodeAttribute {
+                code: vec![
+                    0x2b,                 // aload_1: ItemStack
+                    0x05,                 // iconst_2
+                    0xb6, 0x00, 0x08,     // invokevirtual ItemStack.shrink
+                    0x03,                 // iconst_0
+                    0xac,                 // ireturn false
+                ],
+                ..CodeAttribute::default()
+            }),
+            ..MemberInfo::default()
+        };
+        let class = ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 1,
+            this_class: 2,
+            super_class: 0,
+            interfaces: Vec::new(),
+            constant_pool: pool,
+            fields: Vec::new(),
+            methods: vec![method],
+            attributes: Vec::new(),
+            bootstrap_methods: Vec::new(),
+        };
+        let plan = compiled_held_plan(
+            &class, "compiled_entity_pass", "ItemCompiledEntityPass", &BTreeSet::new()
+        ).expect("compiled literal-result callback should create a held-item plan");
+        let interaction = plan.entity_interaction.as_ref().expect("compiled entity interaction plan");
+        assert!(!interaction.succeeds);
+        assert!(interaction.consumes_item);
+        assert_eq!(interaction.consume_count, 2);
+        let generated = generate_held_item_java(
+            "com.example", "HeldCompiledEntityPass", &plan, &[]
+        );
+        assert!(generated.contains("stack.shrink(2)"));
+        assert!(generated.contains("return InteractionResult.PASS;"));
     }
 
     #[test]
