@@ -1243,6 +1243,19 @@ fn compiled_entity_interaction_effects(
 
 /// Compiled entity-use adapter accepts literal results, fixed stack changes,
 /// and direct registered potion effects with a proven target/player receiver.
+fn compiled_entity_local_load_slot(instruction: &Instruction) -> Option<usize> {
+    match instruction.opcode {
+        0x2a => Some(0),
+        0x2b => Some(1),
+        0x2c => Some(2),
+        0x2d => Some(3),
+        0x19 => instruction.operands.first().map(|slot| *slot as usize),
+        _ => None,
+    }
+}
+
+/// Recover direct compiled entity interaction actions only when local slots
+/// prove target/player identity and all other calls are explicitly supported.
 fn compiled_item_entity_interaction(
     class: &ClassFile,
     method: &crate::bytecode::MemberInfo,
@@ -1259,49 +1272,76 @@ fn compiled_item_entity_interaction(
         return None;
     }
     let succeeds = compiled_constant_bool_return(class, method)?;
-    let mut has_calls = false;
-    let mut has_stack_size_write = false;
-    for instruction in &instructions {
+    let mut has_stack_mutation = false;
+    let mut damage_calls = 0usize;
+    let mut damage_amount = 0u32;
+
+    for (index, instruction) in instructions.iter().enumerate() {
         if instruction.opcode == 0xb5 && instruction.operands.len() >= 2 {
             let cp_index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
             if class.member_reference(cp_index)
                 .is_some_and(|(_, field, descriptor)| field == "stackSize" && descriptor == "I") {
-                has_stack_size_write = true;
+                has_stack_mutation = true;
                 continue;
-            } else {
-                return None;
             }
-        }
-        let Some((owner, name, descriptor)) = compiled_item_member_ref(class, instruction) else { continue; };
-        has_calls = true;
-        let supported_call = matches!(name.as_str(), "shrink" | "func_190918_g"
-            | "addPotionEffect" | "func_70690_d")
-            || (name == "<init>" && owner.rsplit('/').next() == Some("PotionEffect")
-                && descriptor.ends_with("II)V"));
-        if !supported_call {
             return None;
+        }
+
+        let Some((owner, name, descriptor)) = compiled_item_member_ref(class, instruction) else {
+            continue;
+        };
+        let simple_owner = owner.rsplit('/').next().unwrap_or(&owner);
+        match name.as_str() {
+            "shrink" | "func_190918_g" if descriptor.ends_with("(I)V") => {
+                has_stack_mutation = true;
+            }
+            "addPotionEffect" | "func_70690_d"
+                if descriptor.ends_with("(Lnet/minecraft/potion/PotionEffect;)V") => {}
+            "<init>" if simple_owner == "PotionEffect" && descriptor.ends_with("II)V" => {}
+            "damageItem" | "func_77972_a"
+                if simple_owner == "ItemStack" && descriptor.contains("EntityPlayer;") => {
+                damage_calls += 1;
+                if damage_calls > 1 {
+                    return None;
+                }
+                let stack_slot = index.checked_sub(3)
+                    .and_then(|slot| instructions.get(slot))
+                    .and_then(compiled_entity_local_load_slot)?;
+                let amount = index.checked_sub(2)
+                    .and_then(|slot| instructions.get(slot))
+                    .and_then(|instruction| int_constant(class, instruction))
+                    .and_then(|value| u32::try_from(value).ok())
+                    .filter(|value| (1..=10_000).contains(value))?;
+                let player_slot = index.checked_sub(1)
+                    .and_then(|slot| instructions.get(slot))
+                    .and_then(compiled_entity_local_load_slot)?;
+                if stack_slot != 1 || player_slot != 2 {
+                    return None;
+                }
+                damage_amount = amount;
+            }
+            _ => return None,
         }
     }
 
-    let (target_effects, player_effects, consume_count) = if has_calls || has_stack_size_write {
-        let (direct_effects, consume_count) =
-            compiled_direct_potion_use_callback(class, method, effect_fields)?;
-        let (target_effects, player_effects) =
-            compiled_entity_interaction_effects(class, &instructions, effect_fields)?;
-        if direct_effects.len() != target_effects.len() + player_effects.len() {
-            return None;
-        }
-        (target_effects, player_effects, consume_count)
-    } else {
-        (Vec::new(), Vec::new(), None)
-    };
+    let (target_effects, player_effects) =
+        compiled_entity_interaction_effects(class, &instructions, effect_fields)?;
+    let consume_count = compiled_stack_consume_count(class, &[instructions.clone()]);
+    if has_stack_mutation != consume_count.is_some()
+        || target_effects.len() + player_effects.len()
+            != instructions.iter().filter(|instruction| {
+                compiled_item_member_ref(class, instruction)
+                    .is_some_and(|(_, name, _)| matches!(name.as_str(), "addPotionEffect" | "func_70690_d"))
+            }).count() {
+        return None;
+    }
     Some(LegacyEntityInteractionPlan {
         succeeds,
         target_effects,
         player_effects,
         consumes_item: consume_count.is_some(),
         consume_count: consume_count.unwrap_or(0),
-        damage_amount: 0,
+        damage_amount,
     })
 }
 
@@ -5969,6 +6009,65 @@ mod tests {
         );
         assert!(generated.contains("target.addEffect(new MobEffectInstance(ModEffects.EFFECT_UNLEASHING, 200, 2))"));
         assert!(generated.contains("player.addEffect(new MobEffectInstance(ModEffects.EFFECT_PHASED, 80, 0))"));
+        assert!(generated.contains("return InteractionResult.SUCCESS;"));
+    }
+
+    #[test]
+    fn recovers_compiled_entity_interaction_fixed_durability_damage() {
+        use crate::bytecode::{ClassFile, CodeAttribute, ConstantPoolEntry, MemberInfo};
+
+        let mut pool = vec![None; 9];
+        pool[1] = Some(ConstantPoolEntry::Utf8("test/ItemCompiledEntityDamage".into()));
+        pool[2] = Some(ConstantPoolEntry::Class { name_index: 1 });
+        pool[3] = Some(ConstantPoolEntry::Utf8("net/minecraft/item/ItemStack".into()));
+        pool[4] = Some(ConstantPoolEntry::Class { name_index: 3 });
+        pool[5] = Some(ConstantPoolEntry::Utf8("damageItem".into()));
+        pool[6] = Some(ConstantPoolEntry::Utf8("(ILnet/minecraft/entity/player/EntityPlayer;)V".into()));
+        pool[7] = Some(ConstantPoolEntry::NameAndType { name_index: 5, descriptor_index: 6 });
+        pool[8] = Some(ConstantPoolEntry::Methodref { class_index: 4, name_and_type_index: 7 });
+
+        let method = MemberInfo {
+            name: "itemInteractionForEntity".to_owned(),
+            descriptor: "(Lnet/minecraft/item/ItemStack;Lnet/minecraft/entity/player/EntityPlayer;Lnet/minecraft/entity/EntityLivingBase;Lnet/minecraft/util/EnumHand;)Z".to_owned(),
+            code: Some(CodeAttribute {
+                code: vec![
+                    0x2b,                 // aload_1: ItemStack receiver
+                    0x04,                 // iconst_1: fixed damage
+                    0x2c,                 // aload_2: EntityPlayer argument
+                    0xb6, 0x00, 0x08,     // invokevirtual ItemStack.damageItem
+                    0x04,                 // iconst_1
+                    0xac,                 // ireturn true
+                ],
+                ..CodeAttribute::default()
+            }),
+            ..MemberInfo::default()
+        };
+        let class = ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 1,
+            this_class: 2,
+            super_class: 0,
+            interfaces: Vec::new(),
+            constant_pool: pool,
+            fields: Vec::new(),
+            methods: vec![method],
+            attributes: Vec::new(),
+            bootstrap_methods: Vec::new(),
+        };
+        let plan = compiled_held_plan(
+            &class, "compiled_entity_damage", "ItemCompiledEntityDamage", &BTreeSet::new()
+        ).expect("compiled entity durability callback should create a held-item plan");
+        let interaction = plan.entity_interaction.as_ref().unwrap();
+        assert!(interaction.succeeds);
+        assert_eq!(interaction.damage_amount, 1);
+        assert!(!interaction.consumes_item);
+        let generated = generate_held_item_java(
+            "com.example", "HeldCompiledEntityDamage", &plan, &[]
+        );
+        assert!(generated.contains(
+            "stack.hurtAndBreak(1, player, LivingEntity.getSlotForHand(hand))"
+        ));
         assert!(generated.contains("return InteractionResult.SUCCESS;"));
     }
 
