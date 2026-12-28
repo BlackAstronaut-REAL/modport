@@ -4397,7 +4397,7 @@ pub fn generate_held_item_java_with_projectile(
     @Override
     {callback_method} {{
         Level level = context.getLevel();
-        if (level.isClientSide()) return InteractionResult.SUCCESS;
+        if (level.isClientSide()) return {success_result};
         Player player = context.getPlayer();
         {stack_binding}BlockPos target = {target};
 {air_guard}{sneak_guard}        if (!level.setBlock(target, ModBlocks.{block_field}.get().defaultBlockState(), 3)) return InteractionResult.PASS;
@@ -6380,6 +6380,7 @@ mod tests {
             "InteractionResult onItemUseFirst(ItemStack stack, UseOnContext context)"
         ));
         assert!(!generated.contains("InteractionResult useOn(UseOnContext context)"));
+        assert!(generated.contains("if (level.isClientSide()) return InteractionResult.FAIL;"));
         assert!(generated.contains("return InteractionResult.FAIL;"));
 
         let pass_source = source.replace("FAIL", "PASS");
