@@ -1043,8 +1043,14 @@ fn generate_projectile_homing_method(profile: &ProjectileHomingProfile) -> Strin
         if (this.modportHomingTarget == null
             || !this.modportHomingTarget.isAlive()
             || this.modportHomingTarget.isRemoved()) {{
+            var searchOrigin = this.blockPosition();
+            var searchBounds = new AABB(
+                searchOrigin.getX() - {radius}D, searchOrigin.getY() - {radius}D,
+                searchOrigin.getZ() - {radius}D, searchOrigin.getX() + {radius}D,
+                searchOrigin.getY() + {radius}D, searchOrigin.getZ() + {radius}D
+            );
             this.modportHomingTarget = this.level().getEntitiesOfClass(
-                LivingEntity.class, this.getBoundingBox().inflate({radius}D),
+                LivingEntity.class, searchBounds,
                 candidate -> candidate != this.getOwner()
             ).stream().min(java.util.Comparator.comparingDouble(this::distanceToSqr))
                 .orElse(null);
