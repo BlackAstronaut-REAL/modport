@@ -6983,7 +6983,7 @@ mod tests {
     fn inlines_compiled_void_helpers_for_use_tick_release_and_finish() {
         use crate::bytecode::{ClassFile, CodeAttribute, ConstantPoolEntry, MemberInfo};
 
-        let mut pool = vec![None; 38];
+        let mut pool = vec![None; 41];
         pool[1] = Some(ConstantPoolEntry::Utf8("test/ItemCompiledLifecycleHelpers".into()));
         pool[2] = Some(ConstantPoolEntry::Class { name_index: 1 });
         pool[3] = Some(ConstantPoolEntry::Utf8("net/minecraft/item/ItemStack".into()));
@@ -7020,6 +7020,9 @@ mod tests {
         pool[34] = Some(ConstantPoolEntry::Utf8("(Lnet/minecraft/entity/EntityLivingBase;Lnet/minecraft/item/ItemStack;)V".into()));
         pool[35] = Some(ConstantPoolEntry::NameAndType { name_index: 33, descriptor_index: 34 });
         pool[36] = Some(ConstantPoolEntry::Methodref { class_index: 2, name_and_type_index: 35 });
+        pool[37] = Some(ConstantPoolEntry::Utf8("applyFinishEffects".into()));
+        pool[38] = Some(ConstantPoolEntry::NameAndType { name_index: 37, descriptor_index: 34 });
+        pool[39] = Some(ConstantPoolEntry::Methodref { class_index: 2, name_and_type_index: 38 });
 
         let tick = MemberInfo {
             name: "onUsingTick".into(),
@@ -7055,7 +7058,20 @@ mod tests {
             name: "onItemUseFinish".into(),
             descriptor: "(Lnet/minecraft/item/ItemStack;Lnet/minecraft/world/World;Lnet/minecraft/entity/EntityLivingBase;)Lnet/minecraft/item/ItemStack;".into(),
             code: Some(CodeAttribute {
-                code: vec![0x2a, 0x2d, 0x2b, 0xb7, 0x00, 0x24, 0x2b, 0xb0],
+                code: vec![0x2a, 0x2d, 0x2b, 0xb7, 0x00, 0x27, 0x2b, 0xb0],
+                ..CodeAttribute::default()
+            }),
+            ..MemberInfo::default()
+        };
+        let finish_helper = MemberInfo {
+            name: "applyFinishEffects".into(),
+            descriptor: "(Lnet/minecraft/entity/EntityLivingBase;Lnet/minecraft/item/ItemStack;)V".into(),
+            code: Some(CodeAttribute {
+                code: vec![
+                    0x2b, 0xbb, 0x00, 0x10, 0x59, 0xb2, 0x00, 0x0e,
+                    0x11, 0x01, 0x2c, 0x04, 0xb7, 0x00, 0x14,
+                    0xb6, 0x00, 0x18, 0x2c, 0x06, 0xb6, 0x00, 0x1c, 0xb1,
+                ],
                 ..CodeAttribute::default()
             }),
             ..MemberInfo::default()
@@ -7082,7 +7098,7 @@ mod tests {
             interfaces: Vec::new(),
             constant_pool: pool,
             fields: Vec::new(),
-            methods: vec![tick, tick_helper, release, finish, use_helper],
+            methods: vec![tick, tick_helper, release, finish, use_helper, finish_helper],
             attributes: Vec::new(),
             bootstrap_methods: Vec::new(),
         };
