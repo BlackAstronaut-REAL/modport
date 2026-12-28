@@ -688,7 +688,12 @@ fn expand_source_void_callback_helpers_inner(
         // Only unqualified local calls and explicit this.helper() calls are
         // eligible. Do not replace SomeOther.helper() with this class's helper
         // body just because the method names happen to match.
-        if body[..full.start()].trim_end().ends_with('.')
+        let prefix = body[..full.start()].trim_end();
+        let unbraced_control = Regex::new(
+            r"(?is)(?:\b(?:if|for|while|else|do)\s*(?:\([^{}]*\))?|\bcase\s+[^:]+:|\bdefault:)\s*$"
+        ).expect("unbraced control-flow prefix");
+        if prefix.ends_with('.')
+            || unbraced_control.is_match(prefix)
             || controls.contains(&name)
             || stack.contains(name) {
             continue;
@@ -5606,6 +5611,25 @@ mod tests {
         let consume = generated.find("stack.shrink(2)").unwrap();
         assert!(first < second && second < consume);
         assert!(generated.contains("if (timeLeft <= 8) {"));
+    }
+
+    #[test]
+    fn does_not_expand_multi_statement_helper_under_unbraced_control_flow() {
+        let source = r#"
+            public class ItemUnbracedHelper extends Item {
+                public void onUsingTick(ItemStack stack, EntityLivingBase entity, int elapsed) {
+                    if (elapsed % 5 == 0) applyTickEffects(entity);
+                }
+                private void applyTickEffects(EntityLivingBase target) {
+                    target.addPotionEffect(new PotionEffect(PotionInit.UNLEASHING, 40, 1));
+                    target.addPotionEffect(new PotionEffect(PotionInit.PHASED, 60, 0));
+                }
+            }
+        "#;
+        let effects = BTreeSet::from(["UNLEASHING".to_owned(), "PHASED".to_owned()]);
+        assert!(source_held_plan(
+            "unbraced_helper", "ItemUnbracedHelper", source, &effects
+        ).is_none(), "multi-statement helpers must not escape an unbraced condition");
     }
 
     #[test]
