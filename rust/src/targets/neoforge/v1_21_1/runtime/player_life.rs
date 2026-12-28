@@ -201,14 +201,30 @@ public final class PlayerLifeEvents {{
         ItemStack stack = event.getItemStack();
         if (!isLifeVessel(stack)) return;
         CompoundTag data = vesselData(stack);
-        event.getToolTip().removeIf(line ->
-            line.getString().contains("Current Charge:")
-                || line.getString().contains("Currently Bound To:"));
+        event.getToolTip().removeIf(line -> {{
+            String text = line.getString();
+            return text.contains("While in hotbar this charges when you take max health damage.")
+                || text.contains("Current Charge:")
+                || text.contains("Right Click: Heal to full.")
+                || text.contains("Shift Right Click: Deal 70% max hp to anything in range, uses all charge.")
+                || text.contains("Attack: Bind a player.")
+                || text.contains("Currently Bound To:");
+        }});
+        event.getToolTip().add(Component.literal(
+            "While in hotbar this charges when you take max health damage.").withStyle(ChatFormatting.GOLD));
         event.getToolTip().add(Component.literal(
             "Current Charge: " + Math.round(vesselCharge(data)) + "%").withStyle(ChatFormatting.GOLD));
+        event.getToolTip().add(Component.literal(
+            "Right Click: Heal to full.").withStyle(ChatFormatting.GREEN));
+        event.getToolTip().add(Component.literal(
+            "Shift Right Click: Deal 70% max hp to anything in range, uses all charge.")
+            .withStyle(ChatFormatting.DARK_PURPLE));
+        event.getToolTip().add(Component.literal(
+            "Attack: Bind a player. They take damage on your behalf until their untimely passing.")
+            .withStyle(ChatFormatting.YELLOW));
         String boundName = data.hasUUID("target") ? data.getString("targetName") : "Nobody";
         event.getToolTip().add(Component.literal(
-            "Currently Bound To: " + boundName).withStyle(ChatFormatting.GRAY));
+            "Currently Bound To: " + boundName).withStyle(data.hasUUID("target") ? ChatFormatting.RED : ChatFormatting.GRAY));
     }}
 
     private static float vesselCharge(CompoundTag data) {{
@@ -554,6 +570,9 @@ mod tests {
         assert!(java.contains("CombatDamage.dealMaxHealthDamage(player, target, 10, 7.0F)"));
         assert!(java.contains("CombatDamage.dealTrueDamageWithoutHitReactions(owner, victim, effectiveDamage)"));
         assert!(java.contains("onLifeVesselTooltip(ItemTooltipEvent event)"));
+        assert!(java.contains("While in hotbar this charges when you take max health damage."));
+        assert!(java.contains("Shift Right Click: Deal 70% max hp"));
+        assert!(java.contains("Attack: Bind a player."));
         assert!(java.contains("DustParticleOptions"));
         assert!(java.contains("event.setCanceled(true)"));
         assert!(java.contains("BLIGHTCYST_STORED_DAMAGE_KEY"));

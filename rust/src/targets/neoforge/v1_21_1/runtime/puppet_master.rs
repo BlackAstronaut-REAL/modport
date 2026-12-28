@@ -186,6 +186,10 @@ public final class PuppetMasterEvents {{
         return isItem(player.getMainHandItem()) || isItem(player.getOffhandItem());
     }}
 
+    public static boolean isPuppetMaster(ItemStack stack) {{
+        return isItem(stack);
+    }}
+
     private static void sendState(ServerPlayer player, int state) {{
         PacketDistributor.sendToPlayer(player, new StatePayload(state));
     }}
@@ -346,13 +350,16 @@ public final class PuppetMasterEvents {{
 pub fn generate_puppet_master_client_java(package: &str) -> String {
     format!(r#"package {package}.client;
 
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.Input;
+import net.minecraft.network.chat.Component;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.InputEvent;
 import net.neoforged.neoforge.client.event.MovementInputUpdateEvent;
+import net.neoforged.neoforge.event.entity.player.ItemTooltipEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.event.tick.ClientTickEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
@@ -415,6 +422,19 @@ public final class PuppetMasterClient {{
         }} else {{
             havePrevious = false;
         }}
+    }}
+
+    @SubscribeEvent
+    public static void onPuppetMasterTooltip(ItemTooltipEvent event) {{
+        if (!PuppetMasterEvents.isPuppetMaster(event.getItemStack())) return;
+        event.getToolTip().removeIf(line ->
+            line.getString().contains("Takes control of a target player.")
+                || line.getString().contains("While you are holding this item, you remain in control of their body."));
+        event.getToolTip().add(Component.literal("Takes control of a target player.")
+            .withStyle(ChatFormatting.GOLD));
+        event.getToolTip().add(Component.literal(
+            "While you are holding this item, you remain in control of their body.")
+            .withStyle(ChatFormatting.AQUA));
     }}
 
     private static boolean isControlled() {{
@@ -494,6 +514,8 @@ mod tests {
         assert!(client.contains("PuppetMasterEvents.resetClientState()"));
         assert!(client.contains("PlayerInteractEvent.RightClickBlock"));
         assert!(client.contains("PlayerInteractEvent.EntityInteract"));
+        assert!(client.contains("onPuppetMasterTooltip(ItemTooltipEvent event)"));
+        assert!(client.contains("Takes control of a target player."));
         assert!(server.contains("TARGETS_BY_CONTROLLER"));
         assert!(server.contains("CONTROLLERS_BY_TARGET"));
         assert!(server.contains("tracePlayer(ServerPlayer player)"));
