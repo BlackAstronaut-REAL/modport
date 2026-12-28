@@ -148,6 +148,8 @@ pub struct LegacyHeldItemPlan {
     pub use_on_block: Option<LegacyItemBlockPlacement>,
     /// Per-stack state advanced by a source-backed legacy inventory update hook.
     pub inventory_tick: Option<LegacyInventoryTickPlan>,
+    /// All registered effects applied when a legacy item use completes, in source order.
+    pub finish_effects: Vec<LegacyUseEffect>,
     /// Effect and stack mutation performed when a legacy item use completes.
     pub finish_effect_field: Option<String>,
     pub finish_effect_duration_ticks: u32,
@@ -943,6 +945,90 @@ fn source_item_use_tick_behavior(
     })
 }
 
+
+/// Recover a conservative source finish-use callback. Direct potion effects,
+/// fixed stack consumption, and ordinary stack/empty returns are retained;
+/// conditional or unrelated logic is left unresolved.
+fn source_item_finish_effects(
+    source: &str,
+    body: &str,
+    effect_fields: &BTreeSet<String>,
+) -> Option<(Vec<LegacyUseEffect>, Option<u32>)> {
+    let source = crate::source::java::strip_java_comments(source);
+    let signature = Regex::new(
+        r"(?is)\bItemStack\s+(?:onItemUseFinish|func_77654_b|finishUsingItem)\s*\(\s*(?:[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*)*ItemStack\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*(?:[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*)*World\s+[A-Za-z_$][A-Za-z0-9_$]*\s*,\s*(?:[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*)*(?:EntityLivingBase|EntityPlayer)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\)"
+    ).ok()?;
+    let parameters = signature.captures(&source)?;
+    let stack_name = parameters.get(1)?.as_str();
+    let entity_name = parameters.get(2)?.as_str();
+    let body = expand_source_void_callback_helpers(&source, body);
+
+    let control_flow = Regex::new(
+        r"(?is)\b(?:if|for|while|switch|catch|try)\s*\("
+    ).ok()?;
+    if control_flow.is_match(&body) {
+        return None;
+    }
+
+    let effect_pattern = Regex::new(&format!(
+        r"(?is)\b{}\s*\.\s*(?:addPotionEffect|func_70690_d)\s*\(\s*new\s+PotionEffect\s*\(\s*PotionInit\s*\.\s*([A-Z0-9_]+)\s*,\s*(\d+)(?:\s*,\s*(\d+))?\s*\)\s*\)\s*;?",
+        regex::escape(entity_name)
+    )).ok()?;
+    let effects = effect_pattern.captures_iter(&body)
+        .map(|capture| {
+            let effect_field = capture.get(1)?.as_str().to_owned();
+            if !effect_fields.contains(&effect_field) {
+                return None;
+            }
+            let duration_ticks = capture.get(2)?.as_str().parse::<u32>().ok()
+                .filter(|value| (1..=72_000).contains(value))?;
+            let amplifier = capture.get(3)
+                .and_then(|value| value.as_str().parse::<u32>().ok())
+                .unwrap_or(0);
+            if amplifier > 255 {
+                return None;
+            }
+            Some(LegacyUseEffect { effect_field, duration_ticks, amplifier })
+        })
+        .collect::<Option<Vec<_>>>()?;
+
+    let mut remainder = effect_pattern.replace_all(&body, "").into_owned();
+    let stack = regex::escape(stack_name);
+    let stack_consumption = Regex::new(&format!(
+        r"(?is)(?:\b{stack}\s*\.\s*(?:func_190918_g|shrink)\s*\(\s*\d+\s*\)\s*;?|\b{stack}\s*\.\s*stackSize\s*(?:--|-\s*=\s*\d+|=\s*{stack}\s*\.\s*stackSize\s*-\s*\d+)\s*;?|--\s*{stack}\s*\.\s*stackSize\s*;?)"
+    )).ok()?;
+    let consume_operations = stack_consumption.find_iter(&remainder).count();
+    let consumes_item = source_has_stack_consumption(&body);
+    let consume_count = if consumes_item {
+        Some(source_stack_consume_count(&body)?)
+    } else {
+        None
+    };
+    if consumes_item {
+        // The normalized plan has one fixed consume count, so reject multiple
+        // decrement operations rather than under-consuming the finished stack.
+        if consume_operations != 1 {
+            return None;
+        }
+        let consume_count = source_stack_consume_count(&body)?;
+        if !(1..=1024).contains(&consume_count) {
+            return None;
+        }
+        remainder = stack_consumption.replace_all(&remainder, "").into_owned();
+    }
+
+    let return_stack = Regex::new(&format!(
+        r"(?is)\breturn\s+(?:{stack}|null|ItemStack\s*\.\s*(?:EMPTY|field_190927_a)|ItemStack\s*\.\s*empty\s*\(\s*\))\s*;?"
+    )).ok()?;
+    remainder = return_stack.replace_all(&remainder, "").into_owned();
+    let residue = Regex::new(r"[\s{};]+").ok()?
+        .replace_all(&remainder, "");
+    if !residue.is_empty() {
+        return None;
+    }
+    Some((effects, consume_count))
+}
+
 fn source_item_use_animation(source: &str) -> Option<String> {
     let body = expanded_method_body(
         source,
@@ -1548,23 +1634,25 @@ fn source_held_plan_with_blocks(
     let use_starts_active_use = use_duration_ticks.is_some() && Regex::new(
         r"(?is)\b(?:func_184598_c|setActiveHand|startUsingItem)\s*\("
     ).ok()?.is_match(&use_body);
-    let finish_body = expanded_method_body(&source, &["onItemUseFinish", "finishUsingItem"])
-        .unwrap_or_default();
-    let finish_effect_field = Regex::new(r"(?is)\bPotionInit\s*\.\s*([A-Z0-9_]+)")
-        .ok().and_then(|pattern| pattern.captures(&finish_body))
-        .and_then(|capture| capture.get(1).map(|value| value.as_str().to_owned()))
-        .filter(|field| effect_fields.contains(field));
-    let finish_effect_values = Regex::new(
-        r"(?is)new\s+PotionEffect\s*\(\s*PotionInit\s*\.\s*[A-Z0-9_]+\s*,\s*(\d+)\s*,\s*(\d+)"
-    ).ok().and_then(|pattern| pattern.captures(&finish_body));
-    let finish_effect_duration_ticks = finish_effect_values.as_ref()
-        .and_then(|capture| capture.get(1)).and_then(|value| value.as_str().parse().ok()).unwrap_or(0);
-    let finish_effect_amplifier = finish_effect_values.as_ref()
-        .and_then(|capture| capture.get(2)).and_then(|value| value.as_str().parse().ok()).unwrap_or(0);
-    let finish_consumes_item = source_has_stack_consumption(&finish_body);
-    let finish_consume_count = source_stack_consume_count(&finish_body).unwrap_or(1);
+    let finish_body = method_body(
+        &source, &["onItemUseFinish", "func_77654_b", "finishUsingItem"]
+    ).unwrap_or_default();
+    let finish_callback_plan =
+        source_item_finish_effects(&source, &finish_body, effect_fields);
+    let finish_effects = finish_callback_plan.as_ref()
+        .map(|(effects, _)| effects.clone()).unwrap_or_default();
+    let finish_stack_consume_count = finish_callback_plan
+        .and_then(|(_, consume_count)| consume_count);
+    let finish_first_effect = finish_effects.first();
+    let finish_effect_field = finish_first_effect.map(|effect| effect.effect_field.clone());
+    let finish_effect_duration_ticks = finish_first_effect
+        .map(|effect| effect.duration_ticks).unwrap_or(0);
+    let finish_effect_amplifier = finish_first_effect
+        .map(|effect| effect.amplifier).unwrap_or(0);
+    let finish_consumes_item = finish_stack_consume_count.is_some();
+    let finish_consume_count = finish_stack_consume_count.unwrap_or(1);
     let finish_returns_empty = source_finish_returns_empty(&finish_body);
-    let finish_behavior = finish_effect_field.is_some()
+    let finish_behavior = !finish_effects.is_empty()
         || finish_consumes_item || finish_returns_empty;
     let mode_update = source_item_mode_update_plan(registry_name, &source);
     let use_sound = sound_call(&use_body);
@@ -1764,6 +1852,7 @@ fn source_held_plan_with_blocks(
         use_integer_mode_wrap,
         use_on_block,
         inventory_tick,
+        finish_effects,
         finish_effect_field,
         finish_effect_duration_ticks,
         finish_effect_amplifier,
@@ -2890,23 +2979,38 @@ fn compiled_held_plan_with_blocks(
     let finish_helper_bodies = compiled_item_method_call_graph(
         class, &["onItemUseFinish", "func_77654_b", "finishUsingItem"]
     );
-    let finish_effect_field = finish_helper_bodies.iter().flatten().find_map(|instruction| {
-        let (owner, field) = static_field_reference(class, instruction)?;
-        (owner.ends_with("/PotionInit") || owner.ends_with(".PotionInit"))
-            .then_some(field)
-            .filter(|field| effect_fields.contains(field))
-    });
-    let finish_ints = finish_helper_bodies.iter().flatten()
-        .filter_map(|instruction| int_constant(class, instruction))
-        .collect::<Vec<_>>();
-    let finish_effect_duration_ticks = if finish_effect_field.is_some() {
-        finish_ints.iter().copied().find(|value| (20..=72_000).contains(value))
-            .unwrap_or(0).max(0) as u32
-    } else { 0 };
-    let finish_effect_amplifier = if finish_effect_field.is_some() {
-        finish_ints.iter().copied().rev().find(|value| (0..=255).contains(value))
-            .unwrap_or(0).max(0) as u32
-    } else { 0 };
+    let finish_direct_effects = finish_method.and_then(|method| {
+        compiled_direct_potion_use_callback(class, method, effect_fields)
+            .map(|(effects, _)| effects)
+    }).unwrap_or_default();
+    let finish_effects = if !finish_direct_effects.is_empty() {
+        finish_direct_effects
+    } else {
+        let fallback_field = finish_helper_bodies.iter().flatten().find_map(|instruction| {
+            let (owner, field) = static_field_reference(class, instruction)?;
+            (owner.ends_with("/PotionInit") || owner.ends_with(".PotionInit"))
+                .then_some(field)
+                .filter(|field| effect_fields.contains(field))
+        });
+        let finish_ints = finish_helper_bodies.iter().flatten()
+            .filter_map(|instruction| int_constant(class, instruction))
+            .collect::<Vec<_>>();
+        fallback_field.map(|effect_field| vec![LegacyUseEffect {
+            effect_field,
+            duration_ticks: finish_ints.iter().copied()
+                .find(|value| (20..=72_000).contains(value))
+                .unwrap_or(0).max(0) as u32,
+            amplifier: finish_ints.iter().copied().rev()
+                .find(|value| (0..=255).contains(value))
+                .unwrap_or(0).max(0) as u32,
+        }]).unwrap_or_default()
+    };
+    let finish_first_effect = finish_effects.first();
+    let finish_effect_field = finish_first_effect.map(|effect| effect.effect_field.clone());
+    let finish_effect_duration_ticks = finish_first_effect
+        .map(|effect| effect.duration_ticks).unwrap_or(0);
+    let finish_effect_amplifier = finish_first_effect
+        .map(|effect| effect.amplifier).unwrap_or(0);
     let finish_stack_consume_count =
         compiled_stack_consume_count(class, &finish_helper_bodies);
     let finish_consumes_item = finish_helper_bodies.iter().flatten().any(|instruction| {
@@ -3043,6 +3147,7 @@ fn compiled_held_plan_with_blocks(
         use_integer_mode_wrap,
         use_on_block,
         inventory_tick,
+        finish_effects,
         finish_effect_field,
         finish_effect_duration_ticks,
         finish_effect_amplifier,
@@ -4009,14 +4114,23 @@ pub fn generate_held_item_java_with_projectile(
         release_guard_open=release_guard_open, release_guard_close=release_guard_close)
     } else { String::new() };
 
-    let finish_effect_call = plan.finish_effect_field.as_deref()
-        .filter(|_| plan.finish_effect_duration_ticks > 0)
-        .map(|field| format!(
+    let finish_effect_call = if !plan.finish_effects.is_empty() {
+        plan.finish_effects.iter().map(|effect| format!(
             "            entity.addEffect(new MobEffectInstance(ModEffects.{}, {}, {}));\n",
-            java_field_name(field, "EFFECT"),
-            plan.finish_effect_duration_ticks,
-            plan.finish_effect_amplifier
-        )).unwrap_or_default();
+            java_field_name(&effect.effect_field, "EFFECT"),
+            effect.duration_ticks,
+            effect.amplifier
+        )).collect::<String>()
+    } else {
+        plan.finish_effect_field.as_deref()
+            .filter(|_| plan.finish_effect_duration_ticks > 0)
+            .map(|field| format!(
+                "            entity.addEffect(new MobEffectInstance(ModEffects.{}, {}, {}));\n",
+                java_field_name(field, "EFFECT"),
+                plan.finish_effect_duration_ticks,
+                plan.finish_effect_amplifier
+            )).unwrap_or_default()
+    };
     let finish_consume_call = if plan.finish_consumes_item {
         format!("            stack.shrink({});\n", plan.finish_consume_count)
     } else { String::new() };
@@ -5093,6 +5207,19 @@ mod tests {
             code: Some(CodeAttribute { code: release_code, ..CodeAttribute::default() }),
             ..MemberInfo::default()
         };
+        let mut finish_code = add_effect.clone();
+        finish_code[0] = 0x2d; // aload_3: EntityLivingBase receiver
+        finish_code.pop();
+        finish_code.extend_from_slice(&[
+            0x2b, // aload_1: original ItemStack return value
+            0xb0, // areturn
+        ]);
+        let finish = MemberInfo {
+            name: "onItemUseFinish".to_owned(),
+            descriptor: "(Lnet/minecraft/item/ItemStack;Lnet/minecraft/world/World;Lnet/minecraft/entity/EntityLivingBase;)Lnet/minecraft/item/ItemStack;".to_owned(),
+            code: Some(CodeAttribute { code: finish_code, ..CodeAttribute::default() }),
+            ..MemberInfo::default()
+        };
         let class = ClassFile {
             minor_version: 0,
             major_version: 52,
@@ -5102,7 +5229,7 @@ mod tests {
             interfaces: Vec::new(),
             constant_pool: pool,
             fields: Vec::new(),
-            methods: vec![tick, release],
+            methods: vec![tick, release, finish],
             attributes: Vec::new(),
             bootstrap_methods: Vec::new(),
         };
@@ -5125,6 +5252,17 @@ mod tests {
         assert!(release_plan.consumes_item);
         assert_eq!(release_plan.consume_count, 3);
         assert_eq!(release_plan.time_left_threshold, None);
+
+        let finish_plan = compiled_held_plan(
+            &class, "compiled_finish", "ItemCompiledFinish", &effects
+        ).expect("compiled finish-use effects should be linked to the generated item");
+        assert_eq!(finish_plan.finish_effects.len(), 2);
+        assert_eq!(finish_plan.finish_effects[0].effect_field, "UNLEASHING");
+        assert_eq!(finish_plan.finish_effects[1].effect_field, "PHASED");
+        let generated = generate_held_item_java(
+            "com.example", "HeldCompiledFinish", &finish_plan, &[]
+        );
+        assert_eq!(generated.matches("entity.addEffect(new MobEffectInstance").count(), 2);
     }
 
     #[test]
@@ -6020,22 +6158,81 @@ mod tests {
             public class ItemFinishPotion extends Item {
                 public ItemStack onItemUseFinish(ItemStack stack, World world, EntityLivingBase entity) {
                     entity.addPotionEffect(new PotionEffect(PotionInit.UNLEASHING, 200, 2));
+                    entity.addPotionEffect(new PotionEffect(PotionInit.PHASED, 80, 0));
                     stack.stackSize--;
                     return stack;
                 }
             }
         "#;
+        let effects = BTreeSet::from(["UNLEASHING".to_owned(), "PHASED".to_owned()]);
         let plan = source_held_plan_with_blocks(
-            "finish_potion", "ItemFinishPotion", source, &BTreeSet::from(["UNLEASHING".to_owned()]), &[]
+            "finish_potion", "ItemFinishPotion", source, &effects, &[]
         ).expect("finish-use handler should be recovered without IHeldTick or right-click");
+        assert_eq!(plan.finish_effects.len(), 2);
         assert_eq!(plan.finish_effect_field.as_deref(), Some("UNLEASHING"));
         assert_eq!(plan.finish_effect_duration_ticks, 200);
         assert_eq!(plan.finish_effect_amplifier, 2);
+        assert_eq!(plan.finish_effects[1].effect_field, "PHASED");
+        assert_eq!(plan.finish_effects[1].duration_ticks, 80);
+        assert_eq!(plan.finish_effects[1].amplifier, 0);
         assert!(plan.finish_consumes_item);
         let generated = generate_held_item_java("com.example", "HeldFinishPotion", &plan, &[]);
         assert!(generated.contains("ItemStack finishUsingItem(ItemStack stack, Level level, LivingEntity entity)"));
         assert!(generated.contains("entity.addEffect(new MobEffectInstance(ModEffects.EFFECT_UNLEASHING, 200, 2))"));
+        assert!(generated.contains("entity.addEffect(new MobEffectInstance(ModEffects.EFFECT_PHASED, 80, 0))"));
+        assert_eq!(generated.matches("entity.addEffect(new MobEffectInstance").count(), 2);
         assert!(generated.contains("stack.shrink(1)"));
+    }
+
+    #[test]
+    fn recovers_finish_effects_and_consumption_from_local_void_helper() {
+        let source = r#"
+            public class ItemFinishHelper extends Item {
+                public ItemStack onItemUseFinish(ItemStack stack, World world, EntityLivingBase entity) {
+                    applyFinishEffects(entity, stack);
+                    return stack;
+                }
+                private void applyFinishEffects(EntityLivingBase target, ItemStack input) {
+                    target.addPotionEffect(new PotionEffect(PotionInit.UNLEASHING, 200, 2));
+                    target.addPotionEffect(new PotionEffect(PotionInit.PHASED, 80, 0));
+                    input.shrink(2);
+                }
+            }
+        "#;
+        let effects = BTreeSet::from(["UNLEASHING".to_owned(), "PHASED".to_owned()]);
+        let plan = source_held_plan(
+            "finish_helper", "ItemFinishHelper", source, &effects
+        ).expect("finish-use helper should produce a held item plan");
+        assert_eq!(plan.finish_effects.len(), 2);
+        assert_eq!(plan.finish_effects[0].effect_field, "UNLEASHING");
+        assert_eq!(plan.finish_effects[1].effect_field, "PHASED");
+        assert!(plan.finish_consumes_item);
+        assert_eq!(plan.finish_consume_count, 2);
+        let generated = generate_held_item_java(
+            "com.example", "HeldFinishHelper", &plan, &[]
+        );
+        assert!(generated.contains("stack.shrink(2)"));
+        assert_eq!(generated.matches("entity.addEffect(new MobEffectInstance").count(), 2);
+    }
+
+    #[test]
+    fn rejects_conditional_finish_effects_without_flattening_the_gate() {
+        let source = r#"
+            public class ItemConditionalFinish extends Item {
+                public ItemStack onItemUseFinish(ItemStack stack, World world, EntityLivingBase entity) {
+                    if (entity.isSneaking()) {
+                        entity.addPotionEffect(new PotionEffect(PotionInit.UNLEASHING, 200, 2));
+                    }
+                    return stack;
+                }
+            }
+        "#;
+        let effects = BTreeSet::from(["UNLEASHING".to_owned()]);
+        assert!(source_item_finish_effects(
+            source,
+            &method_body(source, &["onItemUseFinish"]).unwrap(),
+            &effects
+        ).is_none());
     }
 
     #[test]
