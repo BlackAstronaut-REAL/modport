@@ -414,9 +414,25 @@ pub(crate) fn source_projectile_trail_profile(source_text: &str) -> Option<(Stri
     if !spawn_call {
         return None;
     }
-    let count = crate::parsing::regex_cache::cached_regex(
+    let loop_counts = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bfor\s*\(\s*(?:int|var)\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*0\s*;\s*[A-Za-z_$][A-Za-z0-9_$]*\s*<\s*(\d+)"
-    ).ok()?.captures(&body)?.get(1)?.as_str().parse::<u32>().ok()?;
+    ).ok()?;
+    let loop_values = loop_counts.captures_iter(&body)
+        .filter_map(|capture| capture.get(1)?.as_str().parse::<u32>().ok())
+        .collect::<Vec<_>>();
+    let count = if loop_values.len() == 1 {
+        loop_values[0]
+    } else if loop_values.is_empty() {
+        // A number of legacy projectiles emit exactly one randomized trail
+        // particle per client tick without wrapping the spawn in a loop.
+        let spawn_calls = crate::parsing::regex_cache::cached_regex(
+            r"(?is)\b(?:func_175688_a|addParticle)\s*\("
+        ).ok()?.find_iter(&body).count();
+        if spawn_calls != 1 { return None; }
+        1
+    } else {
+        return None;
+    };
     (1..=32).contains(&count).then_some((particle, count))
 }
 
@@ -3468,6 +3484,30 @@ mod child_projectile_spawn_tests {
         "#;
         let launch = projectile_launch_profile("fury", launcher);
         assert!(launch.split_on_launch);
+    }
+
+    #[test]
+    fn recovers_single_randomized_laser_particle_per_client_tick() {
+        let source = r#"
+            public class EntityPiercingShot extends EntityThrowable {
+                public void onUpdate() {
+                    super.onUpdate();
+                    if (this.world.isRemote) {
+                        this.world.func_175688_a(ParticleInit.LASER_FIZZLE,
+                            this.posX + (this.rand.nextDouble() - 0.5D) * (double)this.width,
+                            this.posY + this.rand.nextDouble() * (double)this.height - 0.25D,
+                            this.posZ + (this.rand.nextDouble() - 0.5D) * (double)this.width,
+                            (this.rand.nextDouble() - 0.5D) * 2.0D,
+                            -this.rand.nextDouble(),
+                            (this.rand.nextDouble() - 0.5D) * 2.0D);
+                    }
+                }
+            }
+        "#;
+        assert_eq!(
+            source_projectile_trail_profile(source),
+            Some(("laser_fizzle".to_owned(), 1))
+        );
     }
 
     #[test]
