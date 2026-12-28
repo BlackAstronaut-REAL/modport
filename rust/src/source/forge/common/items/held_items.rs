@@ -1273,6 +1273,150 @@ fn compiled_entity_interaction_effects(
     Some((target_effects, player_effects))
 }
 
+
+/// Expand one same-class void helper when its receiver and every argument
+/// are direct local-variable loads. This keeps compiled legacy callback
+/// semantics while refusing branches, helper chains, and computed arguments.
+fn compiled_expand_single_void_item_helper(
+    class: &ClassFile,
+    method: &crate::bytecode::MemberInfo,
+) -> Option<crate::bytecode::MemberInfo> {
+    let root_code = method.code.as_ref()?;
+    let root_instructions = decode_instructions(&root_code.code).ok()?;
+    let class_owner = class.this_name()?;
+    let mut helper_call = None::<(usize, String, String, bool)>;
+
+    for (index, instruction) in root_instructions.iter().enumerate() {
+        let Some((owner, name, descriptor)) = compiled_item_member_ref(class, instruction) else {
+            continue;
+        };
+        if owner != class_owner || matches!(name.as_str(), "<init>" | "<clinit>") {
+            continue;
+        }
+        if helper_call.is_some() {
+            return None;
+        }
+        let called = class.methods.iter().find(|candidate| {
+            candidate.name == name && candidate.descriptor == descriptor
+        })?;
+        if !descriptor.ends_with(")V") || called.code.is_none() {
+            return None;
+        }
+        let is_static = called.access_flags & 0x0008 != 0;
+        if (is_static && instruction.opcode != 0xb8)
+            || (!is_static && !matches!(instruction.opcode, 0xb6 | 0xb7)) {
+            return None;
+        }
+        helper_call = Some((index, name, descriptor, is_static));
+    }
+
+    let Some((call_index, helper_name, helper_descriptor, is_static)) = helper_call else {
+        return Some(method.clone());
+    };
+    let helper_method = class.methods.iter().find(|candidate| {
+        candidate.name == helper_name && candidate.descriptor == helper_descriptor
+    })?;
+    let helper_code = helper_method.code.as_ref()?;
+    if !helper_code.exception_table.is_empty() {
+        return None;
+    }
+
+    let args = helper_descriptor.split_once('(')?.1.split_once(')')?.0;
+    let mut arg_types = Vec::<&str>::new();
+    let mut cursor = 0usize;
+    while cursor < args.len() {
+        if !args[cursor..].starts_with('L') {
+            // Primitive, array, and wide arguments need operand-stack analysis.
+            return None;
+        }
+        let end = args[cursor..].find(';')? + cursor;
+        arg_types.push(&args[cursor..=end]);
+        cursor = end + 1;
+    }
+
+    let args_start = call_index.checked_sub(arg_types.len())?;
+    let mut local_remap = BTreeMap::<usize, usize>::new();
+    if !is_static {
+        let receiver = root_instructions.get(args_start.checked_sub(1)?)?;
+        if compiled_entity_local_load_slot(receiver)? != 0 {
+            return None;
+        }
+        local_remap.insert(0, 0);
+    }
+    let mut helper_local = if is_static { 0usize } else { 1usize };
+    for (argument_index, _) in arg_types.iter().enumerate() {
+        let call_argument = root_instructions.get(args_start + argument_index)?;
+        let root_local = compiled_entity_local_load_slot(call_argument)?;
+        if local_remap.insert(helper_local, root_local).is_some() {
+            return None;
+        }
+        helper_local += 1;
+    }
+    let replacement_start = if is_static { args_start } else { args_start.checked_sub(1)? };
+
+    let helper_instructions = decode_instructions(&helper_code.code).ok()?;
+    if helper_instructions.is_empty()
+        || helper_instructions.iter().any(|instruction| {
+            matches!(instruction.opcode, 0x99..=0xab | 0xbf | 0xc6..=0xc9 | 0xc4)
+        })
+        || helper_instructions.last()?.opcode != 0xb1
+        || helper_instructions[..helper_instructions.len() - 1].iter()
+            .any(|instruction| instruction.opcode == 0xb1)
+    {
+        return None;
+    }
+
+    let mut expanded_bytes = Vec::<u8>::new();
+    for instruction in &root_instructions[..replacement_start] {
+        expanded_bytes.push(instruction.opcode);
+        expanded_bytes.extend_from_slice(&instruction.operands);
+    }
+
+    for instruction in &helper_instructions[..helper_instructions.len() - 1] {
+        let mut remapped = instruction.clone();
+        let local_slot = match remapped.opcode {
+            0x2a => Some(0usize),
+            0x2b => Some(1usize),
+            0x2c => Some(2usize),
+            0x2d => Some(3usize),
+            0x19 => Some(*remapped.operands.first()? as usize),
+            0x15..=0x18 | 0x36..=0x3a | 0x3b..=0x4e => {
+                // These accesses might address helper-local temporaries, but
+                // their lifetime is not remapped in this conservative path.
+                return None;
+            }
+            _ => None,
+        };
+        if let Some(helper_slot) = local_slot {
+            let root_slot = *local_remap.get(&helper_slot)?;
+            if remapped.opcode == 0x19 {
+                if root_slot <= 3 {
+                    remapped.opcode = 0x2a + root_slot as u8;
+                    remapped.operands.clear();
+                } else {
+                    remapped.operands[0] = u8::try_from(root_slot).ok()?;
+                }
+            } else if (0x2a..=0x2d).contains(&remapped.opcode) {
+                remapped.opcode = 0x2a + u8::try_from(root_slot).ok()?;
+            }
+        }
+        expanded_bytes.push(remapped.opcode);
+        expanded_bytes.extend_from_slice(&remapped.operands);
+    }
+
+    for instruction in &root_instructions[call_index + 1..] {
+        expanded_bytes.push(instruction.opcode);
+        expanded_bytes.extend_from_slice(&instruction.operands);
+    }
+
+    let mut expanded = method.clone();
+    expanded.code = Some(crate::bytecode::CodeAttribute {
+        code: expanded_bytes,
+        ..root_code.clone()
+    });
+    Some(expanded)
+}
+
 /// Compiled entity-use adapter accepts literal results, fixed stack changes,
 /// and direct registered potion effects with a proven target/player receiver.
 fn compiled_entity_local_load_slot(instruction: &Instruction) -> Option<usize> {
@@ -1296,6 +1440,8 @@ fn compiled_item_entity_interaction(
     if !method.descriptor.ends_with(")Z") {
         return None;
     }
+    let expanded_method = compiled_expand_single_void_item_helper(class, method)?;
+    let method = &expanded_method;
     let instructions = method.code.as_ref()
         .and_then(|code| decode_instructions(&code.code).ok())?;
     if instructions.iter().any(|instruction| {
@@ -1390,6 +1536,8 @@ fn compiled_item_hit_entity_interaction(
         || !method.descriptor.contains("EntityLivingBase;") {
         return None;
     }
+    let expanded_method = compiled_expand_single_void_item_helper(class, method)?;
+    let method = &expanded_method;
     let instructions = method.code.as_ref()
         .and_then(|code| decode_instructions(&code.code).ok())?;
     if instructions.iter().any(|instruction| {
@@ -6705,6 +6853,122 @@ mod tests {
         assert!(generated.contains("attacker.addEffect(new MobEffectInstance(ModEffects.EFFECT_PHASED, 80, 0))"));
         assert!(generated.contains("stack.hurtAndBreak(1, attacker, EquipmentSlot.MAINHAND)"));
         assert!(generated.contains("return true;"));
+    }
+
+    #[test]
+    fn inlines_one_compiled_hit_entity_void_helper_with_receiver_slots() {
+        use crate::bytecode::{ClassFile, CodeAttribute, ConstantPoolEntry, MemberInfo};
+
+        let mut pool = vec![None; 35];
+        pool[1] = Some(ConstantPoolEntry::Utf8("test/ItemCompiledHitHelper".into()));
+        pool[2] = Some(ConstantPoolEntry::Class { name_index: 1 });
+        pool[3] = Some(ConstantPoolEntry::Utf8("net/minecraft/potion/PotionInit".into()));
+        pool[4] = Some(ConstantPoolEntry::Class { name_index: 3 });
+        pool[5] = Some(ConstantPoolEntry::Utf8("UNLEASHING".into()));
+        pool[6] = Some(ConstantPoolEntry::Utf8("Lnet/minecraft/potion/Potion;".into()));
+        pool[7] = Some(ConstantPoolEntry::NameAndType { name_index: 5, descriptor_index: 6 });
+        pool[8] = Some(ConstantPoolEntry::Fieldref { class_index: 4, name_and_type_index: 7 });
+        pool[9] = Some(ConstantPoolEntry::Utf8("net/minecraft/potion/PotionEffect".into()));
+        pool[10] = Some(ConstantPoolEntry::Class { name_index: 9 });
+        pool[11] = Some(ConstantPoolEntry::Utf8("<init>".into()));
+        pool[12] = Some(ConstantPoolEntry::Utf8("(Lnet/minecraft/potion/Potion;II)V".into()));
+        pool[13] = Some(ConstantPoolEntry::NameAndType { name_index: 11, descriptor_index: 12 });
+        pool[14] = Some(ConstantPoolEntry::Methodref { class_index: 10, name_and_type_index: 13 });
+        pool[15] = Some(ConstantPoolEntry::Utf8("net/minecraft/entity/EntityLivingBase".into()));
+        pool[16] = Some(ConstantPoolEntry::Class { name_index: 15 });
+        pool[17] = Some(ConstantPoolEntry::Utf8("addPotionEffect".into()));
+        pool[18] = Some(ConstantPoolEntry::Utf8("(Lnet/minecraft/potion/PotionEffect;)V".into()));
+        pool[19] = Some(ConstantPoolEntry::NameAndType { name_index: 17, descriptor_index: 18 });
+        pool[20] = Some(ConstantPoolEntry::Methodref { class_index: 16, name_and_type_index: 19 });
+        pool[21] = Some(ConstantPoolEntry::Utf8("PHASED".into()));
+        pool[22] = Some(ConstantPoolEntry::NameAndType { name_index: 21, descriptor_index: 6 });
+        pool[23] = Some(ConstantPoolEntry::Fieldref { class_index: 4, name_and_type_index: 22 });
+        pool[24] = Some(ConstantPoolEntry::Utf8("net/minecraft/item/ItemStack".into()));
+        pool[25] = Some(ConstantPoolEntry::Class { name_index: 24 });
+        pool[26] = Some(ConstantPoolEntry::Utf8("damageItem".into()));
+        pool[27] = Some(ConstantPoolEntry::Utf8("(ILnet/minecraft/entity/EntityLivingBase;)V".into()));
+        pool[28] = Some(ConstantPoolEntry::NameAndType { name_index: 26, descriptor_index: 27 });
+        pool[29] = Some(ConstantPoolEntry::Methodref { class_index: 25, name_and_type_index: 28 });
+        pool[30] = Some(ConstantPoolEntry::Utf8("applyHitEffects".into()));
+        pool[31] = Some(ConstantPoolEntry::Utf8("(Lnet/minecraft/entity/EntityLivingBase;Lnet/minecraft/entity/EntityLivingBase;Lnet/minecraft/item/ItemStack;)V".into()));
+        pool[32] = Some(ConstantPoolEntry::NameAndType { name_index: 30, descriptor_index: 31 });
+        pool[33] = Some(ConstantPoolEntry::Methodref { class_index: 2, name_and_type_index: 32 });
+
+        let root = MemberInfo {
+            name: "hitEntity".to_owned(),
+            descriptor: "(Lnet/minecraft/item/ItemStack;Lnet/minecraft/entity/EntityLivingBase;Lnet/minecraft/entity/EntityLivingBase;)Z".to_owned(),
+            code: Some(CodeAttribute {
+                code: vec![
+                    0x2a,                         // aload_0: this
+                    0x2c,                         // aload_2: target
+                    0x2d,                         // aload_3: attacker
+                    0x2b,                         // aload_1: stack
+                    0xb7, 0x00, 0x21,             // invokespecial applyHitEffects
+                    0x04,                         // iconst_1
+                    0xac,                         // ireturn true
+                ],
+                ..CodeAttribute::default()
+            }),
+            ..MemberInfo::default()
+        };
+        let helper = MemberInfo {
+            name: "applyHitEffects".to_owned(),
+            descriptor: "(Lnet/minecraft/entity/EntityLivingBase;Lnet/minecraft/entity/EntityLivingBase;Lnet/minecraft/item/ItemStack;)V".to_owned(),
+            code: Some(CodeAttribute {
+                code: vec![
+                    0x2b,                         // aload_1: target parameter
+                    0xbb, 0x00, 0x0a,             // new PotionEffect
+                    0x59,
+                    0xb2, 0x00, 0x08,             // getstatic PotionInit.UNLEASHING
+                    0x11, 0x00, 0xc8,
+                    0x05,
+                    0xb7, 0x00, 0x0e,
+                    0xb6, 0x00, 0x14,             // target.addPotionEffect
+                    0x2c,                         // aload_2: attacker parameter
+                    0xbb, 0x00, 0x0a,
+                    0x59,
+                    0xb2, 0x00, 0x17,             // getstatic PotionInit.PHASED
+                    0x10, 0x50,
+                    0x03,
+                    0xb7, 0x00, 0x0e,
+                    0xb6, 0x00, 0x14,             // attacker.addPotionEffect
+                    0x2d,                         // aload_3: stack parameter
+                    0x04,
+                    0x2c,                         // aload_2: attacker parameter
+                    0xb6, 0x00, 0x1d,             // stack.damageItem(1, attacker)
+                    0xb1,                         // return
+                ],
+                ..CodeAttribute::default()
+            }),
+            ..MemberInfo::default()
+        };
+        let class = ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 1,
+            this_class: 2,
+            super_class: 0,
+            interfaces: Vec::new(),
+            constant_pool: pool,
+            fields: Vec::new(),
+            methods: vec![root, helper],
+            attributes: Vec::new(),
+            bootstrap_methods: Vec::new(),
+        };
+        let effects = BTreeSet::from(["UNLEASHING".to_owned(), "PHASED".to_owned()]);
+        let plan = compiled_held_plan(
+            &class, "compiled_hit_helper", "ItemCompiledHitHelper", &effects
+        ).expect("compiled hitEntity helper should produce a held item plan");
+        let hit = plan.hit_entity.as_ref().unwrap();
+        assert_eq!(hit.target_effects[0].effect_field, "UNLEASHING");
+        assert_eq!(hit.attacker_effects[0].effect_field, "PHASED");
+        assert_eq!(hit.damage_amount, 1);
+        let generated = generate_held_item_java(
+            "com.example", "HeldCompiledHitHelper", &plan, &[]
+        );
+        assert!(generated.contains("target.addEffect(new MobEffectInstance(ModEffects.EFFECT_UNLEASHING, 200, 2))"));
+        assert!(generated.contains("attacker.addEffect(new MobEffectInstance(ModEffects.EFFECT_PHASED, 80, 0))"));
+        assert!(generated.contains("stack.hurtAndBreak(1, attacker, EquipmentSlot.MAINHAND)"));
     }
 
     #[test]
