@@ -299,6 +299,7 @@ mod tests {
                 excluded_entity_class: None,
                 selection_patterns: Vec::new(),
                 zero_gravity: false,
+                gravity: None,
                 homing_behavior: None,
                 split_behavior: Some(ProjectileSplitProfile {
                     delay_ticks: 15,
@@ -359,6 +360,7 @@ mod tests {
                 excluded_entity_class: None,
                 selection_patterns: Vec::new(),
                 zero_gravity: false,
+                gravity: None,
                 homing_behavior: None,
                 split_behavior: None,
             }),
@@ -3815,6 +3817,7 @@ mod projectile_impact_tests {
         excluded_entity_class: None,
         selection_patterns: Vec::new(),
         zero_gravity: false,
+                gravity: None,
                 homing_behavior: None,
         split_behavior: None,
     }),
@@ -3868,6 +3871,7 @@ mod projectile_impact_tests {
                 excluded_entity_class: None,
                 selection_patterns: Vec::new(),
                 zero_gravity: false,
+                gravity: None,
                 homing_behavior: None,
                 split_behavior: None,
             }),
@@ -3926,6 +3930,7 @@ mod projectile_impact_tests {
         excluded_entity_class: None,
         selection_patterns: Vec::new(),
         zero_gravity: false,
+                gravity: None,
                 homing_behavior: None,
         split_behavior: None,
     };
@@ -4327,6 +4332,7 @@ mod projectile_launcher_profile_tests {
             excluded_entity_class: None,
             selection_patterns: Vec::new(),
             zero_gravity: true,
+                gravity: Some(0.0),
                 homing_behavior: None,
             split_behavior: None,
         };
