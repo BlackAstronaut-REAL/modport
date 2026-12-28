@@ -59,6 +59,45 @@ public final class PuppetMasterEvents {{
     private static final Map<UUID, UUID> TARGETS_BY_CONTROLLER = new ConcurrentHashMap<>();
     private static final Map<UUID, UUID> CONTROLLERS_BY_TARGET = new ConcurrentHashMap<>();
 
+    // Client payloads update these common fields, avoiding client-only class references on dedicated servers.
+    private static volatile int clientState = NONE;
+    private static volatile float clientForward;
+    private static volatile float clientSide;
+    private static volatile boolean clientJump;
+    private static volatile boolean clientSneak;
+
+    public static int clientState() {{ return clientState; }}
+    public static float clientForward() {{ return clientForward; }}
+    public static float clientSide() {{ return clientSide; }}
+    public static boolean clientJump() {{ return clientJump; }}
+    public static boolean clientSneak() {{ return clientSneak; }}
+
+    public static void resetClientState() {{
+        clientState = NONE;
+        clientForward = 0.0F;
+        clientSide = 0.0F;
+        clientJump = false;
+        clientSneak = false;
+    }}
+
+    private static void applyClientState(int state) {{
+        clientState = state;
+        if (state == NONE || state == CONTROLLED) {{
+            clientForward = 0.0F;
+            clientSide = 0.0F;
+            clientJump = false;
+            clientSneak = false;
+        }}
+    }}
+
+    private static void applyTargetInput(TargetInputPayload payload) {{
+        if (clientState != CONTROLLED) return;
+        clientForward = Math.max(-1.0F, Math.min(1.0F, payload.forward()));
+        clientSide = Math.max(-1.0F, Math.min(1.0F, payload.side()));
+        clientJump = payload.jump();
+        clientSneak = payload.sneak();
+    }}
+
     private PuppetMasterEvents() {{}}
 
     public record StatePayload(int state) implements CustomPacketPayload {{
@@ -103,8 +142,18 @@ public final class PuppetMasterEvents {{
         @SubscribeEvent
         public static void register(RegisterPayloadHandlersEvent event) {{
             PayloadRegistrar registrar = event.registrar("1");
+            registrar.playToClient(StatePayload.TYPE, StatePayload.STREAM_CODEC, PuppetMasterEvents::handleState);
+            registrar.playToClient(TargetInputPayload.TYPE, TargetInputPayload.STREAM_CODEC, PuppetMasterEvents::handleTargetInput);
             registrar.playToServer(ControllerInputPayload.TYPE, ControllerInputPayload.STREAM_CODEC, PuppetMasterEvents::handleControllerInput);
         }}
+    }}
+
+    private static void handleState(StatePayload payload, IPayloadContext context) {{
+        context.enqueueWork(() -> applyClientState(payload.state()));
+    }}
+
+    private static void handleTargetInput(TargetInputPayload payload, IPayloadContext context) {{
+        context.enqueueWork(() -> applyTargetInput(payload));
     }}
 
     private static void handleControllerInput(ControllerInputPayload payload, IPayloadContext context) {{
@@ -306,21 +355,12 @@ import net.neoforged.neoforge.client.event.InputEvent;
 import net.neoforged.neoforge.client.event.MovementInputUpdateEvent;
 import net.neoforged.neoforge.event.tick.ClientTickEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
-import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
-import net.neoforged.neoforge.network.handling.IPayloadContext;
-import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 import {package}.NeoForgeMod;
+import {package}.combat.PuppetMasterEvents;
 import {package}.combat.PuppetMasterEvents.ControllerInputPayload;
-import {package}.combat.PuppetMasterEvents.StatePayload;
-import {package}.combat.PuppetMasterEvents.TargetInputPayload;
 
 @EventBusSubscriber(modid = NeoForgeMod.MOD_ID, value = Dist.CLIENT)
 public final class PuppetMasterClient {{
-    private static volatile int state;
-    private static volatile float forward;
-    private static volatile float side;
-    private static volatile boolean jump;
-    private static volatile boolean sneak;
     private static boolean havePrevious;
     private static float previousForward;
     private static float previousSide;
@@ -329,62 +369,30 @@ public final class PuppetMasterClient {{
 
     private PuppetMasterClient() {{}}
 
-    @EventBusSubscriber(modid = NeoForgeMod.MOD_ID, value = Dist.CLIENT, bus = EventBusSubscriber.Bus.MOD)
-    public static final class PayloadRegistration {{
-        private PayloadRegistration() {{}}
-        @SubscribeEvent
-        public static void register(RegisterPayloadHandlersEvent event) {{
-            PayloadRegistrar registrar = event.registrar("1");
-            registrar.playToClient(StatePayload.TYPE, StatePayload.STREAM_CODEC, PuppetMasterClient::handleState);
-            registrar.playToClient(TargetInputPayload.TYPE, TargetInputPayload.STREAM_CODEC, PuppetMasterClient::handleTargetInput);
-        }}
-    }}
-
-    private static void handleState(StatePayload payload, IPayloadContext context) {{
-        context.enqueueWork(() -> setState(payload.state()));
-    }}
-
-    private static void handleTargetInput(TargetInputPayload payload, IPayloadContext context) {{
-        context.enqueueWork(() -> setInput(
-            payload.forward(), payload.side(), payload.jump(), payload.sneak()));
-    }}
-
-    public static void setState(int next) {{
-        state = next;
-        if (next != 2) havePrevious = false;
-        if (next == 0 || next == 1) {{
-            forward = 0.0F;
-            side = 0.0F;
-            jump = false;
-            sneak = false;
-        }}
-    }}
-
-    public static void setInput(float newForward, float newSide, boolean newJump, boolean newSneak) {{
-        forward = Math.max(-1.0F, Math.min(1.0F, newForward));
-        side = Math.max(-1.0F, Math.min(1.0F, newSide));
-        jump = newJump;
-        sneak = newSneak;
-    }}
-
     @SubscribeEvent
     public static void onClientTick(ClientTickEvent.Post event) {{
-        if (Minecraft.getInstance().player == null && state != 0) setState(0);
+        if (Minecraft.getInstance().player == null && PuppetMasterEvents.clientState() != PuppetMasterEvents.NONE) {{
+            PuppetMasterEvents.resetClientState();
+            havePrevious = false;
+        }}
     }}
 
     @SubscribeEvent
     public static void onMovementInput(MovementInputUpdateEvent event) {{
         Input input = event.getInput();
-        if (state == 1) {{
+        int state = PuppetMasterEvents.clientState();
+        if (state == PuppetMasterEvents.CONTROLLED) {{
+            float forward = PuppetMasterEvents.clientForward();
+            float side = PuppetMasterEvents.clientSide();
             input.forwardImpulse = forward;
             input.leftImpulse = side;
-            input.jumping = jump;
-            input.shiftKeyDown = sneak;
+            input.jumping = PuppetMasterEvents.clientJump();
+            input.shiftKeyDown = PuppetMasterEvents.clientSneak();
             input.up = forward > 0.0F;
             input.down = forward < 0.0F;
             input.left = side > 0.0F;
             input.right = side < 0.0F;
-        }} else if (state == 2) {{
+        }} else if (state == PuppetMasterEvents.CONTROLLING) {{
             if (!havePrevious || input.forwardImpulse != previousForward || input.leftImpulse != previousSide
                 || input.jumping != previousJump || input.shiftKeyDown != previousSneak) {{
                 previousForward = input.forwardImpulse;
@@ -403,12 +411,16 @@ public final class PuppetMasterClient {{
             input.down = false;
             input.left = false;
             input.right = false;
+        }} else {{
+            havePrevious = false;
         }}
     }}
 
     @SubscribeEvent
     public static void onUseInput(InputEvent.InteractionKeyMappingTriggered event) {{
-        if (state == 1 && event.isUseItem()) event.setCanceled(true);
+        if (PuppetMasterEvents.clientState() == PuppetMasterEvents.CONTROLLED && event.isUseItem()) {{
+            event.setCanceled(true);
+        }}
     }}
 }}
 "#, package=package)
@@ -446,9 +458,13 @@ mod tests {
         );
         let client = generate_puppet_master_client_java("com.example");
         assert!(server.contains("registrar.playToServer(ControllerInputPayload.TYPE"));
-        assert!(!server.contains("registrar.playToClient(TargetInputPayload.TYPE"));
-        assert!(client.contains("registrar.playToClient(TargetInputPayload.TYPE"));
-        assert!(client.contains("registrar.playToClient(StatePayload.TYPE"));
+        assert!(server.contains("registrar.playToClient(TargetInputPayload.TYPE"));
+        assert!(server.contains("registrar.playToClient(StatePayload.TYPE"));
+        assert!(server.contains("applyClientState(payload.state())"));
+        assert!(server.contains("applyTargetInput(payload)"));
+        assert!(!client.contains("RegisterPayloadHandlersEvent"));
+        assert!(client.contains("PuppetMasterEvents.clientState()"));
+        assert!(client.contains("PuppetMasterEvents.resetClientState()"));
         assert!(server.contains("TARGETS_BY_CONTROLLER"));
         assert!(server.contains("CONTROLLERS_BY_TARGET"));
         assert!(server.contains("tracePlayer(ServerPlayer player)"));
