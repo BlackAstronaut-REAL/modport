@@ -2119,6 +2119,13 @@ pub fn discover_melee_potion_effect_items(
             {
                 continue;
             }
+            if matches!(method_name.as_str(), "hitEntity" | "func_77644_a")
+                && crate::source::forge::common::items::held_items::source_item_hit_entity_interaction(
+                    &source, &effect_field_set
+                ).is_some()
+            {
+                continue;
+            }
             for capture in application.captures_iter(&body) {
                 let Some(receiver) = capture.get(1).map(|value| value.as_str()) else { continue; };
                 if !living_names.contains(receiver) { continue; }

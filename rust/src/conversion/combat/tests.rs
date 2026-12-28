@@ -2411,6 +2411,32 @@ mod tests {
     }
 
     #[test]
+    fn source_hurt_enemy_potion_effects_are_not_registered_again_for_post_damage() {
+        let item = NativeHeldItemReductionInput {
+            registry_name: "lostinfinity:venom_blade".into(),
+            class_name: "ItemVenomBlade".into(),
+            source_text: r#"
+                class ItemVenomBlade extends ItemSword {
+                    public boolean hitEntity(ItemStack stack, EntityLivingBase target,
+                            EntityLivingBase attacker) {
+                        target.addPotionEffect(new PotionEffect(PotionInit.VENOM, 160, 2));
+                        attacker.addPotionEffect(new PotionEffect(PotionInit.PHASED, 80, 0));
+                        stack.damageItem(1, attacker);
+                        return true;
+                    }
+                }
+            "#.into(),
+        };
+        let effects = BTreeMap::from([
+            ("VENOM".to_owned(), "venom".to_owned()),
+            ("PHASED".to_owned(), "phased".to_owned()),
+        ]);
+        let rules = discover_melee_potion_effect_items(&[item], &effects);
+        assert!(rules.is_empty(),
+            "supported hitEntity effects are emitted in Item#hurtEnemy and must not be duplicated by LivingDamageEvent.Post");
+    }
+
+    #[test]
     fn discovers_and_generates_direct_melee_potion_effect_side_effects() {
         let items = vec![NativeHeldItemReductionInput {
             registry_name: "lostinfinity:venom_blade".into(),
@@ -2419,6 +2445,8 @@ mod tests {
                 class ItemVenomBlade extends ItemSword {
                     public boolean hitEntity(ItemStack stack, EntityLivingBase target, EntityLivingBase attacker) {
                         target.addPotionEffect(new PotionEffect(PotionInit.VENOM, 160, 2));
+                        // Unsupported side effect keeps this on the event fallback path.
+                        attacker.setFire(1);
                         return true;
                     }
                 }

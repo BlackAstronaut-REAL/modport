@@ -63,6 +63,12 @@ Directly using `Item` only allows for very basic items. If you want to add funct
 
 The two most common use cases for items are left-clicking and right-clicking. For left-clicking, see [Breaking a Block][breaking] and Attacking an Entity (WIP). For right-clicking, see [The Interaction Pipeline][interactionpipeline].
 
+### Post-hit entity callbacks
+
+Legacy `hitEntity(ItemStack, EntityLivingBase target, EntityLivingBase attacker)` maps to `Item#hurtEnemy(ItemStack, LivingEntity target, LivingEntity attacker)`. The legacy boolean is preserved as the modern hook result; the legacy `ItemStack#hitEntity` caller uses that result to award the item-use statistic, while stack durability is changed only when the callback explicitly calls `damageItem`. <Cite refs={["turn767225search0","turn767225search2","turn922919search1"]}/>
+
+ModPort's source adapter currently handles straight-line callbacks with one literal boolean return, direct registered target/attacker potion effects, one fixed stack decrement, and one fixed durability amount. When the callback stack is confirmed as the attacker's main- or offhand stack, generated code uses that equipment slot for break handling. Supported callbacks own their effects in `hurtEnemy` and are excluded from the separate post-damage potion fallback, preventing double application. Conditional branches, compiled-only hit callbacks, helper-delegated/unknown side effects, and live attack timing remain unresolved. Specialized `IMaxAttack` and true-damage behaviors remain with the dedicated combat recovery paths.
+
 ### Left-click entity callbacks
 
 Legacy `onLeftClickEntity(ItemStack, EntityPlayer, Entity)` maps to `IItemExtension#onLeftClickEntity(ItemStack, Player, Entity)`. This hook runs before normal entity attack damage; returning `true` cancels the rest of the attack, while `false` allows normal attack processing to continue. See the [NeoForge 1.21.1 `IItemExtension` API](https://lexxie.dev/neoforge/1.21.1/net/neoforged/neoforge/common/extensions/IItemExtension.html).
