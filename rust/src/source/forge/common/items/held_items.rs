@@ -6381,6 +6381,31 @@ mod tests {
         ));
         assert!(!generated.contains("InteractionResult useOn(UseOnContext context)"));
         assert!(generated.contains("return InteractionResult.FAIL;"));
+
+        let pass_source = source.replace("FAIL", "PASS");
+        let pass_plan = source_held_plan_with_blocks(
+            "pass_crafter", "ItemPassCrafter", &pass_source, &BTreeSet::new(), &blocks
+        ).expect("single literal PASS result should be preserved");
+        assert_eq!(pass_plan.use_on_block.as_ref().unwrap().success_result, "PASS");
+        let pass_java = generate_held_item_java(
+            "com.example", "HeldPassCrafter", &pass_plan, &[]
+        );
+        assert!(pass_java.contains("return InteractionResult.PASS;"));
+
+        let mixed_source = r#"
+            public class ItemMixedCrafter extends Item {
+                public EnumActionResult onItemUseFirst(ItemStack stack, EntityPlayer player,
+                        World world, BlockPos pos, EnumFacing facing, float hitX, float hitY, float hitZ) {
+                    if (world.isAirBlock(pos)) {
+                        return EnumActionResult.SUCCESS;
+                    }
+                    world.setBlockState(pos, BlockInit.REINFORCED_BLOCK.getDefaultState());
+                    return EnumActionResult.FAIL;
+                }
+            }
+        "#;
+        assert!(source_item_block_placement(&mixed_source, &blocks).is_none(),
+            "mixed enum return branches must not become one unconditional placement result");
     }
 
     #[test]
