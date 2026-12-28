@@ -1745,6 +1745,53 @@ mod tests {
     use super::*;
 
     #[test]
+    fn generates_nearest_target_homing_tick_and_preserves_steering_constants() {
+        let projectile = ProjectileRecord {
+            id: "astral_shot".to_owned(),
+            class_name: "EntityAstralShot".to_owned(),
+            source_path: "EntityAstralShot.java".to_owned(),
+            bound_item: Some("astral_bow".to_owned()),
+            bound_items: vec!["astral_bow".to_owned()],
+            primary_bound_items: vec!["astral_bow".to_owned()],
+            is_arrow: false,
+            is_fireball: false,
+            impact: Some(ProjectileImpactProfile {
+                area_radius: Some(3.0),
+                area_effects: Vec::new(),
+                direct_hit_damage: None,
+                kill_target_on_direct_hit: false,
+                child_spawns: Vec::new(),
+                rules: Vec::new(),
+                boost_negative_effects_on_hit: false,
+                return_behavior: None,
+                block_impact_only: false,
+                accumulate_pierced_targets: false,
+                excluded_entity_class: None,
+                selection_patterns: Vec::new(),
+                zero_gravity: true,
+                homing_behavior: Some(ProjectileHomingProfile {
+                    search_radius: 20.0,
+                    steering_speed: 0.1,
+                    start_delay_ticks: 2,
+                    flight_timeout_ticks: 100,
+                    target_height_divisor: 1.5,
+                }),
+                split_behavior: None,
+            }),
+        };
+
+        let generated = generate_projectile_java("com.example", &projectile);
+        assert!(generated.contains("private LivingEntity modportHomingTarget;"));
+        assert!(generated.contains("this.getBoundingBox().inflate(20D)"));
+        assert!(generated.contains("if (this.tickCount <= 2) return;"));
+        assert!(generated.contains("getBbHeight() / 1.5D"));
+        assert!(generated.contains("directionDifference.scale(0.1D)"));
+        assert!(generated.contains("if (this.tickCount > 100) this.discard();"));
+        assert!(generated.contains("this.tickHoming();"));
+        assert!(generated.contains("protected double getDefaultGravity() { return 0.0D; }"));
+    }
+
+    #[test]
     fn arrow_projectiles_expose_item_payload_setter_for_generated_launchers() {
         let projectile = ProjectileRecord {
             id: "irukandji_arrow".to_owned(),
