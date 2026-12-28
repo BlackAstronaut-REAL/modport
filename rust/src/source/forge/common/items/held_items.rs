@@ -1168,14 +1168,24 @@ fn compiled_item_entity_interaction(
     }
     let succeeds = compiled_constant_bool_return(class, method)?;
     let mut has_calls = false;
+    let mut has_stack_size_write = false;
     for instruction in &instructions {
+        if instruction.opcode == 0xb5 && instruction.operands.len() >= 2 {
+            let cp_index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+            if class.member_reference(cp_index)
+                .is_some_and(|(_, field, descriptor)| field == "stackSize" && descriptor == "I") {
+                has_stack_size_write = true;
+            } else {
+                return None;
+            }
+        }
         let Some((_, name, _)) = compiled_item_member_ref(class, instruction) else { continue; };
         has_calls = true;
         if !matches!(name.as_str(), "shrink" | "func_190918_g") {
             return None;
         }
     }
-    let (target_effects, consume_count) = if has_calls {
+    let (target_effects, consume_count) = if has_calls || has_stack_size_write {
         let (effects, consume_count) =
             compiled_direct_potion_use_callback(class, method, effect_fields)?;
         if !effects.is_empty() {
@@ -1429,7 +1439,7 @@ fn source_item_entity_interaction(
 
     let stack = regex::escape(stack_name);
     let consumption = Regex::new(&format!(
-        r"(?is)\b{stack}\s*\.\s*(?:func_190918_g|shrink)\s*\(\s*\d+\s*\)\s*;?"
+        r"(?is)(?:\b{stack}\s*\.\s*(?:func_190918_g|shrink)\s*\(\s*\d+\s*\)\s*;?|\b{stack}\s*\.\s*stackSize\s*(?:--|-\s*=\s*\d+|=\s*{stack}\s*\.\s*stackSize\s*-\s*\d+)\s*;?|--\s*{stack}\s*\.\s*stackSize\s*;?)"
     )).ok()?;
     let consume_matches = consumption.find_iter(&body).count();
     let has_consumption = source_has_stack_consumption(&body);
@@ -5611,6 +5621,29 @@ mod tests {
         assert!(java.contains("target.addEffect(new MobEffectInstance(ModEffects.EFFECT_UNLEASHING, 200, 2))"));
         assert!(java.contains("player.addEffect(new MobEffectInstance(ModEffects.EFFECT_PHASED, 80, 0))"));
         assert!(java.contains("stack.shrink(2)"));
+    }
+
+    #[test]
+    fn preserves_legacy_stack_size_decrement_in_entity_interaction() {
+        let source = r#"
+            public class ItemEntityStackSize extends Item {
+                public boolean itemInteractionForEntity(ItemStack stack, EntityPlayer player,
+                        EntityLivingBase target, EnumHand hand) {
+                    stack.stackSize -= 3;
+                    return true;
+                }
+            }
+        "#;
+        let plan = source_held_plan(
+            "entity_stack_size", "ItemEntityStackSize", source, &BTreeSet::new()
+        ).expect("legacy stackSize decrement should be adapted");
+        let interaction = plan.entity_interaction.as_ref().unwrap();
+        assert!(interaction.consumes_item);
+        assert_eq!(interaction.consume_count, 3);
+        let java = generate_held_item_java(
+            "com.example", "HeldEntityStackSize", &plan, &[]
+        );
+        assert!(java.contains("stack.shrink(3)"));
     }
 
     #[test]
