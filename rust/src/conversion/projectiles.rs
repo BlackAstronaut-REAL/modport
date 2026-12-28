@@ -3628,6 +3628,38 @@ mod sequential_projectile_chain_tests {
     }
 
     #[test]
+    fn recovers_the_apex_launcher_cooldown_guard_and_launch_parameters() {
+        let source = r#"
+            public class ItemTheApex extends ItemCooldown {
+                public ActionResult<ItemStack> func_77659_a(
+                    World worldIn, EntityPlayer playerIn, EnumHand handIn
+                ) {
+                    if (!this.showDurabilityBar(playerIn.getHeldItem(handIn))) {
+                        if (!worldIn.isRemote) {
+                            EntityPiercingShot shot = new EntityPiercingShot(worldIn, playerIn);
+                            shot.setThrower(playerIn);
+                            shot.func_184538_a(playerIn, playerIn.rotationPitch,
+                                playerIn.rotationYaw, 0.0F, 3.0F, 0.0F);
+                            worldIn.spawnEntity(shot);
+                        }
+                        playerIn.playSound(SoundEvents.ENTITY_ARROW_SHOOT, 1.0F, 1.0F);
+                        playerIn.getHeldItem(handIn).getTagCompound()
+                            .setLong("lastUse", System.currentTimeMillis());
+                    }
+                    return super.func_77659_a(worldIn, playerIn, handIn);
+                }
+                protected int getCooldown() { return 750; }
+            }
+        "#;
+        let profile = projectile_launch_profile("the_apex", source);
+        assert_eq!(profile.shot_count, 1);
+        assert_eq!(profile.cooldown_ticks, 15);
+        assert!((profile.velocity - 3.0).abs() < 0.001);
+        assert!(profile.inaccuracy.abs() < 0.001);
+        assert!(profile.requires_bar_hidden);
+    }
+
+    #[test]
     fn preserves_the_apex_block_impact_piercing_damage_profile() {
         let source = r#"
             public class EntityPiercingShot extends EntityBaseThrowable {
