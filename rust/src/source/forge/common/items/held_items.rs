@@ -2893,12 +2893,13 @@ fn compiled_direct_potion_use_callback(
         }
     }
 
-    if applied_effects == 0 || applied_effects != effects.len() {
+    if applied_effects != effects.len() {
         return None;
     }
     let stack_consume_count =
         compiled_stack_consume_count(class, &[instructions.clone()]);
-    if has_stack_mutation != stack_consume_count.is_some() {
+    if has_stack_mutation != stack_consume_count.is_some()
+        || (effects.is_empty() && stack_consume_count.is_none()) {
         return None;
     }
     Some((effects, stack_consume_count))
@@ -5735,6 +5736,55 @@ mod tests {
         );
         assert!(generated.contains("stack.shrink(2)"));
         assert!(generated.contains("return InteractionResult.PASS;"));
+
+        // Also cover the old compiled field mutation form, with no method
+        // invocation at all: stack.stackSize -= 2; return false.
+        let mut field_pool = vec![None; 13];
+        field_pool[1] = Some(ConstantPoolEntry::Utf8("test/ItemCompiledEntityFieldPass".into()));
+        field_pool[2] = Some(ConstantPoolEntry::Class { name_index: 1 });
+        field_pool[3] = Some(ConstantPoolEntry::Utf8("net/minecraft/item/ItemStack".into()));
+        field_pool[4] = Some(ConstantPoolEntry::Class { name_index: 3 });
+        field_pool[5] = Some(ConstantPoolEntry::Utf8("stackSize".into()));
+        field_pool[6] = Some(ConstantPoolEntry::Utf8("I".into()));
+        field_pool[7] = Some(ConstantPoolEntry::NameAndType { name_index: 5, descriptor_index: 6 });
+        field_pool[8] = Some(ConstantPoolEntry::Fieldref { class_index: 4, name_and_type_index: 7 });
+        let field_method = MemberInfo {
+            name: "itemInteractionForEntity".to_owned(),
+            descriptor: "(Lnet/minecraft/item/ItemStack;Lnet/minecraft/entity/player/EntityPlayer;Lnet/minecraft/entity/EntityLivingBase;Lnet/minecraft/util/EnumHand;)Z".to_owned(),
+            code: Some(CodeAttribute {
+                code: vec![
+                    0x2b,                 // aload_1: ItemStack
+                    0x59,                 // dup
+                    0xb4, 0x00, 0x08,     // getfield stackSize
+                    0x05,                 // iconst_2
+                    0x64,                 // isub
+                    0xb5, 0x00, 0x08,     // putfield stackSize
+                    0x03,                 // iconst_0
+                    0xac,                 // ireturn false
+                ],
+                ..CodeAttribute::default()
+            }),
+            ..MemberInfo::default()
+        };
+        let field_class = ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 1,
+            this_class: 2,
+            super_class: 0,
+            interfaces: Vec::new(),
+            constant_pool: field_pool,
+            fields: Vec::new(),
+            methods: vec![field_method],
+            attributes: Vec::new(),
+            bootstrap_methods: Vec::new(),
+        };
+        let field_plan = compiled_item_entity_interaction(
+            &field_class, &field_class.methods[0], &BTreeSet::new()
+        ).expect("compiled stackSize decrement should be recovered without a method call");
+        assert!(!field_plan.succeeds);
+        assert!(field_plan.consumes_item);
+        assert_eq!(field_plan.consume_count, 2);
     }
 
     #[test]
