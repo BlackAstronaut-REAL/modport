@@ -396,7 +396,9 @@ pub(crate) fn source_projectile_trail_profile(source_text: &str) -> Option<(Stri
         &source, body_open, '{', '}'
     ).ok()?;
     let body = expand_projectile_impact_helpers(&source, &raw_body);
-    if !body.contains("field_72995_K") && !body.contains("isClientSide") {
+    if !body.contains("field_72995_K")
+        && !body.contains("isRemote") && !body.contains("isClientSide")
+    {
         return None;
     }
     let has_width = body.contains("field_70130_N")
