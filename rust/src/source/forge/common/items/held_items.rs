@@ -1283,14 +1283,15 @@ fn compiled_expand_single_void_item_helper(
 ) -> Option<crate::bytecode::MemberInfo> {
     let root_code = method.code.as_ref()?;
     let root_instructions = decode_instructions(&root_code.code).ok()?;
-    let class_owner = class.this_name()?;
+    let class_owner = class.this_name();
     let mut helper_call = None::<(usize, String, String, bool)>;
 
     for (index, instruction) in root_instructions.iter().enumerate() {
         let Some((owner, name, descriptor)) = compiled_item_member_ref(class, instruction) else {
             continue;
         };
-        if owner != class_owner || matches!(name.as_str(), "<init>" | "<clinit>") {
+        if !class_owner.as_deref().is_some_and(|class_name| class_name == owner)
+            || matches!(name.as_str(), "<init>" | "<clinit>") {
             continue;
         }
         if helper_call.is_some() {
