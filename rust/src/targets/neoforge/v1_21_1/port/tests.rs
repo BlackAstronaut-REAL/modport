@@ -3370,6 +3370,95 @@ mod projectile_impact_tests {
     }
 
     #[test]
+    fn scopes_compiled_projectile_area_effects_to_each_constructor() {
+        use crate::bytecode::{ClassFile, CodeAttribute, ConstantPoolEntry, MemberInfo};
+
+        let mut pool = vec![None; 24];
+        pool[1] = Some(ConstantPoolEntry::Utf8("test/EntityCompiledAreaPotion".into()));
+        pool[2] = Some(ConstantPoolEntry::Class { name_index: 1 });
+        pool[3] = Some(ConstantPoolEntry::Utf8("net/minecraft/potion/PotionInit".into()));
+        pool[4] = Some(ConstantPoolEntry::Class { name_index: 3 });
+        pool[5] = Some(ConstantPoolEntry::Utf8("UNLEASHING".into()));
+        pool[6] = Some(ConstantPoolEntry::Utf8("Lnet/minecraft/potion/Potion;".into()));
+        pool[7] = Some(ConstantPoolEntry::NameAndType { name_index: 5, descriptor_index: 6 });
+        pool[8] = Some(ConstantPoolEntry::Fieldref { class_index: 4, name_and_type_index: 7 });
+        pool[9] = Some(ConstantPoolEntry::Utf8("net/minecraft/potion/PotionEffect".into()));
+        pool[10] = Some(ConstantPoolEntry::Class { name_index: 9 });
+        pool[11] = Some(ConstantPoolEntry::Utf8("<init>".into()));
+        pool[12] = Some(ConstantPoolEntry::Utf8("(Lnet/minecraft/potion/Potion;II)V".into()));
+        pool[13] = Some(ConstantPoolEntry::NameAndType { name_index: 11, descriptor_index: 12 });
+        pool[14] = Some(ConstantPoolEntry::Methodref { class_index: 10, name_and_type_index: 13 });
+        pool[15] = Some(ConstantPoolEntry::Utf8("net/minecraft/entity/EntityLivingBase".into()));
+        pool[16] = Some(ConstantPoolEntry::Class { name_index: 15 });
+        pool[17] = Some(ConstantPoolEntry::Utf8("addPotionEffect".into()));
+        pool[18] = Some(ConstantPoolEntry::Utf8("(Lnet/minecraft/potion/PotionEffect;)V".into()));
+        pool[19] = Some(ConstantPoolEntry::NameAndType { name_index: 17, descriptor_index: 18 });
+        pool[20] = Some(ConstantPoolEntry::Methodref { class_index: 16, name_and_type_index: 19 });
+        pool[21] = Some(ConstantPoolEntry::Utf8("PHASED".into()));
+        pool[22] = Some(ConstantPoolEntry::NameAndType { name_index: 21, descriptor_index: 6 });
+        pool[23] = Some(ConstantPoolEntry::Fieldref { class_index: 4, name_and_type_index: 22 });
+
+        let code = vec![
+            0x2b,                         // aload_1: target
+            0xbb, 0x00, 0x0a,             // new PotionEffect
+            0x59,                         // dup
+            0xb2, 0x00, 0x08,             // getstatic PotionInit.UNLEASHING
+            0x11, 0x00, 0xc8,             // sipush 200
+            0x05,                         // iconst_2
+            0xb7, 0x00, 0x0e,             // invokespecial PotionEffect.<init>
+            0xb6, 0x00, 0x14,             // invokevirtual addPotionEffect
+            0x2b,                         // aload_1: target
+            0xbb, 0x00, 0x0a,             // new PotionEffect
+            0x59,                         // dup
+            0xb2, 0x00, 0x17,             // getstatic PotionInit.PHASED
+            0x10, 0x50,                   // bipush 80
+            0x03,                         // iconst_0
+            0xb7, 0x00, 0x0e,             // invokespecial PotionEffect.<init>
+            0xb6, 0x00, 0x14,             // invokevirtual addPotionEffect
+            0x2b,                         // aload_1: target
+            0xbb, 0x00, 0x0a,             // new PotionEffect with no PotionInit field
+            0x59,                         // dup
+            0x01,                         // aconst_null potion argument
+            0x10, 0x5a,                   // bipush 90
+            0x04,                         // iconst_1
+            0xb7, 0x00, 0x0e,             // invokespecial PotionEffect.<init>
+            0xb6, 0x00, 0x14,             // invokevirtual addPotionEffect
+            0xb1,                         // return
+        ];
+        let class = ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 1,
+            this_class: 2,
+            super_class: 0,
+            interfaces: Vec::new(),
+            constant_pool: pool,
+            fields: Vec::new(),
+            methods: vec![MemberInfo {
+                name: "func_70184_a".to_owned(),
+                descriptor: "(Lnet/minecraft/entity/EntityLivingBase;)V".to_owned(),
+                code: Some(CodeAttribute { code, ..CodeAttribute::default() }),
+                ..MemberInfo::default()
+            }],
+            attributes: Vec::new(),
+            bootstrap_methods: Vec::new(),
+        };
+        let effects = std::collections::BTreeMap::from([
+            ("UNLEASHING".to_owned(), "lis:unleashing".to_owned()),
+            ("PHASED".to_owned(), "lis:phased".to_owned()),
+        ]);
+        let profile = compiled_projectile_impact_profile_with_effects(&class, &effects)
+            .expect("compiled area-potion projectile profile should be recovered");
+        assert_eq!(profile.area_effects.len(), 2);
+        assert_eq!(profile.area_effects[0].effect_registry_name, "lis:unleashing");
+        assert_eq!(profile.area_effects[0].duration_ticks, 200);
+        assert_eq!(profile.area_effects[0].amplifier, 2);
+        assert_eq!(profile.area_effects[1].effect_registry_name, "lis:phased");
+        assert_eq!(profile.area_effects[1].duration_ticks, 80);
+        assert_eq!(profile.area_effects[1].amplifier, 0);
+    }
+
+    #[test]
     fn recovers_compiled_four_color_lost_infinity_bomb_and_knife_impacts() {
         let fixture_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/lost-infinity-1.12.2/xol/lostinfinity/projectile/entity");

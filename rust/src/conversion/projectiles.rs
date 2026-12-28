@@ -2689,8 +2689,22 @@ fn compiled_projectile_area_effects(
             }) {
                 continue;
             }
-            let start = index.saturating_sub(16);
-            let field = instructions[start..index].iter().rev()
+            let constructor_type = owner.rsplit('/').next().unwrap_or(&owner);
+            let Some(constructor_start) = instructions[..index].iter().enumerate().rev()
+                .find_map(|(candidate_index, candidate)| {
+                    if candidate.opcode != 0xbb || candidate.operands.len() < 2 {
+                        return None;
+                    }
+                    let cp_index = u16::from_be_bytes([candidate.operands[0], candidate.operands[1]]);
+                    class.class_name(cp_index).and_then(|name| {
+                        (name.rsplit('/').next() == Some(constructor_type))
+                            .then_some(candidate_index)
+                    })
+                }) else {
+                    continue;
+                };
+            let constructor_instructions = &instructions[constructor_start + 1..index];
+            let field = constructor_instructions.iter().rev()
                 .filter_map(|candidate| compiled_instruction_member(class, candidate))
                 .find(|(field_owner, _, _)| {
                     field_owner.rsplit('/').next().is_some_and(|simple| {
@@ -2702,7 +2716,7 @@ fn compiled_projectile_area_effects(
                 continue;
             };
             if !descriptor.contains("II") { continue; }
-            let values = instructions[start..index].iter()
+            let values = constructor_instructions.iter()
                 .filter_map(|candidate| compiled_instruction_integer(class, candidate))
                 .filter(|value| (0..=72_000).contains(value))
                 .map(|value| value as f64)
