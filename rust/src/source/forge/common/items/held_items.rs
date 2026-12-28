@@ -1803,7 +1803,7 @@ fn source_stack_consume_count(body: &str) -> Option<u32> {
     // alternate paths. Sum multiple operations only when the source is
     // straight-line; preserve the old one-operation behavior under guards.
     let control_flow = Regex::new(
-        r"(?is)\\b(?:if|else|for|while|switch|try|catch)\\b|&&|\\|\\|"
+        r"(?is)\b(?:if|else|for|while|switch|try|catch)\b|&&|\|\|"
     ).ok()?;
     if operation_count > 1 && control_flow.is_match(body) {
         return None;
@@ -8832,7 +8832,7 @@ mod tests {
         assert_eq!(compiled_stack_consume_count(&class, &[repeated]), Some(2));
 
         let branchy = decode_instructions(&[
-            0x03, 0x99, 0x00, 0x0c,
+            0x03, 0x99, 0x00, 0x0d,
             0x2b, 0x04, 0xb6, 0x00, 0x06,
             0x2b, 0x04, 0xb6, 0x00, 0x06,
             0xb1,
