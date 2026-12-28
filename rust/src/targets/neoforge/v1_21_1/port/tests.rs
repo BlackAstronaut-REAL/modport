@@ -299,6 +299,7 @@ mod tests {
                 excluded_entity_class: None,
                 selection_patterns: Vec::new(),
                 zero_gravity: false,
+                homing_behavior: None,
                 split_behavior: Some(ProjectileSplitProfile {
                     delay_ticks: 15,
                     child_count: 12,
@@ -358,6 +359,7 @@ mod tests {
                 excluded_entity_class: None,
                 selection_patterns: Vec::new(),
                 zero_gravity: false,
+                homing_behavior: None,
                 split_behavior: None,
             }),
         };
@@ -3813,6 +3815,7 @@ mod projectile_impact_tests {
         excluded_entity_class: None,
         selection_patterns: Vec::new(),
         zero_gravity: false,
+                homing_behavior: None,
         split_behavior: None,
     }),
         };
@@ -3865,6 +3868,7 @@ mod projectile_impact_tests {
                 excluded_entity_class: None,
                 selection_patterns: Vec::new(),
                 zero_gravity: false,
+                homing_behavior: None,
                 split_behavior: None,
             }),
         };
@@ -3922,6 +3926,7 @@ mod projectile_impact_tests {
         excluded_entity_class: None,
         selection_patterns: Vec::new(),
         zero_gravity: false,
+                homing_behavior: None,
         split_behavior: None,
     };
         let projectile = ProjectileRecord {
@@ -4322,6 +4327,7 @@ mod projectile_launcher_profile_tests {
             excluded_entity_class: None,
             selection_patterns: Vec::new(),
             zero_gravity: true,
+                homing_behavior: None,
             split_behavior: None,
         };
         let mk2 = ProjectileRecord {
