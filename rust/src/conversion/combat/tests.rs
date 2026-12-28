@@ -4137,7 +4137,8 @@ mod hotbar_death_save_regression_tests {
         assert!(java.contains("PlayerLifeEvents.handleLifeVesselMaxHealthHit(player, attacker, amount)"));
         let vessel_hook = java.find("PlayerLifeEvents.handleLifeVesselMaxHealthHit(player, attacker, amount)").unwrap();
         let generic_hit_hook = java.find("LegacyMaxAttackCallbacks.onMaxHealthHit(player, attacker, amount)").unwrap();
-        assert!(vessel_hook < generic_hit_hook);
+        assert!(generic_hit_hook < vessel_hook);
+        assert!(java.contains("result.markMissed();"));
         assert!(!java.contains("PlayerLifeEvents.chargeLifeVessel"));
     }
 
