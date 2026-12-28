@@ -122,6 +122,7 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.level.Level;
@@ -132,7 +133,6 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
 import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
-import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
 import net.neoforged.neoforge.event.entity.player.ItemTooltipEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
@@ -396,15 +396,20 @@ public final class PlayerLifeEvents {{
         return true;
     }}
 
-    private static boolean bindLifeVessel(Player owner, Player target, ItemStack vessel) {{
-        if (owner == target || owner.level().isClientSide || !isLifeVessel(vessel)) return false;
+    /** Exact legacy onLeftClickEntity callback; true cancels the ordinary melee attack. */
+    public static boolean bindLifeVessel(Player owner, Entity targetEntity, ItemStack vessel) {{
+        if (!(targetEntity instanceof Player target) || owner == target || !isLifeVessel(vessel)) return false;
         CompoundTag data = ensureVesselData(vessel);
         if (vesselCharge(data) != 100.0F) {{
-            owner.displayClientMessage(Component.literal("You do not have enough charge to perform this action."), true);
+            if (owner.level().isClientSide) {{
+                owner.displayClientMessage(Component.literal("You do not have enough charge to perform this action."), true);
+            }}
             return false;
         }}
         if (data.hasUUID("target")) {{
-            owner.displayClientMessage(Component.literal("You already have a victim bound to you."), true);
+            if (owner.level().isClientSide) {{
+                owner.displayClientMessage(Component.literal("You already have a victim bound to you."), true);
+            }}
             return false;
         }}
 
@@ -412,11 +417,12 @@ public final class PlayerLifeEvents {{
         data.putString("targetName", target.getDisplayName().getString());
         data.putFloat("charge", 0.0F);
         saveVesselData(vessel, data);
+
         playLifeVesselSound(owner, "lifevessel_bind", SoundSource.MASTER, 3.0F, 1.0F);
         owner.playSound(SoundEvents.EXPERIENCE_ORB_PICKUP, 1.0F, 1.0F);
         target.playSound(SoundEvents.EXPERIENCE_ORB_PICKUP, 1.0F, 1.0F);
+        DustParticleOptions red = new DustParticleOptions(new Vector3f(1.0F, 0.0F, 0.0F), 1.0F);
         if (owner.level() instanceof ServerLevel level) {{
-            DustParticleOptions red = new DustParticleOptions(new Vector3f(1.0F, 0.0F, 0.0F), 1.0F);
             for (Player bound : List.of(owner, target)) {{
                 for (int degree = 0; degree < 360; degree++) {{
                     double angle = Math.toRadians(degree);
@@ -424,9 +430,19 @@ public final class PlayerLifeEvents {{
                         bound.getZ() + Math.sin(angle), 1, 0.0D, 0.0D, 0.0D, 0.0D);
                 }}
             }}
+            target.displayClientMessage(Component.literal(
+                "Your soul has been bound to " + owner.getDisplayName().getString() + "."), true);
+        }} else if (owner.level().isClientSide) {{
+            for (Player bound : List.of(owner, target)) {{
+                for (int degree = 0; degree < 360; degree++) {{
+                    double angle = Math.toRadians(degree);
+                    owner.level().addParticle(red, bound.getX() + Math.cos(angle), bound.getY() + 1.0D,
+                        bound.getZ() + Math.sin(angle), 0.0D, 0.0D, 0.0D);
+                }}
+            }}
+            owner.displayClientMessage(Component.literal(
+                target.getDisplayName().getString() + " has been bound to this vessel."), true);
         }}
-        owner.displayClientMessage(Component.literal(target.getDisplayName().getString() + " has been bound to this vessel."), true);
-        target.displayClientMessage(Component.literal("Your soul has been bound to " + owner.getDisplayName().getString() + "."), true);
         return true;
     }}
 
@@ -453,15 +469,6 @@ public final class PlayerLifeEvents {{
                 event.setCanceled(true);
             }}
         }}
-    }}
-
-    @SubscribeEvent
-    public static void onAttackEntity(AttackEntityEvent event) {{
-        Player player = event.getEntity();
-        ItemStack vessel = player.getMainHandItem();
-        if (player.level().isClientSide || !isLifeVessel(vessel)
-            || !(event.getTarget() instanceof Player target)) return;
-        if (bindLifeVessel(player, target, vessel)) event.setCanceled(true);
     }}
 
     @SubscribeEvent
@@ -503,6 +510,106 @@ public final class PlayerLifeEvents {{
 "#)
 }
 
+fn write_life_vessel_item_override(
+    output_root: &Path,
+    package: &str,
+    registry_name: &str,
+) -> anyhow::Result<Vec<String>> {
+    let package_path = package.replace('.', "/");
+    let registry_path = registry_name.rsplit(':').next().unwrap_or(registry_name);
+    let registry_file = output_root.join("src/main/java").join(&package_path).join("registry/ModItems.java");
+    let mut registry_source = fs::read_to_string(&registry_file)
+        .with_context(|| format!("reading {}", registry_file.display()))?;
+
+    let line_start = registry_source
+        .match_indices('\n')
+        .map(|(index, _)| index + 1)
+        .chain(std::iter::once(0))
+        .filter(|start| *start < registry_source.len())
+        .find(|start| {
+            let end = registry_source[*start..].find('\n').map(|offset| *start + offset).unwrap_or(registry_source.len());
+            let line = &registry_source[*start..end];
+            line.contains(&format!("register(\"{registry_path}\""))
+                || line.contains(&format!("registerSimpleItem(\"{registry_path}\""))
+        })
+        .context("Life Vessel was discovered but its ModItems registration was not emitted")?;
+    let line_end = registry_source[line_start..]
+        .find('\n')
+        .map(|offset| line_start + offset)
+        .unwrap_or(registry_source.len());
+    let line = registry_source[line_start..line_end].to_owned();
+    let item_class = "LifeVesselItem";
+    let qualified_class = format!("{package}.item.{item_class}");
+
+    let simple_prefix = format!("ITEMS.registerSimpleItem(\"{registry_path}\", ");
+    let register_prefix = format!("ITEMS.register(\"{registry_path}\", ");
+    let parent_class;
+    let replacement;
+    if let Some(prefix_index) = line.find(&simple_prefix) {
+        let properties_start = prefix_index + simple_prefix.len();
+        let properties = line[properties_start..]
+            .strip_suffix(");")
+            .context("could not parse Life Vessel simple-item properties")?
+            .trim();
+        parent_class = "Item".to_owned();
+        replacement = format!(
+            "{}ITEMS.register(\"{registry_path}\", () -> new {qualified_class}({properties}));",
+            &line[..prefix_index]
+        );
+    } else if let Some(prefix_index) = line.find(&register_prefix) {
+        let supplier_marker = "() -> new ";
+        let supplier_start = line[prefix_index + register_prefix.len()..]
+            .find(supplier_marker)
+            .map(|offset| prefix_index + register_prefix.len() + offset)
+            .context("Life Vessel registration does not use a supported item factory")?;
+        let class_start = supplier_start + supplier_marker.len();
+        let class_end = line[class_start..]
+            .find('(')
+            .map(|offset| class_start + offset)
+            .context("Life Vessel item factory has no constructor call")?;
+        parent_class = line[class_start..class_end].to_owned();
+        replacement = format!(
+            "{}{}{}{}",
+            &line[..class_start],
+            qualified_class,
+            &line[class_end..],
+            ""
+        );
+    } else {
+        anyhow::bail!("could not locate a supported Life Vessel ModItems registration");
+    }
+
+    registry_source.replace_range(line_start..line_end, &replacement);
+    fs::write(&registry_file, registry_source)?;
+
+    let item_root = output_root.join("src/main/java").join(&package_path).join("item");
+    fs::create_dir_all(&item_root)?;
+    let item_java = format!(r#"package {package}.item;
+
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import {package}.combat.PlayerLifeEvents;
+
+public final class {item_class} extends {parent_class} {{
+    public {item_class}(Item.Properties properties) {{
+        super(properties);
+    }}
+
+    @Override
+    public boolean onLeftClickEntity(ItemStack stack, Player player, Entity entity) {{
+        return PlayerLifeEvents.bindLifeVessel(player, entity, stack);
+    }}
+}}
+"#);
+    fs::write(item_root.join(format!("{item_class}.java")), item_java)?;
+    Ok(vec![
+        format!("src/main/java/{package_path}/item/{item_class}.java"),
+        format!("src/main/java/{package_path}/registry/ModItems.java"),
+    ])
+}
+
 pub fn write_player_life_events_java(
     output_root: &Path,
     package: &str,
@@ -516,6 +623,9 @@ pub fn write_player_life_events_java(
         generate_player_life_events_java(package, mod_id, plan),
     )?;
     let mut generated = vec![format!("src/main/java/{}/combat/PlayerLifeEvents.java", package.replace('.', "/"))];
+    if let Some(item_id) = plan.life_vessel_item.as_deref() {
+        generated.extend(write_life_vessel_item_override(output_root, package, item_id)?);
+    }
     if let Some(item_id) = plan.puppet_master_item.as_deref() {
         generated.extend(crate::targets::neoforge::v1_21_1::runtime::puppet_master::write_puppet_master_runtime_java(
             output_root, package, mod_id, item_id,
@@ -576,6 +686,9 @@ mod tests {
         assert!(java.contains("player.getHealth() >= player.getMaxHealth()"));
         assert!(java.contains("You already have a victim bound to you."));
         assert!(java.contains("data.putUUID(\"target\", target.getUUID())"));
+        assert!(java.contains("public static boolean bindLifeVessel(Player owner, Entity targetEntity, ItemStack vessel)"));
+        assert!(!java.contains("AttackEntityEvent"));
+        assert!(!java.contains("onAttackEntity"));
         assert!(java.contains("ensureVesselData(ItemStack stack)"));
         assert!(java.contains("CompoundTag data = ensureVesselData(vessel)"));
         assert!(java.contains("CombatDamage.dealMaxHealthDamage(player, target, 10, 7.0F)"));
