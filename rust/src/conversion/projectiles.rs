@@ -1570,7 +1570,11 @@ pub(crate) fn projectile_launch_profile(registry_name: &str, source_text: &str) 
     let rejects_visible_bar = crate::parsing::regex_cache::cached_regex(
         r"(?is)if\s*\(\s*(?:this\s*\.\s*)?showDurabilityBar\s*\([^)]*\)\s*\)\s*(?:return|\{)"
     ).ok().is_some_and(|regex| regex.is_match(&body));
-    profile.requires_bar_hidden = checks_durability_bar && rejects_visible_bar;
+    let fires_only_when_bar_hidden = crate::parsing::regex_cache::cached_regex(
+        r"(?is)if\s*\(\s*!\s*(?:this\s*\.\s*)?showDurabilityBar\s*\([^{}]*\)\s*\)\s*\{"
+    ).ok().is_some_and(|regex| regex.is_match(&body));
+    profile.requires_bar_hidden = checks_durability_bar
+        && (rejects_visible_bar || fires_only_when_bar_hidden);
     profile.consume_one_on_use = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:func_190918_g|shrink)\s*\(\s*1\s*\)|\.stackSize\s*(?:--|-=\s*1)"
     ).ok().is_some_and(|regex| regex.is_match(&body));
