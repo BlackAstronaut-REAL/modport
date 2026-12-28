@@ -447,10 +447,8 @@ pub(crate) fn source_projectile_trail_profile(source_text: &str) -> Option<(Stri
     } else if loop_values.is_empty() {
         // A number of legacy projectiles emit exactly one randomized trail
         // particle per client tick without wrapping the spawn in a loop.
-        let spawn_calls = crate::parsing::regex_cache::cached_regex(
-            r"(?is)\b(?:func_175688_a|addParticle)\s*\("
-        ).ok()?.find_iter(&body).count();
-        if spawn_calls != 1 { return None; }
+        let matching_trail_calls = particle_spawn.find_iter(&body).count();
+        if matching_trail_calls != 1 { return None; }
         1
     } else {
         return None;
@@ -3551,8 +3549,9 @@ mod child_projectile_spawn_tests {
         assert!(regex::Regex::new(
             r"(?is)\b(?:func_175688_a|addParticle)\s*\(\s*(?:ParticleInit|ParticleTypes)\s*\.\s*LASER_FIZZLE\b"
         ).unwrap().is_match(&body), "particle spawn call was not found");
-        assert_eq!(regex::Regex::new(r"(?is)\b(?:func_175688_a|addParticle)\s*\(")
-            .unwrap().find_iter(&body).count(), 1, "expected one particle spawn call");
+        assert_eq!(regex::Regex::new(
+            r"(?is)\b(?:func_175688_a|addParticle)\s*\(\s*(?:ParticleInit|ParticleTypes)\s*\.\s*LASER_FIZZLE\b"
+        ).unwrap().find_iter(&body).count(), 1, "expected one LASER_FIZZLE spawn call");
 
         assert_eq!(
             source_projectile_trail_profile(source),
