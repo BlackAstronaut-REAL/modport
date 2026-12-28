@@ -724,11 +724,11 @@ fn expand_source_void_callback_helpers_inner(
         );
         stack.remove(name);
 
-        // Scope helper-local declarations to the original call site.
+        // Inline straight-line statements directly so an enclosing callback
+        // guard remains the sole control-flow wrapper. Local declarations or
+        // nested branches remain visible to the strict residue checks below.
         output.push_str(&body[cursor..full.start()]);
-        output.push_str("{\n");
         output.push_str(&expanded);
-        output.push_str("\n}");
         cursor = statement_end;
     }
     output.push_str(&body[cursor..]);
