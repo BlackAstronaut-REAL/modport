@@ -1086,12 +1086,20 @@ pub(super) fn generate_projectile_impact_methods(projectile: &ProjectileRecord) 
     let selection_patterns = profile.selection_patterns.iter()
         .map(|pattern| java_string_literal(pattern))
         .collect::<Vec<_>>().join(", ");
-    let area_effect_calls = profile.area_effects.iter().map(|effect| format!(
-        "            target.addEffect(new net.minecraft.world.effect.MobEffectInstance(\n                net.minecraft.core.registries.BuiltInRegistries.MOB_EFFECT.getHolderOrThrow(net.minecraft.resources.ResourceKey.create(net.minecraft.core.registries.Registries.MOB_EFFECT, net.minecraft.resources.ResourceLocation.parse({}))),\n                {}, {}));\n",
+    let generate_area_effect_call = |effect: &ProjectileAreaEffect, indent: &str| format!(
+        "{indent}target.addEffect(new net.minecraft.world.effect.MobEffectInstance(\n{indent}    net.minecraft.core.registries.BuiltInRegistries.MOB_EFFECT.getHolderOrThrow(net.minecraft.resources.ResourceKey.create(net.minecraft.core.registries.Registries.MOB_EFFECT, net.minecraft.resources.ResourceLocation.parse({}))),\n{indent}    {}, {}));\n",
         java_string_literal(&effect.effect_registry_name),
         effect.duration_ticks,
         effect.amplifier,
-    )).collect::<String>();
+    );
+    let area_effect_calls = profile.area_effects.iter()
+        .filter(|effect| !effect.on_successful_hit)
+        .map(|effect| generate_area_effect_call(effect, "            "))
+        .collect::<String>();
+    let successful_hit_area_effect_calls = profile.area_effects.iter()
+        .filter(|effect| effect.on_successful_hit)
+        .map(|effect| generate_area_effect_call(effect, "                    "))
+        .collect::<String>();
     let mut direct_hit_actions = String::new();
     if let Some(amount) = profile.direct_hit_damage.filter(|value| value.is_finite() && *value > 0.0) {
         direct_hit_actions.push_str(&format!(
@@ -1129,10 +1137,13 @@ pub(super) fn generate_projectile_impact_methods(projectile: &ProjectileRecord) 
         )
     }).collect::<Vec<_>>().join(",\n");
 
-    let has_success_actions = profile.boost_negative_effects_on_hit || profile.rules.iter().any(|rule| {
-        rule.consume_target_effect || rule.apply_target_effect_duration.is_some()
-    });
+    let has_success_actions = profile.boost_negative_effects_on_hit
+        || !successful_hit_area_effect_calls.is_empty()
+        || profile.rules.iter().any(|rule| {
+            rule.consume_target_effect || rule.apply_target_effect_duration.is_some()
+        });
     let mut success_actions = String::new();
+    success_actions.push_str(&successful_hit_area_effect_calls);
     if profile.rules.iter().any(|rule| rule.consume_target_effect) {
         success_actions.push_str("                    if (rule.consumeTargetEffect() && targetEffect != null) target.removeEffect(targetEffect);\n");
     }
