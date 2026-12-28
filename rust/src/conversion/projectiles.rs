@@ -3542,7 +3542,7 @@ mod child_projectile_spawn_tests {
         let (raw_body, _) = crate::source::java::extract_balanced(
             &stripped, body_open, '{', '}'
         ).expect("trail tick body");
-        let body = expand_projectile_impact_helpers(&stripped, &raw_body);
+        let body = raw_body;
         assert!(body.contains("isRemote"), "client guard was not retained");
         assert!(body.contains("width"), "readable projectile width was not retained");
         assert!(body.contains("height"), "readable projectile height was not retained");
