@@ -1696,7 +1696,8 @@ pub(super) fn generate_projectile_java(package: &str, projectile: &ProjectileRec
         .filter(|_| !projectile.is_arrow && !projectile.is_fireball)
         .and_then(|profile| profile.gravity.or_else(|| profile.zero_gravity.then_some(0.0)))
         .map(|gravity| {
-            let literal = crate::targets::neoforge::v1_21_1::runtime::java::java_float_literal(gravity);
+            let float_literal = crate::targets::neoforge::v1_21_1::runtime::java::java_float_literal(gravity);
+            let literal = float_literal.strip_suffix('F').unwrap_or(&float_literal);
             format!(
                 "    @Override\\n    protected double getDefaultGravity() {{ return {literal}D; }}\\n",
             )
