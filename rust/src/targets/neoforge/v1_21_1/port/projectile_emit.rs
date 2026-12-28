@@ -1905,7 +1905,7 @@ mod tests {
         assert!(generated.contains("childIndex < 12"));
         assert!(generated.contains("child.shoot(motion.x, motion.y, motion.z, 1.5F, 20F)"));
         assert!(generated.contains("this.discard();"));
-        assert!(generated.contains("ModEntities.FURY_SPLIT.get()"));
+        assert!(generated.contains("ModEntities.FURY_PROJECTILE.get()"));
     }
 
     #[test]
