@@ -2843,6 +2843,39 @@ fn compiled_projectile_chain_behavior(
     (true, exclusion)
 }
 
+/// Recognize compiled positive didSuccessfulHit() guards around an effect.
+/// Java emits invokeinterface/ifeq; the false branch skips the body while the
+/// effect constructor remains on the fall-through path.
+fn compiled_projectile_effect_inside_success_gate(
+    class: &crate::bytecode::ClassFile,
+    instructions: &[crate::bytecode::Instruction],
+    effect_offset: usize,
+) -> bool {
+    for (index, instruction) in instructions.iter().enumerate() {
+        let Some((_, name, descriptor)) = compiled_instruction_member(class, instruction) else {
+            continue;
+        };
+        if name != "didSuccessfulHit" || descriptor != "()Z" {
+            continue;
+        }
+        let Some(branch) = instructions.iter().skip(index + 1).take(3)
+            .find(|candidate| matches!(candidate.opcode, 0x99..=0x9a)) else {
+            continue;
+        };
+        // A positive if-body compiles as IFEQ skipping the body when false.
+        if branch.opcode != 0x99 {
+            continue;
+        }
+        let Some(branch_target) = compiled_projectile_branch_target(branch) else {
+            continue;
+        };
+        if branch_target > effect_offset && effect_offset > branch.offset {
+            return true;
+        }
+    }
+    false
+}
+
 fn compiled_projectile_area_effects(
     class: &crate::bytecode::ClassFile,
     bodies: &[Vec<crate::bytecode::Instruction>],
@@ -2893,13 +2926,17 @@ fn compiled_projectile_area_effects(
             let amplifier = values[values.len() - 1].round() as u32;
             let duration_ticks = values[values.len() - 2].round() as u32;
             if duration_ticks == 0 || duration_ticks > 72_000 || amplifier > 255 { continue; }
+            let on_successful_hit = compiled_projectile_effect_inside_success_gate(
+                class, instructions, instructions[constructor_start].offset
+            );
             if !effects.iter().any(|effect: &ProjectileAreaEffect| {
                 effect.effect_registry_name == registry_name
                     && effect.duration_ticks == duration_ticks && effect.amplifier == amplifier
+                    && effect.on_successful_hit == on_successful_hit
             }) {
                 effects.push(ProjectileAreaEffect {
                     effect_registry_name: registry_name, duration_ticks, amplifier,
-                    on_successful_hit: false,
+                    on_successful_hit,
                 });
             }
         }
@@ -3440,6 +3477,50 @@ mod child_projectile_spawn_tests {
 #[cfg(test)]
 mod sequential_projectile_chain_tests {
     use super::*;
+
+    #[test]
+    fn recognizes_compiled_successful_hit_gated_projectile_effects_only() {
+        use crate::bytecode::{ClassFile, ConstantPoolEntry, Instruction};
+
+        let mut pool = vec![None; 7];
+        pool[1] = Some(ConstantPoolEntry::Utf8("com/example/DamageResult".into()));
+        pool[2] = Some(ConstantPoolEntry::Class { name_index: 1 });
+        pool[3] = Some(ConstantPoolEntry::Utf8("didSuccessfulHit".into()));
+        pool[4] = Some(ConstantPoolEntry::Utf8("()Z".into()));
+        pool[5] = Some(ConstantPoolEntry::NameAndType { name_index: 3, descriptor_index: 4 });
+        pool[6] = Some(ConstantPoolEntry::Methodref { class_index: 2, name_and_type_index: 5 });
+        let class = ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 1,
+            this_class: 2,
+            super_class: 0,
+            interfaces: Vec::new(),
+            constant_pool: pool,
+            fields: Vec::new(),
+            methods: Vec::new(),
+            attributes: Vec::new(),
+            bootstrap_methods: Vec::new(),
+        };
+        let success_body = vec![
+            Instruction { opcode: 0xb9, offset: 0, operands: vec![0, 6, 1, 0] },
+            Instruction { opcode: 0x99, offset: 5, operands: vec![0, 10] },
+            Instruction { opcode: 0xbb, offset: 8, operands: vec![0, 2] },
+            Instruction { opcode: 0xb7, offset: 11, operands: vec![0, 6] },
+            Instruction { opcode: 0xb1, offset: 15, operands: Vec::new() },
+        ];
+        assert!(compiled_projectile_effect_inside_success_gate(&class, &success_body, 8));
+        assert!(!compiled_projectile_effect_inside_success_gate(&class, &success_body, 15));
+
+        let negative_branch = vec![
+            success_body[0].clone(),
+            Instruction { opcode: 0x9a, offset: 5, operands: vec![0, 10] },
+            success_body[2].clone(),
+            success_body[3].clone(),
+            success_body[4].clone(),
+        ];
+        assert!(!compiled_projectile_effect_inside_success_gate(&class, &negative_branch, 8));
+    }
 
     #[test]
     fn recovers_single_target_nearest_entity_homing_profile() {
