@@ -82,6 +82,20 @@ pub(crate) struct ProjectileAreaEffect {
 }
 
 #[derive(Debug, Clone)]
+pub(crate) struct ProjectileHomingProfile {
+    /// Half-width of the legacy axis-aligned nearest-target search cube.
+    pub(crate) search_radius: f32,
+    /// Steering acceleration applied to the difference between desired and current unit direction.
+    pub(crate) steering_speed: f32,
+    /// Do not acquire or steer toward a target until this many ticks have elapsed.
+    pub(crate) start_delay_ticks: u32,
+    /// Discard the projectile once its legacy age cutoff is exceeded.
+    pub(crate) flight_timeout_ticks: u32,
+    /// Aim above the target's feet by target height divided by this value.
+    pub(crate) target_height_divisor: f32,
+}
+
+#[derive(Debug, Clone)]
 pub(crate) struct ProjectileImpactProfile {
     pub(crate) area_radius: Option<f32>,
     pub(crate) area_effects: Vec<ProjectileAreaEffect>,
@@ -99,6 +113,7 @@ pub(crate) struct ProjectileImpactProfile {
     pub(crate) excluded_entity_class: Option<String>,
     pub(crate) selection_patterns: Vec<String>,
     pub(crate) zero_gravity: bool,
+    pub(crate) homing_behavior: Option<ProjectileHomingProfile>,
     pub(crate) split_behavior: Option<ProjectileSplitProfile>,
 }
 
@@ -732,6 +747,124 @@ fn source_projectile_child_spawns(
 }
 
 
+/// Recognize a single-target nearest-living-entity homing projectile.
+///
+/// This is distinct from sequential collection/chain projectiles. It requires
+/// an explicit target field, nearest-distance selection inside a bounded AABB,
+/// owner exclusion, normalized direction correction, a literal steering speed,
+/// and a bounded lifetime before producing a profile.
+fn source_projectile_homing_behavior(source: &str) -> Option<ProjectileHomingProfile> {
+    let target_field = Regex::new(
+        r"(?is)\b(?:EntityLivingBase|LivingEntity)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*null"
+    ).ok()?.captures(source)?.get(1)?.as_str().to_owned();
+    let speed = Regex::new(
+        r"(?is)\b(?:double|float)\s+speed\s*=\s*(?:\(\s*double\s*\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?"
+    ).ok()?.captures(source)?.get(1)?.as_str().parse::<f32>().ok()
+        .filter(|value| value.is_finite() && *value > 0.0 && *value <= 4.0)?;
+
+    let tick_method = Regex::new(r"(?is)\b(?:func_70071_h_|onUpdate|tick)\s*\(")
+        .ok()?.find(source)?;
+    let signature_open = tick_method.end().checked_sub(1)?;
+    let (_, signature_end) =
+        crate::source::java::extract_balanced(source, signature_open, '(', ')').ok()?;
+    let body_open = source[signature_end..].find('{')
+        .map(|offset| signature_end + offset)?;
+    let (tick_body, _) =
+        crate::source::java::extract_balanced(source, body_open, '{', '}').ok()?;
+
+    let target_reacquire = Regex::new(&format!(
+        r"(?is)\b{}\s*==\s*null\s*\|\|\s*(?:{}\s*\.\s*(?:field_70128_L|isDead)\b|!\s*{}\s*\.\s*(?:isAlive|isAdded)\s*\()",
+        regex::escape(&target_field),
+        regex::escape(&target_field),
+        regex::escape(&target_field),
+    )).ok()?.is_match(&tick_body);
+    let assigns_target = Regex::new(&format!(
+        r"(?is)\b{}\s*=\s*[A-Za-z_$][A-Za-z0-9_$]*\s*;",
+        regex::escape(&target_field)
+    )).ok()?.is_match(&tick_body);
+    let nearest_selection = tick_body.contains("minDist")
+        && Regex::new(r"(?is)\b(?:dist|distance)\s*<\s*minDist")
+            .ok()?.is_match(&tick_body);
+    let target_query = tick_body.contains("func_72872_a")
+        || tick_body.contains("getEntitiesOfClass")
+        || tick_body.contains("getEntitiesWithinAABB");
+    let owner_exclusion = (tick_body.contains("func_85052_h")
+        || tick_body.contains("getOwner")
+        || tick_body.contains("getThrower"))
+        && (tick_body.contains("getUniqueID")
+            || tick_body.contains("getUUID")
+            || tick_body.contains("== this.getOwner()")
+            || tick_body.contains("!= this.getOwner()"));
+    let normalized_steering = tick_body.contains("func_72432_b")
+        || tick_body.contains(".normalize()");
+    let current_motion_normalized = tick_body.contains("field_70159_w")
+        && tick_body.contains("field_70181_x")
+        && tick_body.contains("field_70179_y")
+        && (tick_body.contains("motionVec") || tick_body.contains("getDeltaMovement"));
+    let velocity_correction = tick_body.contains("diff.")
+        && (tick_body.contains("field_70159_w +=")
+            || tick_body.contains("setDeltaMovement")
+            || tick_body.contains("field_70181_x +="));
+    let target_height_offset = tick_body.contains("field_70131_O")
+        || tick_body.contains("getBbHeight")
+        || tick_body.contains("height");
+    if !target_reacquire || !assigns_target || !nearest_selection || !target_query
+        || !owner_exclusion || !normalized_steering || !current_motion_normalized
+        || !velocity_correction || !target_height_offset
+    {
+        return None;
+    }
+
+    let radius = Regex::new(
+        r"(?is)\b(?:homingRadius|searchRadius|targetRadius)\s*=\s*(?:\(\s*double\s*\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?"
+    ).ok()?.captures(source).and_then(|capture| capture.get(1))
+        .and_then(|value| value.as_str().parse::<f32>().ok())
+        .or_else(|| {
+            Regex::new(
+                r"(?is)func_177982_a\s*\(\s*-(\d+)\s*,\s*-(\d+)\s*,\s*-(\d+)\s*\).*?func_177982_a\s*\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)"
+            ).ok()?.captures(&tick_body).and_then(|capture| {
+                let negative = [1, 2, 3].map(|index| capture.get(index)
+                    .and_then(|value| value.as_str().parse::<f32>().ok()));
+                let positive = [4, 5, 6].map(|index| capture.get(index)
+                    .and_then(|value| value.as_str().parse::<f32>().ok()));
+                if negative.iter().flatten().all(|value| *value > 0.0)
+                    && negative == positive
+                {
+                    negative[0]
+                } else {
+                    None
+                }
+            })
+        })?
+        .filter(|value| value.is_finite() && *value > 0.0 && *value <= 128.0)?;
+
+    let start_delay_ticks = Regex::new(
+        r"(?is)(?:ticksExisted|field_70173_aa|tickCount)\s*>\s*(\d+)"
+    ).ok()?.captures(&tick_body).and_then(|capture| capture.get(1))
+        .and_then(|value| value.as_str().parse::<u32>().ok())
+        .filter(|value| *value <= 1200)?;
+    let flight_timeout_ticks = Regex::new(
+        r"(?is)(?:ticksExisted|field_70173_aa|tickCount)\s*>\s*(\d+)"
+    ).ok()?.captures_iter(&tick_body).filter_map(|capture| {
+        capture.get(1)?.as_str().parse::<u32>().ok()
+    }).filter(|value| *value > start_delay_ticks && *value <= 72_000)
+        .filter(|_| tick_body.contains("setDead") || tick_body.contains("discard") || tick_body.contains("func_70106_y"))
+        .max()?;
+    let target_height_divisor = Regex::new(
+        r"(?is)(?:field_70131_O|getBbHeight|height)\s*/\s*(?:\(\s*double\s*\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?"
+    ).ok()?.captures(&tick_body).and_then(|capture| capture.get(1))
+        .and_then(|value| value.as_str().parse::<f32>().ok())
+        .filter(|value| value.is_finite() && *value > 0.0 && *value <= 16.0)?;
+
+    Some(ProjectileHomingProfile {
+        search_radius: radius,
+        steering_speed: speed,
+        start_delay_ticks,
+        flight_timeout_ticks,
+        target_height_divisor,
+    })
+}
+
 /// Recognize a projectile that collects nearby living targets and homes them
 /// one at a time. This is intentionally stricter than ordinary area damage:
 /// the impact hook must populate a collection, while the tick hook indexes it,
@@ -1216,6 +1349,7 @@ pub(crate) fn projectile_impact_profile_with_effects(
     let block_impact_only = body.contains("Type.BLOCK") || body.contains(".BLOCK");
     let (sequential_chain, chain_exclusion) =
         source_projectile_chain_behavior(&source, &body, area_radius.is_some());
+    let homing_behavior = source_projectile_homing_behavior(&source);
     let accumulate_pierced_targets = (block_impact_only
         && source.contains("hitCreatures")
         && source.contains("func_72872_a")) || sequential_chain;
@@ -1242,6 +1376,7 @@ pub(crate) fn projectile_impact_profile_with_effects(
         excluded_entity_class,
         selection_patterns,
         zero_gravity,
+        homing_behavior,
         split_behavior,
     })
 }
@@ -2873,6 +3008,7 @@ pub(crate) fn compiled_projectile_impact_profile_with_effects(
         excluded_entity_class: chain_exclusion,
         selection_patterns: Vec::new(),
         zero_gravity: false,
+        homing_behavior: None,
         split_behavior,
     })
 }
@@ -3103,6 +3239,7 @@ pub(crate) fn recover_projectile_records(
                 excluded_entity_class: None,
                 selection_patterns: Vec::new(),
                 zero_gravity: false,
+                homing_behavior: None,
                 split_behavior: None,
             });
         }
@@ -3114,7 +3251,7 @@ pub(crate) fn recover_projectile_records(
                 boost_negative_effects_on_hit: false, return_behavior: None,
                 block_impact_only: false, accumulate_pierced_targets: false,
                 excluded_entity_class: None, selection_patterns: Vec::new(),
-                zero_gravity: false, split_behavior: None,
+                zero_gravity: false, homing_behavior: None, split_behavior: None,
             });
             profile.return_behavior = Some(return_profile);
         }
@@ -3126,7 +3263,7 @@ pub(crate) fn recover_projectile_records(
                 boost_negative_effects_on_hit: false, return_behavior: None,
                 block_impact_only: false, accumulate_pierced_targets: false,
                 excluded_entity_class: None, selection_patterns: Vec::new(),
-                zero_gravity: false, split_behavior: None,
+                zero_gravity: false, homing_behavior: None, split_behavior: None,
             });
             profile.child_spawns = child_spawns;
         }
