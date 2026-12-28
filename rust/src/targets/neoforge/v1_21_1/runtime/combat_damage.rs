@@ -536,6 +536,6 @@ mod tests {
         assert!(lis.contains("PlayerLifeEvents.onSuccessfulMaxHealthAttack(attacker, blightcystStoredBonus)"));
 
         let legacy = generate_combat_damage_java("com.example", "example");
-        assert!(legacy.contains("PlayerLifeEvents.chargeLifeVessel(target)"));
+        assert!(legacy.contains("PlayerLifeEvents.handleLifeVesselMaxHealthHit(player, attacker, amount)"));
     }
 }
