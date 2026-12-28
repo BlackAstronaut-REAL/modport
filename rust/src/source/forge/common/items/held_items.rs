@@ -5788,6 +5788,96 @@ mod tests {
     }
 
     #[test]
+    fn routes_compiled_entity_item_potion_effects_to_their_actual_receivers() {
+        use crate::bytecode::{ClassFile, CodeAttribute, ConstantPoolEntry, MemberInfo};
+
+        let mut pool = vec![None; 24];
+        pool[1] = Some(ConstantPoolEntry::Utf8("test/ItemCompiledEntityEffects".into()));
+        pool[2] = Some(ConstantPoolEntry::Class { name_index: 1 });
+        pool[3] = Some(ConstantPoolEntry::Utf8("net/minecraft/potion/PotionInit".into()));
+        pool[4] = Some(ConstantPoolEntry::Class { name_index: 3 });
+        pool[5] = Some(ConstantPoolEntry::Utf8("UNLEASHING".into()));
+        pool[6] = Some(ConstantPoolEntry::Utf8("Lnet/minecraft/potion/Potion;".into()));
+        pool[7] = Some(ConstantPoolEntry::NameAndType { name_index: 5, descriptor_index: 6 });
+        pool[8] = Some(ConstantPoolEntry::Fieldref { class_index: 4, name_and_type_index: 7 });
+        pool[9] = Some(ConstantPoolEntry::Utf8("net/minecraft/potion/PotionEffect".into()));
+        pool[10] = Some(ConstantPoolEntry::Class { name_index: 9 });
+        pool[11] = Some(ConstantPoolEntry::Utf8("<init>".into()));
+        pool[12] = Some(ConstantPoolEntry::Utf8("(Lnet/minecraft/potion/Potion;II)V".into()));
+        pool[13] = Some(ConstantPoolEntry::NameAndType { name_index: 11, descriptor_index: 12 });
+        pool[14] = Some(ConstantPoolEntry::Methodref { class_index: 10, name_and_type_index: 13 });
+        pool[15] = Some(ConstantPoolEntry::Utf8("net/minecraft/entity/EntityLivingBase".into()));
+        pool[16] = Some(ConstantPoolEntry::Class { name_index: 15 });
+        pool[17] = Some(ConstantPoolEntry::Utf8("addPotionEffect".into()));
+        pool[18] = Some(ConstantPoolEntry::Utf8("(Lnet/minecraft/potion/PotionEffect;)V".into()));
+        pool[19] = Some(ConstantPoolEntry::NameAndType { name_index: 17, descriptor_index: 18 });
+        pool[20] = Some(ConstantPoolEntry::Methodref { class_index: 16, name_and_type_index: 19 });
+        pool[21] = Some(ConstantPoolEntry::Utf8("PHASED".into()));
+        pool[22] = Some(ConstantPoolEntry::NameAndType { name_index: 21, descriptor_index: 6 });
+        pool[23] = Some(ConstantPoolEntry::Fieldref { class_index: 4, name_and_type_index: 22 });
+
+        let method = MemberInfo {
+            name: "itemInteractionForEntity".to_owned(),
+            descriptor: "(Lnet/minecraft/item/ItemStack;Lnet/minecraft/entity/player/EntityPlayer;Lnet/minecraft/entity/EntityLivingBase;Lnet/minecraft/util/EnumHand;)Z".to_owned(),
+            code: Some(CodeAttribute {
+                code: vec![
+                    0x2d,                         // aload_3: target receiver
+                    0xbb, 0x00, 0x0a,             // new PotionEffect
+                    0x59,                         // dup
+                    0xb2, 0x00, 0x08,             // getstatic PotionInit.UNLEASHING
+                    0x11, 0x00, 0xc8,             // sipush 200
+                    0x05,                         // iconst_2
+                    0xb7, 0x00, 0x0e,             // invokespecial PotionEffect.<init>
+                    0xb6, 0x00, 0x14,             // invokevirtual addPotionEffect
+                    0x2c,                         // aload_2: player receiver
+                    0xbb, 0x00, 0x0a,             // new PotionEffect
+                    0x59,                         // dup
+                    0xb2, 0x00, 0x17,             // getstatic PotionInit.PHASED
+                    0x10, 0x50,                   // bipush 80
+                    0x03,                         // iconst_0
+                    0xb7, 0x00, 0x0e,             // invokespecial PotionEffect.<init>
+                    0xb6, 0x00, 0x14,             // invokevirtual addPotionEffect
+                    0x04,                         // iconst_1
+                    0xac,                         // ireturn true
+                ],
+                ..CodeAttribute::default()
+            }),
+            ..MemberInfo::default()
+        };
+        let class = ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 1,
+            this_class: 2,
+            super_class: 0,
+            interfaces: Vec::new(),
+            constant_pool: pool,
+            fields: Vec::new(),
+            methods: vec![method],
+            attributes: Vec::new(),
+            bootstrap_methods: Vec::new(),
+        };
+        let effect_fields = BTreeSet::from(["UNLEASHING".to_owned(), "PHASED".to_owned()]);
+        let plan = compiled_held_plan(
+            &class, "compiled_entity_effects", "ItemCompiledEntityEffects", &effect_fields
+        ).expect("compiled entity-use potion applications should be recovered");
+        let interaction = plan.entity_interaction.as_ref().unwrap();
+        assert!(interaction.succeeds);
+        assert_eq!(interaction.target_effects.len(), 1);
+        assert_eq!(interaction.target_effects[0].effect_field, "UNLEASHING");
+        assert_eq!(interaction.target_effects[0].duration_ticks, 200);
+        assert_eq!(interaction.player_effects.len(), 1);
+        assert_eq!(interaction.player_effects[0].effect_field, "PHASED");
+        assert_eq!(interaction.player_effects[0].duration_ticks, 80);
+        let generated = generate_held_item_java(
+            "com.example", "HeldCompiledEntityEffects", &plan, &[]
+        );
+        assert!(generated.contains("target.addEffect(new MobEffectInstance(ModEffects.EFFECT_UNLEASHING, 200, 2))"));
+        assert!(generated.contains("player.addEffect(new MobEffectInstance(ModEffects.EFFECT_PHASED, 80, 0))"));
+        assert!(generated.contains("return InteractionResult.SUCCESS;"));
+    }
+
+    #[test]
     fn recovers_compiled_constant_can_continue_using_predicates() {
         use crate::bytecode::{ClassFile, MemberInfo, CodeAttribute};
 
