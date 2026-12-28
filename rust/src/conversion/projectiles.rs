@@ -384,7 +384,7 @@ pub(crate) fn source_projectile_trail_profile(source_text: &str) -> Option<(Stri
     }
     let source = crate::source::java::strip_java_comments(source_text);
     let tick = crate::parsing::regex_cache::cached_regex(
-        r"(?is)\b(?:func_70071_h_|tick)\s*\("
+        r"(?is)\b(?:func_70071_h_|onUpdate|tick)\s*\("
     ).ok()?.find(&source)?;
     let signature_open = tick.end().checked_sub(1)?;
     let (_, signature_end) = crate::source::java::extract_balanced(
