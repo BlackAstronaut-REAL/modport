@@ -153,6 +153,15 @@ public final class CombatDamage {{
         return dealTrueDamage(attacker, target, amount, List.of());
     }}
 
+    /** IMaxAttack's internal Life Vessel redirect does not replay generic held/hotbar hit callbacks. */
+    public static DamageResult dealTrueDamageWithoutHitReactions(Entity attacker, LivingEntity target, float amount) {{
+        List<String> damageClasses = List.of();
+        return dealTrueDamage(
+            new DamageResult(attacker, target, amount, damageClasses),
+            attacker, target, amount, damageClasses, true
+        );
+    }}
+
     public static DamageResult dealTrueDamage(
         Entity attacker, LivingEntity target, float amount, Collection<String> damageClasses
     ) {{
@@ -536,6 +545,7 @@ mod tests {
         let lis = generate_combat_damage_java_with_player_life("com.example", "example", true);
         assert!(lis.contains("PlayerLifeEvents.applyMaxHealthMitigation(target, amount)"));
         assert!(lis.contains("PlayerLifeEvents.onSuccessfulMaxHealthAttack(attacker, blightcystStoredBonus)"));
+        assert!(lis.contains("dealTrueDamageWithoutHitReactions"));
 
         let legacy = generate_combat_damage_java("com.example", "example");
         assert!(legacy.contains("PlayerLifeEvents.handleLifeVesselMaxHealthHit(player, attacker, amount)"));

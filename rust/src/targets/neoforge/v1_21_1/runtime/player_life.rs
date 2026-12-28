@@ -72,7 +72,7 @@ pub fn generate_player_life_events_java(
                     owner.level().playSound(null, owner.blockPosition(), SoundEvents.PLAYER_DEATH,
                         SoundSource.MASTER, 1.0F, 1.0F);
                 }
-                CombatDamage.dealTrueDamage(owner, victim, effectiveDamage);
+                CombatDamage.dealTrueDamageWithoutHitReactions(owner, victim, effectiveDamage);
                 return true;
             }
             return false;
@@ -552,7 +552,7 @@ mod tests {
         assert!(java.contains("You already have a victim bound to you."));
         assert!(java.contains("data.putUUID(\"target\", target.getUUID())"));
         assert!(java.contains("CombatDamage.dealMaxHealthDamage(player, target, 10, 7.0F)"));
-        assert!(java.contains("CombatDamage.dealTrueDamage(owner, victim, effectiveDamage)"));
+        assert!(java.contains("CombatDamage.dealTrueDamageWithoutHitReactions(owner, victim, effectiveDamage)"));
         assert!(java.contains("onLifeVesselTooltip(ItemTooltipEvent event)"));
         assert!(java.contains("DustParticleOptions"));
         assert!(java.contains("event.setCanceled(true)"));
