@@ -1803,7 +1803,7 @@ fn source_stack_consume_count(body: &str) -> Option<u32> {
     // alternate paths. Sum multiple operations only when the source is
     // straight-line; preserve the old one-operation behavior under guards.
     let control_flow = Regex::new(
-        r"(?is)\b(?:if|else|for|while|switch|try|catch)\b|&&|\|\|"
+        r"(?is)\b(?:if|else|for|while|switch|try|catch)\b|&&|\|\||\?"
     ).ok()?;
     if operation_count > 1 && control_flow.is_match(body) {
         return None;
@@ -9376,6 +9376,10 @@ mod tests {
         assert_eq!(source_stack_consume_count("stack.shrink(2); stack.stackSize -= 3;"), Some(5));
         assert_eq!(
             source_stack_consume_count("if (ready) { stack.shrink(1); stack.shrink(1); }"),
+            None
+        );
+        assert_eq!(
+            source_stack_consume_count("ready ? stack.shrink(1) : stack.shrink(2)"),
             None
         );
     }
