@@ -1616,7 +1616,9 @@ pub(crate) fn projectile_launch_profile(registry_name: &str, source_text: &str) 
     let loop_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bfor\s*\(\s*(?:int|var)\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*0\s*;\s*[A-Za-z_$][A-Za-z0-9_$]*\s*<\s*(\d+)"
     ).ok();
-    if let (Some(heading_pattern), Some(loop_pattern)) = (heading_pattern, loop_pattern) {
+    if let (Some(heading_pattern), Some(loop_pattern)) =
+        (heading_pattern.as_ref(), loop_pattern.as_ref())
+    {
         // Only count a loop as a volley when that loop itself contains the
         // projectile heading call. Unrelated use-method loops must not turn a
         // single launch into an accidental multi-shot.
@@ -1641,7 +1643,7 @@ pub(crate) fn projectile_launch_profile(registry_name: &str, source_text: &str) 
         }
     }
 
-    if let Some(heading) = heading_pattern.and_then(|regex| regex.find(&body)) {
+    if let Some(heading) = heading_pattern.as_ref().and_then(|regex| regex.find(&body)) {
         if let Some(open) = heading.end().checked_sub(1) {
             if let Ok((arguments, _)) = crate::source::java::extract_balanced(
                 &body, open, '(', ')'
