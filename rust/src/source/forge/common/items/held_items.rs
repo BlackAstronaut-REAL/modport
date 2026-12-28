@@ -178,6 +178,8 @@ pub struct LegacyEntityInteractionPlan {
 #[derive(Debug, Clone, Serialize)]
 pub struct LegacyItemBlockPlacement {
     pub block_registry_name: String,
+    /// True when the legacy behavior belongs before normal block activation.
+    pub before_block_use: bool,
     /// Literal legacy result returned after a successful placement.
     pub success_result: String,
     pub place_adjacent_to_clicked_face: bool,
@@ -1642,8 +1644,16 @@ fn source_item_block_placement(
     if blocks.is_empty() { return None; }
     let source = crate::source::java::strip_java_comments(source);
     let calls = Regex::new(r"(?is)\b(?:setBlockState|func_180501_a)\s*\(").ok()?;
-    let body = ["onItemUseFirst", "onItemUse"].iter()
-        .find_map(|name| expanded_method_body(&source, &[*name]).filter(|body| calls.is_match(body)))?;
+    let first_body = expanded_method_body(&source, &["onItemUseFirst"])
+        .filter(|body| calls.is_match(body));
+    let normal_body = expanded_method_body(&source, &["onItemUse"])
+        .filter(|body| calls.is_match(body));
+    let (body, before_block_use) = match (first_body, normal_body) {
+        (Some(_), Some(_)) => return None,
+        (Some(body), None) => (body, true),
+        (None, Some(body)) => (body, false),
+        (None, None) => return None,
+    };
     let state_ref = Regex::new(
         r"(?is)\b(?:BlockInit|BlocksInit)\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)"
     ).ok()?;
@@ -1706,6 +1716,7 @@ fn source_item_block_placement(
         if unsupported_condition { continue; }
         return Some(LegacyItemBlockPlacement {
             block_registry_name: block.registry_name.clone(),
+            before_block_use,
             success_result: success_result.clone(),
             place_adjacent_to_clicked_face,
             require_air,
@@ -2466,10 +2477,26 @@ fn compiled_item_block_placement(
     class: &ClassFile,
     blocks: &[crate::source::forge::common::blocks::source::BlockSource],
 ) -> Option<LegacyItemBlockPlacement> {
-    let bodies = compiled_item_method_call_graph(class, &[
-        "onItemUseFirst", "func_179221_a", "onItemUse", "func_180614_a"
-    ]);
-    if bodies.is_empty() { return None; }
+    let first_bodies = compiled_item_method_call_graph(
+        class, &["onItemUseFirst", "func_179221_a"]
+    );
+    let normal_bodies = compiled_item_method_call_graph(
+        class, &["onItemUse", "func_180614_a"]
+    );
+    let contains_placement = |bodies: &[Vec<Instruction>]| {
+        bodies.iter().flatten().any(|instruction| {
+            compiled_item_member_ref(class, instruction)
+                .is_some_and(|(_, name, _)| matches!(name.as_str(), "setBlockState" | "func_180501_a"))
+        })
+    };
+    let first_has_placement = contains_placement(&first_bodies);
+    let normal_has_placement = contains_placement(&normal_bodies);
+    let (bodies, before_block_use) = match (first_has_placement, normal_has_placement) {
+        (true, true) => return None,
+        (true, false) => (first_bodies, true),
+        (false, true) => (normal_bodies, false),
+        (false, false) => return None,
+    };
 
     let mut set_block_state = false;
     let mut block = None;
@@ -2527,6 +2554,7 @@ fn compiled_item_block_placement(
     let consume_count = compiled_stack_consume_count(class, &bodies).unwrap_or(1);
     Some(LegacyItemBlockPlacement {
         block_registry_name: block?,
+        before_block_use,
         success_result,
         place_adjacent_to_clicked_face: adjacent,
         require_air,
@@ -4355,18 +4383,28 @@ pub fn generate_held_item_java_with_projectile(
             )
         } else { String::new() };
         let success_result = format!("InteractionResult.{}", placement.success_result);
+        let callback_method = if placement.before_block_use {
+            "public InteractionResult onItemUseFirst(ItemStack stack, UseOnContext context)"
+        } else {
+            "public InteractionResult useOn(UseOnContext context)"
+        };
+        let stack_binding = if placement.before_block_use {
+            ""
+        } else {
+            "ItemStack stack = context.getItemInHand();\n"
+        };
         format!(r#"
     @Override
-    public InteractionResult useOn(UseOnContext context) {{
+    {callback_method} {{
         Level level = context.getLevel();
         if (level.isClientSide()) return InteractionResult.SUCCESS;
         Player player = context.getPlayer();
-        ItemStack stack = context.getItemInHand();
-        BlockPos target = {target};
+        {stack_binding}BlockPos target = {target};
 {air_guard}{sneak_guard}        if (!level.setBlock(target, ModBlocks.{block_field}.get().defaultBlockState(), 3)) return InteractionResult.PASS;
 {damage}{consume}        return {success_result};
     }}
-"#, target=target, air_guard=air_guard, block_field=block_field,
+"#, callback_method=callback_method, stack_binding=stack_binding,
+            target=target, air_guard=air_guard, block_field=block_field,
             damage=damage, consume=consume, sneak_guard=sneak_guard,
             success_result=success_result)
     }).unwrap_or_default();
@@ -6303,6 +6341,7 @@ mod tests {
         let generated = generate_held_item_java(
             "com.example", "HeldStoneCrafter", &plan, &[]
         );
+        assert!(!placement.before_block_use);
         assert!(generated.contains("InteractionResult useOn(UseOnContext context)"));
         assert!(generated.contains("context.getClickedPos().relative(context.getClickedFace())"));
         assert!(generated.contains("ModBlocks.BLOCK_REINFORCED_BLOCK.get().defaultBlockState()"));
@@ -6333,9 +6372,14 @@ mod tests {
         ).expect("literal block use result should create a held item plan");
         let placement = plan.use_on_block.as_ref().unwrap();
         assert_eq!(placement.success_result, "FAIL");
+        assert!(placement.before_block_use);
         let generated = generate_held_item_java(
             "com.example", "HeldFailedCrafter", &plan, &[]
         );
+        assert!(generated.contains(
+            "InteractionResult onItemUseFirst(ItemStack stack, UseOnContext context)"
+        ));
+        assert!(!generated.contains("InteractionResult useOn(UseOnContext context)"));
         assert!(generated.contains("return InteractionResult.FAIL;"));
     }
 
@@ -6404,9 +6448,13 @@ mod tests {
         ).expect("compiled block use should create a held-item plan");
         let placement = plan.use_on_block.as_ref().unwrap();
         assert_eq!(placement.success_result, "FAIL");
+        assert!(placement.before_block_use);
         let generated = generate_held_item_java(
             "com.example", "HeldCompiledBlockFail", &plan, &[]
         );
+        assert!(generated.contains(
+            "InteractionResult onItemUseFirst(ItemStack stack, UseOnContext context)"
+        ));
         assert!(generated.contains("return InteractionResult.FAIL;"));
     }
 
