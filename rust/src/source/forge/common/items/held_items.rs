@@ -1151,7 +1151,10 @@ fn compiled_item_continue_use_identity(
     class: &ClassFile,
     method: &crate::bytecode::MemberInfo,
 ) -> Option<String> {
-    if method.access_flags & 0x0008 != 0 || !method.descriptor.ends_with(")Z") {
+    if method.access_flags & 0x0008 != 0
+        || method.descriptor
+            != "(Lnet/minecraft/item/ItemStack;Lnet/minecraft/item/ItemStack;)Z"
+    {
         return None;
     }
     let instructions = method.code.as_ref()
@@ -1176,7 +1179,7 @@ fn compiled_item_continue_use_identity(
     for index in [1usize, 3usize] {
         let (owner, name, descriptor) =
             compiled_item_member_ref(class, &instructions[index])?;
-        if !owner.ends_with("ItemStack")
+        if owner.rsplit('/').next() != Some("ItemStack")
             || !matches!(name.as_str(), "getItem" | "func_77973_b")
             || !descriptor.starts_with("()L")
             || !descriptor.ends_with("Item;")
@@ -3384,11 +3387,6 @@ fn compiled_stack_consume_count(
 }
 
 
-/// Recover only straight-line compiled lifecycle callbacks whose complete side
-/// effects are registered PotionInit applications and/or a constant stack
-/// decrement. Branches, helper calls, unrelated invocations, unmapped effects,
-/// and dynamic consumption deliberately remain unresolved.
-
 /// Recognize one compiled early-release threshold guard of the form
 /// `if (timeLeft <op> constant) { actions }`. The branch must skip directly
 /// to the callback's final return, and the compared local must be the legacy
@@ -3481,6 +3479,10 @@ fn compiled_release_time_left_actions(
     ))
 }
 
+/// Recover compiled lifecycle callbacks whose complete side effects are
+/// registered PotionInit applications and/or a constant stack decrement.
+/// Only the separately validated early-release time-left gate is accepted;
+/// other branches, helper calls, and unknown side effects remain unresolved.
 fn compiled_direct_potion_use_callback(
     class: &ClassFile,
     method: &crate::bytecode::MemberInfo,
