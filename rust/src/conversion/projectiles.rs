@@ -3356,6 +3356,73 @@ mod sequential_projectile_chain_tests {
     use super::*;
 
     #[test]
+    fn recovers_single_target_nearest_entity_homing_profile() {
+        let source = r#"
+            public class EntityAstralShot {
+                private double speed = 0.1;
+                private EntityLivingBase target = null;
+                private static final int homingRadius = 20;
+
+                protected void func_70184_a(RayTraceResult result) {
+                    for (EntityLivingBase nearby : this.world.func_72872_a(
+                        EntityLivingBase.class, this.getBoundingBox().func_186662_g(3.0F))) {
+                        nearby.addPotionEffect(new PotionEffect(PotionInit.DISTORTION, 300));
+                    }
+                }
+
+                public void func_70071_h_() {
+                    super.func_70071_h_();
+                    if (!this.world.isRemote) {
+                        if (this.field_70173_aa > 2) {
+                            if (this.target == null || this.target.field_70128_L) {
+                                EntityLivingBase closest = null;
+                                double minDist = 9999.0D;
+                                for (EntityLivingBase entity : this.world.func_72872_a(
+                                    EntityLivingBase.class,
+                                    new AxisAlignedBB(this.getPosition().func_177982_a(-20, -20, -20),
+                                        this.getPosition().func_177982_a(20, 20, 20)))) {
+                                    if (this.getThrower() == null
+                                        || !this.getThrower().getUniqueID().equals(entity.getUniqueID())) {
+                                        double dist = this.getDistance(entity);
+                                        if (dist < minDist) {
+                                            minDist = dist;
+                                            closest = entity;
+                                        }
+                                    }
+                                }
+                                this.target = closest;
+                            }
+                            if (this.target != null) {
+                                Vec3d dir = this.target.getPositionVector()
+                                    .add(0.0D, this.target.height / (double)1.5D, 0.0D)
+                                    .subtract(this.getPositionVector());
+                                dir = dir.normalize();
+                                Vec3d motionVec = new Vec3d(this.motionX, this.motionY, this.motionZ);
+                                motionVec = motionVec.normalize();
+                                Vec3d diff = dir.subtract(motionVec);
+                                this.motionX += diff.x * this.speed;
+                                this.motionY += diff.y * this.speed;
+                                this.motionZ += diff.z * this.speed;
+                            }
+                            if (this.field_70173_aa > 100) this.setDead();
+                        }
+                    }
+                }
+            }
+        "#;
+
+        let impact = projectile_impact_profile(source)
+            .expect("impact hook and area query should create a projectile profile");
+        let homing = impact.homing_behavior.expect("nearest-target homing profile");
+        assert!((homing.search_radius - 20.0).abs() < 0.001);
+        assert!((homing.steering_speed - 0.1).abs() < 0.001);
+        assert_eq!(homing.start_delay_ticks, 2);
+        assert_eq!(homing.flight_timeout_ticks, 100);
+        assert!((homing.target_height_divisor - 1.5).abs() < 0.001);
+        assert!((impact.area_radius.expect("impact area") - 3.0).abs() < 0.001);
+    }
+
+    #[test]
     fn recognizes_source_backed_sequential_projectile_homing() {
         let source = r#"
             public class EntityChainProjectile {
