@@ -115,6 +115,8 @@ pub(crate) struct ProjectileImpactProfile {
     pub(crate) excluded_entity_class: Option<String>,
     pub(crate) selection_patterns: Vec<String>,
     pub(crate) zero_gravity: bool,
+    /// Exact literal gravity returned by the legacy projectile class, when recoverable.
+    pub(crate) gravity: Option<f32>,
     pub(crate) homing_behavior: Option<ProjectileHomingProfile>,
     pub(crate) split_behavior: Option<ProjectileSplitProfile>,
 }
@@ -319,21 +321,61 @@ pub(crate) fn projectile_selection_patterns(source_text: &str) -> Vec<String> {
     (0..4).filter_map(|index| groups.get(&index).cloned()).collect()
 }
 
-pub(crate) fn projectile_zero_gravity(source_text: &str) -> bool {
+pub(crate) fn projectile_gravity(source_text: &str) -> Option<f32> {
     let source = crate::source::java::strip_java_comments(source_text);
-    let Some(method) = crate::parsing::regex_cache::cached_regex(
+    let method = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:func_70185_h|getGravityVelocity|getDefaultGravity)\s*\(\s*\)"
-    ).ok().and_then(|regex| regex.find(&source)) else { return false; };
-    let Some(open) = source[method.start()..method.end()].rfind('(')
-        .map(|offset| method.start() + offset) else { return false; };
-    let Ok((_, signature_end)) = crate::source::java::extract_balanced(&source, open, '(', ')')
-        else { return false; };
-    let Some(body_open) = source[signature_end..].find('{').map(|offset| signature_end + offset)
-        else { return false; };
-    let Ok((body, _)) = crate::source::java::extract_balanced(&source, body_open, '{', '}')
-        else { return false; };
-    crate::parsing::regex_cache::cached_regex(r"(?is)\breturn\s+0(?:\.0+)?[fFdD]?\s*;")
-        .ok().is_some_and(|regex| regex.is_match(&body))
+    ).ok()?.find(&source)?;
+    let open = source[method.start()..method.end()].rfind('(')
+        .map(|offset| method.start() + offset)?;
+    let (_, signature_end) =
+        crate::source::java::extract_balanced(&source, open, '(', ')').ok()?;
+    let body_open = source[signature_end..].find('{')
+        .map(|offset| signature_end + offset)?;
+    let (body, _) =
+        crate::source::java::extract_balanced(&source, body_open, '{', '}').ok()?;
+    let returns = crate::parsing::regex_cache::cached_regex(
+        r"(?is)\breturn\s+(-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*[fFdD]?\s*;"
+    ).ok()?;
+    let captures = returns.captures_iter(&body).collect::<Vec<_>>();
+    if captures.len() != 1 {
+        return None;
+    }
+    captures[0].get(1)?.as_str().parse::<f32>().ok()
+        .filter(|value| value.is_finite() && (0.0..=2.0).contains(value))
+}
+
+pub(crate) fn projectile_zero_gravity(source_text: &str) -> bool {
+    projectile_gravity(source_text).is_some_and(|gravity| gravity.abs() < f32::EPSILON)
+}
+
+fn compiled_projectile_gravity(class: &crate::bytecode::ClassFile) -> Option<f32> {
+    let method = class.methods.iter().find(|method| {
+        matches!(method.name.as_str(), "func_70185_h" | "getGravityVelocity" | "getDefaultGravity")
+            && method.descriptor.ends_with(")F")
+            || matches!(method.name.as_str(), "getDefaultGravity") && method.descriptor.ends_with(")D")
+    })?;
+    let code = method.code.as_ref()?;
+    if !code.exception_table.is_empty() {
+        return None;
+    }
+    let instructions = crate::bytecode::decode_instructions(&code.code).ok()?;
+    if instructions.iter().any(|instruction| {
+        matches!(instruction.opcode, 0x99..=0xab | 0xc6..=0xc9)
+    }) {
+        return None;
+    }
+    let returns = instructions.iter().enumerate().filter(|(_, instruction)| {
+        matches!(instruction.opcode, 0xae | 0xaf)
+    }).collect::<Vec<_>>();
+    if returns.len() != 1 {
+        return None;
+    }
+    let (return_index, _) = returns[0];
+    instructions[..return_index].iter().rev().take(4)
+        .find_map(|instruction| compiled_instruction_number(class, instruction))
+        .map(|value| value as f32)
+        .filter(|value| value.is_finite() && (0.0..=2.0).contains(value))
 }
 
 pub(crate) fn source_projectile_trail_profile(source_text: &str) -> Option<(String, u32)> {
@@ -1403,7 +1445,8 @@ pub(crate) fn projectile_impact_profile_with_effects(
             .map(|value| value.as_str().rsplit('.').next().unwrap_or(value.as_str()).to_owned())
     });
     let selection_patterns = projectile_selection_patterns(&source);
-    let zero_gravity = projectile_zero_gravity(&source);
+    let gravity = projectile_gravity(&source);
+    let zero_gravity = gravity.is_some_and(|value| value.abs() < f32::EPSILON);
     Some(ProjectileImpactProfile {
         area_radius,
         area_effects,
@@ -1418,6 +1461,7 @@ pub(crate) fn projectile_impact_profile_with_effects(
         excluded_entity_class,
         selection_patterns,
         zero_gravity,
+        gravity,
         homing_behavior,
         split_behavior,
     })
@@ -3089,7 +3133,9 @@ pub(crate) fn compiled_projectile_impact_profile_with_effects(
         accumulate_pierced_targets: sequential_chain,
         excluded_entity_class: chain_exclusion,
         selection_patterns: Vec::new(),
-        zero_gravity: false,
+        gravity: compiled_projectile_gravity(class),
+        zero_gravity: compiled_projectile_gravity(class)
+            .is_some_and(|value| value.abs() < f32::EPSILON),
         homing_behavior: None,
         split_behavior,
     })
@@ -3321,6 +3367,7 @@ pub(crate) fn recover_projectile_records(
                 excluded_entity_class: None,
                 selection_patterns: Vec::new(),
                 zero_gravity: false,
+                gravity: None,
                 homing_behavior: None,
                 split_behavior: None,
             });
@@ -3421,6 +3468,15 @@ mod child_projectile_spawn_tests {
         "#;
         let launch = projectile_launch_profile("fury", launcher);
         assert!(launch.split_on_launch);
+    }
+
+    #[test]
+    fn recovers_exact_legacy_projectile_gravity_and_rejects_dynamic_values() {
+        assert!((projectile_gravity("protected float func_70185_h() { return 0.02F; }")
+            .expect("literal source gravity") - 0.02).abs() < 0.0001);
+        assert_eq!(projectile_gravity("protected float getGravityVelocity() { return 0.0F; }"), Some(0.0));
+        assert_eq!(projectile_gravity("protected float getGravityVelocity() { return this.gravity; }"), None);
+        assert_eq!(projectile_gravity("protected float getGravityVelocity() { if (fast) return 0.01F; return 0.02F; }"), None);
     }
 
     #[test]
@@ -3578,6 +3634,7 @@ mod sequential_projectile_chain_tests {
         assert!((impact.rules[0].multiplier - 6.0).abs() < 0.001);
         assert!((impact.rules[0].additional_target_multiplier - 3.0).abs() < 0.001);
         assert!(!impact.zero_gravity, "legacy 0.02 gravity must not be replaced with zero gravity");
+        assert!((impact.gravity.expect("literal legacy gravity") - 0.02).abs() < 0.0001);
     }
 
     #[test]
