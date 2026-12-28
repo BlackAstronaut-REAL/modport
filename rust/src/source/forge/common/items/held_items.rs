@@ -5444,7 +5444,9 @@ mod tests {
         let generated = generate_held_item_java(
             "com.example", "HeldCompiledFinish", &finish_plan, &[]
         );
-        assert_eq!(generated.matches("entity.addEffect(new MobEffectInstance").count(), 2);
+        let finish_method = generated.split("public ItemStack finishUsingItem")
+            .nth(1).expect("generated finish-use method");
+        assert_eq!(finish_method.matches("entity.addEffect(new MobEffectInstance").count(), 2);
     }
 
     #[test]
