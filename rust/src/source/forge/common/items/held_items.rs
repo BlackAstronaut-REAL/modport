@@ -3825,17 +3825,22 @@ pub fn generate_held_item_java_with_projectile(
             imports.push_str(&format!("import {package}.entity.{class_name};\n"));
         }
     }
-    if plan.effect_field.is_some()
+    let uses_registered_effects = plan.effect_field.is_some()
         || plan.release_using.as_ref().is_some_and(|release| release.effect_field.is_some())
         || plan.use_tick.is_some()
+        || plan.finish_effect_field.is_some()
+        || !plan.finish_effects.is_empty()
         || plan.entity_interaction.as_ref().is_some_and(|interaction| {
             !interaction.target_effects.is_empty() || !interaction.player_effects.is_empty()
-        }) {
+        });
+    if uses_registered_effects {
         imports.push_str(&format!("import {package}.registry.ModEffects;\n"));
+    }
+    if uses_registered_effects || plan.held_effect_registry_id.is_some() {
         imports.push_str("import net.minecraft.world.effect.MobEffectInstance;\n");
     }
     if plan.held_effect_registry_id.is_some() {
-        imports.push_str("import net.minecraft.world.effect.MobEffects;\nimport net.minecraft.world.effect.MobEffectInstance;\n");
+        imports.push_str("import net.minecraft.world.effect.MobEffects;\n");
     }
     if plan.use_on_block.is_some() {
         imports.push_str(&format!("import {package}.registry.ModBlocks;\n"));
@@ -3846,7 +3851,8 @@ pub fn generate_held_item_java_with_projectile(
     if plan.finish_effect_field.is_some() || plan.finish_consumes_item || plan.finish_returns_empty
         || plan.release_using.is_some() || plan.use_tick.is_some()
         || plan.entity_interaction.is_some()
-        || plan.use_duration_ticks.is_some() {
+        || plan.use_duration_ticks.is_some() || plan.use_damage_amount > 0
+        || plan.use_on_block.as_ref().is_some_and(|placement| placement.damage_amount > 0) {
         imports.push_str("import net.minecraft.world.entity.LivingEntity;\n");
     }
     if plan.use_animation.is_some() {
@@ -3855,19 +3861,11 @@ pub fn generate_held_item_java_with_projectile(
     if plan.inventory_tick.is_some() {
         imports.push_str("import net.minecraft.world.entity.Entity;\n");
     }
-    if plan.finish_effect_field.is_some() {
-        imports.push_str(&format!("import {package}.registry.ModEffects;\n"));
-        imports.push_str("import net.minecraft.world.effect.MobEffectInstance;\n");
-    }
     if dynamic_lore_tag.is_some() || plan.use_integer_mode_tag.is_some()
         || plan.inventory_tick.is_some() || plan.held_state_tick.is_some()
         || plan.stack_cooldown_millis.is_some() || plan.stack_cooldown_mode.is_some()
         || projectile_use.as_ref().is_some_and(|projectile| projectile.mode_tag.is_some()) {
         imports.push_str("import net.minecraft.core.component.DataComponents;\nimport net.minecraft.nbt.CompoundTag;\nimport net.minecraft.world.item.component.CustomData;\nimport net.minecraft.world.item.component.CustomModelData;\n");
-    }
-    if plan.use_damage_amount > 0
-        || plan.use_on_block.as_ref().is_some_and(|placement| placement.damage_amount > 0) {
-        imports.push_str("import net.minecraft.world.entity.LivingEntity;\n");
     }
     if !lore.is_empty() || plan.use_integer_mode_tag.is_some()
         || plan.inventory_tick.as_ref().is_some_and(|tick| tick.integer_tag.is_some())
