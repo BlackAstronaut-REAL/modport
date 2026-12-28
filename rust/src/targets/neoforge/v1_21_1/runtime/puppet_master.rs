@@ -353,6 +353,7 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.InputEvent;
 import net.neoforged.neoforge.client.event.MovementInputUpdateEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.event.tick.ClientTickEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 import {package}.NeoForgeMod;
@@ -416,11 +417,37 @@ public final class PuppetMasterClient {{
         }}
     }}
 
+    private static boolean isControlled() {{
+        return PuppetMasterEvents.clientState() == PuppetMasterEvents.CONTROLLED;
+    }}
+
     @SubscribeEvent
-    public static void onUseInput(InputEvent.InteractionKeyMappingTriggered event) {{
-        if (PuppetMasterEvents.clientState() == PuppetMasterEvents.CONTROLLED && event.isUseItem()) {{
+    public static void onUseBlock(PlayerInteractEvent.RightClickBlock event) {{
+        if (isControlled()) {{
+            event.setCancellationResult(net.minecraft.world.InteractionResult.PASS);
             event.setCanceled(true);
         }}
+    }}
+
+    @SubscribeEvent
+    public static void onUseEntity(PlayerInteractEvent.EntityInteract event) {{
+        if (isControlled()) {{
+            event.setCancellationResult(net.minecraft.world.InteractionResult.PASS);
+            event.setCanceled(true);
+        }}
+    }}
+
+    @SubscribeEvent
+    public static void onUseEntityAt(PlayerInteractEvent.EntityInteractSpecific event) {{
+        if (isControlled()) {{
+            event.setCancellationResult(net.minecraft.world.InteractionResult.PASS);
+            event.setCanceled(true);
+        }}
+    }}
+
+    @SubscribeEvent
+    public static void onUseInput(InputEvent.InteractionKeyMappingTriggered event) {{
+        if (isControlled() && event.isUseItem()) event.setCanceled(true);
     }}
 }}
 "#, package=package)
@@ -465,6 +492,8 @@ mod tests {
         assert!(!client.contains("RegisterPayloadHandlersEvent"));
         assert!(client.contains("PuppetMasterEvents.clientState()"));
         assert!(client.contains("PuppetMasterEvents.resetClientState()"));
+        assert!(client.contains("PlayerInteractEvent.RightClickBlock"));
+        assert!(client.contains("PlayerInteractEvent.EntityInteract"));
         assert!(server.contains("TARGETS_BY_CONTROLLER"));
         assert!(server.contains("CONTROLLERS_BY_TARGET"));
         assert!(server.contains("tracePlayer(ServerPlayer player)"));
