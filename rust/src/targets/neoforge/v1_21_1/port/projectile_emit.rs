@@ -1692,12 +1692,13 @@ pub(super) fn generate_projectile_java(package: &str, projectile: &ProjectileRec
     }}
 "#)
     };
-    let gravity_override = if projectile.impact.as_ref().is_some_and(|profile| profile.zero_gravity)
-        && !projectile.is_arrow {
-        "    @Override\n    protected double getDefaultGravity() { return 0.0D; }\n".to_owned()
-    } else {
-        String::new()
-    };
+    let gravity_override = projectile.impact.as_ref()
+        .filter(|_| !projectile.is_arrow && !projectile.is_fireball)
+        .and_then(|profile| profile.gravity.or_else(|| profile.zero_gravity.then_some(0.0)))
+        .map(|gravity| format!(
+            "    @Override\n    protected double getDefaultGravity() {{ return {gravity}D; }}\n",
+        ))
+        .unwrap_or_default();
     let impact_import = if projectile.impact.is_some() {
         let mut imports = format!("import {package}.combat.CombatDamage;\n");
         if projectile.impact.as_ref().is_some_and(|profile| profile.boost_negative_effects_on_hit) {
@@ -1798,6 +1799,7 @@ mod tests {
                 excluded_entity_class: None,
                 selection_patterns: Vec::new(),
                 zero_gravity: false,
+                gravity: Some(0.02),
                 homing_behavior: None,
                 split_behavior: None,
             }),
@@ -1811,6 +1813,8 @@ mod tests {
         assert!(generated.contains("result instanceof net.minecraft.world.phys.BlockHitResult"));
         assert!(generated.contains("int additionalTargets = Math.max(0, this.modportPiercedTargets.size() - 1);"));
         assert!(generated.contains("CombatDamage.dealMaxHealthDamage(this, target, rule.divisor(), scaledMultiplier)"));
+        assert!(generated.contains("protected double getDefaultGravity() { return 0.02D; }"));
+        assert!(!generated.contains("protected double getDefaultGravity() { return 0.0D; }"));
     }
 
     #[test]
@@ -1838,6 +1842,7 @@ mod tests {
                 excluded_entity_class: None,
                 selection_patterns: Vec::new(),
                 zero_gravity: true,
+                gravity: Some(0.0),
                 homing_behavior: Some(ProjectileHomingProfile {
                     search_radius: 20.0,
                     steering_speed: 0.1,
@@ -1887,6 +1892,7 @@ mod tests {
                 excluded_entity_class: None,
                 selection_patterns: Vec::new(),
                 zero_gravity: false,
+                gravity: None,
                 homing_behavior: None,
                 split_behavior: Some(ProjectileSplitProfile {
                     delay_ticks: 15,
@@ -1954,6 +1960,7 @@ mod tests {
                 excluded_entity_class: None,
                 selection_patterns: Vec::new(),
                 zero_gravity: false,
+                gravity: None,
                 homing_behavior: None,
                 split_behavior: None,
             }),
