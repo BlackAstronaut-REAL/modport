@@ -3367,7 +3367,11 @@ mod sequential_projectile_chain_tests {
                 protected void func_70184_a(RayTraceResult result) {
                     for (EntityLivingBase nearby : this.world.func_72872_a(
                         EntityLivingBase.class, this.getBoundingBox().func_186662_g(3.0F))) {
-                        nearby.addPotionEffect(new PotionEffect(PotionInit.DISTORTION, 300));
+                        if (!nearby.func_110124_au().equals(this.func_85052_h().func_110124_au())
+                            && IMaxAttack.dealTrueDamage(this, nearby, nearby.func_110138_aP(),
+                                Arrays.asList("Darkborn")).didSuccessfulHit()) {
+                            nearby.addPotionEffect(new PotionEffect(PotionInit.DISTORTION, 300));
+                        }
                     }
                 }
 
@@ -3382,8 +3386,8 @@ mod sequential_projectile_chain_tests {
                                     EntityLivingBase.class,
                                     new AxisAlignedBB(this.getPosition().func_177982_a(-20, -20, -20),
                                         this.getPosition().func_177982_a(20, 20, 20)))) {
-                                    if (this.getThrower() == null
-                                        || !this.getThrower().getUniqueID().equals(entity.getUniqueID())) {
+                                    if (this.func_85052_h() == null
+                                        || !this.func_85052_h().func_110124_au().equals(entity.func_110124_au())) {
                                         double dist = this.getDistance(entity);
                                         if (dist < minDist) {
                                             minDist = dist;
@@ -3421,6 +3425,9 @@ mod sequential_projectile_chain_tests {
         assert_eq!(homing.flight_timeout_ticks, 100);
         assert!((homing.target_height_divisor - 1.5).abs() < 0.001);
         assert!((impact.area_radius.expect("impact area") - 3.0).abs() < 0.001);
+        assert_eq!(impact.rules.len(), 1);
+        assert_eq!(impact.rules[0].true_damage_multiplier, Some(1.0));
+        assert_eq!(impact.rules[0].damage_classes, vec!["Darkborn".to_owned()]);
     }
 
     #[test]
