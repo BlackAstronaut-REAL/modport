@@ -835,7 +835,7 @@ fn source_projectile_homing_behavior(source: &str) -> Option<ProjectileHomingPro
                     None
                 }
             })
-        })?
+        })
         .filter(|value| value.is_finite() && *value > 0.0 && *value <= 128.0)?;
 
     let start_delay_ticks = Regex::new(
