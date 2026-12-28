@@ -1397,7 +1397,12 @@ fn compiled_expand_single_void_item_helper(
                     remapped.operands[0] = u8::try_from(root_slot).ok()?;
                 }
             } else if (0x2a..=0x2d).contains(&remapped.opcode) {
-                remapped.opcode = 0x2a + u8::try_from(root_slot).ok()?;
+                if root_slot <= 3 {
+                    remapped.opcode = 0x2a + root_slot as u8;
+                } else {
+                    remapped.opcode = 0x19;
+                    remapped.operands = vec![u8::try_from(root_slot).ok()?];
+                }
             }
         }
         expanded_bytes.push(remapped.opcode);
@@ -3328,6 +3333,8 @@ fn compiled_direct_potion_use_callback(
     method: &crate::bytecode::MemberInfo,
     effect_fields: &BTreeSet<String>,
 ) -> Option<(Vec<LegacyUseEffect>, Option<u32>)> {
+    let expanded_method = compiled_expand_single_void_item_helper(class, method)?;
+    let method = &expanded_method;
     let instructions = method.code.as_ref()
         .and_then(|code| decode_instructions(&code.code).ok())?;
     if instructions.iter().any(|instruction| {
@@ -6969,6 +6976,143 @@ mod tests {
         assert!(generated.contains("target.addEffect(new MobEffectInstance(ModEffects.EFFECT_UNLEASHING, 200, 2))"));
         assert!(generated.contains("attacker.addEffect(new MobEffectInstance(ModEffects.EFFECT_PHASED, 80, 0))"));
         assert!(generated.contains("stack.hurtAndBreak(1, attacker, EquipmentSlot.MAINHAND)"));
+    }
+
+    #[test]
+    fn inlines_compiled_void_helpers_for_use_tick_release_and_finish() {
+        use crate::bytecode::{ClassFile, CodeAttribute, ConstantPoolEntry, MemberInfo};
+
+        let mut pool = vec![None; 38];
+        pool[1] = Some(ConstantPoolEntry::Utf8("test/ItemCompiledLifecycleHelpers".into()));
+        pool[2] = Some(ConstantPoolEntry::Class { name_index: 1 });
+        pool[3] = Some(ConstantPoolEntry::Utf8("net/minecraft/item/ItemStack".into()));
+        pool[4] = Some(ConstantPoolEntry::Class { name_index: 3 });
+        pool[5] = Some(ConstantPoolEntry::Utf8("net/minecraft/world/World".into()));
+        pool[6] = Some(ConstantPoolEntry::Class { name_index: 5 });
+        pool[7] = Some(ConstantPoolEntry::Utf8("net/minecraft/entity/EntityLivingBase".into()));
+        pool[8] = Some(ConstantPoolEntry::Class { name_index: 7 });
+        pool[9] = Some(ConstantPoolEntry::Utf8("net/minecraft/potion/PotionInit".into()));
+        pool[10] = Some(ConstantPoolEntry::Class { name_index: 9 });
+        pool[11] = Some(ConstantPoolEntry::Utf8("UNLEASHING".into()));
+        pool[12] = Some(ConstantPoolEntry::Utf8("Lnet/minecraft/potion/Potion;".into()));
+        pool[13] = Some(ConstantPoolEntry::NameAndType { name_index: 11, descriptor_index: 12 });
+        pool[14] = Some(ConstantPoolEntry::Fieldref { class_index: 10, name_and_type_index: 13 });
+        pool[15] = Some(ConstantPoolEntry::Utf8("net/minecraft/potion/PotionEffect".into()));
+        pool[16] = Some(ConstantPoolEntry::Class { name_index: 15 });
+        pool[17] = Some(ConstantPoolEntry::Utf8("<init>".into()));
+        pool[18] = Some(ConstantPoolEntry::Utf8("(Lnet/minecraft/potion/Potion;II)V".into()));
+        pool[19] = Some(ConstantPoolEntry::NameAndType { name_index: 17, descriptor_index: 18 });
+        pool[20] = Some(ConstantPoolEntry::Methodref { class_index: 16, name_and_type_index: 19 });
+        pool[21] = Some(ConstantPoolEntry::Utf8("addPotionEffect".into()));
+        pool[22] = Some(ConstantPoolEntry::Utf8("(Lnet/minecraft/potion/PotionEffect;)V".into()));
+        pool[23] = Some(ConstantPoolEntry::NameAndType { name_index: 21, descriptor_index: 22 });
+        pool[24] = Some(ConstantPoolEntry::Methodref { class_index: 8, name_and_type_index: 23 });
+        pool[25] = Some(ConstantPoolEntry::Utf8("shrink".into()));
+        pool[26] = Some(ConstantPoolEntry::Utf8("(I)V".into()));
+        pool[27] = Some(ConstantPoolEntry::NameAndType { name_index: 25, descriptor_index: 26 });
+        pool[28] = Some(ConstantPoolEntry::Methodref { class_index: 4, name_and_type_index: 27 });
+        pool[29] = Some(ConstantPoolEntry::Utf8("applyTickEffect".into()));
+        pool[30] = Some(ConstantPoolEntry::Utf8("(Lnet/minecraft/entity/EntityLivingBase;)V".into()));
+        pool[31] = Some(ConstantPoolEntry::NameAndType { name_index: 29, descriptor_index: 30 });
+        pool[32] = Some(ConstantPoolEntry::Methodref { class_index: 2, name_and_type_index: 31 });
+        pool[33] = Some(ConstantPoolEntry::Utf8("applyUseEffects".into()));
+        pool[34] = Some(ConstantPoolEntry::Utf8("(Lnet/minecraft/entity/EntityLivingBase;Lnet/minecraft/item/ItemStack;)V".into()));
+        pool[35] = Some(ConstantPoolEntry::NameAndType { name_index: 33, descriptor_index: 34 });
+        pool[36] = Some(ConstantPoolEntry::Methodref { class_index: 2, name_and_type_index: 35 });
+
+        let tick = MemberInfo {
+            name: "onUsingTick".into(),
+            descriptor: "(Lnet/minecraft/item/ItemStack;ILnet/minecraft/entity/EntityLivingBase;)V".into(),
+            code: Some(CodeAttribute {
+                code: vec![0x2a, 0x2d, 0xb7, 0x00, 0x20, 0xb1],
+                ..CodeAttribute::default()
+            }),
+            ..MemberInfo::default()
+        };
+        let tick_helper = MemberInfo {
+            name: "applyTickEffect".into(),
+            descriptor: "(Lnet/minecraft/entity/EntityLivingBase;)V".into(),
+            code: Some(CodeAttribute {
+                code: vec![
+                    0x2b, 0xbb, 0x00, 0x10, 0x59, 0xb2, 0x00, 0x0e,
+                    0x10, 0x3c, 0x03, 0xb7, 0x00, 0x14, 0xb6, 0x00, 0x18, 0xb1,
+                ],
+                ..CodeAttribute::default()
+            }),
+            ..MemberInfo::default()
+        };
+        let release = MemberInfo {
+            name: "onPlayerStoppedUsing".into(),
+            descriptor: "(Lnet/minecraft/item/ItemStack;Lnet/minecraft/world/World;Lnet/minecraft/entity/EntityLivingBase;I)V".into(),
+            code: Some(CodeAttribute {
+                code: vec![0x2a, 0x2d, 0x2b, 0xb7, 0x00, 0x24, 0xb1],
+                ..CodeAttribute::default()
+            }),
+            ..MemberInfo::default()
+        };
+        let finish = MemberInfo {
+            name: "onItemUseFinish".into(),
+            descriptor: "(Lnet/minecraft/item/ItemStack;Lnet/minecraft/world/World;Lnet/minecraft/entity/EntityLivingBase;)Lnet/minecraft/item/ItemStack;".into(),
+            code: Some(CodeAttribute {
+                code: vec![0x2a, 0x2d, 0x2b, 0xb7, 0x00, 0x24, 0x2b, 0xb0],
+                ..CodeAttribute::default()
+            }),
+            ..MemberInfo::default()
+        };
+        let use_helper = MemberInfo {
+            name: "applyUseEffects".into(),
+            descriptor: "(Lnet/minecraft/entity/EntityLivingBase;Lnet/minecraft/item/ItemStack;)V".into(),
+            code: Some(CodeAttribute {
+                code: vec![
+                    0x2b, 0xbb, 0x00, 0x10, 0x59, 0xb2, 0x00, 0x0e,
+                    0x11, 0x01, 0x2c, 0x04, 0xb7, 0x00, 0x14,
+                    0xb6, 0x00, 0x18, 0x2c, 0x05, 0xb6, 0x00, 0x1c, 0xb1,
+                ],
+                ..CodeAttribute::default()
+            }),
+            ..MemberInfo::default()
+        };
+        let class = ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 1,
+            this_class: 2,
+            super_class: 0,
+            interfaces: Vec::new(),
+            constant_pool: pool,
+            fields: Vec::new(),
+            methods: vec![tick, tick_helper, release, finish, use_helper],
+            attributes: Vec::new(),
+            bootstrap_methods: Vec::new(),
+        };
+        let effects = BTreeSet::from(["UNLEASHING".to_owned()]);
+        let plan = compiled_held_plan(
+            &class, "compiled_lifecycle_helpers", "ItemCompiledLifecycleHelpers", &effects
+        ).expect("compiled lifecycle helper methods should create a held item plan");
+
+        let use_tick = plan.use_tick.as_ref().expect("compiled helper use tick");
+        assert_eq!(use_tick.effect_field, "UNLEASHING");
+        assert_eq!(use_tick.effect_duration_ticks, 60);
+
+        let release = plan.release_using.as_ref().expect("compiled helper early release");
+        assert_eq!(release.effects.len(), 1);
+        assert_eq!(release.effects[0].effect_field, "UNLEASHING");
+        assert!(release.consumes_item);
+        assert_eq!(release.consume_count, 2);
+
+        assert_eq!(plan.finish_effects.len(), 1);
+        assert_eq!(plan.finish_effects[0].effect_field, "UNLEASHING");
+        assert!(plan.finish_consumes_item);
+        assert_eq!(plan.finish_consume_count, 3);
+
+        let generated = generate_held_item_java(
+            "com.example", "HeldCompiledLifecycleHelpers", &plan, &[]
+        );
+        assert!(generated.contains("public void onUseTick(ItemStack stack, int remainingUseDuration)"));
+        assert!(generated.contains("public void releaseUsing(ItemStack stack, Level level, LivingEntity entity, int timeLeft)"));
+        assert!(generated.contains("public ItemStack finishUsingItem(ItemStack stack, Level level, LivingEntity entity)"));
+        assert!(generated.contains("stack.shrink(2)"));
+        assert!(generated.contains("stack.shrink(3)"));
     }
 
     #[test]
