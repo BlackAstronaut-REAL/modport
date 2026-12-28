@@ -3503,18 +3503,18 @@ mod sequential_projectile_chain_tests {
             bootstrap_methods: Vec::new(),
         };
         let success_body = vec![
-            Instruction { opcode: 0xb9, offset: 0, operands: vec![0, 6, 1, 0] },
-            Instruction { opcode: 0x99, offset: 5, operands: vec![0, 10] },
-            Instruction { opcode: 0xbb, offset: 8, operands: vec![0, 2] },
-            Instruction { opcode: 0xb7, offset: 11, operands: vec![0, 6] },
-            Instruction { opcode: 0xb1, offset: 15, operands: Vec::new() },
+            Instruction { opcode: 0xb9, offset: 0, mnemonic: "invokeinterface", operands: vec![0, 6, 1, 0] },
+            Instruction { opcode: 0x99, offset: 5, mnemonic: "ifeq", operands: vec![0, 10] },
+            Instruction { opcode: 0xbb, offset: 8, mnemonic: "new", operands: vec![0, 2] },
+            Instruction { opcode: 0xb7, offset: 11, mnemonic: "invokespecial", operands: vec![0, 6] },
+            Instruction { opcode: 0xb1, offset: 15, mnemonic: "return", operands: Vec::new() },
         ];
         assert!(compiled_projectile_effect_inside_success_gate(&class, &success_body, 8));
         assert!(!compiled_projectile_effect_inside_success_gate(&class, &success_body, 15));
 
         let negative_branch = vec![
             success_body[0].clone(),
-            Instruction { opcode: 0x9a, offset: 5, operands: vec![0, 10] },
+            Instruction { opcode: 0x9a, offset: 5, mnemonic: "ifne", operands: vec![0, 10] },
             success_body[2].clone(),
             success_body[3].clone(),
             success_body[4].clone(),
