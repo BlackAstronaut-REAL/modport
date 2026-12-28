@@ -396,7 +396,7 @@ jobs:
               $murkMirrorHandler -notmatch 'event\.getChunk\(\)' -or
               $murkMirrorHandler -notmatch 'isEntirelyAir\(chunk\)' -or
               $murkMirrorHandler -notmatch 'mirrorChunk\(level, overworld, pos, chunk, spec\)' -or
-              $murkMirrorHandler -notmatch 'getChunk\(pos\.x, pos\.z\)' -or
+              $murkMirrorHandler -notmatch 'getChunkNow\(pos\.x, pos\.z\)' -or
               $murkMirrorHandler -match 'ChunkEvent\.Load event' -or
               $murkMirrorHandler -match 'level\.getServer\(\)\.execute') {
               throw "Infinite Murk must mirror a fully loaded watched chunk before it is sent to the client, without the pre-FULL ChunkEvent.Load path."
@@ -724,19 +724,32 @@ jobs:
 
           $combat = Join-Path $lisOutput "src/main/java/com/modport/lostinfinity/combat"
           $lifePath = Join-Path $combat "PlayerLifeEvents.java"
+          $lifeItemPath = Join-Path $lisOutput "src/main/java/com/modport/lostinfinity/item/LifeVesselItem.java"
+          $modItemsPath = Join-Path $lisOutput "src/main/java/com/modport/lostinfinity/registry/ModItems.java"
           $puppetEventsPath = Join-Path $combat "PuppetMasterEvents.java"
           $puppetClientPath = Join-Path $lisOutput "src/main/java/com/modport/lostinfinity/client/PuppetMasterClient.java"
-          foreach ($required in @($lifePath, $puppetEventsPath, $puppetClientPath)) {
+          foreach ($required in @($lifePath, $lifeItemPath, $modItemsPath, $puppetEventsPath, $puppetClientPath)) {
               if (!(Test-Path $required)) { throw "Lost Infinity runtime file was not generated: $required" }
           }
 
           $life = Get-Content -Raw $lifePath
+          $lifeItem = Get-Content -Raw $lifeItemPath
+          $modItems = Get-Content -Raw $modItemsPath
           $puppetServer = Get-Content -Raw $puppetEventsPath
           $puppetClient = Get-Content -Raw $puppetClientPath
           if ($life -notmatch 'handleLifeVesselMaxHealthHit' -or
               $life -notmatch 'dealTrueDamageWithoutHitReactions' -or
-              $life -notmatch 'onLifeVesselTooltip') {
-              throw "Generated Life Vessel is missing its stack state, max-health forwarding, or dynamic tooltip."
+              $life -notmatch 'onLifeVesselTooltip' -or
+              $life -notmatch 'bindLifeVessel\(Player owner, Entity targetEntity, ItemStack vessel\)') {
+              throw "Generated Life Vessel is missing its stack state, max-health forwarding, item callback, or dynamic tooltip."
+          }
+          if ($lifeItem -notmatch 'onLeftClickEntity\(ItemStack stack, Player player, Entity entity\)' -or
+              $lifeItem -notmatch 'PlayerLifeEvents\.bindLifeVessel\(player, entity, stack\)' -or
+              $modItems -notmatch 'new com\.modport\.lostinfinity\.item\.LifeVesselItem') {
+              throw "Life Vessel is not registered through the generated left-click item extension."
+          }
+          if ($life -match 'AttackEntityEvent') {
+              throw "Life Vessel binding must use the per-item left-click callback, not a global attack event."
           }
           if ($puppetServer -notmatch 'registrar\.playToServer\(ControllerInputPayload\.TYPE' -or
               $puppetServer -notmatch 'registrar\.playToClient\(StatePayload\.TYPE' -or
