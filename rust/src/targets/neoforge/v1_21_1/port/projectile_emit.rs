@@ -1221,8 +1221,7 @@ pub(super) fn generate_projectile_impact_methods(projectile: &ProjectileRecord) 
         super.tick();
         if (!this.level().isClientSide()) {
             for (LivingEntity target : this.level().getEntitiesOfClass(
-                LivingEntity.class, this.getBoundingBox().inflate(0.5D),
-                candidate -> candidate != this.getOwner())) {
+                LivingEntity.class, this.getBoundingBox().inflate(0.5D))) {
                 this.modportPiercedTargets.putIfAbsent(target.getUUID(), target);
             }
         }
@@ -1231,11 +1230,8 @@ pub(super) fn generate_projectile_impact_methods(projectile: &ProjectileRecord) 
     @Override
     protected void onHit(HitResult result) {
         if (this.level().isClientSide()) return;
-        if (result instanceof EntityHitResult entityHit
-            && entityHit.getEntity() instanceof LivingEntity target && target != this.getOwner()) {
-            this.modportPiercedTargets.putIfAbsent(target.getUUID(), target);
-            return;
-        }
+        // The legacy impact callback ignores entity hits and resolves its
+        // collected living targets only when the ray trace reaches a block.
         if (result instanceof net.minecraft.world.phys.BlockHitResult) {
             if (this.getOwner() instanceof LivingEntity attacker) {
                 int additionalTargets = Math.max(0, this.modportPiercedTargets.size() - 1);
