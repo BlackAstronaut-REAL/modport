@@ -1610,18 +1610,38 @@ pub(crate) fn projectile_launch_profile(registry_name: &str, source_text: &str) 
     profile.consume_one_on_use = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:func_190918_g|shrink)\s*\(\s*1\s*\)|\.stackSize\s*(?:--|-=\s*1)"
     ).ok().is_some_and(|regex| regex.is_match(&body));
-    if let Some(count) = crate::parsing::regex_cache::cached_regex(
+    let heading_pattern = crate::parsing::regex_cache::cached_regex(
+        r"(?is)\b(?:func_184538_a|shootFromRotation)\s*\("
+    ).ok();
+    let loop_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bfor\s*\(\s*(?:int|var)\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*0\s*;\s*[A-Za-z_$][A-Za-z0-9_$]*\s*<\s*(\d+)"
-    ).ok().and_then(|regex| regex.captures(&body))
-        .and_then(|capture| capture.get(1))
-        .and_then(|capture| capture.as_str().parse::<u32>().ok())
-        .filter(|count| (1..=128).contains(count)) {
-        profile.shot_count = count;
+    ).ok();
+    if let (Some(heading_pattern), Some(loop_pattern)) = (heading_pattern, loop_pattern) {
+        // Only count a loop as a volley when that loop itself contains the
+        // projectile heading call. Unrelated use-method loops must not turn a
+        // single launch into an accidental multi-shot.
+        let mut launch_loop_counts = Vec::new();
+        for capture in loop_pattern.captures_iter(&body) {
+            let Some(matched) = capture.get(0) else { continue; };
+            let Some(open) = body[matched.end()..].find('{')
+                .map(|offset| matched.end() + offset) else { continue; };
+            let Ok((loop_body, _)) =
+                crate::source::java::extract_balanced(&body, open, '{', '}') else { continue; };
+            if heading_pattern.is_match(&loop_body) {
+                if let Some(count) = capture.get(1)
+                    .and_then(|value| value.as_str().parse::<u32>().ok())
+                    .filter(|count| (1..=128).contains(count))
+                {
+                    launch_loop_counts.push(count);
+                }
+            }
+        }
+        if launch_loop_counts.len() == 1 {
+            profile.shot_count = launch_loop_counts[0];
+        }
     }
 
-    if let Some(heading) = crate::parsing::regex_cache::cached_regex(
-        r"(?is)\b(?:func_184538_a|shootFromRotation)\s*\("
-    ).ok().and_then(|regex| regex.find(&body)) {
+    if let Some(heading) = heading_pattern.and_then(|regex| regex.find(&body)) {
         if let Some(open) = heading.end().checked_sub(1) {
             if let Ok((arguments, _)) = crate::source::java::extract_balanced(
                 &body, open, '(', ')'
@@ -3471,6 +3491,33 @@ mod child_projectile_spawn_tests {
     use std::collections::BTreeMap;
     use std::fs;
     use std::path::PathBuf;
+
+    #[test]
+    fn projectile_volley_count_comes_only_from_loops_that_launch_shots() {
+        let unrelated_loop = r#"
+            public ActionResult onItemRightClick(World world, EntityPlayer player) {
+                for (int i = 0; i < 8; i++) player.addPotionEffect(new PotionEffect(PotionInit.SPEED, 20));
+                EntityShot shot = new EntityShot(world, player);
+                shot.func_184538_a(player, player.rotationPitch, player.rotationYaw, 0.0F, 3.0F, 0.0F);
+                world.spawnEntityInWorld(shot);
+                return ActionResult.SUCCESS;
+            }
+        "#;
+        assert_eq!(projectile_launch_profile("test", unrelated_loop).shot_count, 1);
+
+        let volley_loop = r#"
+            public ActionResult onItemRightClick(World world, EntityPlayer player) {
+                for (int i = 0; i < 3; i++) player.addPotionEffect(new PotionEffect(PotionInit.SPEED, 20));
+                for (int shotIndex = 0; shotIndex < 8; shotIndex++) {
+                    EntityShot shot = new EntityShot(world, player);
+                    shot.func_184538_a(player, player.rotationPitch, player.rotationYaw, 0.0F, 3.0F, 0.0F);
+                    world.spawnEntityInWorld(shot);
+                }
+                return ActionResult.SUCCESS;
+            }
+        "#;
+        assert_eq!(projectile_launch_profile("test", volley_loop).shot_count, 8);
+    }
 
     #[test]
     fn recovers_delayed_twelve_child_projectile_split_and_launcher_toggle() {
