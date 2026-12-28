@@ -773,7 +773,7 @@ fn source_projectile_homing_behavior(source: &str) -> Option<ProjectileHomingPro
         crate::source::java::extract_balanced(source, body_open, '{', '}').ok()?;
 
     let target_reacquire = Regex::new(&format!(
-        r"(?is)\b{}\s*==\s*null\s*\|\|\s*(?:{}\s*\.\s*(?:field_70128_L|isDead)\b|!\s*{}\s*\.\s*(?:isAlive|isAdded)\s*\()",
+        r"(?is)(?:this\s*\.\s*)?{}\s*==\s*null\s*\|\|\s*(?:(?:this\s*\.\s*)?{}\s*\.\s*(?:field_70128_L|isDead)\b|!\s*(?:this\s*\.\s*)?{}\s*\.\s*(?:isAlive|isAdded)\s*\()",
         regex::escape(&target_field),
         regex::escape(&target_field),
         regex::escape(&target_field),
