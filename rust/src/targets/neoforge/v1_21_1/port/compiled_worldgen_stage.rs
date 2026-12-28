@@ -451,6 +451,11 @@ match crate::mods::orespawn::entities::stats::write(output_root, &target_package
                     Ok(_) => warnings.push("Mod-specific: OreSpawn giant robot spider legs, mounting and driving added.".to_owned()),
                     Err(error) => warnings.push(format!("Could not add robot spider behaviour: {error:#}")),
                 }
+                match crate::mods::orespawn::entities::enchant_glint::write(output_root, &target_package) {
+                    Ok(false) => {}
+                    Ok(true) => warnings.push("Mod-specific: OreSpawn Enchanted Golden Apple Cow got an enchantment glint layer.".to_owned()),
+                    Err(error) => warnings.push(format!("Could not add cow glint: {error:#}")),
+                }
                 match crate::mods::orespawn::entities::giant_robot_model::write(output_root, &target_package, &target_mod_id) {
                     Ok(0) => {}
                     Ok(_) => warnings.push("Mod-specific: OreSpawn Jeffery walk-cycle model animation restored.".to_owned()),

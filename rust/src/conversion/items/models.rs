@@ -305,8 +305,8 @@ public final class LegacyHeldItemRenderer extends BlockEntityWithoutLevelRendere
 
     private static final Map<String, Entry> ENTRIES = new HashMap<>();
     /** Live adjustment of the held pose: dx, dy, dz, rotX, rotY, rotZ (degrees), uniform scale. See /legacyheld. */
-    private static final float[] TUNE_FIRST = {{0, 0, 0, 0, 0, 0, 1}};
-    private static final float[] TUNE_THIRD = {{0, 0, 0, 0, 0, 0, 1}};
+    private static final float[] TUNE_FIRST = {{0, 0, 0, 0, 0, 0, 10}};
+    private static final float[] TUNE_THIRD = {{0, 0, 0, 0, 0, 0, 10}};
 
     @EventBusSubscriber(modid = "{mod_id}", bus = EventBusSubscriber.Bus.GAME, value = Dist.CLIENT)
     public static final class TuneCommand {{
@@ -333,8 +333,8 @@ public final class LegacyHeldItemRenderer extends BlockEntityWithoutLevelRendere
                     }})))))))));
             }}
             cmd.then(net.minecraft.commands.Commands.literal("reset").executes(c -> {{
-                java.util.Arrays.fill(TUNE_FIRST, 0); TUNE_FIRST[6] = 1;
-                java.util.Arrays.fill(TUNE_THIRD, 0); TUNE_THIRD[6] = 1;
+                java.util.Arrays.fill(TUNE_FIRST, 0); TUNE_FIRST[6] = 10;
+                java.util.Arrays.fill(TUNE_THIRD, 0); TUNE_THIRD[6] = 10;
                 return 1;
             }}));
             d.register(cmd);
