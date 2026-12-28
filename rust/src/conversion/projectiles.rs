@@ -399,7 +399,11 @@ pub(crate) fn source_projectile_trail_profile(source_text: &str) -> Option<(Stri
     if !body.contains("field_72995_K") && !body.contains("isClientSide") {
         return None;
     }
-    if !body.contains("field_70130_N") || !body.contains("field_70131_O") {
+    let has_width = body.contains("field_70130_N")
+        || body.contains("width") || body.contains("getBbWidth");
+    let has_height = body.contains("field_70131_O")
+        || body.contains("height") || body.contains("getBbHeight");
+    if !has_width || !has_height {
         return None;
     }
     let particle = crate::parsing::regex_cache::cached_regex(
