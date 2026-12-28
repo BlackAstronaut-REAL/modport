@@ -473,7 +473,9 @@ fn launcher_variant_launch_code(
             code.push_str(&format!("{indent}    {form_setup}\n"));
         }
         code.push_str(&format!(
-            "{indent}    projectile.shootFromRotation(\n{indent}        player, player.getXRot(), player.getYRot(), {pitch_offset}, {}F, {}F\n{indent}    );\n{indent}    projectile.setDeltaMovement(projectile.getDeltaMovement().add(player.getDeltaMovement()));\n{indent}    projectile.hasImpulse = true;\n{indent}    level.addFreshEntity(projectile);\n{indent}}}\n",
+            // Projectile.shootFromRotation already adds the shooter's motion,
+            // matching legacy EntityThrowable.func_184538_a. Do not add it again.
+            "{indent}    projectile.shootFromRotation(\n{indent}        player, player.getXRot(), player.getYRot(), {pitch_offset}, {}F, {}F\n{indent}    );\n{indent}    projectile.hasImpulse = true;\n{indent}    level.addFreshEntity(projectile);\n{indent}}}\n",
             profile.velocity, profile.inaccuracy
         ));
         code
@@ -1977,6 +1979,53 @@ mod tests {
         assert!(effect_call > success_gate, "effect must be emitted after successful-hit gate");
         assert!(generated.contains("ResourceLocation.parse(\"distortion\")"));
         assert!(!generated[..success_gate].contains("target.addEffect("));
+    }
+
+    #[test]
+    fn generated_launchers_inherit_shooter_motion_only_once() {
+        let item = ItemRecord {
+            id: "apex".to_owned(),
+            class_name: "ItemTheApex".to_owned(),
+            source_path: "ItemTheApex.java".to_owned(),
+            source_text: r#"
+                public class ItemTheApex {
+                    public ActionResult<ItemStack> onItemRightClick(World world, EntityPlayer player) {
+                        EntityPiercingShot shot = new EntityPiercingShot(world, player);
+                        shot.func_184538_a(player, player.rotationPitch, player.rotationYaw, 0.0F, 3.0F, 0.0F);
+                        world.spawnEntity(shot);
+                        return ActionResult.SUCCESS;
+                    }
+                }
+            "#.to_owned(),
+            stack_size: 1,
+            kind: "weapon".to_owned(),
+            lore: Vec::new(),
+            projectile_entity: None,
+            food: None,
+            durability: None,
+            rarity: None,
+            fire_resistant: false,
+            craft_remainder: None,
+            no_repair: false,
+            warnings: Vec::new(),
+        };
+        let projectile = ProjectileRecord {
+            id: "entity_piercing_shot".to_owned(),
+            class_name: "EntityPiercingShot".to_owned(),
+            source_path: "EntityPiercingShot.java".to_owned(),
+            bound_item: Some("apex".to_owned()),
+            bound_items: vec!["apex".to_owned()],
+            primary_bound_items: vec!["apex".to_owned()],
+            is_arrow: false,
+            is_fireball: false,
+            impact: None,
+        };
+        let generated = generate_projectile_launcher_java(
+            "com.example", "ProjectileLauncherApex", &item, &projectile
+        );
+        assert!(generated.contains("projectile.shootFromRotation("));
+        assert!(generated.contains("player.getXRot(), player.getYRot()"));
+        assert!(!generated.contains("projectile.setDeltaMovement(projectile.getDeltaMovement().add(player.getDeltaMovement()))"));
     }
 
     #[test]
