@@ -1788,7 +1788,9 @@ mod tests {
 
         let generated = generate_projectile_java("com.example", &projectile);
         assert!(generated.contains("private LivingEntity modportHomingTarget;"));
-        assert!(generated.contains("this.getBoundingBox().inflate(20D)"));
+        assert!(generated.contains("var searchOrigin = this.blockPosition();"));
+        assert!(generated.contains("searchOrigin.getX() - 20D"));
+        assert!(generated.contains("searchOrigin.getZ() + 20D"));
         assert!(generated.contains("if (this.tickCount <= 2) return;"));
         assert!(generated.contains("getBbHeight() / 1.5D"));
         assert!(generated.contains("directionDifference.scale(0.1D)"));
