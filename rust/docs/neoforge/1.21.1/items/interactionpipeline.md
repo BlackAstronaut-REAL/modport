@@ -31,6 +31,14 @@ When you right-click anywhere in the world, a number of things happen, depending
 - `Item#use` is called. If it returns a definitive result, the pipeline ends.
 - The above process runs a second time, this time with the off hand instead of the main hand.
 
+## Porting legacy entity-targeted item interactions
+
+Legacy Forge's `itemInteractionForEntity(ItemStack, EntityPlayer, EntityLivingBase, EnumHand)` maps to `Item#interactLivingEntity(ItemStack, Player, LivingEntity, InteractionHand)`.
+
+ModPort's source adapter currently recovers straight-line callbacks with one literal boolean return and direct registered `PotionInit` effects on the target and/or player, one fixed stack decrement, and one fixed durability hit. Legacy `true` becomes `InteractionResult.SUCCESS`; legacy `false` becomes `InteractionResult.PASS`, so the normal interaction pipeline continues on a false result.
+
+Conditional branches, helper-delegated actions, other side effects, and compiled-only callback bodies are not yet reconstructed. Do not treat this partial source path as proof that every entity-use weapon works; main/offhand and multiplayer behavior still require generated-world testing.
+
 ## Result Types
 
 There are three different types of results: `InteractionResult`s, `ItemInteractionResult`s, and `InteractionResultHolder<T>`s. `InteractionResult` is used most of the time, only `Item#use` uses `InteractionResultHolder<ItemStack>`, and only `BlockBehaviour#useItemOn` and `CauldronInteraction#interact` use `ItemInteractionResult`.

@@ -146,6 +146,8 @@ pub struct LegacyHeldItemPlan {
     pub use_integer_mode_step: i32,
     pub use_integer_mode_wrap: Option<(i32, bool)>,
     pub use_on_block: Option<LegacyItemBlockPlacement>,
+    /// Source-backed itemInteractionForEntity behavior and its legacy result.
+    pub entity_interaction: Option<LegacyEntityInteractionPlan>,
     /// Per-stack state advanced by a source-backed legacy inventory update hook.
     pub inventory_tick: Option<LegacyInventoryTickPlan>,
     /// All registered effects applied when a legacy item use completes, in source order.
@@ -160,6 +162,17 @@ pub struct LegacyHeldItemPlan {
     /// Constant number consumed when finishing use; runtime-computed amounts fall back to one.
     pub finish_consume_count: u32,
     pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LegacyEntityInteractionPlan {
+    /// Legacy boolean result: true maps to SUCCESS, false maps to PASS.
+    pub succeeds: bool,
+    pub target_effects: Vec<LegacyUseEffect>,
+    pub player_effects: Vec<LegacyUseEffect>,
+    pub consumes_item: bool,
+    pub consume_count: u32,
+    pub damage_amount: u32,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1305,6 +1318,122 @@ fn source_block_use_sneak_requirement(
     }
 }
 
+
+/// Recover straight-line legacy entity-targeted item use. Only direct registered
+/// effects, one fixed stack decrement, one fixed durability call, and one
+/// literal boolean result are accepted; branches and helper calls stay open.
+fn source_item_entity_interaction(
+    source: &str,
+    effect_fields: &BTreeSet<String>,
+) -> Option<LegacyEntityInteractionPlan> {
+    let source = crate::source::java::strip_java_comments(source);
+    let signature = Regex::new(
+        r"(?is)\bboolean\s+itemInteractionForEntity\s*\(\s*(?:[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*)*ItemStack\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*(?:[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*)*(?:EntityPlayer|Player)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*(?:[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*)*(?:EntityLivingBase|LivingEntity)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*(?:[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*)*(?:EnumHand|InteractionHand)\s+[A-Za-z_$][A-Za-z0-9_$]*\s*\)"
+    ).ok()?;
+    let parameters = signature.captures(&source)?;
+    let stack_name = parameters.get(1)?.as_str();
+    let player_name = parameters.get(2)?.as_str();
+    let target_name = parameters.get(3)?.as_str();
+    let body = declared_method_body(&source, "itemInteractionForEntity")?;
+
+    let control_flow = Regex::new(
+        r"(?is)\b(?:if|for|while|switch|catch|try)\s*\("
+    ).ok()?;
+    if control_flow.is_match(&body) {
+        return None;
+    }
+    let return_pattern = Regex::new(r"(?is)\breturn\s+(true|false)\s*;").ok()?;
+    let returns = return_pattern.captures_iter(&body).collect::<Vec<_>>();
+    if returns.len() != 1 {
+        return None;
+    }
+    let succeeds = returns[0].get(1)?.as_str().eq_ignore_ascii_case("true");
+
+    let effects_for = |actor: &str| -> Option<Vec<LegacyUseEffect>> {
+        let effect_pattern = Regex::new(&format!(
+            r"(?is)\b{}\s*\.\s*(?:addPotionEffect|func_70690_d)\s*\(\s*new\s+PotionEffect\s*\(\s*PotionInit\s*\.\s*([A-Z0-9_]+)\s*,\s*(\d+)(?:\s*,\s*(\d+))?\s*\)\s*\)\s*;?",
+            regex::escape(actor)
+        )).ok()?;
+        effect_pattern.captures_iter(&body).map(|capture| {
+            let effect_field = capture.get(1)?.as_str().to_owned();
+            if !effect_fields.contains(&effect_field) {
+                return None;
+            }
+            let duration_ticks = capture.get(2)?.as_str().parse::<u32>().ok()
+                .filter(|value| (1..=72_000).contains(value))?;
+            let amplifier = capture.get(3)
+                .and_then(|value| value.as_str().parse::<u32>().ok())
+                .unwrap_or(0);
+            if amplifier > 255 {
+                return None;
+            }
+            Some(LegacyUseEffect { effect_field, duration_ticks, amplifier })
+        }).collect::<Option<Vec<_>>>()
+    };
+    let target_effects = effects_for(target_name)?;
+    let player_effects = effects_for(player_name)?;
+
+    let stack = regex::escape(stack_name);
+    let consumption = Regex::new(&format!(
+        r"(?is)\b{stack}\s*\.\s*(?:func_190918_g|shrink)\s*\(\s*\d+\s*\)\s*;?"
+    )).ok()?;
+    let consume_matches = consumption.find_iter(&body).count();
+    let has_consumption = source_has_stack_consumption(&body);
+    let consume_count = if has_consumption {
+        if consume_matches != 1 { return None; }
+        source_stack_consume_count(&body)?
+    } else {
+        0
+    };
+    if has_consumption && !(1..=1024).contains(&consume_count) {
+        return None;
+    }
+
+    let damage_pattern = Regex::new(&format!(
+        r"(?is)\b{stack}\s*\.\s*(?:damageItem|func_77972_a)\s*\(\s*(\d+)\s*,\s*{}\s*\)\s*;?",
+        regex::escape(player_name)
+    )).ok()?;
+    let damage_matches = damage_pattern.captures_iter(&body).collect::<Vec<_>>();
+    if damage_matches.len() > 1 {
+        return None;
+    }
+    let damage_amount = damage_matches.first()
+        .and_then(|capture| capture.get(1))
+        .and_then(|value| value.as_str().parse::<u32>().ok())
+        .filter(|value| (1..=10_000).contains(value))
+        .unwrap_or(0);
+
+    let mut remainder = body.clone();
+    for actor in [target_name, player_name] {
+        let effect_pattern = Regex::new(&format!(
+            r"(?is)\b{}\s*\.\s*(?:addPotionEffect|func_70690_d)\s*\(\s*new\s+PotionEffect\s*\(\s*PotionInit\s*\.\s*[A-Z0-9_]+\s*,\s*\d+(?:\s*,\s*\d+)?\s*\)\s*\)\s*;?",
+            regex::escape(actor)
+        )).ok()?;
+        remainder = effect_pattern.replace_all(&remainder, "").into_owned();
+    }
+    if has_consumption {
+        remainder = consumption.replace_all(&remainder, "").into_owned();
+    }
+    if !damage_matches.is_empty() {
+        remainder = damage_pattern.replace_all(&remainder, "").into_owned();
+    }
+    remainder = return_pattern.replace_all(&remainder, "").into_owned();
+    let residue = Regex::new(r"[\s{};]+").ok()?
+        .replace_all(&remainder, "");
+    if !residue.is_empty() {
+        return None;
+    }
+
+    Some(LegacyEntityInteractionPlan {
+        succeeds,
+        target_effects,
+        player_effects,
+        consumes_item: has_consumption,
+        consume_count,
+        damage_amount,
+    })
+}
+
 fn source_item_block_placement(
     source: &str,
     blocks: &[crate::source::forge::common::blocks::source::BlockSource],
@@ -1609,6 +1738,7 @@ fn source_held_plan_with_blocks(
 ) -> Option<LegacyHeldItemPlan> {
     let source = crate::source::java::strip_java_comments(source);
     let use_on_block = source_item_block_placement(&source, blocks);
+    let entity_interaction = source_item_entity_interaction(&source, effect_fields);
     let inventory_tick = source_inventory_tick_plan(&source);
     let has_held_tick = source.contains("IHeldTick") || source.contains("heldTick");
     let held_body = expanded_method_body(&source, &["heldTick"]).unwrap_or_default();
@@ -1753,7 +1883,8 @@ fn source_held_plan_with_blocks(
             break;
         }
     }
-    let has_use_behavior = finish_behavior || use_on_block.is_some() || inventory_tick.is_some()
+    let has_use_behavior = finish_behavior || use_on_block.is_some()
+        || entity_interaction.is_some() || inventory_tick.is_some()
         || (!use_body.is_empty() && (
             use_sound.is_some() || effect_field.is_some() || use_requires_bar_hidden
                 || use_requires_sneaking || use_requires_not_sneaking
@@ -1851,6 +1982,7 @@ fn source_held_plan_with_blocks(
         use_integer_mode_step,
         use_integer_mode_wrap,
         use_on_block,
+        entity_interaction,
         inventory_tick,
         finish_effects,
         finish_effect_field,
@@ -3146,6 +3278,7 @@ fn compiled_held_plan_with_blocks(
         use_integer_mode_step,
         use_integer_mode_wrap,
         use_on_block,
+        entity_interaction: None,
         inventory_tick,
         finish_effects,
         finish_effect_field,
@@ -3637,7 +3770,10 @@ pub fn generate_held_item_java_with_projectile(
     }
     if plan.effect_field.is_some()
         || plan.release_using.as_ref().is_some_and(|release| release.effect_field.is_some())
-        || plan.use_tick.is_some() {
+        || plan.use_tick.is_some()
+        || plan.entity_interaction.as_ref().is_some_and(|interaction| {
+            !interaction.target_effects.is_empty() || !interaction.player_effects.is_empty()
+        }) {
         imports.push_str(&format!("import {package}.registry.ModEffects;\n"));
         imports.push_str("import net.minecraft.world.effect.MobEffectInstance;\n");
     }
@@ -3647,9 +3783,12 @@ pub fn generate_held_item_java_with_projectile(
     if plan.use_on_block.is_some() {
         imports.push_str(&format!("import {package}.registry.ModBlocks;\n"));
         imports.push_str("import net.minecraft.core.BlockPos;\nimport net.minecraft.world.InteractionResult;\nimport net.minecraft.world.item.context.UseOnContext;\n");
+    } else if plan.entity_interaction.is_some() {
+        imports.push_str("import net.minecraft.world.InteractionResult;\n");
     }
     if plan.finish_effect_field.is_some() || plan.finish_consumes_item || plan.finish_returns_empty
         || plan.release_using.is_some() || plan.use_tick.is_some()
+        || plan.entity_interaction.is_some()
         || plan.use_duration_ticks.is_some() {
         imports.push_str("import net.minecraft.world.entity.LivingEntity;\n");
     }
@@ -4002,6 +4141,49 @@ pub fn generate_held_item_java_with_projectile(
             damage=damage, consume=consume, sneak_guard=sneak_guard)
     }).unwrap_or_default();
 
+    let entity_interaction_method = plan.entity_interaction.as_ref().map(|interaction| {
+        let effect_calls = |effects: &[LegacyUseEffect], receiver: &str| {
+            effects.iter().map(|effect| format!(
+                "            {receiver}.addEffect(new MobEffectInstance(ModEffects.{}, {}, {}));\n",
+                java_field_name(&effect.effect_field, "EFFECT"),
+                effect.duration_ticks,
+                effect.amplifier
+            )).collect::<String>()
+        };
+        let target_effects = effect_calls(&interaction.target_effects, "target");
+        let player_effects = effect_calls(&interaction.player_effects, "player");
+        let damage_call = if interaction.damage_amount > 0 {
+            format!(
+                "            stack.hurtAndBreak({}, player, LivingEntity.getSlotForHand(hand));\n",
+                interaction.damage_amount
+            )
+        } else {
+            String::new()
+        };
+        let consume_call = if interaction.consumes_item {
+            format!("            stack.shrink({});\n", interaction.consume_count)
+        } else {
+            String::new()
+        };
+        let actions = format!("{target_effects}{player_effects}{damage_call}{consume_call}");
+        let server_guard = if actions.is_empty() {
+            String::new()
+        } else {
+            format!("        if (!target.level().isClientSide()) {{\n{actions}        }}\n")
+        };
+        let result = if interaction.succeeds {
+            "InteractionResult.SUCCESS"
+        } else {
+            "InteractionResult.PASS"
+        };
+        format!(r#"
+    @Override
+    public InteractionResult interactLivingEntity(ItemStack stack, Player player, LivingEntity target, InteractionHand hand) {{
+{server_guard}        return {result};
+    }}
+"#, server_guard=server_guard, result=result)
+    }).unwrap_or_default();
+
     let use_animation_method = plan.use_animation.as_deref().map(|animation| {
         format!(r#"
     @Override
@@ -4245,7 +4427,7 @@ public class {class_name} extends Item implements LegacyHeldItem {{
     public {class_name}(Item.Properties properties) {{
         super(properties);
     }}
-{stack_cooldown_methods}{use_animation_method}{use_duration_method}{use_tick_method}{can_continue_using_method}{held_method}{use_method}{use_on_block_method}{release_using_method}{finish_using_item_method}{inventory_tick_method}{lore_method}}}
+{stack_cooldown_methods}{use_animation_method}{use_duration_method}{use_tick_method}{can_continue_using_method}{held_method}{use_method}{use_on_block_method}{entity_interaction_method}{release_using_method}{finish_using_item_method}{inventory_tick_method}{lore_method}}}
 "#)
 }
 
@@ -5298,6 +5480,82 @@ mod tests {
         assert!(compiled_use_tick_plan(
             &class, &class.methods[0], &BTreeSet::from(["UNLEASHING".to_owned()])
         ).is_none());
+    }
+
+    #[test]
+    fn recovers_straight_line_entity_item_interaction_effects_consumption_and_result() {
+        let source = r#"
+            public class ItemEntityInteractor extends Item {
+                public boolean itemInteractionForEntity(ItemStack stack, EntityPlayer player,
+                        EntityLivingBase target, EnumHand hand) {
+                    target.addPotionEffect(new PotionEffect(PotionInit.UNLEASHING, 200, 2));
+                    player.addPotionEffect(new PotionEffect(PotionInit.PHASED, 80, 0));
+                    stack.damageItem(1, player);
+                    stack.shrink(2);
+                    return true;
+                }
+            }
+        "#;
+        let effects = BTreeSet::from(["UNLEASHING".to_owned(), "PHASED".to_owned()]);
+        let plan = source_held_plan(
+            "entity_interactor", "ItemEntityInteractor", source, &effects
+        ).expect("entity interaction should create a held item plan");
+        let interaction = plan.entity_interaction.as_ref().expect("entity interaction plan");
+        assert!(interaction.succeeds);
+        assert_eq!(interaction.target_effects.len(), 1);
+        assert_eq!(interaction.target_effects[0].effect_field, "UNLEASHING");
+        assert_eq!(interaction.player_effects.len(), 1);
+        assert_eq!(interaction.player_effects[0].effect_field, "PHASED");
+        assert!(interaction.consumes_item);
+        assert_eq!(interaction.consume_count, 2);
+        assert_eq!(interaction.damage_amount, 1);
+
+        let generated = generate_held_item_java(
+            "com.example", "HeldEntityInteractor", &plan, &[]
+        );
+        assert!(generated.contains(
+            "public InteractionResult interactLivingEntity(ItemStack stack, Player player, LivingEntity target, InteractionHand hand)"
+        ));
+        assert!(generated.contains("target.addEffect(new MobEffectInstance(ModEffects.EFFECT_UNLEASHING, 200, 2))"));
+        assert!(generated.contains("player.addEffect(new MobEffectInstance(ModEffects.EFFECT_PHASED, 80, 0))"));
+        assert!(generated.contains("stack.hurtAndBreak(1, player, LivingEntity.getSlotForHand(hand))"));
+        assert!(generated.contains("stack.shrink(2)"));
+        assert!(generated.contains("return InteractionResult.SUCCESS;"));
+    }
+
+    #[test]
+    fn preserves_entity_item_interaction_pass_and_rejects_conditional_callbacks() {
+        let false_source = r#"
+            public class ItemEntityPass extends Item {
+                public boolean itemInteractionForEntity(ItemStack stack, EntityPlayer player,
+                        EntityLivingBase target, EnumHand hand) {
+                    return false;
+                }
+            }
+        "#;
+        let false_plan = source_held_plan(
+            "entity_pass", "ItemEntityPass", false_source, &BTreeSet::new()
+        ).expect("explicit PASS callback should be retained");
+        assert!(!false_plan.entity_interaction.as_ref().unwrap().succeeds);
+        let false_java = generate_held_item_java(
+            "com.example", "HeldEntityPass", &false_plan, &[]
+        );
+        assert!(false_java.contains("return InteractionResult.PASS;"));
+
+        let conditional = r#"
+            public class ItemConditionalEntityUse extends Item {
+                public boolean itemInteractionForEntity(ItemStack stack, EntityPlayer player,
+                        EntityLivingBase target, EnumHand hand) {
+                    if (target.isAlive()) {
+                        return true;
+                    }
+                    return false;
+                }
+            }
+        "#;
+        assert!(source_item_entity_interaction(
+            conditional, &BTreeSet::new()
+        ).is_none(), "conditional success/PASS must not become unconditional");
     }
 
     #[test]
