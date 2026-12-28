@@ -900,8 +900,13 @@ pub(super) fn generate_tool_projectile_launcher_java_with_classes(
 
 
 pub(super) fn generate_projectile_return_methods(projectile: &ProjectileRecord) -> String {
-    let Some(profile) = projectile.impact.as_ref()
-        .and_then(|impact| impact.return_behavior.as_ref()) else { return String::new(); };
+    let Some(impact) = projectile.impact.as_ref() else { return String::new(); };
+    let Some(profile) = impact.return_behavior.as_ref() else { return String::new(); };
+    let homing_tick_call = if impact.homing_behavior.is_some() {
+        "        if (!this.level().isClientSide() && !this.modportReturning) tickHoming();\n"
+    } else {
+        ""
+    };
     let has_sequential_chain = projectile.impact.as_ref().is_some_and(|impact| {
         impact.accumulate_pierced_targets && !impact.block_impact_only
             && impact.area_radius.is_some()
@@ -1012,7 +1017,7 @@ pub(super) fn generate_projectile_return_methods(projectile: &ProjectileRecord) 
     public void tick() {{
         if (!this.level().isClientSide() && this.modportReturning) tickReturning();
         super.tick();
-{chain_tick_call}        if (!this.level().isClientSide()) {{
+{chain_tick_call}{homing_tick_call}        if (!this.level().isClientSide()) {{
 {timeout_return}            if (this.modportReturning && this.getOwner() instanceof Player player
                 && player.isAlive()
                 && player.position().add(0.0D, player.getBbHeight() / 1.5D, 0.0D)
@@ -1024,7 +1029,45 @@ pub(super) fn generate_projectile_return_methods(projectile: &ProjectileRecord) 
         increment=profile.speed_increment, distance=profile.return_distance,
         tag=tag, save_essence=save_essence,
         item_cases=item_cases, default_item=default_item, essence_methods=essence_methods,
-        chain_tick_call=chain_tick_call, timeout_return=timeout_return
+        chain_tick_call=chain_tick_call, homing_tick_call=homing_tick_call,
+        timeout_return=timeout_return
+    )
+}
+
+fn generate_projectile_homing_method(profile: &ProjectileHomingProfile) -> String {
+    format!(r#"
+    private LivingEntity modportHomingTarget;
+
+    private void tickHoming() {{
+        if (this.tickCount <= {start_delay}) return;
+        if (this.modportHomingTarget == null
+            || !this.modportHomingTarget.isAlive()
+            || this.modportHomingTarget.isRemoved()) {{
+            this.modportHomingTarget = this.level().getEntitiesOfClass(
+                LivingEntity.class, this.getBoundingBox().inflate({radius}D),
+                candidate -> candidate != this.getOwner()
+            ).stream().min(java.util.Comparator.comparingDouble(this::distanceToSqr))
+                .orElse(null);
+        }}
+        if (this.modportHomingTarget != null) {{
+            var desiredDirection = this.modportHomingTarget.position()
+                .add(0.0D, this.modportHomingTarget.getBbHeight() / {height_divisor}D, 0.0D)
+                .subtract(this.position()).normalize();
+            var currentDirection = this.getDeltaMovement().normalize();
+            var directionDifference = desiredDirection.subtract(currentDirection);
+            this.setDeltaMovement(this.getDeltaMovement().add(
+                directionDifference.scale({steering_speed}D)
+            ));
+            this.hasImpulse = true;
+        }}
+        if (this.tickCount > {timeout}) this.discard();
+    }}
+"#,
+        start_delay=profile.start_delay_ticks,
+        radius=profile.search_radius,
+        height_divisor=profile.target_height_divisor,
+        steering_speed=profile.steering_speed,
+        timeout=profile.flight_timeout_ticks,
     )
 }
 
@@ -1113,6 +1156,9 @@ pub(super) fn generate_projectile_impact_methods(projectile: &ProjectileRecord) 
     } else {
         "                float scaledMultiplier = (rule.multiplier() + rule.additionalTargetMultiplier() * additionalTargets) * (this.getUpgraded() ? 2.0F : 1.0F);\n                if (rule.damageClasses().isEmpty()) {\n                    CombatDamage.dealMaxHealthDamage(this, target, rule.divisor(), scaledMultiplier);\n                } else {\n                    CombatDamage.dealMaxHealthDamage(this, target, rule.divisor(), scaledMultiplier, rule.damageClasses());\n                }".to_owned()
     };
+    let homing_method = profile.homing_behavior.as_ref()
+        .map(generate_projectile_homing_method)
+        .unwrap_or_default();
     let boost_method = if profile.boost_negative_effects_on_hit {
         r#"
     private static void boostNegativeEffects(LivingEntity target) {
@@ -1367,11 +1413,13 @@ pub(super) fn generate_projectile_impact_methods(projectile: &ProjectileRecord) 
     }}
 
 {boost_method}
+{homing_method}
 {on_hit}"#,
         rules=if rules.is_empty() { "        // No source-backed form rules were recovered.".to_owned() } else { rules },
         true_damage_call=true_damage_call,
         max_health_call=max_health_call,
         boost_method=boost_method,
+        homing_method=homing_method,
         on_hit=on_hit
     ) + &generate_projectile_return_methods(projectile)
 }
@@ -1386,7 +1434,9 @@ pub(super) fn generate_projectile_split_methods(
     let sequential_chain_tick = profile.accumulate_pierced_targets
         && !profile.block_impact_only && profile.area_radius.is_some()
         && profile.return_behavior.is_none();
-    if split.is_none() && child_spawns.is_empty() && !sequential_chain_tick {
+    let homing_tick = profile.homing_behavior.is_some()
+        && profile.return_behavior.is_none();
+    if split.is_none() && child_spawns.is_empty() && !sequential_chain_tick && !homing_tick {
         return String::new();
     }
 
@@ -1459,8 +1509,11 @@ pub(super) fn generate_projectile_split_methods(
     }).unwrap_or_default();
 
     format!(
-        "{split_setter}    @Override\n    public void tick() {{\n        super.tick();\n        if (this.level().isClientSide() || this.isRemoved()) return;\n{chain_tick_call}{child_spawn_calls}{split_body}    }}\n\n",
+        "{split_setter}    @Override\n    public void tick() {{\n        super.tick();\n        if (this.level().isClientSide() || this.isRemoved()) return;\n{homing_tick_call}{chain_tick_call}{child_spawn_calls}{split_body}    }}\n\n",
         split_setter=split_setter,
+        homing_tick_call=if homing_tick {
+            "        this.tickHoming();\n        if (this.isRemoved()) return;\n"
+        } else { "" },
         chain_tick_call=if sequential_chain_tick { "        this.tickSequentialChain();\n" } else { "" },
         child_spawn_calls=child_spawn_calls,
         split_body=split_body
