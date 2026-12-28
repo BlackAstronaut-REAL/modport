@@ -1695,9 +1695,12 @@ pub(super) fn generate_projectile_java(package: &str, projectile: &ProjectileRec
     let gravity_override = projectile.impact.as_ref()
         .filter(|_| !projectile.is_arrow && !projectile.is_fireball)
         .and_then(|profile| profile.gravity.or_else(|| profile.zero_gravity.then_some(0.0)))
-        .map(|gravity| format!(
-            "    @Override\n    protected double getDefaultGravity() {{ return {gravity}D; }}\n",
-        ))
+        .map(|gravity| {
+            let literal = crate::targets::neoforge::v1_21_1::runtime::java::java_float_literal(gravity);
+            format!(
+                "    @Override\\n    protected double getDefaultGravity() {{ return {literal}D; }}\\n",
+            )
+        })
         .unwrap_or_default();
     let impact_import = if projectile.impact.is_some() {
         let mut imports = format!("import {package}.combat.CombatDamage;\n");
@@ -1911,7 +1914,7 @@ mod tests {
         assert!(generated.contains("childIndex < 12"));
         assert!(generated.contains("child.shoot(motion.x, motion.y, motion.z, 1.5F, 20F)"));
         assert!(generated.contains("this.discard();"));
-        assert!(generated.contains("ModEntities.FURY_PROJECTILE.get()"));
+        assert!(generated.contains("ModEntities.PROJECTILE_FURY_PROJECTILE.get()"));
     }
 
     #[test]
