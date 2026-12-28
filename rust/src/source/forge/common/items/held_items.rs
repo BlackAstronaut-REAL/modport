@@ -604,6 +604,141 @@ fn source_item_continue_use_behavior(source: &str) -> Option<String> {
     None
 }
 
+
+/// Inline source-declared void helpers only when every argument is a simple
+/// variable reference. The expansion preserves surrounding guards, while the
+/// lifecycle scanners still reject unsupported control flow and side effects.
+fn source_void_helper(source: &str, name: &str) -> Option<(Vec<String>, String)> {
+    let source = crate::source::java::strip_java_comments(source);
+    let declaration = Regex::new(&format!(
+        r"(?is)\bvoid\s+{}\s*\(",
+        regex::escape(name)
+    )).ok()?;
+    let matches = declaration.find_iter(&source).collect::<Vec<_>>();
+    if matches.len() != 1 {
+        return None;
+    }
+    let matched = matches.first()?;
+    let parameter_open = matched.end().checked_sub(1)?;
+    let (parameter_text, parameter_end) =
+        crate::source::java::extract_balanced(&source, parameter_open, '(', ')').ok()?;
+    let parameters = if parameter_text.trim().is_empty() {
+        Vec::new()
+    } else {
+        let parameter_name = Regex::new(
+            r"(?is)([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:\[\s*\])?\s*$"
+        ).ok()?;
+        crate::source::java::split_top_level(&parameter_text, ',')
+            .into_iter()
+            .map(|parameter| parameter_name.captures(&parameter)
+                .and_then(|capture| capture.get(1))
+                .map(|capture| capture.as_str().to_owned()))
+            .collect::<Option<Vec<_>>>()?
+    };
+    let header_tail = source.get(parameter_end..)?;
+    let body_offset = header_tail.find('{')?;
+    let header = header_tail[..body_offset].trim();
+    if !header.is_empty() && !header.starts_with("throws ") {
+        return None;
+    }
+    let body_open = parameter_end + body_offset;
+    let (body, _) = crate::source::java::extract_balanced(&source, body_open, '{', '}').ok()?;
+    // A helper-local early exit would become an exit from its caller if
+    // inlined, so those helpers remain unresolved.
+    let exits = Regex::new(r"(?is)\b(?:return|break|continue)\b").ok()?;
+    if exits.is_match(&body) {
+        return None;
+    }
+    Some((parameters, body))
+}
+
+fn replace_java_identifier(source: &str, identifier: &str, replacement: &str) -> String {
+    let token = Regex::new(
+        r#"(?s)"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[A-Za-z_$][A-Za-z0-9_$]*"#
+    ).expect("Java identifier replacement token");
+    token.replace_all(source, |capture: &regex::Captures<'_>| {
+        let value = capture.get(0).map(|matched| matched.as_str()).unwrap_or("");
+        if value == identifier { replacement.to_owned() } else { value.to_owned() }
+    }).into_owned()
+}
+
+fn expand_source_void_callback_helpers_inner(
+    source: &str,
+    body: &str,
+    depth: usize,
+    stack: &mut BTreeSet<String>,
+) -> String {
+    if depth >= 4 {
+        return body.to_owned();
+    }
+    let body = crate::source::java::strip_java_comments(body);
+    let invocation = Regex::new(
+        r"(?is)\b(?:this\s*\.\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\("
+    ).expect("source helper invocation pattern");
+    let simple_argument = Regex::new(
+        r"(?is)^(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*(?:\s*\.\s*[A-Za-z_$][A-Za-z0-9_$]*)?$"
+    ).expect("simple helper argument pattern");
+    let controls = ["if", "for", "while", "switch", "catch", "synchronized", "new", "return", "throw", "super"];
+    let mut output = String::with_capacity(body.len());
+    let mut cursor = 0usize;
+
+    for capture in invocation.captures_iter(&body) {
+        let Some(full) = capture.get(0) else { continue; };
+        let Some(name) = capture.get(1).map(|value| value.as_str()) else { continue; };
+        if controls.contains(&name) || stack.contains(name) {
+            continue;
+        }
+        let Some((parameters, helper_body)) = source_void_helper(source, name) else {
+            continue;
+        };
+        let Some(open) = full.end().checked_sub(1) else { continue; };
+        let Ok((arguments_text, call_end)) =
+            crate::source::java::extract_balanced(&body, open, '(', ')') else {
+                continue;
+            };
+        let after_arguments = body.get(call_end..).unwrap_or("");
+        let trimmed = after_arguments.trim_start();
+        let whitespace = after_arguments.len().saturating_sub(trimmed.len());
+        if !trimmed.starts_with(';') {
+            continue;
+        }
+        let statement_end = call_end + whitespace + 1;
+        let arguments = if arguments_text.trim().is_empty() {
+            Vec::new()
+        } else {
+            crate::source::java::split_top_level(&arguments_text, ',')
+                .into_iter().map(|argument| argument.trim().to_owned()).collect()
+        };
+        if parameters.len() != arguments.len()
+            || arguments.iter().any(|argument| !simple_argument.is_match(argument)) {
+            continue;
+        }
+
+        let mut expanded = helper_body;
+        for (parameter, argument) in parameters.iter().zip(arguments.iter()) {
+            expanded = replace_java_identifier(&expanded, parameter, argument);
+        }
+        stack.insert(name.to_owned());
+        let expanded = expand_source_void_callback_helpers_inner(
+            source, &expanded, depth + 1, stack
+        );
+        stack.remove(name);
+
+        // Scope helper-local declarations to the original call site.
+        output.push_str(&body[cursor..full.start()]);
+        output.push_str("{\n");
+        output.push_str(&expanded);
+        output.push_str("\n}");
+        cursor = statement_end;
+    }
+    output.push_str(&body[cursor..]);
+    output
+}
+
+fn expand_source_void_callback_helpers(source: &str, body: &str) -> String {
+    expand_source_void_callback_helpers_inner(source, body, 0, &mut BTreeSet::new())
+}
+
 fn source_item_release_behavior(
     source: &str,
     effect_fields: &BTreeSet<String>,
@@ -650,6 +785,7 @@ fn source_item_release_behavior(
     } else {
         body.clone()
     };
+    let action_body = expand_source_void_callback_helpers(source, &action_body);
 
     let effect_pattern = Regex::new(&format!(
         r"(?is)\b{}\s*\.\s*(?:addPotionEffect|func_70690_d)\s*\(\s*new\s+PotionEffect\s*\(\s*PotionInit\s*\.\s*([A-Z0-9_]+)\s*,\s*(\d+)(?:\s*,\s*(\d+))?\s*\)\s*\)\s*;?",
@@ -680,7 +816,7 @@ fn source_item_release_behavior(
     let mut remainder = effect_pattern.replace_all(&action_body, "").into_owned();
     let consumes_item = source_has_stack_consumption(&action_body);
     let consume_count = if consumes_item {
-        source_stack_consume_count(&body)?
+        source_stack_consume_count(&action_body)?
     } else {
         0
     };
@@ -724,6 +860,7 @@ fn source_item_use_tick_behavior(
     let entity_name = parameters.get(1)?.as_str();
     let count_name = parameters.get(2)?.as_str();
     let body = declared_method_body(source, "onUsingTick")?;
+    let body = expand_source_void_callback_helpers(source, &body);
 
     let effect_pattern = Regex::new(&format!(
         r"(?is)\b{}\s*\.\s*(?:addPotionEffect|func_70690_d)\s*\(\s*new\s+PotionEffect\s*\(\s*PotionInit\s*\.\s*([A-Z0-9_]+)\s*,\s*(\d+)(?:\s*,\s*(\d+))?\s*\)\s*\)\s*;?",
@@ -754,9 +891,9 @@ fn source_item_use_tick_behavior(
     let effect_duration_ticks = first_effect.duration_ticks;
     let effect_amplifier = first_effect.amplifier;
 
-    // Removing the single supported effect must leave either no code (every
-    // held-use tick) or one empty modulo guard. Any other branch/side effect
-    // is rejected so the callback cannot become unconditional by accident.
+    // Removing all recovered effects must leave either no code (every held-use
+    // tick) or one empty modulo guard. Any other branch/side effect is rejected
+    // so the callback cannot become unconditional by accident.
     let remainder = effect_pattern.replace_all(&body, "");
     let compact = remainder.chars()
         .filter(|character| !character.is_whitespace())
@@ -5276,6 +5413,38 @@ mod tests {
     }
 
     #[test]
+    fn inlines_parameterized_void_helpers_for_using_tick_effects() {
+        let source = r#"
+            public class ItemDelegatedTick extends Item {
+                public int getMaxItemUseDuration(ItemStack stack) { return 72000; }
+                public void onUsingTick(ItemStack stack, EntityLivingBase entity, int elapsed) {
+                    if (elapsed % 5 == 0) {
+                        this.applyTickEffects(entity);
+                    }
+                }
+                private void applyTickEffects(EntityLivingBase target) {
+                    target.addPotionEffect(new PotionEffect(PotionInit.UNLEASHING, 40, 1));
+                    target.addPotionEffect(new PotionEffect(PotionInit.PHASED, 60, 0));
+                }
+            }
+        "#;
+        let effects = BTreeSet::from(["UNLEASHING".to_owned(), "PHASED".to_owned()]);
+        let plan = source_held_plan(
+            "delegated_tick", "ItemDelegatedTick", source, &effects
+        ).expect("parameterized helper effects should be recovered");
+        let tick = plan.use_tick.as_ref().expect("held-use tick plan");
+        assert_eq!(tick.effects.len(), 2);
+        assert_eq!(tick.effects[0].effect_field, "UNLEASHING");
+        assert_eq!(tick.effects[1].effect_field, "PHASED");
+        assert_eq!(tick.interval_ticks, Some(5));
+        let generated = generate_held_item_java(
+            "com.example", "HeldDelegatedTick", &plan, &[]
+        );
+        assert!(generated.contains("if (elapsedUseTicks % 5 != 0) return;"));
+        assert_eq!(generated.matches("entity.addEffect(new MobEffectInstance").count(), 2);
+    }
+
+    #[test]
     fn rejects_unsupported_using_tick_conditions_without_flattening_them() {
         let source = r#"
             public class ItemConditionalTick extends Item {
@@ -5291,6 +5460,24 @@ mod tests {
         assert!(source_held_plan(
             "conditional_tick", "ItemConditionalTick", source, &effects
         ).is_none());
+    }
+
+    #[test]
+    fn rejects_void_helper_calls_with_nontrivial_arguments() {
+        let source = r#"
+            public class ItemDynamicHelperArgument extends Item {
+                public void onUsingTick(ItemStack stack, EntityLivingBase entity, int elapsed) {
+                    applyTickEffect(entity.getLastHurtByMob());
+                }
+                private void applyTickEffect(EntityLivingBase target) {
+                    target.addPotionEffect(new PotionEffect(PotionInit.UNLEASHING, 40, 1));
+                }
+            }
+        "#;
+        let effects = BTreeSet::from(["UNLEASHING".to_owned()]);
+        assert!(source_held_plan(
+            "dynamic_helper_argument", "ItemDynamicHelperArgument", source, &effects
+        ).is_none(), "complex helper arguments must not be approximated");
     }
 
     #[test]
@@ -5396,6 +5583,43 @@ mod tests {
         let consume = generated.find("stack.shrink(2)").unwrap();
         assert!(first < second && second < consume);
         assert!(generated.contains("if (timeLeft <= 8) {"));
+    }
+
+    #[test]
+    fn inlines_parameterized_void_helpers_for_early_release_effects_and_consumption() {
+        let source = r#"
+            public class ItemDelegatedRelease extends Item {
+                public void onPlayerStoppedUsing(ItemStack stack, World world,
+                        EntityLivingBase entity, int timeLeft) {
+                    if (timeLeft <= 8) {
+                        applyReleaseEffects(entity, stack);
+                    }
+                }
+                private void applyReleaseEffects(EntityLivingBase target, ItemStack input) {
+                    target.addPotionEffect(new PotionEffect(PotionInit.UNLEASHING, 200, 2));
+                    target.addPotionEffect(new PotionEffect(PotionInit.PHASED, 80, 0));
+                    input.shrink(2);
+                }
+            }
+        "#;
+        let effects = BTreeSet::from(["UNLEASHING".to_owned(), "PHASED".to_owned()]);
+        let plan = source_held_plan(
+            "delegated_release", "ItemDelegatedRelease", source, &effects
+        ).expect("parameterized release helper should be recovered");
+        let release = plan.release_using.as_ref().expect("release plan");
+        assert_eq!(release.effects.len(), 2);
+        assert_eq!(release.effects[0].effect_field, "UNLEASHING");
+        assert_eq!(release.effects[1].effect_field, "PHASED");
+        assert_eq!(release.time_left_operator.as_deref(), Some("<="));
+        assert_eq!(release.time_left_threshold, Some(8));
+        assert!(release.consumes_item);
+        assert_eq!(release.consume_count, 2);
+        let generated = generate_held_item_java(
+            "com.example", "HeldDelegatedRelease", &plan, &[]
+        );
+        assert!(generated.contains("if (timeLeft <= 8) {"));
+        assert_eq!(generated.matches("entity.addEffect(new MobEffectInstance").count(), 2);
+        assert!(generated.contains("stack.shrink(2)"));
     }
 
     #[test]
