@@ -1147,11 +1147,70 @@ fn compiled_item_use_animation(
 }
 
 
+fn compiled_item_continue_use_identity(
+    class: &ClassFile,
+    method: &crate::bytecode::MemberInfo,
+) -> Option<String> {
+    if method.access_flags & 0x0008 != 0 || !method.descriptor.ends_with(")Z") {
+        return None;
+    }
+    let instructions = method.code.as_ref()
+        .and_then(|code| decode_instructions(&code.code).ok())?;
+    if instructions.len() != 9
+        || !matches!(instructions[4].opcode, 0xa5 | 0xa6)
+        || instructions[4].operands.len() < 2
+        || instructions[5].opcode != 0x04
+        || instructions[6].opcode != 0xac
+        || instructions[7].opcode != 0x03
+        || instructions[8].opcode != 0xac
+    {
+        return None;
+    }
+
+    let old_stack_slot = compiled_entity_local_load_slot(&instructions[0])?;
+    let new_stack_slot = compiled_entity_local_load_slot(&instructions[2])?;
+    if !matches!((old_stack_slot, new_stack_slot), (1, 2) | (2, 1)) {
+        return None;
+    }
+
+    for index in [1usize, 3usize] {
+        let (owner, name, descriptor) =
+            compiled_item_member_ref(class, &instructions[index])?;
+        if !owner.ends_with("ItemStack")
+            || !matches!(name.as_str(), "getItem" | "func_77973_b")
+            || !descriptor.starts_with("()L")
+            || !descriptor.ends_with("Item;")
+        {
+            return None;
+        }
+    }
+
+    let branch_delta = i16::from_be_bytes([
+        instructions[4].operands[0], instructions[4].operands[1],
+    ]) as i64;
+    let target_offset = instructions[4].offset as i64 + branch_delta;
+    if target_offset != instructions[7].offset as i64 {
+        return None;
+    }
+
+    // Both paths return literal booleans. The branch targets false; the
+    // fall-through path returns true, so IF_ACMPNE means same-item and
+    // IF_ACMPEQ means different-item.
+    Some(if instructions[4].opcode == 0xa6 {
+        "same_item".to_owned()
+    } else {
+        "different_item".to_owned()
+    })
+}
+
 fn compiled_item_continue_use_behavior(
     class: &ClassFile,
     method: &crate::bytecode::MemberInfo,
 ) -> Option<String> {
     if !method.descriptor.ends_with(")Z") { return None; }
+    if let Some(identity_behavior) = compiled_item_continue_use_identity(class, method) {
+        return Some(identity_behavior);
+    }
     let instructions = method.code.as_ref()
         .and_then(|code| decode_instructions(&code.code).ok())?;
     let mut selected = None::<String>;
@@ -7336,6 +7395,69 @@ mod tests {
         assert!(generated.contains("public ItemStack finishUsingItem(ItemStack stack, Level level, LivingEntity entity)"));
         assert!(generated.contains("stack.shrink(2)"));
         assert!(generated.contains("stack.shrink(3)"));
+    }
+
+    #[test]
+    fn recovers_compiled_same_and_different_item_continue_using_predicates() {
+        use crate::bytecode::{ClassFile, CodeAttribute, ConstantPoolEntry, MemberInfo};
+
+        let mut pool = vec![None; 8];
+        pool[1] = Some(ConstantPoolEntry::Utf8("test/ItemCompiledCanContinue".into()));
+        pool[2] = Some(ConstantPoolEntry::Class { name_index: 1 });
+        pool[3] = Some(ConstantPoolEntry::Utf8("net/minecraft/item/ItemStack".into()));
+        pool[4] = Some(ConstantPoolEntry::Class { name_index: 3 });
+        pool[5] = Some(ConstantPoolEntry::Utf8("getItem".into()));
+        pool[6] = Some(ConstantPoolEntry::Utf8("()Lnet/minecraft/world/item/Item;".into()));
+        pool[7] = Some(ConstantPoolEntry::NameAndType { name_index: 5, descriptor_index: 6 });
+        // Reuse the same Methodref entry for both oldStack and newStack lookups.
+        let mut pool = pool;
+        pool.push(Some(ConstantPoolEntry::Methodref { class_index: 4, name_and_type_index: 7 }));
+
+        let method = MemberInfo {
+            name: "canContinueUsing".to_owned(),
+            descriptor: "(Lnet/minecraft/item/ItemStack;Lnet/minecraft/item/ItemStack;)Z".to_owned(),
+            code: Some(CodeAttribute {
+                // aload_1; oldStack.getItem(); aload_2; newStack.getItem();
+                // if_acmpne false; iconst_1; ireturn; iconst_0; ireturn.
+                code: vec![
+                    0x2b, 0xb6, 0x00, 0x08, 0x2c, 0xb6, 0x00, 0x08,
+                    0xa6, 0x00, 0x05, 0x04, 0xac, 0x03, 0xac,
+                ],
+                ..CodeAttribute::default()
+            }),
+            ..MemberInfo::default()
+        };
+        let class = ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 1,
+            this_class: 2,
+            super_class: 0,
+            interfaces: Vec::new(),
+            constant_pool: pool,
+            fields: Vec::new(),
+            methods: vec![method.clone()],
+            attributes: Vec::new(),
+            bootstrap_methods: Vec::new(),
+        };
+        assert_eq!(
+            compiled_item_continue_use_behavior(&class, &method).as_deref(),
+            Some("same_item")
+        );
+        let mut different = method.clone();
+        different.code.as_mut().unwrap().code[8] = 0xa5;
+        assert_eq!(
+            compiled_item_continue_use_behavior(&class, &different).as_deref(),
+            Some("different_item")
+        );
+
+        let plan = compiled_held_plan(
+            &class, "same_item_continuation", "ItemCompiledCanContinue", &BTreeSet::new()
+        ).expect("compiled stack identity callback should create an item plan");
+        let generated = generate_held_item_java(
+            "com.example", "HeldSameItemContinuation", &plan, &[]
+        );
+        assert!(generated.contains("return oldStack.getItem() == newStack.getItem();"));
     }
 
     #[test]
