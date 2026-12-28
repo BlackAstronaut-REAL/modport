@@ -1148,9 +1148,101 @@ fn compiled_item_continue_use_behavior(
 }
 
 
-/// Compiled entity-use fallback is intentionally limited to a literal boolean
-/// return and optional fixed stack shrink. Compiled potion callbacks need
-/// receiver-local tracking before they can safely distinguish target/player.
+
+/// Assign direct compiled PotionEffect applications to the legacy entity-use
+/// receiver immediately preceding each allocation. In the 1.12 callback
+/// descriptor local 2 is the player and local 3 is the target.
+fn compiled_entity_interaction_effects(
+    class: &ClassFile,
+    instructions: &[crate::bytecode::Instruction],
+    effect_fields: &BTreeSet<String>,
+) -> Option<(Vec<LegacyUseEffect>, Vec<LegacyUseEffect>)> {
+    let mut target_effects = Vec::<LegacyUseEffect>::new();
+    let mut player_effects = Vec::<LegacyUseEffect>::new();
+    let mut applied_effects = 0usize;
+
+    for (index, instruction) in instructions.iter().enumerate() {
+        let Some((owner, name, descriptor)) = compiled_item_member_ref(class, instruction) else {
+            continue;
+        };
+        if matches!(name.as_str(), "addPotionEffect" | "func_70690_d") {
+            applied_effects += 1;
+            continue;
+        }
+        if name != "<init>" || owner.rsplit('/').next() != Some("PotionEffect")
+            || !descriptor.ends_with("II)V") {
+            continue;
+        }
+
+        let new_index = instructions[..index].iter().enumerate().rev()
+            .find_map(|(candidate_index, candidate)| {
+                if candidate.opcode != 0xbb || candidate.operands.len() < 2 {
+                    return None;
+                }
+                let cp_index = u16::from_be_bytes([candidate.operands[0], candidate.operands[1]]);
+                class.class_name(cp_index).and_then(|candidate_type| {
+                    (candidate_type.rsplit('/').next() == Some("PotionEffect"))
+                        .then_some(candidate_index)
+                })
+            })?;
+
+        let mut receiver_index = new_index.checked_sub(1)?;
+        if instructions[receiver_index].opcode == 0xc0 {
+            receiver_index = receiver_index.checked_sub(1)?;
+        }
+        let receiver = &instructions[receiver_index];
+        let receiver_slot = match receiver.opcode {
+            0x2c => 2usize, // aload_2: EntityPlayer
+            0x2d => 3usize, // aload_3: EntityLivingBase
+            0x19 => *receiver.operands.first()? as usize,
+            _ => return None,
+        };
+        if receiver_slot != 2 && receiver_slot != 3 {
+            return None;
+        }
+
+        let matching_fields = (new_index + 1..index).filter_map(|candidate_index| {
+            let candidate = instructions.get(candidate_index)?;
+            if candidate.opcode != 0xb2 {
+                return None;
+            }
+            let (field_owner, field_name) = static_field_reference(class, candidate)?;
+            (field_owner.ends_with("/PotionInit") || field_owner.ends_with(".PotionInit"))
+                .then_some((candidate_index, field_name))
+        }).collect::<Vec<_>>();
+        if matching_fields.len() != 1 {
+            return None;
+        }
+        let (field_index, effect_field) = matching_fields.into_iter().next()?;
+        if !effect_fields.contains(&effect_field) {
+            return None;
+        }
+        let values = instructions[field_index + 1..index].iter()
+            .filter_map(|candidate| int_constant(class, candidate))
+            .collect::<Vec<_>>();
+        if values.len() != 2 {
+            return None;
+        }
+        let duration_ticks = u32::try_from(values[0]).ok()
+            .filter(|value| (1..=72_000).contains(value))?;
+        let amplifier = u32::try_from(values[1]).ok()
+            .filter(|value| *value <= 255)?;
+        let effect = LegacyUseEffect { effect_field, duration_ticks, amplifier };
+        if receiver_slot == 2 {
+            player_effects.push(effect);
+        } else {
+            target_effects.push(effect);
+        }
+    }
+
+    if applied_effects != target_effects.len() + player_effects.len() {
+        return None;
+    }
+    Some((target_effects, player_effects))
+}
+
+/// Compiled entity-use adapter accepts literal results, fixed stack changes,
+/// and direct registered potion effects with a proven target/player receiver.
 fn compiled_item_entity_interaction(
     class: &ClassFile,
     method: &crate::bytecode::MemberInfo,
@@ -1175,35 +1267,38 @@ fn compiled_item_entity_interaction(
             if class.member_reference(cp_index)
                 .is_some_and(|(_, field, descriptor)| field == "stackSize" && descriptor == "I") {
                 has_stack_size_write = true;
+                continue;
             } else {
                 return None;
             }
         }
-        let Some((_, name, _)) = compiled_item_member_ref(class, instruction) else { continue; };
+        let Some((owner, name, descriptor)) = compiled_item_member_ref(class, instruction) else { continue; };
         has_calls = true;
-        if !matches!(name.as_str(), "shrink" | "func_190918_g") {
+        let supported_call = matches!(name.as_str(), "shrink" | "func_190918_g"
+            | "addPotionEffect" | "func_70690_d")
+            || (name == "<init>" && owner.rsplit('/').next() == Some("PotionEffect")
+                && descriptor.ends_with("II)V"));
+        if !supported_call {
             return None;
         }
     }
-    let (target_effects, consume_count) = if has_calls || has_stack_size_write {
-        let (effects, consume_count) =
+
+    let (target_effects, player_effects, consume_count) = if has_calls || has_stack_size_write {
+        let (direct_effects, consume_count) =
             compiled_direct_potion_use_callback(class, method, effect_fields)?;
-        if !effects.is_empty() {
+        let (target_effects, player_effects) =
+            compiled_entity_interaction_effects(class, &instructions, effect_fields)?;
+        if direct_effects.len() != target_effects.len() + player_effects.len() {
             return None;
         }
-        (effects, consume_count)
+        (target_effects, player_effects, consume_count)
     } else {
-        (Vec::new(), None)
+        (Vec::new(), Vec::new(), None)
     };
-    if !target_effects.is_empty() {
-        // No target/player receiver identity is reconstructed in this first
-        // compiled adapter. Do not route an effect to the wrong entity.
-        return None;
-    }
     Some(LegacyEntityInteractionPlan {
         succeeds,
-        target_effects: Vec::new(),
-        player_effects: Vec::new(),
+        target_effects,
+        player_effects,
         consumes_item: consume_count.is_some(),
         consume_count: consume_count.unwrap_or(0),
         damage_amount: 0,
