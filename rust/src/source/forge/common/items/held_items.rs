@@ -7125,7 +7125,7 @@ mod tests {
         let generated = generate_held_item_java(
             "com.example", "HeldCompiledLifecycleHelpers", &plan, &[]
         );
-        assert!(generated.contains("public void onUseTick(ItemStack stack, int remainingUseDuration)"));
+        assert!(generated.contains("public void onUseTick(Level level, LivingEntity entity, ItemStack stack, int remainingUseDuration)"));
         assert!(generated.contains("public void releaseUsing(ItemStack stack, Level level, LivingEntity entity, int timeLeft)"));
         assert!(generated.contains("public ItemStack finishUsingItem(ItemStack stack, Level level, LivingEntity entity)"));
         assert!(generated.contains("stack.shrink(2)"));
