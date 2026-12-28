@@ -3380,7 +3380,7 @@ pub(crate) fn recover_projectile_records(
                 boost_negative_effects_on_hit: false, return_behavior: None,
                 block_impact_only: false, accumulate_pierced_targets: false,
                 excluded_entity_class: None, selection_patterns: Vec::new(),
-                zero_gravity: false, homing_behavior: None, split_behavior: None,
+                zero_gravity: false, gravity: None, homing_behavior: None, split_behavior: None,
             });
             profile.return_behavior = Some(return_profile);
         }
@@ -3392,7 +3392,7 @@ pub(crate) fn recover_projectile_records(
                 boost_negative_effects_on_hit: false, return_behavior: None,
                 block_impact_only: false, accumulate_pierced_targets: false,
                 excluded_entity_class: None, selection_patterns: Vec::new(),
-                zero_gravity: false, homing_behavior: None, split_behavior: None,
+                zero_gravity: false, gravity: None, homing_behavior: None, split_behavior: None,
             });
             profile.child_spawns = child_spawns;
         }
