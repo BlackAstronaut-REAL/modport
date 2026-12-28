@@ -1681,17 +1681,13 @@ fn source_item_block_placement(
         let enum_results = enum_result_pattern.captures_iter(&body)
             .filter_map(|capture| capture.get(1).map(|value| value.as_str().to_owned()))
             .collect::<BTreeSet<_>>();
-        // A single literal result is safe to preserve. Mixed SUCCESS/PASS
-        // branches are only retained through the existing air/sneak guards;
-        // any branch containing FAIL is ambiguous and stays unresolved.
-        if enum_results.len() > 1 && enum_results.contains("FAIL") {
+        // A single literal result is safe to preserve. Multiple distinct
+        // enum results require branch-to-result mapping and stay unresolved.
+        if enum_results.len() > 1 {
             continue;
         }
-        let success_result = if enum_results.len() == 1 {
-            enum_results.iter().next().cloned().unwrap_or_else(|| "SUCCESS".to_owned())
-        } else {
-            "SUCCESS".to_owned()
-        };
+        let success_result = enum_results.iter().next()
+            .cloned().unwrap_or_else(|| "SUCCESS".to_owned());
         let conditions = Regex::new(r"(?is)\bif\s*\(").ok()?;
         let unsupported_condition = conditions.find_iter(&body).any(|condition| {
             let Some(open) = condition.end().checked_sub(1) else { return true; };
@@ -2483,6 +2479,7 @@ fn compiled_item_block_placement(
     let mut requires_not_sneaking = false;
     let mut consumes_item = false;
     let mut damage_amount = 0u32;
+    let mut enum_results = BTreeSet::<String>::new();
     for instructions in &bodies {
         let (body_requires_sneaking, body_requires_not_sneaking) =
             compiled_block_use_sneak_requirement(class, instructions)?;
@@ -2495,6 +2492,10 @@ fn compiled_item_block_placement(
                     if let Some(found) = legacy_registered_block_for_field(&field, blocks) {
                         block = Some(found.registry_name.clone());
                     }
+                }
+                if matches!(simple, "EnumActionResult" | "ActionResultType")
+                    && matches!(field.as_str(), "SUCCESS" | "PASS" | "FAIL") {
+                    enum_results.insert(field);
                 }
             }
             if !matches!(instruction.opcode, 0xb6..=0xb9) || instruction.operands.len() < 2 {
@@ -2518,10 +2519,15 @@ fn compiled_item_block_placement(
         }
     }
     if !set_block_state { return None; }
+    if enum_results.len() > 1 {
+        return None;
+    }
+    let success_result = enum_results.iter().next()
+        .cloned().unwrap_or_else(|| "SUCCESS".to_owned());
     let consume_count = compiled_stack_consume_count(class, &bodies).unwrap_or(1);
     Some(LegacyItemBlockPlacement {
         block_registry_name: block?,
-        success_result: "SUCCESS".to_owned(),
+        success_result,
         place_adjacent_to_clicked_face: adjacent,
         require_air,
         requires_sneaking,
@@ -6329,6 +6335,77 @@ mod tests {
         assert_eq!(placement.success_result, "FAIL");
         let generated = generate_held_item_java(
             "com.example", "HeldFailedCrafter", &plan, &[]
+        );
+        assert!(generated.contains("return InteractionResult.FAIL;"));
+    }
+
+    #[test]
+    fn preserves_compiled_literal_enum_action_result_for_block_use() {
+        use crate::bytecode::{ClassFile, CodeAttribute, ConstantPoolEntry, MemberInfo};
+
+        let mut pool = vec![None; 22];
+        pool[1] = Some(ConstantPoolEntry::Utf8("test/ItemCompiledBlockFail".into()));
+        pool[2] = Some(ConstantPoolEntry::Class { name_index: 1 });
+        pool[3] = Some(ConstantPoolEntry::Utf8("net/minecraft/init/BlockInit".into()));
+        pool[4] = Some(ConstantPoolEntry::Class { name_index: 3 });
+        pool[5] = Some(ConstantPoolEntry::Utf8("REINFORCED_BLOCK".into()));
+        pool[6] = Some(ConstantPoolEntry::Utf8("Lnet/minecraft/block/Block;".into()));
+        pool[7] = Some(ConstantPoolEntry::NameAndType { name_index: 5, descriptor_index: 6 });
+        pool[8] = Some(ConstantPoolEntry::Fieldref { class_index: 4, name_and_type_index: 7 });
+        pool[9] = Some(ConstantPoolEntry::Utf8("net/minecraft/world/World".into()));
+        pool[10] = Some(ConstantPoolEntry::Class { name_index: 9 });
+        pool[11] = Some(ConstantPoolEntry::Utf8("setBlockState".into()));
+        pool[12] = Some(ConstantPoolEntry::Utf8("(Lnet/minecraft/util/math/BlockPos;Lnet/minecraft/block/state/IBlockState;I)Z".into()));
+        pool[13] = Some(ConstantPoolEntry::NameAndType { name_index: 11, descriptor_index: 12 });
+        pool[14] = Some(ConstantPoolEntry::Methodref { class_index: 10, name_and_type_index: 13 });
+        pool[15] = Some(ConstantPoolEntry::Utf8("net/minecraft/util/EnumActionResult".into()));
+        pool[16] = Some(ConstantPoolEntry::Class { name_index: 15 });
+        pool[17] = Some(ConstantPoolEntry::Utf8("FAIL".into()));
+        pool[18] = Some(ConstantPoolEntry::Utf8("Lnet/minecraft/util/EnumActionResult;".into()));
+        pool[19] = Some(ConstantPoolEntry::NameAndType { name_index: 17, descriptor_index: 18 });
+        pool[20] = Some(ConstantPoolEntry::Fieldref { class_index: 16, name_and_type_index: 19 });
+
+        let method = MemberInfo {
+            name: "onItemUseFirst".to_owned(),
+            descriptor: "(Lnet/minecraft/item/ItemStack;Lnet/minecraft/entity/player/EntityPlayer;Lnet/minecraft/world/World;Lnet/minecraft/util/math/BlockPos;Lnet/minecraft/util/EnumFacing;FFF)Lnet/minecraft/util/EnumActionResult;".to_owned(),
+            code: Some(CodeAttribute {
+                code: vec![
+                    0xb2, 0x00, 0x08, // getstatic BlockInit.REINFORCED_BLOCK
+                    0xb6, 0x00, 0x0e, // invokevirtual World.setBlockState
+                    0xb2, 0x00, 0x14, // getstatic EnumActionResult.FAIL
+                    0xb0,             // areturn
+                ],
+                ..CodeAttribute::default()
+            }),
+            ..MemberInfo::default()
+        };
+        let class = ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 1,
+            this_class: 2,
+            super_class: 0,
+            interfaces: Vec::new(),
+            constant_pool: pool,
+            fields: Vec::new(),
+            methods: vec![method],
+            attributes: Vec::new(),
+            bootstrap_methods: Vec::new(),
+        };
+        let blocks = vec![crate::source::forge::common::blocks::source::BlockSource {
+            class_name: "BlockReinforcedBlock".to_owned(),
+            superclass: "Block".to_owned(),
+            registry_name: "lostinfinity:reinforced_block".to_owned(),
+            source_path: "BlockReinforcedBlock.java".to_owned(),
+            source_text: String::new(),
+        }];
+        let plan = compiled_held_plan_with_blocks(
+            &class, "compiled_block_fail", "ItemCompiledBlockFail", &BTreeSet::new(), &blocks
+        ).expect("compiled block use should create a held-item plan");
+        let placement = plan.use_on_block.as_ref().unwrap();
+        assert_eq!(placement.success_result, "FAIL");
+        let generated = generate_held_item_java(
+            "com.example", "HeldCompiledBlockFail", &plan, &[]
         );
         assert!(generated.contains("return InteractionResult.FAIL;"));
     }

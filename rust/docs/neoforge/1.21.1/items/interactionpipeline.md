@@ -41,9 +41,9 @@ For compiled-only items, ModPort preserves straight-line literal SUCCESS/PASS re
 
 ## Porting legacy block-use results
 
-The source block-placement adapter can preserve one unambiguous literal `EnumActionResult.SUCCESS`, `PASS`, or `FAIL` from `onItemUse` / `onItemUseFirst` as the result returned after a successful placement. Existing air/sneak guards still return `PASS` where the recovered plan requires them. A callback with mixed result branches containing `FAIL` is left unresolved rather than flattening failure into success.
+The source and compiled block-placement adapters preserve one unambiguous literal `EnumActionResult.SUCCESS`, `PASS`, or `FAIL` from `onItemUse` / `onItemUseFirst` as the result returned after a successful placement. Existing air/sneak guards still return `PASS` where the recovered plan requires them. A callback with mixed enum return sets is left unresolved rather than flattening branch-specific results.
 
-Compiled block-use placement currently defaults to `SUCCESS`; compiled enum-result recovery and live client/server, offhand, and multiplayer behavior remain open.
+Live client/server, offhand, and multiplayer behavior still require generated-world testing.
 
 ## Result Types
 
