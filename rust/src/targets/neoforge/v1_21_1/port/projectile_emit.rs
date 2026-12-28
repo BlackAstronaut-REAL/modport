@@ -1758,6 +1758,62 @@ mod tests {
     use super::*;
 
     #[test]
+    fn emits_block_only_piercing_damage_without_invented_owner_exclusion() {
+        let projectile = ProjectileRecord {
+            id: "entity_piercing_shot".to_owned(),
+            class_name: "EntityPiercingShot".to_owned(),
+            source_path: "EntityPiercingShot.java".to_owned(),
+            bound_item: Some("the_apex".to_owned()),
+            bound_items: vec!["the_apex".to_owned()],
+            primary_bound_items: vec!["the_apex".to_owned()],
+            is_arrow: false,
+            is_fireball: false,
+            impact: Some(ProjectileImpactProfile {
+                area_radius: None,
+                area_effects: Vec::new(),
+                direct_hit_damage: None,
+                kill_target_on_direct_hit: false,
+                child_spawns: Vec::new(),
+                rules: vec![ProjectileImpactRule {
+                    form: 0,
+                    divisor: 10,
+                    multiplier: 6.0,
+                    additional_target_multiplier: 3.0,
+                    true_damage_multiplier: None,
+                    upgraded_true_damage_multiplier: None,
+                    damage_classes: Vec::new(),
+                    attacker_min_fraction: None,
+                    attacker_max_fraction: None,
+                    target_min_fraction: None,
+                    target_max_fraction: None,
+                    target_effect: None,
+                    target_effect_required: None,
+                    consume_target_effect: false,
+                    apply_target_effect_duration: None,
+                }],
+                boost_negative_effects_on_hit: false,
+                return_behavior: None,
+                block_impact_only: true,
+                accumulate_pierced_targets: true,
+                excluded_entity_class: None,
+                selection_patterns: Vec::new(),
+                zero_gravity: false,
+                homing_behavior: None,
+                split_behavior: None,
+            }),
+        };
+        let generated = generate_projectile_java("com.example", &projectile);
+        assert!(generated.contains("this.getBoundingBox().inflate(0.5D)"));
+        assert!(generated.contains("this.modportPiercedTargets.putIfAbsent(target.getUUID(), target);"));
+        assert!(!generated.contains("candidate -> candidate != this.getOwner()"));
+        assert!(!generated.contains("target != this.getOwner()"));
+        assert!(!generated.contains("result instanceof EntityHitResult"));
+        assert!(generated.contains("result instanceof net.minecraft.world.phys.BlockHitResult"));
+        assert!(generated.contains("int additionalTargets = Math.max(0, this.modportPiercedTargets.size() - 1);"));
+        assert!(generated.contains("CombatDamage.dealMaxHealthDamage(this, target, rule.divisor(), scaledMultiplier)"));
+    }
+
+    #[test]
     fn generates_nearest_target_homing_tick_and_preserves_steering_constants() {
         let projectile = ProjectileRecord {
             id: "astral_shot".to_owned(),
