@@ -423,9 +423,25 @@ pub(crate) fn source_projectile_trail_profile(source_text: &str) -> Option<(Stri
     let loop_counts = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bfor\s*\(\s*(?:int|var)\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*0\s*;\s*[A-Za-z_$][A-Za-z0-9_$]*\s*<\s*(\d+)"
     ).ok()?;
-    let loop_values = loop_counts.captures_iter(&body)
-        .filter_map(|capture| capture.get(1)?.as_str().parse::<u32>().ok())
-        .collect::<Vec<_>>();
+    let particle_spawn = crate::parsing::regex_cache::cached_regex(
+        r"(?is)\b(?:func_175688_a|addParticle)\s*\(\s*(?:ParticleInit|ParticleTypes)\s*\.\s*LASER_FIZZLE\b"
+    ).ok()?;
+    // Count only a loop that actually contains the trail particle call;
+    // unrelated physics/target loops in the same tick method do not define
+    // the number of particles emitted per tick.
+    let mut loop_values = Vec::new();
+    for capture in loop_counts.captures_iter(&body) {
+        let Some(matched) = capture.get(0) else { continue; };
+        let Some(open) = body[matched.end()..].find('{').map(|offset| matched.end() + offset)
+            else { continue; };
+        let Ok((loop_body, _)) =
+            crate::source::java::extract_balanced(&body, open, '{', '}') else { continue; };
+        if particle_spawn.is_match(&loop_body) {
+            if let Some(count) = capture.get(1).and_then(|value| value.as_str().parse::<u32>().ok()) {
+                loop_values.push(count);
+            }
+        }
+    }
     let count = if loop_values.len() == 1 {
         loop_values[0]
     } else if loop_values.is_empty() {
