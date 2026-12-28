@@ -238,7 +238,10 @@ pub(crate) fn source_projectile_split_profile(source_text: &str) -> Option<Proje
     ).ok()?;
     let child_count = loop_pattern.captures_iter(&body).find_map(|capture| {
         let matched = capture.get(0)?;
-        let open = matched.end() + body[matched.end()..].find('{')?;
+        let after_header = &body[matched.end()..];
+        let whitespace = after_header.len() - after_header.trim_start().len();
+        let open = matched.end() + whitespace;
+        if !body[open..].starts_with('{') { return None; }
         let (loop_body, _) = crate::source::java::extract_balanced(&body, open, '{', '}').ok()?;
         if !child_constructor.is_match(&loop_body) { return None; }
         capture.get(1)?.as_str().parse::<u32>().ok()
@@ -828,7 +831,10 @@ fn source_projectile_child_spawns(
         )).ok();
         let child_count = for_loop.as_ref().and_then(|pattern| pattern.captures_iter(&body).find_map(|capture| {
             let matched = capture.get(0)?;
-            let open = matched.end() + body[matched.end()..].find('{')?;
+            let after_header = &body[matched.end()..];
+            let whitespace = after_header.len() - after_header.trim_start().len();
+            let open = matched.end() + whitespace;
+            if !body[open..].starts_with('{') { return None; }
             let (loop_body, _) = crate::source::java::extract_balanced(&body, open, '{', '}').ok()?;
             child_constructor.as_ref()?.is_match(&loop_body).then(|| {
                 capture.get(1)?.as_str().parse::<u32>().ok()
