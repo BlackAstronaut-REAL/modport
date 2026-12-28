@@ -1694,7 +1694,7 @@ pub(crate) fn source_item_hit_entity_interaction(
     })
 }
 
-fn source_item_left_click_entity_interaction(
+pub(crate) fn source_item_left_click_entity_interaction(
     source: &str,
     effect_fields: &BTreeSet<String>,
 ) -> Option<LegacyLeftClickEntityPlan> {
