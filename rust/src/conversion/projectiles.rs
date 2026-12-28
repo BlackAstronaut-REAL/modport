@@ -3400,9 +3400,9 @@ mod sequential_projectile_chain_tests {
                                 Vec3d motionVec = new Vec3d(this.motionX, this.motionY, this.motionZ);
                                 motionVec = motionVec.normalize();
                                 Vec3d diff = dir.subtract(motionVec);
-                                this.motionX += diff.x * this.speed;
-                                this.motionY += diff.y * this.speed;
-                                this.motionZ += diff.z * this.speed;
+                                this.field_70159_w += diff.field_72450_a * this.speed;
+                                this.field_70181_x += diff.field_72448_b * this.speed;
+                                this.field_70179_y += diff.field_72449_c * this.speed;
                             }
                             if (this.field_70173_aa > 100) this.setDead();
                         }
