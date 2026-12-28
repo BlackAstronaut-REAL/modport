@@ -182,3 +182,13 @@ Explicit empty-stack return recovery now requires every return value in the sour
 ## Held-use getter return-path safety follow-up (2026-12-24)
 
 Constant use-animation and duration recovery now validates every return path rather than taking the first return expression. Source methods must return the same supported enum constant on every return and the same integer duration on every return. Compiled methods must have matching constant values immediately before every `ARETURN` or `IRETURN`; mixed values, local/stack-dependent returns, and computed expressions are rejected. Regression fixtures cover conditional BOW/BLOCK and 72,000/32 branches in source and compiled forms. This prevents a dynamic/conditional getter from being flattened into an unconditional constant; generated-world use animation and charging remain unverified.
+
+
+## Dedicated multiplayer items — Life Vessel and Puppet Master
+
+Two items in the universal source package are explicitly multiplayer features and now have dedicated NeoForge runtime paths.
+
+- **Life Vessel** (ItemLifeVessel, registry lifevessel): the player-life event runtime retains its charge, binding, damage-redirection, and charged activation behaviors. The added death-save path detects the bound target, clears the bond, deals the source-derived max-health damage to the bound target, fully heals the owner, and cancels the owner's death. Per-item state, simultaneous lethal-damage ordering, reconnect behavior, and two-client runtime parity still need live verification.
+- **Puppet Master** (ItemPuppetMaster, registry puppet_master): registry discovery gates emission of PuppetMasterEvents and PuppetMasterClient. Server-side player selection is limited by a 60-block view trace and occluding blocks; server-owned UUID maps pair controller and target; custom payloads carry forward/strafe/jump/sneak input from the controller client to the target client; controlled-player use interactions are blocked; holding-item loss and either player's disconnect releases the pair. Input jitter/latency, target switching, death, dimension changes, dedicated-server classloading, and full two-client control still need live verification.
+
+These are implemented source-backed runtime paths, not yet gameplay-certified. Keep their status partial until a two-client NeoForge 1.21.1 test covers the full lifecycle.

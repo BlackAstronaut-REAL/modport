@@ -213,3 +213,13 @@ The older `rust/docs/LIS_WEAPON_PARITY.md` inventory names the following source-
 | 2026-12-24 | Fail closed on conditional finish-use callbacks that mix empty-stack and original-stack return paths | Finish-use items with branch-dependent replacement/consumption results | Source and synthetic bytecode fixtures confirm mixed return paths are not normalized to unconditional `ItemStack.EMPTY`; CI and runtime verification pending |
 
 | 2026-12-24 | Require every return path to agree before recovering constant use animation or duration | Source and compiled held-use getter methods with conditional branches | Source and bytecode fixtures reject mixed BOW/BLOCK and 72,000/32 returns; dynamic getters remain unported; CI and gameplay verification pending |
+
+
+## 8. Dedicated multiplayer weapons — Life Vessel and Puppet Master
+
+These two items require a live two-client server test. Single-player testing is not sufficient.
+
+- [~] **Life Vessel** (lifevessel): the existing runtime supports charge, soul binding, damage redirection, full-health recovery, and charged area discharge. The latest death-event path also sacrifices the bound player to save the vessel owner, restores the owner to full health, and cancels the owner's death. Verify charge gain, binding ownership, damage forwarding, bound-player death cleanup, the sacrifice save, item loss, logout/reconnect, and simultaneous lethal hits with two real clients.
+- [~] **Puppet Master** (puppet_master): registry discovery conditionally emits a dedicated runtime. The server selects another player within the source 60-block ray trace, maintains controller/target ownership, routes movement input through registered custom payloads, blocks controlled-player interactions, and releases the pair when the item is no longer held or either player logs out. Verify movement, jump/sneak, view direction, interaction blocking, 60-block/line-of-sight behavior, switching targets, item release, death, dimension change, and multiplayer disconnects with two real clients.
+- [ ] Verify clientbound payload registration on both physical sides, controller input validation, server authority, and cleanup under integrated and dedicated-server environments.
+- [ ] Add automated/network regression coverage for stale payloads, reassigned targets, invalid controller state, and cleanup after death or dimension change.
