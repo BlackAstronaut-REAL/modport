@@ -196,6 +196,15 @@ public final class PlayerLifeEvents {{
         if (!stack.isEmpty()) stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
     }}
 
+    private static CompoundTag ensureVesselData(ItemStack stack) {{
+        CompoundTag data = vesselData(stack);
+        if (!data.contains("charge")) {{
+            data.putFloat("charge", 0.0F);
+            saveVesselData(stack, data);
+        }}
+        return data;
+    }}
+
     @SubscribeEvent
     public static void onLifeVesselTooltip(ItemTooltipEvent event) {{
         ItemStack stack = event.getItemStack();
@@ -343,7 +352,7 @@ public final class PlayerLifeEvents {{
 
     private static boolean activateLifeVessel(Player player, ItemStack vessel) {{
         if (player.level().isClientSide || !isLifeVessel(vessel)) return false;
-        CompoundTag data = vesselData(vessel);
+        CompoundTag data = ensureVesselData(vessel);
         if (vesselCharge(data) != 100.0F) {{
             player.displayClientMessage(Component.literal("You do not have enough charge to perform this action."), true);
             return false;
@@ -389,7 +398,7 @@ public final class PlayerLifeEvents {{
 
     private static boolean bindLifeVessel(Player owner, Player target, ItemStack vessel) {{
         if (owner == target || owner.level().isClientSide || !isLifeVessel(vessel)) return false;
-        CompoundTag data = vesselData(vessel);
+        CompoundTag data = ensureVesselData(vessel);
         if (vesselCharge(data) != 100.0F) {{
             owner.displayClientMessage(Component.literal("You do not have enough charge to perform this action."), true);
             return false;
@@ -567,6 +576,8 @@ mod tests {
         assert!(java.contains("player.getHealth() >= player.getMaxHealth()"));
         assert!(java.contains("You already have a victim bound to you."));
         assert!(java.contains("data.putUUID(\"target\", target.getUUID())"));
+        assert!(java.contains("ensureVesselData(ItemStack stack)"));
+        assert!(java.contains("CompoundTag data = ensureVesselData(vessel)"));
         assert!(java.contains("CombatDamage.dealMaxHealthDamage(player, target, 10, 7.0F)"));
         assert!(java.contains("CombatDamage.dealTrueDamageWithoutHitReactions(owner, victim, effectiveDamage)"));
         assert!(java.contains("onLifeVesselTooltip(ItemTooltipEvent event)"));
