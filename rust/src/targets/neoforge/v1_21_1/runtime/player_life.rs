@@ -395,6 +395,21 @@ public final class PlayerLifeEvents {{
         }}
 
         if (!(event.getEntity() instanceof Player player)) return;
+        String boundTargetId = player.getPersistentData().getString(LIFE_VESSEL_BOUND_TO_KEY);
+        if (!boundTargetId.isBlank() && player.getServer() != null) {{
+            try {{
+                ServerPlayer boundVictim = player.getServer().getPlayerList().getPlayer(UUID.fromString(boundTargetId));
+                if (boundVictim != null && boundVictim != player && !boundVictim.isDeadOrDying()) {{
+                    clearLifeVesselBond(player);
+                    boundVictim.getPersistentData().remove(LIFE_VESSEL_BOUND_BY_KEY);
+                    CombatDamage.dealMaxHealthDamage(player, boundVictim, 1);
+                    player.setHealth(player.getMaxHealth());
+                    event.setCanceled(true);
+                    return;
+                }}
+            }} catch (IllegalArgumentException ignored) {{}}
+        }}
+
         int lives = getExtraLives(player);
         if (lives > 0) {{
             setExtraLives(player, lives - 1);
@@ -403,21 +418,6 @@ public final class PlayerLifeEvents {{
             event.setCanceled(true);
             return;
         }}
-
-        String boundTargetId = player.getPersistentData().getString(LIFE_VESSEL_BOUND_TO_KEY);
-        if (!boundTargetId.isBlank() && player.getServer() != null) {
-            try {
-                ServerPlayer boundVictim = player.getServer().getPlayerList().getPlayer(UUID.fromString(boundTargetId));
-                if (boundVictim != null && boundVictim != player && !boundVictim.isDeadOrDying()) {
-                    clearLifeVesselBond(player);
-                    boundVictim.getPersistentData().remove(LIFE_VESSEL_BOUND_BY_KEY);
-                    CombatDamage.dealMaxHealthDamage(player, boundVictim, 1);
-                    player.setHealth(player.getMaxHealth());
-                    event.setCanceled(true);
-                    return;
-                }
-            } catch (IllegalArgumentException ignored) {}
-        }
 
         clearLifeVesselBond(player);
         String ownerId = player.getPersistentData().getString(LIFE_VESSEL_BOUND_BY_KEY);
