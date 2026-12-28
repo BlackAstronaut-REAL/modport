@@ -793,6 +793,7 @@ fn source_projectile_homing_behavior(source: &str) -> Option<ProjectileHomingPro
         || tick_body.contains("getThrower"))
         && (tick_body.contains("getUniqueID")
             || tick_body.contains("getUUID")
+            || tick_body.contains("func_110124_au")
             || tick_body.contains("== this.getOwner()")
             || tick_body.contains("!= this.getOwner()"));
     let normalized_steering = tick_body.contains("func_72432_b")
