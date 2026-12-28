@@ -46,6 +46,54 @@ pub fn generate_player_life_events_java(
     } else {
         "                // No Life Vessel is registered in this port."
     };
+    let life_vessel_max_health_hit = if plan.life_vessel_item.is_some() {
+        r#"    /** Source IMaxAttack hook: charge the vessel or forward max-health damage to its bound player. */
+    public static DamageResult handleLifeVesselMaxHealthHit(Player owner, Entity attacker, float effectiveDamage) {
+        if (owner == null || owner.level().isClientSide || effectiveDamage <= 0.0F) return null;
+        ItemStack vessel = findLifeVessel(owner);
+        if (vessel.isEmpty()) return null;
+
+        CompoundTag data = vesselData(vessel);
+        if (!data.contains("charge")) data.putFloat("charge", 0.0F);
+        float charge = vesselCharge(data);
+        if (charge == 100.0F) return null;
+
+        if (data.hasUUID("target")) {
+            UUID targetId = data.getUUID("target");
+            ServerPlayer victim = owner.getServer() == null ? null
+                : owner.getServer().getPlayerList().getPlayer(targetId);
+            if (victim == null || victim.isRemoved() || !victim.isAlive()) {
+                clearLifeVesselStack(vessel);
+                return null;
+            }
+            if (victim.getHealth() - effectiveDamage <= 0.0F) {
+                clearLifeVesselStack(vessel);
+                owner.level().playSound(null, owner.blockPosition(), SoundEvents.PLAYER_DEATH,
+                    SoundSource.MASTER, 1.0F, 1.0F);
+            }
+            return CombatDamage.dealTrueDamage(owner, victim, effectiveDamage);
+        }
+
+        if (owner.getMaxHealth() > 0.0F) {
+            float nextCharge = charge + effectiveDamage / owner.getMaxHealth() * 50.0F;
+            if (nextCharge >= 100.0F) {
+                nextCharge = 100.0F;
+                owner.playSound(SoundEvents.EXPERIENCE_ORB_PICKUP, 1.0F, 1.0F);
+            }
+            data.putFloat("charge", nextCharge);
+            saveVesselData(vessel, data);
+        }
+        return null;
+    }"#
+        .to_owned()
+    } else {
+        "    public static DamageResult handleLifeVesselMaxHealthHit(Player owner, Entity attacker, float effectiveDamage) { return null; }".to_owned()
+    };
+    let life_vessel_death_save = if plan.life_vessel_item.is_some() {
+        "                CombatDamage.dealMaxHealthDamage(player, victim, 1);"
+    } else {
+        "                // No Life Vessel is registered in this port."
+    };
 
     format!(r#"package {package}.combat;
 
@@ -284,46 +332,7 @@ public final class PlayerLifeEvents {{
         if (sound != null) player.level().playSound(null, player.blockPosition(), sound, source, volume, pitch);
     }}
 
-    /** Mirrors IMaxAttack.hookPlayerHitEffect: charge on max-health hits or redirect them to the bound player. */
-    public static DamageResult handleLifeVesselMaxHealthHit(Player owner, Entity attacker, float effectiveDamage) {{
-        if (owner == null || owner.level().isClientSide || effectiveDamage <= 0.0F) return null;
-        ItemStack vessel = findLifeVessel(owner);
-        if (vessel.isEmpty()) return null;
-
-        CompoundTag data = vesselData(vessel);
-        if (!data.contains("charge")) data.putFloat("charge", 0.0F);
-        float charge = vesselCharge(data);
-        if (charge == 100.0F) return null;
-
-        if (data.hasUUID("target")) {{
-            UUID targetId = data.getUUID("target");
-            ServerPlayer victim = owner.getServer() == null ? null
-                : owner.getServer().getPlayerList().getPlayer(targetId);
-            if (victim == null || victim.isRemoved() || !victim.isAlive()) {{
-                clearLifeVesselStack(vessel);
-                return null;
-            }}
-
-            if (victim.getHealth() - effectiveDamage <= 0.0F) {{
-                clearLifeVesselStack(vessel);
-                owner.level().playSound(null, owner.blockPosition(), SoundEvents.PLAYER_DEATH,
-                    SoundSource.MASTER, 1.0F, 1.0F);
-            }}
-            return CombatDamage.dealTrueDamage(owner, victim, effectiveDamage);
-        }}
-
-        if (owner.getMaxHealth() > 0.0F) {{
-            float nextCharge = charge + effectiveDamage / owner.getMaxHealth() * 50.0F;
-            if (nextCharge >= 100.0F) {{
-                nextCharge = 100.0F;
-                owner.playSound(SoundEvents.EXPERIENCE_ORB_PICKUP, 1.0F, 1.0F);
-            }}
-            data.putFloat("charge", nextCharge);
-            saveVesselData(vessel, data);
-            owner.displayClientMessage(Component.literal("Life Vessel: " + Math.round(nextCharge) + "%"), true);
-        }}
-        return null;
-    }}
+{life_vessel_max_health_hit}
 
     private static boolean activateLifeVessel(Player player, ItemStack vessel) {{
         if (player.level().isClientSide || !isLifeVessel(vessel)) return false;
@@ -480,7 +489,7 @@ public final class PlayerLifeEvents {{
             if (victim != null && victim != player && victim.isAlive()) {{
                 clearLifeVesselStack(vessel);
                 player.playSound(SoundEvents.PLAYER_DEATH, 1.0F, 1.0F);
-                CombatDamage.dealMaxHealthDamage(player, victim, 1);
+{life_vessel_death_save}
                 player.setHealth(player.getMaxHealth());
                 event.setCanceled(true);
                 return;
@@ -570,6 +579,8 @@ mod tests {
         assert!(java.contains("LivingDeathEvent event"));
         assert!(java.contains("handleLifeVesselMaxHealthHit"));
         assert!(java.contains("data.putFloat(\"charge\", nextCharge)"));
+        assert!(java.contains("data.hasUUID(\"target\")"));
+        assert!(java.contains("vesselData(vessel)"));
         assert!(!java.contains("modport_life_vessel_charge"));
         assert!(java.contains("player.getInventory().items.size()"));
         assert!(java.contains("AttackEntityEvent event"));
@@ -582,6 +593,7 @@ mod tests {
         assert!(java.contains("You already have a victim bound to you."));
         assert!(java.contains("data.putUUID(\"target\", target.getUUID())"));
         assert!(java.contains("CombatDamage.dealMaxHealthDamage(player, victim, 1)"));
+        assert!(java.contains("return CombatDamage.dealTrueDamage(owner, victim, effectiveDamage)"));
         assert!(java.contains("victim.setHealth(newHealth)"));
         assert!(java.contains("event.setCanceled(true)"));
         assert!(java.contains("BLIGHTCYST_STORED_DAMAGE_KEY"));

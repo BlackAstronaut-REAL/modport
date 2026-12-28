@@ -403,7 +403,9 @@ mod tests {
         );
         let client = generate_puppet_master_client_java("com.example");
         assert!(server.contains("registrar.playToServer(ControllerInputPayload.TYPE"));
-        assert!(server.contains("registrar.playToClient(TargetInputPayload.TYPE"));
+        assert!(!server.contains("registrar.playToClient(TargetInputPayload.TYPE"));
+        assert!(client.contains("registrar.playToClient(TargetInputPayload.TYPE"));
+        assert!(client.contains("registrar.playToClient(StatePayload.TYPE"));
         assert!(server.contains("TARGETS_BY_CONTROLLER"));
         assert!(server.contains("CONTROLLERS_BY_TARGET"));
         assert!(server.contains("tracePlayer(ServerPlayer player)"));

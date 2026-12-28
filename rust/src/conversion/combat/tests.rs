@@ -4132,6 +4132,18 @@ mod hotbar_death_save_regression_tests {
     }
 
     #[test]
+    fn max_health_damage_routes_life_vessel_before_generic_hit_callbacks() {
+        let java = generate_combat_damage_java("com.example", "lostinfinity");
+        assert!(java.contains("PlayerLifeEvents.handleLifeVesselMaxHealthHit(player, attacker, amount)"));
+        let dispatch = java.split("if (target instanceof Player player) {")
+            .nth(1).unwrap()
+            .split("if (HotbarDamageCharge.apply(target, amount))").next().unwrap();
+        assert!(dispatch.find("handleLifeVesselMaxHealthHit").unwrap()
+            < dispatch.find("LegacyMaxAttackCallbacks.onMaxHealthHit").unwrap());
+        assert!(!java.contains("PlayerLifeEvents.chargeLifeVessel"));
+    }
+
+    #[test]
     fn discovers_forbidden_blade_two_mode_area_health_rules() {
         let item = NativeHeldItemReductionInput {
             registry_name: "lostinfinity:blade_of_the_forbidden".into(),

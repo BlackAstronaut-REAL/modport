@@ -19,9 +19,15 @@ pub fn generate_combat_damage_java_with_player_life(
     } else {
         ""
     };
+    let player_life_hit_hook = if include_player_life_hooks {
+        r#"            DamageResult vesselRedirect = PlayerLifeEvents.handleLifeVesselMaxHealthHit(player, attacker, amount);
+            if (vesselRedirect != null) return vesselRedirect;
+"#
+    } else {
+        ""
+    };
     let player_life_post_damage_hooks = if include_player_life_hooks {
         r#"            PlayerLifeEvents.onMaxHealthDamage(target, applied.getDamageDealt());
-            PlayerLifeEvents.chargeLifeVessel(target);
             PlayerLifeEvents.onSuccessfulMaxHealthAttack(attacker, blightcystStoredBonus);
 "#
     } else {
@@ -120,6 +126,7 @@ public final class CombatDamage {{
             if (hitSound != null) attacker.playSound(hitSound, 2.0F, 3.0F);
         }}
         if (target instanceof Player player) {{
+            {player_life_hit_hook}
             LegacyMaxAttackCallbacks.onMaxHealthHit(player, attacker, amount);
             LegacyMinionHooks.onMaxHealthHit(player, attacker);
         }}
