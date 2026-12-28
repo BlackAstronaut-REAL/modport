@@ -685,7 +685,12 @@ fn expand_source_void_callback_helpers_inner(
     for capture in invocation.captures_iter(&body) {
         let Some(full) = capture.get(0) else { continue; };
         let Some(name) = capture.get(1).map(|value| value.as_str()) else { continue; };
-        if controls.contains(&name) || stack.contains(name) {
+        // Only unqualified local calls and explicit this.helper() calls are
+        // eligible. Do not replace SomeOther.helper() with this class's helper
+        // body just because the method names happen to match.
+        if body[..full.start()].trim_end().ends_with('.')
+            || controls.contains(&name)
+            || stack.contains(name) {
             continue;
         }
         let Some((parameters, helper_body)) = source_void_helper(source, name) else {
@@ -5460,6 +5465,24 @@ mod tests {
         assert!(source_held_plan(
             "conditional_tick", "ItemConditionalTick", source, &effects
         ).is_none());
+    }
+
+    #[test]
+    fn does_not_inline_qualified_calls_to_another_owner() {
+        let source = r#"
+            public class ItemQualifiedHelper extends Item {
+                public void onUsingTick(ItemStack stack, EntityLivingBase entity, int elapsed) {
+                    ExternalEffects.apply(entity);
+                }
+                private void apply(EntityLivingBase target) {
+                    target.addPotionEffect(new PotionEffect(PotionInit.UNLEASHING, 40, 1));
+                }
+            }
+        "#;
+        let effects = BTreeSet::from(["UNLEASHING".to_owned()]);
+        assert!(source_held_plan(
+            "qualified_helper", "ItemQualifiedHelper", source, &effects
+        ).is_none(), "a differently-qualified method must not resolve to a same-name local helper");
     }
 
     #[test]
