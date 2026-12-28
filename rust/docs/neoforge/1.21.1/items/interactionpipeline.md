@@ -35,7 +35,7 @@ When you right-click anywhere in the world, a number of things happen, depending
 
 Legacy Forge's `itemInteractionForEntity(ItemStack, EntityPlayer, EntityLivingBase, EnumHand)` maps to `Item#interactLivingEntity(ItemStack, Player, LivingEntity, InteractionHand)`.
 
-ModPort's source adapter currently recovers straight-line callbacks with one literal boolean return and direct registered `PotionInit` effects on the target and/or player, one fixed stack decrement, and one fixed durability hit. Legacy `true` becomes `InteractionResult.SUCCESS`; legacy `false` becomes `InteractionResult.PASS`, so the normal interaction pipeline continues on a false result.
+ModPort's source adapter currently recovers straight-line callbacks with one literal boolean return and direct registered `PotionInit` effects on the target and/or player, one fixed stack decrement, and one fixed durability hit. It also inlines simple source-local `void` helpers when every argument is a direct variable reference, preserving whether an effect is applied to the target or player. Legacy `true` becomes `InteractionResult.SUCCESS`; legacy `false` becomes `InteractionResult.PASS`, so the normal interaction pipeline continues on a false result.
 
 For compiled-only items, ModPort currently preserves a straight-line literal SUCCESS/PASS result and optional fixed stack shrink. Compiled target/player potion effects and durability damage remain unresolved because receiver identity is not yet reconstructed. Conditional branches, helper-delegated actions, and other side effects remain unsupported. Do not treat this partial adapter as proof that every entity-use weapon works; main/offhand and multiplayer behavior still require generated-world testing.
 

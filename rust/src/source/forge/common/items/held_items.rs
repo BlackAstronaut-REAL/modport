@@ -1388,6 +1388,7 @@ fn source_item_entity_interaction(
     let player_name = parameters.get(2)?.as_str();
     let target_name = parameters.get(3)?.as_str();
     let body = declared_method_body(&source, "itemInteractionForEntity")?;
+    let body = expand_source_void_callback_helpers(&source, &body);
 
     let control_flow = Regex::new(
         r"(?is)\b(?:if|for|while|switch|catch|try)\s*\("
@@ -5579,6 +5580,39 @@ mod tests {
         assert!(generated.contains("stack.hurtAndBreak(1, player, LivingEntity.getSlotForHand(hand))"));
         assert!(generated.contains("stack.shrink(2)"));
         assert!(generated.contains("return InteractionResult.SUCCESS;"));
+    }
+
+    #[test]
+    fn recovers_entity_interaction_effects_and_consumption_from_local_helper() {
+        let source = r#"
+            public class ItemEntityHelper extends Item {
+                public boolean itemInteractionForEntity(ItemStack stack, EntityPlayer player,
+                        EntityLivingBase target, EnumHand hand) {
+                    applyEntityEffects(target, player, stack);
+                    return true;
+                }
+                private void applyEntityEffects(EntityLivingBase victim, EntityPlayer wielder, ItemStack held) {
+                    victim.addPotionEffect(new PotionEffect(PotionInit.UNLEASHING, 200, 2));
+                    wielder.addPotionEffect(new PotionEffect(PotionInit.PHASED, 80, 0));
+                    held.shrink(2);
+                }
+            }
+        "#;
+        let effects = BTreeSet::from(["UNLEASHING".to_owned(), "PHASED".to_owned()]);
+        let plan = source_held_plan(
+            "entity_helper", "ItemEntityHelper", source, &effects
+        ).expect("delegated entity-use actions should be recovered");
+        let interaction = plan.entity_interaction.as_ref().unwrap();
+        assert!(interaction.succeeds);
+        assert_eq!(interaction.target_effects[0].effect_field, "UNLEASHING");
+        assert_eq!(interaction.player_effects[0].effect_field, "PHASED");
+        assert_eq!(interaction.consume_count, 2);
+        let java = generate_held_item_java(
+            "com.example", "HeldEntityHelper", &plan, &[]
+        );
+        assert!(java.contains("target.addEffect(new MobEffectInstance(ModEffects.EFFECT_UNLEASHING, 200, 2))"));
+        assert!(java.contains("player.addEffect(new MobEffectInstance(ModEffects.EFFECT_PHASED, 80, 0))"));
+        assert!(java.contains("stack.shrink(2)"));
     }
 
     #[test]
