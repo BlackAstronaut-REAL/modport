@@ -424,7 +424,7 @@ pub(crate) fn source_projectile_trail_profile(source_text: &str) -> Option<(Stri
         return None;
     }
     let loop_counts = crate::parsing::regex_cache::cached_regex(
-        r"(?is)\bfor\s*\(\s*(?:int|var)\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*0\s*;\s*[A-Za-z_$][A-Za-z0-9_$]*\s*<\s*(\d+)"
+        r"(?is)\bfor\s*\(\s*(?:int|var)\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*0\s*;\s*[A-Za-z_$][A-Za-z0-9_$]*\s*<\s*(\d+)\s*\)"
     ).ok()?;
     let particle_spawn = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:func_175688_a|addParticle)\s*\(\s*(?:ParticleInit|ParticleTypes)\s*\.\s*LASER_FIZZLE\b"
@@ -1618,7 +1618,7 @@ pub(crate) fn projectile_launch_profile(registry_name: &str, source_text: &str) 
         r"(?is)\b(?:func_184538_a|shootFromRotation)\s*\("
     ).ok();
     let loop_pattern = crate::parsing::regex_cache::cached_regex(
-        r"(?is)\bfor\s*\(\s*(?:int|var)\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*0\s*;\s*[A-Za-z_$][A-Za-z0-9_$]*\s*<\s*(\d+)"
+        r"(?is)\bfor\s*\(\s*(?:int|var)\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*0\s*;\s*[A-Za-z_$][A-Za-z0-9_$]*\s*<\s*(\d+)\s*\)"
     ).ok();
     if let (Some(heading_pattern), Some(loop_pattern)) =
         (heading_pattern.as_ref(), loop_pattern.as_ref())
