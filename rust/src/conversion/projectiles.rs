@@ -3328,6 +3328,56 @@ mod child_projectile_spawn_tests {
     use std::path::PathBuf;
 
     #[test]
+    fn recovers_delayed_twelve_child_projectile_split_and_launcher_toggle() {
+        let source = r#"
+            public class EntityFuryProjectile extends EntityThrowable {
+                private boolean splitting = false;
+
+                public void setSplitting() {
+                    this.splitting = true;
+                }
+
+                public void onUpdate() {
+                    super.onUpdate();
+                    if (this.splitting && this.ticksExisted >= 15) {
+                        for (int childIndex = 0; childIndex < 12; childIndex++) {
+                            EntityFuryProjectile child = new EntityFuryProjectile(this.world);
+                            child.setThrower(this.getThrower());
+                            child.setPosition(this.posX, this.posY, this.posZ);
+                            child.setThrowableHeading(this.motionX, this.motionY, this.motionZ, 1.5F, 20.0F);
+                            this.world.spawnEntityInWorld(child);
+                        }
+                        this.world.playSound(this.posX, this.posY, this.posZ,
+                            SoundInit.FURY_SPLIT, 1.5F, 1.0F, false);
+                        this.setDead();
+                    }
+                }
+            }
+        "#;
+        let split = source_projectile_split_profile(source)
+            .expect("delayed self-splitting projectile profile");
+        assert_eq!(split.delay_ticks, 15);
+        assert_eq!(split.child_count, 12);
+        assert!((split.child_velocity - 1.5).abs() < 0.001);
+        assert!((split.child_inaccuracy - 20.0).abs() < 0.001);
+        assert_eq!(split.sound_id.as_deref(), Some("fury_split"));
+        assert!((split.sound_volume - 1.5).abs() < 0.001);
+        assert!((split.sound_pitch - 1.0).abs() < 0.001);
+
+        let launcher = r#"
+            public ActionResult onItemRightClick(World world, EntityPlayer player) {
+                EntityFuryProjectile projectile = new EntityFuryProjectile(world);
+                projectile.setThrower(player);
+                projectile.setSplitting();
+                world.spawnEntityInWorld(projectile);
+                return ActionResult.SUCCESS;
+            }
+        "#;
+        let launch = projectile_launch_profile("fury", launcher);
+        assert!(launch.split_on_launch);
+    }
+
+    #[test]
     fn recovers_source_child_projectile_spawn_from_parent_tick() {
         let source = r#"
             public class EntityParentAsteroid extends EntityThrowable {
