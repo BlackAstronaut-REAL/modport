@@ -655,6 +655,117 @@ jobs:
               throw "The generated mod JAR does not contain its configured Mixin refmap."
           }
           Write-Host "Generated smoke-test mod: $($jar.FullName)"
+      - name: Generate and compile the Life Vessel and Puppet Master runtime
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $lisSource = Join-Path $env:RUNNER_TEMP "modport-lis-runtime-source"
+          $lisOutput = Join-Path $env:RUNNER_TEMP "modport-lis-runtime-output"
+          $lisInit = Join-Path $lisSource "src/main/java/xol/lostinfinity/init"
+          $lisWeapons = Join-Path $lisSource "src/main/java/xol/lostinfinity/item/weapon"
+          New-Item -ItemType Directory -Force -Path $lisInit, $lisWeapons | Out-Null
+
+          Set-Content -Encoding utf8 -Path (Join-Path $lisSource "mcmod.info") -Value '{"modid":"lostinfinity","name":"Lost Infinity Runtime Smoke","version":"1.0","mcversion":"1.12.2"}'
+
+          @'
+          package xol.lostinfinity.init;
+
+          import java.util.ArrayList;
+          import java.util.List;
+          import net.minecraft.item.Item;
+          import net.minecraftforge.fml.common.registry.GameRegistry;
+          import xol.lostinfinity.item.weapon.ItemLifeVessel;
+          import xol.lostinfinity.item.weapon.ItemPuppetMaster;
+
+          public final class ItemInit {
+              public static final List<Item> ITEMS = new ArrayList<Item>();
+              public static final Item LIFE_VESSEL = new ItemLifeVessel("lifevessel");
+              public static final Item PUPPET_MASTER = new ItemPuppetMaster("puppet_master");
+
+              public static void register() {
+                  GameRegistry.registerItem(LIFE_VESSEL, "lifevessel");
+                  GameRegistry.registerItem(PUPPET_MASTER, "puppet_master");
+              }
+          }
+          '@ | Set-Content -Encoding utf8 -Path (Join-Path $lisInit "ItemInit.java")
+
+          @'
+          package xol.lostinfinity.item.weapon;
+
+          import net.minecraft.item.Item;
+          import xol.lostinfinity.init.ItemInit;
+
+          public class ItemLifeVessel extends Item {
+              public ItemLifeVessel(String registryName) {
+                  setRegistryName(registryName);
+                  setUnlocalizedName(registryName);
+                  ItemInit.ITEMS.add(this);
+              }
+          }
+          '@ | Set-Content -Encoding utf8 -Path (Join-Path $lisWeapons "ItemLifeVessel.java")
+
+          @'
+          package xol.lostinfinity.item.weapon;
+
+          import net.minecraft.item.Item;
+          import xol.lostinfinity.init.ItemInit;
+
+          public class ItemPuppetMaster extends Item {
+              public ItemPuppetMaster(String registryName) {
+                  setRegistryName(registryName);
+                  setUnlocalizedName(registryName);
+                  ItemInit.ITEMS.add(this);
+              }
+          }
+          '@ | Set-Content -Encoding utf8 -Path (Join-Path $lisWeapons "ItemPuppetMaster.java")
+
+          .\rust\target\release\mojmodelbridge.exe port-neoforge "$lisOutput" "$lisSource"
+          if ($LASTEXITCODE -ne 0) { throw "Lost Infinity multiplayer runtime generation failed." }
+
+          $combat = Join-Path $lisOutput "src/main/java/com/modport/lostinfinity/combat"
+          $lifePath = Join-Path $combat "PlayerLifeEvents.java"
+          $puppetEventsPath = Join-Path $combat "PuppetMasterEvents.java"
+          $puppetClientPath = Join-Path $lisOutput "src/main/java/com/modport/lostinfinity/client/PuppetMasterClient.java"
+          foreach ($required in @($lifePath, $puppetEventsPath, $puppetClientPath)) {
+              if (!(Test-Path $required)) { throw "Lost Infinity runtime file was not generated: $required" }
+          }
+
+          $life = Get-Content -Raw $lifePath
+          $puppetServer = Get-Content -Raw $puppetEventsPath
+          $puppetClient = Get-Content -Raw $puppetClientPath
+          if ($life -notmatch 'handleLifeVesselMaxHealthHit' -or
+              $life -notmatch 'dealTrueDamageWithoutHitReactions' -or
+              $life -notmatch 'onLifeVesselTooltip') {
+              throw "Generated Life Vessel is missing its stack state, max-health forwarding, or dynamic tooltip."
+          }
+          if ($puppetServer -notmatch 'registrar\.playToServer\(ControllerInputPayload\.TYPE' -or
+              $puppetServer -notmatch 'registrar\.playToClient\(StatePayload\.TYPE' -or
+              $puppetServer -notmatch 'registrar\.playToClient\(TargetInputPayload\.TYPE') {
+              throw "Puppet Master payload directions are not all registered for the network protocol."
+          }
+          if ($puppetClient -notmatch 'MovementInputUpdateEvent' -or
+              $puppetClient -notmatch 'PlayerInteractEvent\.RightClickBlock') {
+              throw "Puppet Master client input or interaction blocking is missing."
+          }
+
+          Push-Location $lisOutput
+          try {
+              .\gradlew.bat build --no-daemon --stacktrace
+              if ($LASTEXITCODE -ne 0) { throw "Generated Lost Infinity runtime failed the NeoForge Gradle build." }
+          }
+          finally {
+              Pop-Location
+          }
+          $lisJar = Get-ChildItem (Join-Path $lisOutput "build/libs") -Filter "*.jar" | Select-Object -First 1
+          if ($null -eq $lisJar) { throw "Lost Infinity runtime smoke build produced no JAR." }
+          Write-Host "Generated Lost Infinity runtime smoke mod: $($lisJar.FullName)"
+      - name: Upload generated Lost Infinity runtime smoke mod
+        uses: actions/upload-artifact@v4
+        with:
+          name: Modport-Lost-Infinity-multiplayer-smoke-mod
+          path: ${{ runner.temp }}/modport-lis-runtime-output/build/libs/*.jar
+          if-no-files-found: error
+          retention-days: 30
       - name: Upload the generated test mod
         uses: actions/upload-artifact@v4
         with:
