@@ -1,6 +1,6 @@
-//! Recover and translate legacy dimensions whose empty chunk generator is
-//! populated by mirroring another dimension immediately before a watched chunk
-//! is sent to the client.
+//! Recover and translate legacy dimensions whose empty chunks are populated by
+//! mirroring the matching Overworld chunk immediately before transmission to a
+//! watching client.
 //!
 //! Infinite Murk is the motivating pattern: the legacy generator creates an
 //! empty chunk, then a server-side chunk-watch handler copies the matching
@@ -402,12 +402,11 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.IntegerProperty;
 import net.minecraft.world.level.block.state.properties.Property;
 import net.minecraft.tags.BlockTags;
-import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.ChunkPos;
 import net.neoforged.neoforge.common.NeoForge;
-import net.neoforged.neoforge.event.level.ChunkEvent;
+import net.neoforged.neoforge.event.level.ChunkWatchEvent;
 import net.minecraft.world.level.levelgen.Heightmap;
 import java.util.EnumSet;
 
@@ -431,54 +430,82 @@ public final class LegacyDimensionMirrorHandler {{
     private LegacyDimensionMirrorHandler() {{}}
 
     public static void register() {{
-        NeoForge.EVENT_BUS.addListener(LegacyDimensionMirrorHandler::onChunkLoad);
+        NeoForge.EVENT_BUS.addListener(LegacyDimensionMirrorHandler::onChunkWatch);
     }}
 
     /**
-     * The mirrored dimension generates the overworld's own terrain natively (same seed and noise settings), so no
-     * overworld chunk is ever requested. Each freshly generated chunk is converted to murk blocks in place, once,
-     * working directly on its sections: no per-block world updates, light recalculation or neighbor notifications.
+     * This callback runs after the watched chunk has reached FULL and before its packet is sent.
+     * Reuse the LevelChunk carried by the event instead of requesting the same chunk during promotion.
      */
-    private static void onChunkLoad(ChunkEvent.Load event) {{
-        if (!event.isNewChunk() || !(event.getLevel() instanceof ServerLevel level)) return;
+    private static void onChunkWatch(ChunkWatchEvent.Watch event) {{
+        ServerLevel level = event.getLevel();
         MirrorSpec spec = SPECS.get(level.dimension().location().toString());
         if (spec == null) return;
-        ChunkAccess chunk = event.getChunk();
-        ChunkPos pos = chunk.getPos();
+        LevelChunk chunk = event.getChunk();
+        if (!isEntirelyAir(chunk)) return;
+
+        ChunkPos pos = event.getPos();
+        ServerLevel overworld = level.getServer().getLevel(Level.OVERWORLD);
+        if (overworld == null) return;
+        mirrorChunk(level, overworld, pos, chunk, spec);
+    }}
+
+    private static boolean isEntirelyAir(LevelChunk chunk) {{
+        for (LevelChunkSection section : chunk.getSections()) {{
+            if (section != null && !section.hasOnlyAir()) return false;
+        }}
+        return true;
+    }}
+
+    private static void mirrorChunk(
+            ServerLevel level, ServerLevel overworld, ChunkPos pos, LevelChunk chunk, MirrorSpec spec
+    ) {{
+        // Only reuse an already-loaded source chunk. Never force-load a second chunk from a watch callback.
+        LevelChunk source = overworld.getChunkSource().getChunkNow(pos.x, pos.z);
+        if (source == null) return;
+
         RandomSource random = RandomSource.create(level.getSeed()
             ^ ((long) pos.x * 341873128712L) ^ ((long) pos.z * 132897987541L));
         Map<String, Block> targetBlocks = resolveTargets(spec);
         Map<Block, SourceRule> sourceRules = new IdentityHashMap<>();
-        // Long runs of identical states share one deterministic conversion; the per-position bedrock and ore rolls
-        // stay outside the cache.
         Map<BlockState, BlockState> baseConversions = new HashMap<>();
         BlockPos.MutableBlockPos blockPos = new BlockPos.MutableBlockPos();
-        int minSectionY = chunk.getMinBuildHeight() >> 4;
-        LevelChunkSection[] sections = chunk.getSections();
-        for (int sectionIndex = 0; sectionIndex < sections.length; sectionIndex++) {{
-            LevelChunkSection section = sections[sectionIndex];
-            if (section == null || section.hasOnlyAir()) continue;
-            int sectionMinY = (minSectionY + sectionIndex) << 4;
+
+        int targetMinSectionY = chunk.getMinBuildHeight() >> 4;
+        int sourceMinSectionY = source.getMinBuildHeight() >> 4;
+        LevelChunkSection[] targetSections = chunk.getSections();
+        LevelChunkSection[] sourceSections = source.getSections();
+
+        for (int targetIndex = 0; targetIndex < targetSections.length; targetIndex++) {{
+            LevelChunkSection targetSection = targetSections[targetIndex];
+            if (targetSection == null) continue;
+            int sectionMinY = (targetMinSectionY + targetIndex) << 4;
+            int sourceIndex = targetMinSectionY + targetIndex - sourceMinSectionY;
+            if (sourceIndex < 0 || sourceIndex >= sourceSections.length) continue;
+            LevelChunkSection sourceSection = sourceSections[sourceIndex];
+            if (sourceSection == null || sourceSection.hasOnlyAir()) continue;
+
             for (int ly = 0; ly < 16; ly++) {{
                 int y = sectionMinY + ly;
                 for (int lx = 0; lx < 16; lx++) {{
                     for (int lz = 0; lz < 16; lz++) {{
-                        BlockState original = section.getBlockState(lx, ly, lz);
+                        BlockState original = sourceSection.getBlockState(lx, ly, lz);
                         if (original.isAir()) continue;
                         BlockState converted;
-                        // Block entities (chests, spawners, ...) were never part of the mirrored terrain.
                         if (original.hasBlockEntity()) {{
                             converted = Blocks.AIR.defaultBlockState();
                             chunk.removeBlockEntity(blockPos.set(pos.getMinBlockX() + lx, y, pos.getMinBlockZ() + lz));
                         }} else {{
                             converted = convert(original, y, random, spec, targetBlocks, sourceRules, baseConversions);
                         }}
-                        if (converted != original) section.setBlockState(lx, ly, lz, converted, false);
+                        if (converted != targetSection.getBlockState(lx, ly, lz)) {{
+                            targetSection.setBlockState(lx, ly, lz, converted, false);
+                        }}
                     }}
                 }}
             }}
         }}
-        // Plants and other non-solid blocks were removed, so the cached surface heights are stale.
+
         Heightmap.primeHeightmaps(chunk, EnumSet.allOf(Heightmap.Types.class));
         chunk.setUnsaved(true);
     }}
@@ -730,11 +757,14 @@ mod tests {
         };
         let source = generate_handler("com.example", "ported", &[plan]);
         // Terrain is generated natively; only freshly generated chunks are converted, in place, on their sections.
-        assert!(source.contains("ChunkEvent.Load event"));
-        assert!(source.contains("!event.isNewChunk()"));
-        assert!(source.contains("NeoForge.EVENT_BUS.addListener(LegacyDimensionMirrorHandler::onChunkLoad)"));
-        assert!(!source.contains("overworld.getChunk"));
-        assert!(!source.contains("ChunkWatchEvent"));
+        assert!(source.contains("ChunkWatchEvent.Watch event"));
+        assert!(source.contains("event.getChunk()"));
+        assert!(source.contains("isEntirelyAir(chunk)"));
+        assert!(source.contains("mirrorChunk(level, overworld, pos, chunk, spec)"));
+        assert!(source.contains("NeoForge.EVENT_BUS.addListener(LegacyDimensionMirrorHandler::onChunkWatch)"));
+        assert!(source.contains("getChunkSource().getChunkNow(pos.x, pos.z)"));
+        assert!(!source.contains("ChunkEvent.Load event"));
+        assert!(!source.contains("level.getServer().execute"));
         assert!(source.contains("section.setBlockState(lx, ly, lz, converted, false)"));
         assert!(source.contains("level.getSeed()"));
         assert!(source.contains("resolveTargets(spec)"));
