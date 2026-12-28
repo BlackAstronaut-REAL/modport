@@ -1811,6 +1811,66 @@ mod tests {
     }
 
     #[test]
+    fn emits_projectile_area_effect_inside_successful_damage_branch() {
+        let projectile = ProjectileRecord {
+            id: "astral_shot".to_owned(),
+            class_name: "EntityAstralShot".to_owned(),
+            source_path: "EntityAstralShot.java".to_owned(),
+            bound_item: Some("astral_bow".to_owned()),
+            bound_items: vec!["astral_bow".to_owned()],
+            primary_bound_items: vec!["astral_bow".to_owned()],
+            is_arrow: false,
+            is_fireball: false,
+            impact: Some(ProjectileImpactProfile {
+                area_radius: Some(3.0),
+                area_effects: vec![ProjectileAreaEffect {
+                    effect_registry_name: "distortion".to_owned(),
+                    duration_ticks: 300,
+                    amplifier: 0,
+                    on_successful_hit: true,
+                }],
+                direct_hit_damage: None,
+                kill_target_on_direct_hit: false,
+                child_spawns: Vec::new(),
+                rules: vec![ProjectileImpactRule {
+                    form: 0,
+                    divisor: 1,
+                    multiplier: 1.0,
+                    additional_target_multiplier: 0.0,
+                    true_damage_multiplier: Some(1.0),
+                    upgraded_true_damage_multiplier: None,
+                    damage_classes: vec!["Darkborn".to_owned()],
+                    attacker_min_fraction: None,
+                    attacker_max_fraction: None,
+                    target_min_fraction: None,
+                    target_max_fraction: None,
+                    target_effect: None,
+                    target_effect_required: None,
+                    consume_target_effect: false,
+                    apply_target_effect_duration: None,
+                }],
+                boost_negative_effects_on_hit: false,
+                return_behavior: None,
+                block_impact_only: false,
+                accumulate_pierced_targets: false,
+                excluded_entity_class: None,
+                selection_patterns: Vec::new(),
+                zero_gravity: false,
+                homing_behavior: None,
+                split_behavior: None,
+            }),
+        };
+        let generated = generate_projectile_java("com.example", &projectile);
+        let success_gate = generated.find("if (damageResult.didSuccessfulHit())")
+            .expect("damage success gate");
+        let effect_call = generated.find("target.addEffect(new net.minecraft.world.effect.MobEffectInstance")
+            .expect("Distortion effect call");
+        assert!(effect_call > success_gate, "effect must be emitted after successful-hit gate");
+        assert!(generated.contains("ResourceLocation.parse(\"distortion\")"));
+        assert!(!generated[..success_gate].contains("target.addEffect("));
+    }
+
+    #[test]
     fn arrow_projectiles_expose_item_payload_setter_for_generated_launchers() {
         let projectile = ProjectileRecord {
             id: "irukandji_arrow".to_owned(),
