@@ -3329,20 +3329,135 @@ fn compiled_stack_consume_count(
 /// effects are registered PotionInit applications and/or a constant stack
 /// decrement. Branches, helper calls, unrelated invocations, unmapped effects,
 /// and dynamic consumption deliberately remain unresolved.
+
+/// Recognize one compiled early-release threshold guard of the form
+/// `if (timeLeft <op> constant) { actions }`. The branch must skip directly
+/// to the callback's final return, and the compared local must be the legacy
+/// fourth argument (slot 4). This deliberately rejects compound control flow.
+fn compiled_release_time_left_actions(
+    class: &ClassFile,
+    method: &crate::bytecode::MemberInfo,
+    instructions: &[Instruction],
+) -> Option<(Vec<Instruction>, Option<(String, u32)>)> {
+    let control_flow = instructions.iter().enumerate().filter(|(_, instruction)| {
+        matches!(instruction.opcode, 0x99..=0xab | 0xc6..=0xc9)
+    }).collect::<Vec<_>>();
+    if control_flow.is_empty() {
+        return Some((instructions.to_vec(), None));
+    }
+    if control_flow.len() != 1
+        || !matches!(method.name.as_str(), "onPlayerStoppedUsing" | "func_77615_a")
+        || method.access_flags & 0x0008 != 0
+        || !method.descriptor.ends_with("I)V")
+        || !method.code.as_ref()?.exception_table.is_empty()
+    {
+        return None;
+    }
+
+    let (branch_index, branch) = control_flow[0];
+    if branch_index != 2 || !(0x9f..=0xa4).contains(&branch.opcode)
+        || branch.operands.len() < 2
+        || instructions.last()?.opcode != 0xb1
+    {
+        return None;
+    }
+
+    let branch_delta = i16::from_be_bytes([branch.operands[0], branch.operands[1]]) as i64;
+    let target_offset = branch.offset as i64 + branch_delta;
+    if target_offset <= branch.offset as i64 {
+        return None;
+    }
+    let target_index = instructions.iter().position(|instruction| {
+        instruction.offset as i64 == target_offset
+    })?;
+    if target_index != instructions.len() - 1 {
+        return None;
+    }
+
+    let int_local_slot = |instruction: &Instruction| -> Option<usize> {
+        match instruction.opcode {
+            0x15 => instruction.operands.first().map(|slot| *slot as usize),
+            0x1a..=0x1d => Some((instruction.opcode - 0x1a) as usize),
+            _ => None,
+        }
+    };
+    let first = instructions.first()?;
+    let second = instructions.get(1)?;
+    let (time_left_on_left, threshold_instruction) =
+        if int_local_slot(first) == Some(4) {
+            (true, second)
+        } else if int_local_slot(second) == Some(4) {
+            (false, first)
+        } else {
+            return None;
+        };
+    let threshold = int_constant(class, threshold_instruction)
+        .and_then(|value| u32::try_from(value).ok())
+        .filter(|value| *value <= 72_000)?;
+
+    // The branch jumps over the action block when the comparison is true;
+    // invert that comparison to obtain the guard for the fall-through body.
+    let mut operator = match branch.opcode {
+        0x9f => "!=",
+        0xa0 => "==",
+        0xa1 => ">=",
+        0xa2 => "<",
+        0xa3 => "<=",
+        0xa4 => ">",
+        _ => return None,
+    };
+    if !time_left_on_left {
+        operator = match operator {
+            "<" => ">",
+            "<=" => ">=",
+            ">" => "<",
+            ">=" => "<=",
+            other => other,
+        };
+    }
+
+    Some((
+        instructions[branch_index + 1..target_index].to_vec(),
+        Some((operator.to_owned(), threshold)),
+    ))
+}
+
 fn compiled_direct_potion_use_callback(
     class: &ClassFile,
     method: &crate::bytecode::MemberInfo,
     effect_fields: &BTreeSet<String>,
-) -> Option<(Vec<LegacyUseEffect>, Option<u32>)> {
-    let expanded_method = compiled_expand_single_void_item_helper(class, method)?;
-    let method = &expanded_method;
-    let instructions = method.code.as_ref()
+    allow_time_left_guard: bool,
+) -> Option<(Vec<LegacyUseEffect>, Option<u32>, Option<(String, u32)>)> {
+    let original_instructions = method.code.as_ref()
         .and_then(|code| decode_instructions(&code.code).ok())?;
-    if instructions.iter().any(|instruction| {
+    let has_control_flow = original_instructions.iter().any(|instruction| {
         matches!(instruction.opcode, 0x99..=0xab | 0xbf | 0xc6..=0xc9)
+    });
+    // The current helper inliner does not rewrite JVM branch offsets. Keep a
+    // guarded callback direct-only until branch-aware helper relocation exists.
+    if has_control_flow && original_instructions.iter().any(|instruction| {
+        compiled_item_member_ref(class, instruction).is_some_and(|(owner, name, _)| {
+            class.this_name().as_deref() == Some(owner.as_str())
+                && !matches!(name.as_str(), "<init>" | "<clinit>")
+        })
     }) {
         return None;
     }
+
+    let expanded_method = compiled_expand_single_void_item_helper(class, method)?;
+    let method = &expanded_method;
+    let decoded = method.code.as_ref()
+        .and_then(|code| decode_instructions(&code.code).ok())?;
+    let (instructions, time_left_guard) = if decoded.iter().any(|instruction| {
+        matches!(instruction.opcode, 0x99..=0xab | 0xbf | 0xc6..=0xc9)
+    }) {
+        if !allow_time_left_guard {
+            return None;
+        }
+        compiled_release_time_left_actions(class, method, &decoded)?
+    } else {
+        (decoded, None)
+    };
 
     let mut effects = Vec::<LegacyUseEffect>::new();
     let mut applied_effects = 0usize;
@@ -3440,7 +3555,7 @@ fn compiled_direct_potion_use_callback(
         || (effects.is_empty() && stack_consume_count.is_none()) {
         return None;
     }
-    Some((effects, stack_consume_count))
+    Some((effects, stack_consume_count, time_left_guard))
 }
 
 fn compiled_use_tick_plan(
@@ -3448,9 +3563,9 @@ fn compiled_use_tick_plan(
     method: &crate::bytecode::MemberInfo,
     effect_fields: &BTreeSet<String>,
 ) -> Option<LegacyUseTickPlan> {
-    let (effects, consumes_item) =
-        compiled_direct_potion_use_callback(class, method, effect_fields)?;
-    if consumes_item.is_some() || effects.is_empty() {
+    let (effects, consumes_item, time_left_guard) =
+        compiled_direct_potion_use_callback(class, method, effect_fields, false)?;
+    if consumes_item.is_some() || effects.is_empty() || time_left_guard.is_some() {
         return None;
     }
     let first = effects.first()?;
@@ -3470,8 +3585,8 @@ fn compiled_release_using_plan(
     method: &crate::bytecode::MemberInfo,
     effect_fields: &BTreeSet<String>,
 ) -> Option<LegacyUseReleasePlan> {
-    let (effects, consume_count) =
-        compiled_direct_potion_use_callback(class, method, effect_fields)?;
+    let (effects, consume_count, time_left_guard) =
+        compiled_direct_potion_use_callback(class, method, effect_fields, true)?;
     if effects.is_empty() && consume_count.is_none() {
         return None;
     }
@@ -3483,8 +3598,8 @@ fn compiled_release_using_plan(
         effects,
         consumes_item: consume_count.is_some(),
         consume_count: consume_count.unwrap_or(0),
-        time_left_operator: None,
-        time_left_threshold: None,
+        time_left_operator: time_left_guard.as_ref().map(|(operator, _)| operator.clone()),
+        time_left_threshold: time_left_guard.map(|(_, threshold)| threshold),
     })
 }
 
@@ -3729,8 +3844,8 @@ fn compiled_held_plan_with_blocks(
         class, &["onItemUseFinish", "func_77654_b", "finishUsingItem"]
     );
     let finish_direct_effects = finish_method.and_then(|method| {
-        compiled_direct_potion_use_callback(class, method, effect_fields)
-            .map(|(effects, _)| effects)
+        compiled_direct_potion_use_callback(class, method, effect_fields, false)
+            .map(|(effects, _, _)| effects)
     }).unwrap_or_default();
     let finish_effects = if !finish_direct_effects.is_empty() {
         finish_direct_effects
@@ -6179,6 +6294,97 @@ mod tests {
         let finish_method = generated.split("public ItemStack finishUsingItem")
             .nth(1).expect("generated finish-use method");
         assert_eq!(finish_method.matches("entity.addEffect(new MobEffectInstance").count(), 2);
+    }
+
+    #[test]
+    fn recovers_compiled_early_release_literal_time_left_guard() {
+        use crate::bytecode::{ClassFile, CodeAttribute, ConstantPoolEntry, MemberInfo};
+
+        let mut pool = vec![None; 27];
+        pool[1] = Some(ConstantPoolEntry::Utf8("test/ItemCompiledThresholdRelease".into()));
+        pool[2] = Some(ConstantPoolEntry::Class { name_index: 1 });
+        pool[3] = Some(ConstantPoolEntry::Utf8("net/minecraft/potion/PotionInit".into()));
+        pool[4] = Some(ConstantPoolEntry::Class { name_index: 3 });
+        pool[5] = Some(ConstantPoolEntry::Utf8("UNLEASHING".into()));
+        pool[6] = Some(ConstantPoolEntry::Utf8("Lnet/minecraft/potion/Potion;".into()));
+        pool[7] = Some(ConstantPoolEntry::NameAndType { name_index: 5, descriptor_index: 6 });
+        pool[8] = Some(ConstantPoolEntry::Fieldref { class_index: 4, name_and_type_index: 7 });
+        pool[9] = Some(ConstantPoolEntry::Utf8("net/minecraft/potion/PotionEffect".into()));
+        pool[10] = Some(ConstantPoolEntry::Class { name_index: 9 });
+        pool[11] = Some(ConstantPoolEntry::Utf8("<init>".into()));
+        pool[12] = Some(ConstantPoolEntry::Utf8("(Lnet/minecraft/potion/Potion;II)V".into()));
+        pool[13] = Some(ConstantPoolEntry::NameAndType { name_index: 11, descriptor_index: 12 });
+        pool[14] = Some(ConstantPoolEntry::Methodref { class_index: 10, name_and_type_index: 13 });
+        pool[15] = Some(ConstantPoolEntry::Utf8("net/minecraft/entity/EntityLivingBase".into()));
+        pool[16] = Some(ConstantPoolEntry::Class { name_index: 15 });
+        pool[17] = Some(ConstantPoolEntry::Utf8("addPotionEffect".into()));
+        pool[18] = Some(ConstantPoolEntry::Utf8("(Lnet/minecraft/potion/PotionEffect;)V".into()));
+        pool[19] = Some(ConstantPoolEntry::NameAndType { name_index: 17, descriptor_index: 18 });
+        pool[20] = Some(ConstantPoolEntry::Methodref { class_index: 16, name_and_type_index: 19 });
+        pool[21] = Some(ConstantPoolEntry::Utf8("net/minecraft/item/ItemStack".into()));
+        pool[22] = Some(ConstantPoolEntry::Class { name_index: 21 });
+        pool[23] = Some(ConstantPoolEntry::Utf8("shrink".into()));
+        pool[24] = Some(ConstantPoolEntry::Utf8("(I)V".into()));
+        pool[25] = Some(ConstantPoolEntry::NameAndType { name_index: 23, descriptor_index: 24 });
+        pool[26] = Some(ConstantPoolEntry::Methodref { class_index: 22, name_and_type_index: 25 });
+
+        let effect = vec![
+            0x2c, 0xbb, 0x00, 0x0a, 0x59, 0xb2, 0x00, 0x08,
+            0x11, 0x00, 0xc8, 0x05, 0xb7, 0x00, 0x0e, 0xb6, 0x00, 0x14,
+        ];
+        let mut release_code = vec![
+            0x15, 0x04,       // iload 4: legacy timeLeft argument
+            0x10, 0x08,       // bipush 8
+            0xa3, 0x00, 0x1a, // if_icmpgt -> skip the guarded action
+        ];
+        release_code.extend_from_slice(&effect);
+        release_code.extend_from_slice(&[
+            0x2b,             // aload_1: callback ItemStack
+            0x05,             // iconst_2
+            0xb6, 0x00, 0x1a, // ItemStack.shrink(2)
+            0xb1,             // return (branch target)
+        ]);
+        let release = MemberInfo {
+            name: "onPlayerStoppedUsing".to_owned(),
+            descriptor: "(Lnet/minecraft/item/ItemStack;Lnet/minecraft/world/World;Lnet/minecraft/entity/EntityLivingBase;I)V".to_owned(),
+            code: Some(CodeAttribute { code: release_code, ..CodeAttribute::default() }),
+            ..MemberInfo::default()
+        };
+        let class = ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 1,
+            this_class: 2,
+            super_class: 0,
+            interfaces: Vec::new(),
+            constant_pool: pool,
+            fields: Vec::new(),
+            methods: vec![release.clone()],
+            attributes: Vec::new(),
+            bootstrap_methods: Vec::new(),
+        };
+        let effects = BTreeSet::from(["UNLEASHING".to_owned()]);
+        let item_plan = compiled_held_plan(
+            &class, "compiled_threshold_release", "ItemCompiledThresholdRelease", &effects
+        ).expect("compiled threshold release should produce an item plan");
+        let release_plan = item_plan.release_using.as_ref().expect("release plan");
+        assert_eq!(release_plan.effects.len(), 1);
+        assert_eq!(release_plan.effects[0].effect_field, "UNLEASHING");
+        assert!(release_plan.consumes_item);
+        assert_eq!(release_plan.consume_count, 2);
+        assert_eq!(release_plan.time_left_operator.as_deref(), Some("<="));
+        assert_eq!(release_plan.time_left_threshold, Some(8));
+
+        let generated = generate_held_item_java(
+            "com.example", "HeldCompiledThresholdRelease", &item_plan, &[]
+        );
+        assert!(generated.contains("if (timeLeft <= 8) {"));
+        assert!(generated.contains("ModEffects.EFFECT_UNLEASHING"));
+        assert!(generated.contains("stack.shrink(2)"));
+
+        let mut wrong_argument = release;
+        wrong_argument.code.as_mut().unwrap().code[1] = 0x03;
+        assert!(compiled_release_using_plan(&class, &wrong_argument, &effects).is_none());
     }
 
     #[test]
