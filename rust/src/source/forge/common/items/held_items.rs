@@ -148,6 +148,8 @@ pub struct LegacyHeldItemPlan {
     pub use_on_block: Option<LegacyItemBlockPlacement>,
     /// Source-backed itemInteractionForEntity behavior and its legacy result.
     pub entity_interaction: Option<LegacyEntityInteractionPlan>,
+    /// Legacy onLeftClickEntity boolean: true cancels normal attack processing.
+    pub left_click_entity: Option<LegacyLeftClickEntityPlan>,
     /// Per-stack state advanced by a source-backed legacy inventory update hook.
     pub inventory_tick: Option<LegacyInventoryTickPlan>,
     /// All registered effects applied when a legacy item use completes, in source order.
@@ -168,6 +170,17 @@ pub struct LegacyHeldItemPlan {
 pub struct LegacyEntityInteractionPlan {
     /// Legacy boolean result: true maps to SUCCESS, false maps to PASS.
     pub succeeds: bool,
+    pub target_effects: Vec<LegacyUseEffect>,
+    pub player_effects: Vec<LegacyUseEffect>,
+    pub consumes_item: bool,
+    pub consume_count: u32,
+    pub damage_amount: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LegacyLeftClickEntityPlan {
+    /// Legacy true means the item handled the click and cancels normal attack processing.
+    pub cancels_attack: bool,
     pub target_effects: Vec<LegacyUseEffect>,
     pub player_effects: Vec<LegacyUseEffect>,
     pub consumes_item: bool,
@@ -1637,6 +1650,44 @@ fn source_item_entity_interaction(
     })
 }
 
+
+/// Reuse the conservative straight-line entity-use scanner for legacy left-click
+/// callbacks by normalizing only the method name and appending an unused hand
+/// parameter. The actual callback body and local helper declarations are kept.
+fn source_item_left_click_entity_interaction(
+    source: &str,
+    effect_fields: &BTreeSet<String>,
+) -> Option<LegacyLeftClickEntityPlan> {
+    let source = crate::source::java::strip_java_comments(source);
+    let signature = Regex::new(
+        r"(?is)\bboolean\s+(?:onLeftClickEntity|func_184609_a)\s*\(\s*(?:[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*)*ItemStack\s+[A-Za-z_$][A-Za-z0-9_$]*\s*,\s*(?:[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*)*(?:EntityPlayer|Player)\s+[A-Za-z_$][A-Za-z0-9_$]*\s*,\s*(?:[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*)*(?:Entity|EntityLivingBase|LivingEntity)\s+[A-Za-z_$][A-Za-z0-9_$]*\s*\)"
+    ).ok()?;
+    let matched = signature.find(&source)?;
+    let mut normalized_signature = matched.as_str().to_owned();
+    normalized_signature = normalized_signature
+        .replacen("onLeftClickEntity", "itemInteractionForEntity", 1)
+        .replacen("func_184609_a", "itemInteractionForEntity", 1);
+    let close = normalized_signature.rfind(')')?;
+    normalized_signature.insert_str(close, ", EnumHand syntheticHand");
+    let entity_parameter = Regex::new(
+        r"(?is)\bEntity\s+([A-Za-z_$][A-Za-z0-9_$]*)"
+    ).ok()?;
+    normalized_signature = entity_parameter.replace(
+        &normalized_signature, "EntityLivingBase $1"
+    ).into_owned();
+    let normalized_source = source.replacen(matched.as_str(), &normalized_signature, 1);
+    let interaction =
+        source_item_entity_interaction(&normalized_source, effect_fields)?;
+    Some(LegacyLeftClickEntityPlan {
+        cancels_attack: interaction.succeeds,
+        target_effects: interaction.target_effects,
+        player_effects: interaction.player_effects,
+        consumes_item: interaction.consumes_item,
+        consume_count: interaction.consume_count,
+        damage_amount: interaction.damage_amount,
+    })
+}
+
 fn source_item_block_placement(
     source: &str,
     blocks: &[crate::source::forge::common::blocks::source::BlockSource],
@@ -1965,6 +2016,7 @@ fn source_held_plan_with_blocks(
     let source = crate::source::java::strip_java_comments(source);
     let use_on_block = source_item_block_placement(&source, blocks);
     let entity_interaction = source_item_entity_interaction(&source, effect_fields);
+    let left_click_entity = source_item_left_click_entity_interaction(&source, effect_fields);
     let inventory_tick = source_inventory_tick_plan(&source);
     let has_held_tick = source.contains("IHeldTick") || source.contains("heldTick");
     let held_body = expanded_method_body(&source, &["heldTick"]).unwrap_or_default();
@@ -2110,7 +2162,7 @@ fn source_held_plan_with_blocks(
         }
     }
     let has_use_behavior = finish_behavior || use_on_block.is_some()
-        || entity_interaction.is_some() || inventory_tick.is_some()
+        || entity_interaction.is_some() || left_click_entity.is_some() || inventory_tick.is_some()
         || (!use_body.is_empty() && (
             use_sound.is_some() || effect_field.is_some() || use_requires_bar_hidden
                 || use_requires_sneaking || use_requires_not_sneaking
@@ -2209,6 +2261,7 @@ fn source_held_plan_with_blocks(
         use_integer_mode_wrap,
         use_on_block,
         entity_interaction,
+        left_click_entity,
         inventory_tick,
         finish_effects,
         finish_effect_field,
@@ -3316,6 +3369,16 @@ fn compiled_held_plan_with_blocks(
         .and_then(|method| compiled_release_using_plan(class, method, effect_fields));
     let entity_interaction = compiled_method(class, &["itemInteractionForEntity"])
         .and_then(|method| compiled_item_entity_interaction(class, method, effect_fields));
+    let left_click_entity = compiled_method(class, &["onLeftClickEntity", "func_184609_a"])
+        .and_then(|method| compiled_item_entity_interaction(class, method, effect_fields))
+        .map(|interaction| LegacyLeftClickEntityPlan {
+            cancels_attack: interaction.succeeds,
+            target_effects: interaction.target_effects,
+            player_effects: interaction.player_effects,
+            consumes_item: interaction.consumes_item,
+            consume_count: interaction.consume_count,
+            damage_amount: interaction.damage_amount,
+        });
     let use_method = compiled_method(class, &["func_77659_a", "onItemRightClick", "use"]);
     let use_helper_bodies = compiled_item_method_call_graph(class, &["func_77659_a", "onItemRightClick", "use"]);
     let use_starts_active_use = use_duration_ticks.is_some()
@@ -3489,6 +3552,7 @@ fn compiled_held_plan_with_blocks(
             && compiled_release_using.is_none()
             && compiled_use_tick.is_none()
             && entity_interaction.is_none()
+            && left_click_entity.is_none()
             && stack_cooldown_millis.is_none()
     ) {
         return None;
@@ -3537,6 +3601,7 @@ fn compiled_held_plan_with_blocks(
         use_integer_mode_wrap,
         use_on_block,
         entity_interaction,
+        left_click_entity,
         inventory_tick,
         finish_effects,
         finish_effect_field,
@@ -4033,6 +4098,9 @@ pub fn generate_held_item_java_with_projectile(
         || !plan.finish_effects.is_empty()
         || plan.entity_interaction.as_ref().is_some_and(|interaction| {
             !interaction.target_effects.is_empty() || !interaction.player_effects.is_empty()
+        })
+        || plan.left_click_entity.as_ref().is_some_and(|interaction| {
+            !interaction.target_effects.is_empty() || !interaction.player_effects.is_empty()
         });
     if uses_registered_effects {
         imports.push_str(&format!("import {package}.registry.ModEffects;\n"));
@@ -4052,14 +4120,23 @@ pub fn generate_held_item_java_with_projectile(
     if plan.finish_effect_field.is_some() || plan.finish_consumes_item || plan.finish_returns_empty
         || plan.release_using.is_some() || plan.use_tick.is_some()
         || plan.entity_interaction.is_some()
+        || plan.left_click_entity.as_ref().is_some_and(|interaction| {
+            !interaction.target_effects.is_empty() || interaction.damage_amount > 0
+        })
         || plan.use_duration_ticks.is_some() || plan.use_damage_amount > 0
         || plan.use_on_block.as_ref().is_some_and(|placement| placement.damage_amount > 0) {
         imports.push_str("import net.minecraft.world.entity.LivingEntity;\n");
     }
+    if plan.left_click_entity.is_some() {
+        imports.push_str("import net.minecraft.world.entity.Entity;\n");
+    }
+    if plan.left_click_entity.as_ref().is_some_and(|interaction| interaction.damage_amount > 0) {
+        imports.push_str("import net.minecraft.world.entity.EquipmentSlot;\n");
+    }
     if plan.use_animation.is_some() {
         imports.push_str("import net.minecraft.world.item.UseAnim;\n");
     }
-    if plan.inventory_tick.is_some() {
+    if plan.inventory_tick.is_some() && plan.left_click_entity.is_none() {
         imports.push_str("import net.minecraft.world.entity.Entity;\n");
     }
     if dynamic_lore_tag.is_some() || plan.use_integer_mode_tag.is_some()
@@ -4452,6 +4529,51 @@ pub fn generate_held_item_java_with_projectile(
 "#, server_guard=server_guard, result=result)
     }).unwrap_or_default();
 
+    let left_click_entity_method = plan.left_click_entity.as_ref().map(|interaction| {
+        let effect_calls = |effects: &[LegacyUseEffect], receiver: &str| {
+            effects.iter().map(|effect| format!(
+                "                {receiver}.addEffect(new MobEffectInstance(ModEffects.{}, {}, {}));\n",
+                java_field_name(&effect.effect_field, "EFFECT"),
+                effect.duration_ticks,
+                effect.amplifier
+            )).collect::<String>()
+        };
+        let target_effects = if interaction.target_effects.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "            if (entity instanceof LivingEntity livingTarget) {{\n{}            }}\n",
+                effect_calls(&interaction.target_effects, "livingTarget")
+            )
+        };
+        let player_effects = effect_calls(&interaction.player_effects, "player");
+        let damage_call = if interaction.damage_amount > 0 {
+            format!(
+                "            if (player.getMainHandItem() == stack) {{\n                stack.hurtAndBreak({}, player, EquipmentSlot.MAINHAND);\n            }} else if (player.getOffhandItem() == stack) {{\n                stack.hurtAndBreak({}, player, EquipmentSlot.OFFHAND);\n            }}\n",
+                interaction.damage_amount, interaction.damage_amount
+            )
+        } else {
+            String::new()
+        };
+        let consume_call = if interaction.consumes_item {
+            format!("            stack.shrink({});\n", interaction.consume_count)
+        } else {
+            String::new()
+        };
+        let actions = format!("{target_effects}{player_effects}{damage_call}{consume_call}");
+        let server_guard = if actions.is_empty() {
+            String::new()
+        } else {
+            format!("        if (!player.level().isClientSide()) {{\n{actions}        }}\n")
+        };
+        format!(r#"
+    @Override
+    public boolean onLeftClickEntity(ItemStack stack, Player player, Entity entity) {{
+{server_guard}        return {cancels_attack};
+    }}
+"#, server_guard=server_guard, cancels_attack=interaction.cancels_attack)
+    }).unwrap_or_default();
+
     let use_animation_method = plan.use_animation.as_deref().map(|animation| {
         format!(r#"
     @Override
@@ -4695,7 +4817,7 @@ public class {class_name} extends Item implements LegacyHeldItem {{
     public {class_name}(Item.Properties properties) {{
         super(properties);
     }}
-{stack_cooldown_methods}{use_animation_method}{use_duration_method}{use_tick_method}{can_continue_using_method}{held_method}{use_method}{use_on_block_method}{entity_interaction_method}{release_using_method}{finish_using_item_method}{inventory_tick_method}{lore_method}}}
+{stack_cooldown_methods}{use_animation_method}{use_duration_method}{use_tick_method}{can_continue_using_method}{held_method}{use_method}{use_on_block_method}{entity_interaction_method}{left_click_entity_method}{release_using_method}{finish_using_item_method}{inventory_tick_method}{lore_method}}}
 "#)
 }
 
@@ -6136,6 +6258,109 @@ mod tests {
             "stack.hurtAndBreak(1, player, LivingEntity.getSlotForHand(hand))"
         ));
         assert!(generated.contains("return InteractionResult.SUCCESS;"));
+    }
+
+    #[test]
+    fn recovers_left_click_entity_cancellation_effects_consumption_and_hand_damage() {
+        let source = r#"
+            public class ItemEntityCancel extends Item {
+                public boolean onLeftClickEntity(ItemStack stack, EntityPlayer player,
+                        EntityLivingBase target) {
+                    target.addPotionEffect(new PotionEffect(PotionInit.UNLEASHING, 200, 2));
+                    player.addPotionEffect(new PotionEffect(PotionInit.PHASED, 80, 0));
+                    stack.damageItem(1, player);
+                    stack.shrink(2);
+                    return true;
+                }
+            }
+        "#;
+        let effects = BTreeSet::from(["UNLEASHING".to_owned(), "PHASED".to_owned()]);
+        let plan = source_held_plan(
+            "entity_cancel", "ItemEntityCancel", source, &effects
+        ).expect("left-click entity hook should create an item plan");
+        let interaction = plan.left_click_entity.as_ref().expect("left-click plan");
+        assert!(interaction.cancels_attack);
+        assert_eq!(interaction.target_effects[0].effect_field, "UNLEASHING");
+        assert_eq!(interaction.player_effects[0].effect_field, "PHASED");
+        assert!(interaction.consumes_item);
+        assert_eq!(interaction.consume_count, 2);
+        assert_eq!(interaction.damage_amount, 1);
+        let generated = generate_held_item_java(
+            "com.example", "HeldEntityCancel", &plan, &[]
+        );
+        assert!(generated.contains(
+            "public boolean onLeftClickEntity(ItemStack stack, Player player, Entity entity)"
+        ));
+        assert!(generated.contains("if (entity instanceof LivingEntity livingTarget)"));
+        assert!(generated.contains("livingTarget.addEffect(new MobEffectInstance(ModEffects.EFFECT_UNLEASHING, 200, 2))"));
+        assert!(generated.contains("player.addEffect(new MobEffectInstance(ModEffects.EFFECT_PHASED, 80, 0))"));
+        assert!(generated.contains("stack.hurtAndBreak(1, player, EquipmentSlot.MAINHAND)"));
+        assert!(generated.contains("stack.hurtAndBreak(1, player, EquipmentSlot.OFFHAND)"));
+        assert!(generated.contains("stack.shrink(2)"));
+        assert!(generated.contains("return true;"));
+    }
+
+    #[test]
+    fn preserves_left_click_false_result_and_rejects_conditional_behavior() {
+        let false_source = r#"
+            public class ItemEntityPass extends Item {
+                public boolean onLeftClickEntity(ItemStack stack, EntityPlayer player, Entity target) {
+                    return false;
+                }
+            }
+        "#;
+        let false_plan = source_held_plan(
+            "entity_left_pass", "ItemEntityPass", false_source, &BTreeSet::new()
+        ).expect("literal false left-click result should be retained");
+        assert!(!false_plan.left_click_entity.as_ref().unwrap().cancels_attack);
+        let generated = generate_held_item_java(
+            "com.example", "HeldEntityPass", &false_plan, &[]
+        );
+        assert!(generated.contains("public boolean onLeftClickEntity(ItemStack stack, Player player, Entity entity)"));
+        assert!(generated.contains("return false;"));
+
+        let conditional = r#"
+            public class ItemConditionalEntity extends Item {
+                public boolean onLeftClickEntity(ItemStack stack, EntityPlayer player, Entity target) {
+                    if (target.isAlive()) return true;
+                    return false;
+                }
+            }
+        "#;
+        assert!(source_item_left_click_entity_interaction(
+            conditional, &BTreeSet::new()
+        ).is_none(), "conditional cancel/continue paths must not be flattened");
+    }
+
+    #[test]
+    fn recovers_compiled_left_click_entity_cancel_result() {
+        use crate::bytecode::{ClassFile, CodeAttribute, ConstantPoolEntry, MemberInfo};
+        let mut pool = vec![None; 2];
+        pool[1] = Some(ConstantPoolEntry::Utf8("test/ItemCompiledLeftClick".into()));
+        let method = MemberInfo {
+            name: "onLeftClickEntity".to_owned(),
+            descriptor: "(Lnet/minecraft/item/ItemStack;Lnet/minecraft/entity/player/EntityPlayer;Lnet/minecraft/entity/Entity;)Z".to_owned(),
+            code: Some(CodeAttribute {
+                code: vec![0x04, 0xac], // iconst_1; ireturn (cancel vanilla attack)
+                ..CodeAttribute::default()
+            }),
+            ..MemberInfo::default()
+        };
+        let class = ClassFile {
+            minor_version: 0, major_version: 52, access_flags: 1,
+            this_class: 0, super_class: 0, interfaces: Vec::new(),
+            constant_pool: pool, fields: Vec::new(), methods: vec![method],
+            attributes: Vec::new(), bootstrap_methods: Vec::new(),
+        };
+        let plan = compiled_held_plan(
+            &class, "compiled_left_click", "ItemCompiledLeftClick", &BTreeSet::new()
+        ).expect("compiled left-click callback should create an item plan");
+        assert!(plan.left_click_entity.as_ref().unwrap().cancels_attack);
+        let generated = generate_held_item_java(
+            "com.example", "HeldCompiledLeftClick", &plan, &[]
+        );
+        assert!(generated.contains("public boolean onLeftClickEntity(ItemStack stack, Player player, Entity entity)"));
+        assert!(generated.contains("return true;"));
     }
 
     #[test]

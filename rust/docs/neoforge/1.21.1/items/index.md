@@ -63,6 +63,14 @@ Directly using `Item` only allows for very basic items. If you want to add funct
 
 The two most common use cases for items are left-clicking and right-clicking. For left-clicking, see [Breaking a Block][breaking] and Attacking an Entity (WIP). For right-clicking, see [The Interaction Pipeline][interactionpipeline].
 
+### Left-click entity callbacks
+
+Legacy `onLeftClickEntity(ItemStack, EntityPlayer, Entity)` maps to `IItemExtension#onLeftClickEntity(ItemStack, Player, Entity)`. This hook runs before normal entity attack damage; returning `true` cancels the rest of the attack, while `false` allows normal attack processing to continue. See the [NeoForge 1.21.1 `IItemExtension` API](https://lexxie.dev/neoforge/1.21.1/net/neoforged/neoforge/common/extensions/IItemExtension.html).
+
+ModPort currently recovers a conservative subset: one literal boolean result, direct registered `PotionInit` effects applied to the target/player, one fixed stack decrement, and one fixed durability call. Source-local `void` helpers with direct variable arguments are inlined. For durability, generated code checks whether the exact callback stack is the player's main- or offhand stack before choosing the corresponding equipment slot; it does not guess a hand.
+
+Straight-line compiled callbacks preserve literal results, direct target/player effects when local receiver slots are known, fixed shrink, and fixed durability when stack/player argument slots and the constant amount are proven. Conditional branches, compiled helper delegation, unknown calls, alternate bytecode argument layouts, and live multiplayer timing remain unresolved. In particular, a compiled callback that does more than the recognized straight-line actions is left unported rather than flattened.
+
 ### Continuous item-use callbacks
 
 Continuous use has separate start, tick, early-release, continuation, and completion phases. Keep these callbacks distinct when porting charged weapons:
