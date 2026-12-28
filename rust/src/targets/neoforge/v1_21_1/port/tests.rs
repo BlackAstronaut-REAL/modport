@@ -4156,7 +4156,7 @@ mod projectile_launcher_profile_tests {
         assert_eq!(returning.initial_speed, 0.1);
         assert_eq!(returning.maximum_speed, 1.5);
         assert_eq!(returning.speed_increment, 0.1);
-        assert_eq!(returning.flight_timeout_ticks, 40);
+        assert_eq!(returning.flight_timeout_ticks, Some(40));
         assert_eq!(returning.essence_tag.as_deref(), Some("essence"));
 
         let projectile = ProjectileRecord {
@@ -4216,7 +4216,7 @@ mod projectile_launcher_profile_tests {
             initial_speed: 0.1,
             maximum_speed: 1.5,
             speed_increment: 0.1,
-            flight_timeout_ticks: 40,
+            flight_timeout_ticks: None,
             essence_tag: None,
         };
         let mut mk2_impact = ProjectileImpactProfile {
@@ -4322,7 +4322,7 @@ mod projectile_launcher_profile_tests {
         assert!((trident_return.initial_speed - 0.1).abs() < 0.001);
         assert!((trident_return.maximum_speed - 1.5).abs() < 0.001);
         assert!((trident_return.speed_increment - 0.1).abs() < 0.001);
-        assert_eq!(trident_return.flight_timeout_ticks, 40);
+        assert_eq!(trident_return.flight_timeout_ticks, Some(40));
 
         let trident_mk2_bytes = fs::read(&trident_mk2_path).unwrap();
         let trident_mk2 = crate::bytecode::ClassFile::parse(&trident_mk2_bytes).unwrap();
@@ -4356,6 +4356,8 @@ mod projectile_launcher_profile_tests {
         assert!(mk2_chain_java.contains("distanceTo(this) < 0.5D"));
         assert!(mk2_chain_java.contains("scale(1.0D)"));
         assert!(mk2_chain_java.contains("ConvertedEntityImmaterial"));
+        assert!(!mk2_chain_java.contains("this.tickCount > 40"),
+            "MK2 has no legacy age cutoff; its complete homing chain controls return");
         assert!(!mk2_chain_java.contains("targets.size() - 1"),
             "the MK2 chain must not damage the entire radius as an immediate AOE");
 
@@ -4365,7 +4367,7 @@ mod projectile_launcher_profile_tests {
         assert!((mk2_return.initial_speed - 0.1).abs() < 0.001);
         assert!((mk2_return.maximum_speed - 1.5).abs() < 0.001);
         assert!((mk2_return.speed_increment - 0.1).abs() < 0.001);
-        assert_eq!(mk2_return.flight_timeout_ticks, 40);
+        assert_eq!(mk2_return.flight_timeout_ticks, None);
 
         let item_root = fixture_root.join("xol/lostinfinity/item/weapon");
         let item_trident = item_root.join("ItemInfinityTrident.class");
@@ -5533,7 +5535,7 @@ mod legacy_item_override_predicate_tests {
         assert_eq!(returning.initial_speed, 0.1);
         assert_eq!(returning.maximum_speed, 1.5);
         assert_eq!(returning.speed_increment, 0.1);
-        assert_eq!(returning.flight_timeout_ticks, 40);
+        assert_eq!(returning.flight_timeout_ticks, Some(40));
     }
 
     #[test]

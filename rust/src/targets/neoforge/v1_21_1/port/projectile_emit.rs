@@ -911,6 +911,9 @@ pub(super) fn generate_projectile_return_methods(projectile: &ProjectileRecord) 
     } else {
         ""
     };
+    let timeout_return = profile.flight_timeout_ticks.map(|timeout| {
+        format!("            if (!this.modportReturning && this.tickCount > {timeout}) beginReturning();\n")
+    }).unwrap_or_default();
     let mut items = projectile.bound_items.clone();
     if items.is_empty() {
         if let Some(item) = projectile.bound_item.as_ref() { items.push(item.clone()); }
@@ -1010,8 +1013,7 @@ pub(super) fn generate_projectile_return_methods(projectile: &ProjectileRecord) 
         if (!this.level().isClientSide() && this.modportReturning) tickReturning();
         super.tick();
 {chain_tick_call}        if (!this.level().isClientSide()) {{
-            if (!this.modportReturning && this.tickCount > {timeout}) beginReturning();
-            else if (this.modportReturning && this.getOwner() instanceof Player player
+{timeout_return}            if (this.modportReturning && this.getOwner() instanceof Player player
                 && player.isAlive()
                 && player.position().add(0.0D, player.getBbHeight() / 1.5D, 0.0D)
                     .distanceTo(this.position()) <= {distance}D) finishReturn(player);
@@ -1020,9 +1022,9 @@ pub(super) fn generate_projectile_return_methods(projectile: &ProjectileRecord) 
 {essence_methods}"#,
         initial_speed=profile.initial_speed, max_speed=profile.maximum_speed,
         increment=profile.speed_increment, distance=profile.return_distance,
-        timeout=profile.flight_timeout_ticks, tag=tag, save_essence=save_essence,
+        tag=tag, save_essence=save_essence,
         item_cases=item_cases, default_item=default_item, essence_methods=essence_methods,
-        chain_tick_call=chain_tick_call
+        chain_tick_call=chain_tick_call, timeout_return=timeout_return
     )
 }
 

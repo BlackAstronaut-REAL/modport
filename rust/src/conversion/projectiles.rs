@@ -42,7 +42,7 @@ pub(crate) struct ProjectileReturnProfile {
     pub(crate) initial_speed: f32,
     pub(crate) maximum_speed: f32,
     pub(crate) speed_increment: f32,
-    pub(crate) flight_timeout_ticks: u32,
+    pub(crate) flight_timeout_ticks: Option<u32>,
     pub(crate) essence_tag: Option<String>,
 }
 
@@ -164,8 +164,7 @@ pub(crate) fn projectile_return_profile(source_text: &str) -> Option<ProjectileR
     ).ok().and_then(|regex| regex.captures(&source))
         .and_then(|capture| capture.get(1))
         .and_then(|value| value.as_str().parse::<u32>().ok())
-        .filter(|value| (1..=12_000).contains(value))
-        .unwrap_or(40);
+        .filter(|value| (1..=12_000).contains(value));
     let essence_tag = if lower.contains("++this.essence") {
         crate::parsing::regex_cache::cached_regex(
             r#"(?is)(?:func_74768_a|setInteger|putInt)\s*\(\s*"([^"]+)"\s*,\s*this\s*\.\s*essence\s*\)"#
@@ -1848,10 +1847,9 @@ pub(crate) fn compiled_projectile_return_profile(
             .map(|value| value as f32)
     })?;
 
-    // The source/decompiled recovery path defaults returning throwables to 40 ticks
-    // when a class does not declare its own age cutoff. Keep compiled-only ports
-    // consistent: Lost Infinity's MK2 returns to its owner but has no local age
-    // field check in its override, so requiring one would discard the entire profile.
+    // Only preserve an age-based return cutoff when the legacy tick method
+    // explicitly compares its age field. Chain projectiles without such a guard
+    // must be allowed to finish their target sequence naturally.
     let flight_timeout_ticks = tick_instructions.iter().enumerate().find_map(|(index, instruction)| {
         let (_, name, _) = compiled_instruction_member(class, instruction)?;
         if !matches!(name.as_str(), "field_70173_aa" | "tickCount" | "ticksExisted") {
@@ -1861,7 +1859,7 @@ pub(crate) fn compiled_projectile_return_profile(
             .find_map(|candidate| compiled_instruction_number(class, candidate))
             .and_then(|value| u32::try_from(value as i64).ok())
             .filter(|value| (1..=12_000).contains(value))
-    }).unwrap_or(40);
+    });
 
     // The legacy trident increments its essence during impact, then serializes
     // that value when it returns the weapon to the owner's inventory. The key
