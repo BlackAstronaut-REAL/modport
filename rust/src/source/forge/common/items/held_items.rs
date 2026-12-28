@@ -2555,8 +2555,20 @@ fn compiled_direct_potion_use_callback(
         let simple_owner = owner.rsplit('/').next().unwrap_or(&owner);
         match name.as_str() {
             "<init>" if simple_owner == "PotionEffect" && descriptor.ends_with("II)V") => {
-                let start = index.saturating_sub(12);
-                let matching_fields = (start..index).filter_map(|candidate_index| {
+                let new_index = instructions[..index].iter().enumerate().rev()
+                    .find_map(|(candidate_index, candidate)| {
+                        if candidate.opcode != 0xbb {
+                            return None;
+                        }
+                        let cp_index = u16::from_be_bytes([
+                            *candidate.operands.first()?,
+                            *candidate.operands.get(1)?,
+                        ]);
+                        class.class_name(cp_index)?.rsplit('/').next()
+                            .is_some_and(|name| name == "PotionEffect")
+                            .then_some(candidate_index)
+                    })?;
+                let matching_fields = (new_index + 1..index).filter_map(|candidate_index| {
                     let candidate = instructions.get(candidate_index)?;
                     if candidate.opcode != 0xb2 {
                         return None;
@@ -2596,13 +2608,12 @@ fn compiled_direct_potion_use_callback(
         }
     }
 
-    if applied_effects != effects.len() {
+    if applied_effects == 0 || applied_effects != effects.len() {
         return None;
     }
     let stack_consume_count =
         compiled_stack_consume_count(class, &[instructions.clone()]);
-    if has_stack_mutation != stack_consume_count.is_some()
-        || (effects.is_empty() && stack_consume_count.is_none()) {
+    if has_stack_mutation != stack_consume_count.is_some() {
         return None;
     }
     Some((effects, stack_consume_count))
@@ -5013,7 +5024,7 @@ mod tests {
     fn recovers_straight_line_compiled_tick_and_early_release_effects() {
         use crate::bytecode::{ClassFile, CodeAttribute, ConstantPoolEntry, MemberInfo};
 
-        let mut pool = vec![None; 29];
+        let mut pool = vec![None; 30];
         pool[1] = Some(ConstantPoolEntry::Utf8("test/ItemCompiledLifecycle".into()));
         pool[2] = Some(ConstantPoolEntry::Class { name_index: 1 });
         pool[3] = Some(ConstantPoolEntry::Utf8("net/minecraft/potion/PotionInit".into()));
@@ -5040,6 +5051,9 @@ mod tests {
         pool[24] = Some(ConstantPoolEntry::Utf8("(I)V".into()));
         pool[25] = Some(ConstantPoolEntry::NameAndType { name_index: 23, descriptor_index: 24 });
         pool[26] = Some(ConstantPoolEntry::Methodref { class_index: 22, name_and_type_index: 25 });
+        pool[27] = Some(ConstantPoolEntry::Utf8("PHASED".into()));
+        pool[28] = Some(ConstantPoolEntry::NameAndType { name_index: 27, descriptor_index: 6 });
+        pool[29] = Some(ConstantPoolEntry::Fieldref { class_index: 4, name_and_type_index: 28 });
 
         let add_effect = vec![
             0x2c,                         // aload_2: EntityLivingBase receiver
@@ -5048,6 +5062,14 @@ mod tests {
             0xb2, 0x00, 0x08,             // getstatic PotionInit.UNLEASHING
             0x11, 0x00, 0xc8,             // sipush 200
             0x05,                         // iconst_2
+            0xb7, 0x00, 0x0e,             // invokespecial PotionEffect.<init>
+            0xb6, 0x00, 0x14,             // invokevirtual addPotionEffect
+            0x2c,                         // aload_2: EntityLivingBase receiver
+            0xbb, 0x00, 0x0a,             // new PotionEffect
+            0x59,                         // dup
+            0xb2, 0x00, 0x1d,             // getstatic PotionInit.PHASED
+            0x10, 0x50,                   // bipush 80
+            0x03,                         // iconst_0
             0xb7, 0x00, 0x0e,             // invokespecial PotionEffect.<init>
             0xb6, 0x00, 0x14,             // invokevirtual addPotionEffect
             0xb1,                         // return
@@ -5084,19 +5106,22 @@ mod tests {
             attributes: Vec::new(),
             bootstrap_methods: Vec::new(),
         };
-        let effects = BTreeSet::from(["UNLEASHING".to_owned()]);
+        let effects = BTreeSet::from(["UNLEASHING".to_owned(), "PHASED".to_owned()]);
 
         let tick_plan = compiled_use_tick_plan(&class, &class.methods[0], &effects)
             .expect("compiled straight-line onUsingTick should be recovered");
-        assert_eq!(tick_plan.effects.len(), 1);
+        assert_eq!(tick_plan.effects.len(), 2);
         assert_eq!(tick_plan.effects[0].effect_field, "UNLEASHING");
         assert_eq!(tick_plan.effects[0].duration_ticks, 200);
         assert_eq!(tick_plan.effects[0].amplifier, 2);
+        assert_eq!(tick_plan.effects[1].effect_field, "PHASED");
+        assert_eq!(tick_plan.effects[1].duration_ticks, 80);
+        assert_eq!(tick_plan.effects[1].amplifier, 0);
         assert_eq!(tick_plan.interval_ticks, None);
 
         let release_plan = compiled_release_using_plan(&class, &class.methods[1], &effects)
             .expect("compiled early-release callback should be recovered");
-        assert_eq!(release_plan.effects.len(), 1);
+        assert_eq!(release_plan.effects.len(), 2);
         assert!(release_plan.consumes_item);
         assert_eq!(release_plan.consume_count, 3);
         assert_eq!(release_plan.time_left_threshold, None);
