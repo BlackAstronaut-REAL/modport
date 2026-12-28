@@ -2897,7 +2897,10 @@ fn compiled_projectile_area_effects(
                 effect.effect_registry_name == registry_name
                     && effect.duration_ticks == duration_ticks && effect.amplifier == amplifier
             }) {
-                effects.push(ProjectileAreaEffect { effect_registry_name: registry_name, duration_ticks, amplifier });
+                effects.push(ProjectileAreaEffect {
+                    effect_registry_name: registry_name, duration_ticks, amplifier,
+                    on_successful_hit: false,
+                });
             }
         }
     }
@@ -3448,7 +3451,8 @@ mod sequential_projectile_chain_tests {
             }
         "#;
 
-        let impact = projectile_impact_profile(source)
+        let effects = BTreeMap::from([("DISTORTION".to_owned(), "distortion".to_owned())]);
+        let impact = projectile_impact_profile_with_effects(source, &effects)
             .expect("impact hook and area query should create a projectile profile");
         let homing = impact.homing_behavior.expect("nearest-target homing profile");
         assert!((homing.search_radius - 20.0).abs() < 0.001);
@@ -3460,6 +3464,9 @@ mod sequential_projectile_chain_tests {
         assert_eq!(impact.rules.len(), 1);
         assert_eq!(impact.rules[0].true_damage_multiplier, Some(1.0));
         assert_eq!(impact.rules[0].damage_classes, vec!["Darkborn".to_owned()]);
+        assert_eq!(impact.area_effects.len(), 1);
+        assert_eq!(impact.area_effects[0].effect_registry_name, "distortion");
+        assert!(impact.area_effects[0].on_successful_hit);
     }
 
     #[test]
