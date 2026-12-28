@@ -335,8 +335,6 @@ public final class PlayerLifeEvents {{
 
         if (player.isShiftKeyDown()) {{
             playLifeVesselSound(player, "lifevessel_damage", SoundSource.MASTER, 3.0F, 1.0F);
-            data.putFloat("charge", 0.0F);
-            saveVesselData(vessel, data);
             AABB area = player.getBoundingBox().inflate(20.0D, 10.0D, 20.0D);
             for (LivingEntity target : player.level().getEntitiesOfClass(
                 LivingEntity.class, area, entity -> !entity.getUUID().equals(player.getUUID())
@@ -351,6 +349,8 @@ public final class PlayerLifeEvents {{
                     target.hurtMarked = true;
                 }}
             }}
+            data.putFloat("charge", 0.0F);
+            saveVesselData(vessel, data);
             return true;
         }}
 

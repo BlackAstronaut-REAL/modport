@@ -770,7 +770,7 @@ mod tests {
         assert!(!source.contains("ChunkEvent.Load event"));
         assert!(!source.contains("level.getServer().execute"));
         assert!(source.contains("targetSection.setBlockState(lx, ly, lz, converted, false)"));
-        assert!(source.contains("isEntirelyAir(chunk) ?"));
+        assert!(source.contains("LevelChunk source = isEntirelyAir(chunk)"));
         assert!(source.contains("level.getSeed()"));
         assert!(source.contains("resolveTargets(spec)"));
         assert!(source.contains("sourceRules.computeIfAbsent"));
