@@ -157,6 +157,10 @@ pub use self::machine_recipes::{
 pub mod player_life;
 pub use self::player_life::{generate_player_life_events_java, write_player_life_events_java};
 
+/// NeoForge 1.21.1 server/client runtime for Lost Infinity Puppet Master.
+pub mod puppet_master;
+pub use self::puppet_master::{generate_puppet_master_events_java, generate_puppet_master_client_java, write_puppet_master_runtime_java};
+
 
 /// NeoForge 1.21.1 client-key and serverbound payload support for legacy IModeSelect items.
 pub mod item_mode_key;

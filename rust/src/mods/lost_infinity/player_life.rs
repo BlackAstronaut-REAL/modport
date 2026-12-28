@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 #[derive(Debug, Clone, Default)]
 pub struct NativePlayerLifePlan {
     pub life_vessel_item: Option<String>,
+    pub puppet_master_item: Option<String>,
     pub pickle_item: Option<String>,
     pub blightcyst_piece_ids: Vec<String>,
     pub bionic_veggitron_piece_ids: Vec<String>,
@@ -34,6 +35,9 @@ pub fn discover_player_life_plan(
             let lower = path_id(id).to_ascii_lowercase();
             lower == "lifevessel" || lower == "life_vessel"
         })
+        .cloned();
+    let puppet_master_item = item_registry_names.iter()
+        .find(|id| matches!(path_id(id).to_ascii_lowercase().as_str(), "puppet_master" | "puppetmaster"))
         .cloned();
     let pickle_item = item_registry_names.iter()
         .find(|id| path_id(id).eq_ignore_ascii_case("pickle"))
@@ -69,6 +73,7 @@ pub fn discover_player_life_plan(
 
     NativePlayerLifePlan {
         life_vessel_item,
+        puppet_master_item,
         pickle_item,
         blightcyst_piece_ids: blightcyst.into_iter().collect(),
         bionic_veggitron_piece_ids: bionic.into_iter().collect(),
@@ -85,6 +90,7 @@ mod tests {
     fn discovers_life_vessel_armor_sets_and_pickle_man_by_registry_ids() {
         let items = vec![
             "lostinfinity:lifevessel".to_owned(),
+            "lostinfinity:puppet_master".to_owned(),
             "lostinfinity:pickle".to_owned(),
             "lostinfinity:blightcyst_helmet".to_owned(),
             "lostinfinity:blightcyst_chestplate".to_owned(),
@@ -104,6 +110,7 @@ mod tests {
         let entities = vec!["lostinfinity:pickle_man".to_owned()];
         let plan = discover_player_life_plan(&items, &armor_sets, &entities);
         assert_eq!(plan.life_vessel_item.as_deref(), Some("lostinfinity:lifevessel"));
+        assert_eq!(plan.puppet_master_item.as_deref(), Some("lostinfinity:puppet_master"));
         assert_eq!(plan.pickle_item.as_deref(), Some("lostinfinity:pickle"));
         assert_eq!(plan.blightcyst_piece_ids.len(), 4);
         assert_eq!(plan.bionic_veggitron_piece_ids.len(), 4);
