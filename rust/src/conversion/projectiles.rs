@@ -395,7 +395,10 @@ pub(crate) fn source_projectile_trail_profile(source_text: &str) -> Option<(Stri
     let (raw_body, _) = crate::source::java::extract_balanced(
         &source, body_open, '{', '}'
     ).ok()?;
-    let body = expand_projectile_impact_helpers(&source, &raw_body);
+    // Trail emissions are tick-local visual work. Expanding impact helpers
+    // can duplicate methods reached via super/update delegation and inflate
+    // the per-tick particle count, so inspect only the actual tick body.
+    let body = raw_body;
     if !body.contains("field_72995_K")
         && !body.contains("isRemote") && !body.contains("isClientSide")
     {
