@@ -37,6 +37,7 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.level.ClipContext;
+import net.neoforged.bus.api.ICancellableEvent;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.fml.common.EventBusSubscriber.Bus;
@@ -50,7 +51,7 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 import {package}.NeoForgeMod;
 
 @EventBusSubscriber(modid = NeoForgeMod.MOD_ID)
-public final class PuppetMasterEvents {{{{
+public final class PuppetMasterEvents {{
     public static final int NONE = 0;
     public static final int CONTROLLED = 1;
     public static final int CONTROLLING = 2;
@@ -58,18 +59,18 @@ public final class PuppetMasterEvents {{{{
     private static final Map<UUID, UUID> TARGETS_BY_CONTROLLER = new ConcurrentHashMap<>();
     private static final Map<UUID, UUID> CONTROLLERS_BY_TARGET = new ConcurrentHashMap<>();
 
-    private PuppetMasterEvents() {{{{}}}}
+    private PuppetMasterEvents() {{}}
 
-    public record StatePayload(int state) implements CustomPacketPayload {{{{
+    public record StatePayload(int state) implements CustomPacketPayload {{
         public static final Type<StatePayload> TYPE = new Type<>(
             ResourceLocation.fromNamespaceAndPath("{mod_id}", "puppet_state"));
         public static final StreamCodec<ByteBuf, StatePayload> STREAM_CODEC =
             StreamCodec.composite(ByteBufCodecs.VAR_INT, StatePayload::state, StatePayload::new);
-        @Override public Type<? extends CustomPacketPayload> type() {{{{ return TYPE; }}}}
-    }}}}
+        @Override public Type<? extends CustomPacketPayload> type() {{ return TYPE; }}
+    }}
 
     public record ControllerInputPayload(float forward, float side, boolean jump, boolean sneak)
-        implements CustomPacketPayload {{{{
+        implements CustomPacketPayload {{
         public static final Type<ControllerInputPayload> TYPE = new Type<>(
             ResourceLocation.fromNamespaceAndPath("{mod_id}", "puppet_controller_input"));
         public static final StreamCodec<ByteBuf, ControllerInputPayload> STREAM_CODEC = StreamCodec.composite(
@@ -79,11 +80,11 @@ public final class PuppetMasterEvents {{{{
             ByteBufCodecs.BOOL, ControllerInputPayload::sneak,
             ControllerInputPayload::new
         );
-        @Override public Type<? extends CustomPacketPayload> type() {{{{ return TYPE; }}}}
-    }}}}
+        @Override public Type<? extends CustomPacketPayload> type() {{ return TYPE; }}
+    }}
 
     public record TargetInputPayload(float forward, float side, boolean jump, boolean sneak)
-        implements CustomPacketPayload {{{{
+        implements CustomPacketPayload {{
         public static final Type<TargetInputPayload> TYPE = new Type<>(
             ResourceLocation.fromNamespaceAndPath("{mod_id}", "puppet_target_input"));
         public static final StreamCodec<ByteBuf, TargetInputPayload> STREAM_CODEC = StreamCodec.composite(
@@ -93,85 +94,85 @@ public final class PuppetMasterEvents {{{{
             ByteBufCodecs.BOOL, TargetInputPayload::sneak,
             TargetInputPayload::new
         );
-        @Override public Type<? extends CustomPacketPayload> type() {{{{ return TYPE; }}}}
-    }}}}
+        @Override public Type<? extends CustomPacketPayload> type() {{ return TYPE; }}
+    }}
 
     @EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = Bus.MOD)
-    public static final class PayloadRegistration {{{{
-        private PayloadRegistration() {{{{}}}}
+    public static final class PayloadRegistration {{
+        private PayloadRegistration() {{}}
         @SubscribeEvent
-        public static void register(RegisterPayloadHandlersEvent event) {{{{
+        public static void register(RegisterPayloadHandlersEvent event) {{
             PayloadRegistrar registrar = event.registrar("1");
             registrar.playToClient(StatePayload.TYPE, StatePayload.STREAM_CODEC, PuppetMasterEvents::handleState);
             registrar.playToClient(TargetInputPayload.TYPE, TargetInputPayload.STREAM_CODEC, PuppetMasterEvents::handleTargetInput);
             registrar.playToServer(ControllerInputPayload.TYPE, ControllerInputPayload.STREAM_CODEC, PuppetMasterEvents::handleControllerInput);
-        }}}}
-    }}}}
+        }}
+    }}
 
-    private static void handleState(StatePayload payload, IPayloadContext context) {{{{
+    private static void handleState(StatePayload payload, IPayloadContext context) {{
         context.enqueueWork(() -> {package}.client.PuppetMasterClient.setState(payload.state()));
-    }}}}
+    }}
 
-    private static void handleTargetInput(TargetInputPayload payload, IPayloadContext context) {{{{
+    private static void handleTargetInput(TargetInputPayload payload, IPayloadContext context) {{
         context.enqueueWork(() -> {package}.client.PuppetMasterClient.setInput(
             payload.forward(), payload.side(), payload.jump(), payload.sneak()));
-    }}}}
+    }}
 
-    private static void handleControllerInput(ControllerInputPayload payload, IPayloadContext context) {{{{
-        context.enqueueWork(() -> {{{{
+    private static void handleControllerInput(ControllerInputPayload payload, IPayloadContext context) {{
+        context.enqueueWork(() -> {{
             if (!(context.player() instanceof ServerPlayer controller)) return;
             UUID targetId = TARGETS_BY_CONTROLLER.get(controller.getUUID());
             if (targetId == null || controller.getServer() == null) return;
             ServerPlayer target = controller.getServer().getPlayerList().getPlayer(targetId);
-            if (target == null || target.level() != controller.level()) {{{{
+            if (target == null || target.level() != controller.level()) {{
                 endPair(controller.getUUID());
                 return;
-            }}}}
+            }}
             PacketDistributor.sendToPlayer(target, new TargetInputPayload(
                 payload.forward(), payload.side(), payload.jump(), payload.sneak()));
-        }}}});
-    }}}}
+        }});
+    }}
 
-    private static boolean isItem(ItemStack stack) {{{{
+    private static boolean isItem(ItemStack stack) {{
         return !stack.isEmpty() && ITEM.equals(BuiltInRegistries.ITEM.getKey(stack.getItem()));
-    }}}}
+    }}
 
-    private static boolean holdingItem(Player player) {{{{
+    private static boolean holdingItem(Player player) {{
         return isItem(player.getMainHandItem()) || isItem(player.getOffhandItem());
-    }}}}
+    }}
 
-    private static void sendState(ServerPlayer player, int state) {{{{
+    private static void sendState(ServerPlayer player, int state) {{
         PacketDistributor.sendToPlayer(player, new StatePayload(state));
-    }}}}
+    }}
 
-    private static void sound(ServerPlayer player, String id, float volume) {{{{
+    private static void sound(ServerPlayer player, String id, float volume) {{
         SoundEvent event = BuiltInRegistries.SOUND_EVENT.get(
             ResourceLocation.fromNamespaceAndPath("{mod_id}", id));
         if (event != null) player.level().playSound(null, player.blockPosition(), event, SoundSource.PLAYERS, volume, 1.0F);
-    }}}}
+    }}
 
-    private static ServerPlayer online(UUID id) {{{{
+    private static ServerPlayer online(UUID id) {{
         var server = net.neoforged.neoforge.server.ServerLifecycleHooks.getCurrentServer();
         return server == null ? null : server.getPlayerList().getPlayer(id);
-    }}}}
+    }}
 
-    private static void endPair(UUID id) {{{{
+    private static void endPair(UUID id) {{
         UUID targetId = TARGETS_BY_CONTROLLER.remove(id);
-        if (targetId != null) {{{{
+        if (targetId != null) {{
             CONTROLLERS_BY_TARGET.remove(targetId, id);
             if (online(targetId) instanceof ServerPlayer target) sendState(target, NONE);
             if (online(id) instanceof ServerPlayer controller) sendState(controller, NONE);
             return;
-        }}}}
+        }}
         UUID controllerId = CONTROLLERS_BY_TARGET.remove(id);
-        if (controllerId != null) {{{{
+        if (controllerId != null) {{
             TARGETS_BY_CONTROLLER.remove(controllerId, id);
             if (online(id) instanceof ServerPlayer target) sendState(target, NONE);
             if (online(controllerId) instanceof ServerPlayer controller) sendState(controller, NONE);
-        }}}}
-    }}}}
+        }}
+    }}
 
-    private static ServerPlayer tracePlayer(ServerPlayer player) {{{{
+    private static ServerPlayer tracePlayer(ServerPlayer player) {{
         Vec3 start = player.getEyePosition();
         Vec3 end = start.add(player.getViewVector(1.0F).scale(60.0D));
         HitResult block = player.level().clip(new ClipContext(
@@ -181,27 +182,27 @@ public final class PuppetMasterEvents {{{{
         AABB search = player.getBoundingBox().expandTowards(end.subtract(start)).inflate(1.0D);
         ServerPlayer result = null;
         for (ServerPlayer candidate : player.level().getEntitiesOfClass(
-            ServerPlayer.class, search, other -> other != player && other.isAlive())) {{{{
+            ServerPlayer.class, search, other -> other != player && other.isAlive())) {{
             Optional<Vec3> hit = candidate.getBoundingBox().inflate(0.3D).clip(start, end);
             if (hit.isEmpty()) continue;
             double distance = start.distanceToSqr(hit.get());
-            if (distance < nearest) {{{{
+            if (distance < nearest) {{
                 nearest = distance;
                 result = candidate;
-            }}}}
-        }}}}
+            }}
+        }}
         return result;
-    }}}}
+    }}
 
     @SubscribeEvent
-    public static void onUseItem(PlayerInteractEvent.RightClickItem event) {{{{
+    public static void onUseItem(PlayerInteractEvent.RightClickItem event) {{
         Player player = event.getEntity();
         if (player.level().isClientSide) return;
-        if (CONTROLLERS_BY_TARGET.containsKey(player.getUUID())) {{{{
+        if (CONTROLLERS_BY_TARGET.containsKey(player.getUUID())) {{
             event.setCanceled(true);
             event.setCancellationResult(InteractionResult.PASS);
             return;
-        }}}}
+        }}
         if (!isItem(event.getItemStack()) || !(player instanceof ServerPlayer controller)) return;
         ItemStack stack = event.getItemStack();
         var data = stack.getOrDefault(net.minecraft.core.component.DataComponents.CUSTOM_DATA,
@@ -226,45 +227,45 @@ public final class PuppetMasterEvents {{{{
         sendState(controller, CONTROLLING);
         sound(controller, "mind_control", 0.7F);
         sound(target, "entity_possess", 1.5F);
-        if (controller.level() instanceof net.minecraft.server.level.ServerLevel level) {{{{
+        if (controller.level() instanceof net.minecraft.server.level.ServerLevel level) {{
             level.sendParticles(ParticleTypes.END_ROD, target.getX(),
                 target.getY() + target.getBbHeight() + 0.5D, target.getZ(), 1,
                 0.0D, 0.0D, 0.0D, 0.0D);
-        }}}}
-    }}}}
+        }}
+    }}
 
-    private static void cancelIfControlled(Player player, PlayerInteractEvent event) {{{{
+    private static void cancelIfControlled(Player player, ICancellableEvent event) {{
         if (!CONTROLLERS_BY_TARGET.containsKey(player.getUUID())) return;
         event.setCanceled(true);
         event.setCancellationResult(InteractionResult.PASS);
-    }}}}
+    }}
 
     @SubscribeEvent
-    public static void onUseBlock(PlayerInteractEvent.RightClickBlock event) {{{{
+    public static void onUseBlock(PlayerInteractEvent.RightClickBlock event) {{
         if (!event.getEntity().level().isClientSide) cancelIfControlled(event.getEntity(), event);
-    }}}}
+    }}
 
     @SubscribeEvent
-    public static void onUseEntity(PlayerInteractEvent.EntityInteract event) {{{{
+    public static void onUseEntity(PlayerInteractEvent.EntityInteract event) {{
         if (!event.getEntity().level().isClientSide) cancelIfControlled(event.getEntity(), event);
-    }}}}
+    }}
 
     @SubscribeEvent
-    public static void onUseEntityAt(PlayerInteractEvent.EntityInteractSpecific event) {{{{
+    public static void onUseEntityAt(PlayerInteractEvent.EntityInteractSpecific event) {{
         if (!event.getEntity().level().isClientSide) cancelIfControlled(event.getEntity(), event);
-    }}}}
+    }}
 
     @SubscribeEvent
-    public static void onPlayerTick(PlayerTickEvent.Post event) {{{{
+    public static void onPlayerTick(PlayerTickEvent.Post event) {{
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
         if (TARGETS_BY_CONTROLLER.containsKey(player.getUUID()) && !holdingItem(player)) endPair(player.getUUID());
-    }}}}
+    }}
 
     @SubscribeEvent
-    public static void onLogout(PlayerEvent.PlayerLoggedOutEvent event) {{{{
+    public static void onLogout(PlayerEvent.PlayerLoggedOutEvent event) {{
         endPair(event.getEntity().getUUID());
-    }}}}
-}}}}
+    }}
+}}
 "#, package=package, mod_id=mod_id, item_id=item)
 }
 
@@ -282,7 +283,7 @@ import {package}.NeoForgeMod;
 import {package}.combat.PuppetMasterEvents.ControllerInputPayload;
 
 @EventBusSubscriber(modid = NeoForgeMod.MOD_ID, value = Dist.CLIENT)
-public final class PuppetMasterClient {{{{
+public final class PuppetMasterClient {{
     private static volatile int state;
     private static volatile float forward;
     private static volatile float side;
@@ -294,30 +295,30 @@ public final class PuppetMasterClient {{{{
     private static boolean previousJump;
     private static boolean previousSneak;
 
-    private PuppetMasterClient() {{{{}}}}
+    private PuppetMasterClient() {{}}
 
-    public static void setState(int next) {{{{
+    public static void setState(int next) {{
         state = next;
         if (next != 2) havePrevious = false;
-        if (next == 0 || next == 1) {{{{
+        if (next == 0 || next == 1) {{
             forward = 0.0F;
             side = 0.0F;
             jump = false;
             sneak = false;
-        }}}}
-    }}}}
+        }}
+    }}
 
-    public static void setInput(float newForward, float newSide, boolean newJump, boolean newSneak) {{{{
+    public static void setInput(float newForward, float newSide, boolean newJump, boolean newSneak) {{
         forward = Math.max(-1.0F, Math.min(1.0F, newForward));
         side = Math.max(-1.0F, Math.min(1.0F, newSide));
         jump = newJump;
         sneak = newSneak;
-    }}}}
+    }}
 
     @SubscribeEvent
-    public static void onMovementInput(MovementInputUpdateEvent event) {{{{
+    public static void onMovementInput(MovementInputUpdateEvent event) {{
         Input input = event.getInput();
-        if (state == 1) {{{{
+        if (state == 1) {{
             input.forwardImpulse = forward;
             input.leftImpulse = side;
             input.jumping = jump;
@@ -326,9 +327,9 @@ public final class PuppetMasterClient {{{{
             input.down = forward < 0.0F;
             input.left = side > 0.0F;
             input.right = side < 0.0F;
-        }}}} else if (state == 2) {{{{
+        }} else if (state == 2) {{
             if (!havePrevious || input.forwardImpulse != previousForward || input.leftImpulse != previousSide
-                || input.jumping != previousJump || input.shiftKeyDown != previousSneak) {{{{
+                || input.jumping != previousJump || input.shiftKeyDown != previousSneak) {{
                 previousForward = input.forwardImpulse;
                 previousSide = input.leftImpulse;
                 previousJump = input.jumping;
@@ -336,7 +337,7 @@ public final class PuppetMasterClient {{{{
                 havePrevious = true;
                 PacketDistributor.sendToServer(new ControllerInputPayload(
                     previousForward, previousSide, previousJump, previousSneak));
-            }}}}
+            }}
             input.forwardImpulse = 0.0F;
             input.leftImpulse = 0.0F;
             input.jumping = false;
@@ -345,14 +346,14 @@ public final class PuppetMasterClient {{{{
             input.down = false;
             input.left = false;
             input.right = false;
-        }}}}
-    }}}}
+        }}
+    }}
 
     @SubscribeEvent
-    public static void onUseInput(InputEvent.InteractionKeyMappingTriggered event) {{{{
+    public static void onUseInput(InputEvent.InteractionKeyMappingTriggered event) {{
         if (state == 1 && event.isUseItem()) event.setCanceled(true);
-    }}}}
-}}}}
+    }}
+}}
 "#, package=package)
 }
 
