@@ -79,6 +79,8 @@ pub(crate) struct ProjectileAreaEffect {
     pub(crate) effect_registry_name: String,
     pub(crate) duration_ticks: u32,
     pub(crate) amplifier: u32,
+    /// This effect is inside a branch gated by a successful damage result.
+    pub(crate) on_successful_hit: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -492,9 +494,33 @@ pub(crate) fn expand_projectile_impact_helpers(source: &str, initial_body: &str)
     expanded
 }
 
+fn projectile_successful_hit_effect_ranges(body: &str) -> Vec<(usize, usize)> {
+    let Ok(if_pattern) = Regex::new(r"(?is)\bif\s*\(") else { return Vec::new(); };
+    let mut ranges = Vec::new();
+    for matched in if_pattern.find_iter(body) {
+        let Some(condition_open) = matched.end().checked_sub(1) else { continue; };
+        let Ok((condition, condition_end)) =
+            crate::source::java::extract_balanced(body, condition_open, '(', ')') else { continue; };
+        if !condition.contains("didSuccessfulHit") {
+            continue;
+        }
+        let Some(relative_body_open) = body[condition_end..].find('{') else { continue; };
+        let body_open = condition_end + relative_body_open;
+        let Ok((branch_body, branch_end)) =
+            crate::source::java::extract_balanced(body, body_open, '{', '}') else { continue; };
+        if (branch_body.contains("addPotionEffect") || branch_body.contains("addEffect"))
+            && (branch_body.contains("new PotionEffect") || branch_body.contains("new MobEffectInstance"))
+        {
+            ranges.push((body_open + 1, branch_end));
+        }
+    }
+    ranges
+}
+
 fn recover_projectile_area_effects(body: &str, effect_registry_names: &BTreeMap<String, String>) -> Vec<ProjectileAreaEffect> {
     let Ok(constructor) = Regex::new(r"(?is)new\s+(?:PotionEffect|MobEffectInstance)\s*\(") else { return Vec::new(); };
     let Ok(field_pattern) = Regex::new(r"(?is)(?:PotionInit|MobEffects|Potion|Effects)\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)") else { return Vec::new(); };
+    let successful_hit_ranges = projectile_successful_hit_effect_ranges(body);
     let mut effects = Vec::new();
     for matched in constructor.find_iter(body) {
         let Some(open) = matched.end().checked_sub(1) else { continue; };
@@ -509,9 +535,15 @@ fn recover_projectile_area_effects(body: &str, effect_registry_names: &BTreeMap<
         let amplifier = arguments.get(2).and_then(|value| parse_projectile_number(value))
             .filter(|value| value.is_finite() && (0.0..=255.0).contains(value))
             .map(|value| value.round() as u32).unwrap_or(0);
+        let on_successful_hit = successful_hit_ranges.iter().any(|(start, end)| {
+            matched.start() >= *start && matched.start() < *end
+        });
         if !effects.iter().any(|effect: &ProjectileAreaEffect| effect.effect_registry_name == registry_name
-            && effect.duration_ticks == duration_ticks && effect.amplifier == amplifier) {
-            effects.push(ProjectileAreaEffect { effect_registry_name: registry_name, duration_ticks, amplifier });
+            && effect.duration_ticks == duration_ticks && effect.amplifier == amplifier
+            && effect.on_successful_hit == on_successful_hit) {
+            effects.push(ProjectileAreaEffect {
+                effect_registry_name: registry_name, duration_ticks, amplifier, on_successful_hit
+            });
         }
     }
     effects
