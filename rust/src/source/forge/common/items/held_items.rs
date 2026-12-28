@@ -3538,8 +3538,9 @@ fn compiled_use_tick_cadence_actions(
 
 /// Recover compiled lifecycle callbacks whose complete side effects are
 /// registered PotionInit applications and/or a constant stack decrement.
-/// Only the separately validated early-release time-left gate is accepted;
-/// other branches, helper calls, and unknown side effects remain unresolved.
+/// The narrowly validated early-release time-left gate and held-use modulo
+/// cadence are supported; other branches, helper calls, and unknown side effects
+/// remain unresolved.
 fn compiled_direct_potion_use_callback(
     class: &ClassFile,
     method: &crate::bytecode::MemberInfo,
