@@ -433,13 +433,6 @@ public final class PlayerLifeEvents {{
             target.displayClientMessage(Component.literal(
                 "Your soul has been bound to " + owner.getDisplayName().getString() + "."), true);
         }} else if (owner.level().isClientSide) {{
-            for (Player bound : List.of(owner, target)) {{
-                for (int degree = 0; degree < 360; degree++) {{
-                    double angle = Math.toRadians(degree);
-                    owner.level().addParticle(red, bound.getX() + Math.cos(angle), bound.getY() + 1.0D,
-                        bound.getZ() + Math.sin(angle), 0.0D, 0.0D, 0.0D);
-                }}
-            }}
             owner.displayClientMessage(Component.literal(
                 target.getDisplayName().getString() + " has been bound to this vessel."), true);
         }}
