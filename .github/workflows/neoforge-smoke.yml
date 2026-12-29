@@ -175,6 +175,9 @@ jobs:
                   GameRegistry.registerBlock(FALLING_SAND, "falling_sand");
                   GameRegistry.registerBlock(ACID, "acid");
               }
+              static {
+                  BlockFire.setFireInfo(RUBY_ORE, 5, 20);
+              }
           }
           class DepletedOre extends Block {
               public DepletedOre() { }
@@ -183,6 +186,7 @@ jobs:
               public RubyOre() {
                   setHardness(3.0F);
                   setResistance(5.0F);
+                  setHarvestLevel("pickaxe", 2);
                   setBlockName("rubyOre");
                   setBlockTextureName("smoke_mod:blocks/ruby_ore");
               }
