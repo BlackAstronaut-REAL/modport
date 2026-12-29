@@ -184,7 +184,34 @@ pub fn copy_source_resources(
                 relative = lowercase_sound_path(&relative);
             }
             let destination = output_resources.join("assets").join(&relative);
-            jobs.push(ResourceJob { index: jobs.len(), source, destination, kind: ResourceJobKind::Plain });
+            let legacy_particle_texture = parts.len() >= 4
+                && parts[1].eq_ignore_ascii_case("textures")
+                && parts[2].eq_ignore_ascii_case("particles")
+                && (extension_is("png") || extension_is("mcmeta"));
+            jobs.push(ResourceJob {
+                index: jobs.len(),
+                source: source.clone(),
+                destination,
+                kind: ResourceJobKind::Plain,
+            });
+            // NeoForge's particle descriptions resolve sprites under
+            // textures/particle/, while legacy Forge packs commonly keep the
+            // same files under textures/particles/. Copy the legacy assets to
+            // the modern singular folder and retain the original paths for
+            // any source code that still refers to them directly.
+            if legacy_particle_texture {
+                let mut modern_relative = PathBuf::new();
+                for (index, part) in parts.iter().enumerate() {
+                    modern_relative.push(if index == 2 { "particle" } else { part.as_str() });
+                }
+                let modern_destination = output_resources.join("assets").join(modern_relative);
+                jobs.push(ResourceJob {
+                    index: jobs.len(),
+                    source,
+                    destination: modern_destination,
+                    kind: ResourceJobKind::Plain,
+                });
+            }
         }
     }
 
