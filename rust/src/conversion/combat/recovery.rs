@@ -5570,7 +5570,33 @@ fn source_armor_aura_blocked_effects(
     blocked.into_iter().collect()
 }
 
-fn recover_armor_set_aura(source: &str, registry_names: &[String], blocked_effect_registry_names: &[String]) -> Option<NativeArmorSetAuraRule> {
+fn source_armor_aura_helmet_boolean_tag(source_texts: &[String]) -> Option<String> {
+    let gate = Regex::new(
+        r#"(?is)!\\s*[A-Za-z_$][A-Za-z0-9_$]*\\s*\\.\\s*(?:func_74764_b|hasKey)\\s*\\(\\s*"([^"]+)"\\s*\\)\\s*\\|\\|\\s*[A-Za-z_$][A-Za-z0-9_$]*\\s*\\.\\s*(?:func_74767_n|getBoolean)\\s*\\(\\s*"([^"]+)"\\s*\\)"#
+    ).unwrap();
+    for source in source_texts {
+        if source.trim().is_empty() { continue; }
+        let stripped = crate::source::java::strip_java_comments(source);
+        for (name, body) in source_method_bodies(&stripped) {
+            if name != "isArmorActive" { continue; }
+            for capture in gate.captures_iter(&body) {
+                let presence_tag = capture.get(1).map(|value| value.as_str())?;
+                let enabled_tag = capture.get(2).map(|value| value.as_str())?;
+                if presence_tag == enabled_tag {
+                    return Some(presence_tag.to_owned());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn recover_armor_set_aura(
+    source: &str,
+    registry_names: &[String],
+    blocked_effect_registry_names: &[String],
+    required_helmet_boolean_tag: Option<&str>,
+) -> Option<NativeArmorSetAuraRule> {
     let source = crate::source::java::strip_java_comments(source);
     let interval = Regex::new(r"(?is)(?:field_70173_aa|ticksExisted|tickCount)\s*%\s*(\d+)\s*==\s*0").ok()?;
     let radius = Regex::new(
@@ -5638,6 +5664,7 @@ fn recover_armor_set_aura(source: &str, registry_names: &[String], blocked_effec
             heal_cap_below_fraction: cap_low,
             excluded_entity_classes,
             blocked_effect_registry_names: blocked_effect_registry_names.to_vec(),
+            required_helmet_boolean_tag: required_helmet_boolean_tag.map(str::to_owned),
             particle_chance_denominator,
             particles,
         });
@@ -5659,6 +5686,8 @@ pub fn discover_armor_set_auras_with_effect_fields(
     for input in inputs {
         let blocked_effect_registry_names =
             source_armor_aura_blocked_effects(&input.source_texts, effect_fields);
+        let required_helmet_boolean_tag =
+            source_armor_aura_helmet_boolean_tag(&input.source_texts);
         let mut seen = BTreeSet::new();
         for source in &input.source_texts {
             if source.trim().is_empty() || !seen.insert(source) { continue; }
@@ -5666,6 +5695,7 @@ pub fn discover_armor_set_auras_with_effect_fields(
                 source,
                 &input.registry_names,
                 &blocked_effect_registry_names,
+                required_helmet_boolean_tag.as_deref(),
             ) {
                 output.push(rule);
                 break;
