@@ -555,19 +555,6 @@ fn write_life_vessel_item_override(
 
     let (line_start, line_end, line) = find_registration_line(&registry_source)
         .context("Life Vessel registration disappeared while updating its field type")?;
-    let simple_prefix = format!("ITEMS.registerSimpleItem(\"{matched_registry_key}\", ");
-    let register_prefix = format!("ITEMS.register(\"{matched_registry_key}\", ");
-    let parent_class;
-    let replacement;
-
-    let matched_registry_key = registry_keys.iter().copied().find(|key| {
-        line.contains(&format!("ITEMS.registerSimpleItem(\"{key}\", "))
-            || line.contains(&format!("ITEMS.register(\"{key}\", "))
-    }).context("Life Vessel registration line did not contain a supported DeferredRegister call")?;
-    let simple_prefix = format!("ITEMS.registerSimpleItem(\"{matched_registry_key}\", ");
-    let register_prefix = format!("ITEMS.register(\"{matched_registry_key}\", ");
-    let parent_class;
-    let replacement;
     if let Some(prefix_index) = line.find(&simple_prefix) {
         let properties_start = prefix_index + simple_prefix.len();
         let properties = line[properties_start..]
