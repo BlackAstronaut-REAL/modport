@@ -3488,6 +3488,7 @@ mod tests {
         assert!(java.contains("hasBlockedAuraEffect(player, rule)"));
         assert!(java.contains("isExcludedAuraTarget(target, rule.excludedEntityClasses())"));
         assert!(java.contains("rule.particleChanceDenominator() > 0"));
+        assert!(java.contains("level.random.nextInt(rule.particleChanceDenominator()) == 0"));
         assert!(java.contains("BuiltInRegistries.PARTICLE_TYPE.get(particle.particle())"));
         assert!(java.contains("level.sendParticles(recipient, simple, particle.ignoreRange()"));
         assert!(java.contains("new AuraParticle(ResourceLocation.fromNamespaceAndPath(\"lostinfinity\", \"blood_drop\"), 2, 2D, 1D, 2D, 0.5D, true)"));
