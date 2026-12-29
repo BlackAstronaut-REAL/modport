@@ -116,6 +116,17 @@ pub fn write_native_combat_with_adapters(
             crate::targets::neoforge::v1_21_1::runtime::particles::generate_legacy_projectile_trails_java(package, mod_id, &plan.projectile_trails),
         )?;
     }
+    if plan.forbidden_blade_area_items.iter()
+        .any(|rule| rule.particle_registry_name.as_deref() == Some("quantum_mark")) {
+        let particle_dir = output_root.join("src/main/resources/assets")
+            .join(mod_id).join("particles");
+        fs::create_dir_all(&particle_dir)?;
+        fs::write(
+            particle_dir.join("quantum_mark.json"),
+            format!(r#"{{"textures":["{mod_id}:quantum_mark"]}}"#),
+        )?;
+    }
+
     let aura_uses_particle = |name: &str| {
         plan.equipment_reduction.as_ref().is_some_and(|reduction| {
             reduction.armor_set_auras.iter().any(|rule| {
