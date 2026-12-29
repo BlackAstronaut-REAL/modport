@@ -111,7 +111,7 @@ pub fn generate_equipment_damage_reduction_java(
                 particle.count, particle.spread_x, particle.spread_y, particle.spread_z,
                 particle.target_height_offset_fraction, particle.ignore_range
             )
-        }).collect::<Vec<_>>().join(",\\n");
+        }).collect::<Vec<_>>().join(",\n");
         Some(format!(
             "        new AuraRule(Set.of({ids}), {}, {}D, {}D, {}D, {}, {}, {}, {}, {}, {}, {}, {}, List.of({}), List.of({}), {}, List.of({}))",
             rule.interval_ticks, rule.radius_x, rule.radius_y, rule.radius_z,
@@ -120,7 +120,7 @@ pub fn generate_equipment_damage_reduction_java(
             java_float_literal(rule.heal_cap_above_fraction), cap_below,
             excluded, blocked, rule.particle_chance_denominator, particles
         ))
-    }).collect::<Vec<_>>().join(",\\n");
+    }).collect::<Vec<_>>().join(",\n");
     let sets = plan.armor_sets.iter().filter_map(|set| {
         let ids = set.registry_names.iter().map(|id| item_location(id))
             .collect::<Vec<_>>().join(", ");
