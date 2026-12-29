@@ -1821,7 +1821,7 @@ mod tests {
         assert!(generated.contains("CombatDamage.dealMaxHealthDamage(this, target, rule.divisor(), scaledMultiplier)"));
         assert!(generated.contains("protected double getDefaultGravity() { return 0.02D; }"));
         assert!(generated.contains("@Override\n    protected double getDefaultGravity() { return 0.02D; }"));
-        assert!(!generated.contains("@Override\\\\n    protected double getDefaultGravity()"));
+        assert!(!generated.contains("@Override\\n    protected double getDefaultGravity()"));
         assert!(!generated.contains("protected double getDefaultGravity() { return 0.0D; }"));
     }
 
