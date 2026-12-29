@@ -5572,7 +5572,7 @@ fn source_armor_aura_blocked_effects(
 
 fn source_armor_aura_helmet_boolean_tag(source_texts: &[String]) -> Option<String> {
     let gate = Regex::new(
-        r#"(?is)!\\s*[A-Za-z_$][A-Za-z0-9_$]*\\s*\\.\\s*(?:func_74764_b|hasKey)\\s*\\(\\s*"([^"]+)"\\s*\\)\\s*\\|\\|\\s*[A-Za-z_$][A-Za-z0-9_$]*\\s*\\.\\s*(?:func_74767_n|getBoolean)\\s*\\(\\s*"([^"]+)"\\s*\\)"#
+        r#"(?is)!\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:func_74764_b|hasKey)\s*\(\s*"([^"]+)"\s*\)\s*\|\|\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:func_74767_n|getBoolean)\s*\(\s*"([^"]+)"\s*\)"#
     ).unwrap();
     for source in source_texts {
         if source.trim().is_empty() { continue; }
