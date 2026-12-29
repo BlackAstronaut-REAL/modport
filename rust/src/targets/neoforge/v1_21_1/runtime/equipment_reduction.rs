@@ -93,14 +93,34 @@ pub fn generate_equipment_damage_reduction_java(
             .unwrap_or_else(|| "-1.0F".to_owned());
         let cap_below = rule.heal_cap_below_fraction.map(java_float_literal)
             .unwrap_or_else(|| "-1.0F".to_owned());
+        let excluded = rule.excluded_entity_classes.iter().map(|name| java_string_literal(name))
+            .collect::<Vec<_>>().join(", ");
+        let blocked = rule.blocked_effect_registry_names.iter().map(|id| {
+            let (namespace, path) = id.split_once(':').unwrap_or((mod_id, id.as_str()));
+            format!(
+                "ResourceLocation.fromNamespaceAndPath({}, {})",
+                java_string_literal(namespace), java_string_literal(path)
+            )
+        }).collect::<Vec<_>>().join(", ");
+        let particles = rule.particles.iter().map(|particle| {
+            let (namespace, path) = particle.registry_name.split_once(':')
+                .unwrap_or((mod_id, particle.registry_name.as_str()));
+            format!(
+                "        new AuraParticle(ResourceLocation.fromNamespaceAndPath({}, {}), {}, {}D, {}D, {}D, {}D, {})",
+                java_string_literal(namespace), java_string_literal(path),
+                particle.count, particle.spread_x, particle.spread_y, particle.spread_z,
+                particle.target_height_offset_fraction, particle.ignore_range
+            )
+        }).collect::<Vec<_>>().join(",\\n");
         Some(format!(
-            "        new AuraRule(Set.of({ids}), {}, {}D, {}D, {}D, {}, {}, {}, {}, {}, {}, {}, {})",
+            "        new AuraRule(Set.of({ids}), {}, {}D, {}D, {}D, {}, {}, {}, {}, {}, {}, {}, {}, List.of({}), List.of({}), {}, List.of({}))",
             rule.interval_ticks, rule.radius_x, rule.radius_y, rule.radius_z,
             rule.target_players_only, rule.damage_divisor_above_threshold, below_divisor,
             threshold, java_float_literal(rule.heal_per_target_above_fraction), heal_below,
-            java_float_literal(rule.heal_cap_above_fraction), cap_below
+            java_float_literal(rule.heal_cap_above_fraction), cap_below,
+            excluded, blocked, rule.particle_chance_denominator, particles
         ))
-    }).collect::<Vec<_>>().join(",\n");
+    }).collect::<Vec<_>>().join(",\\n");
     let sets = plan.armor_sets.iter().filter_map(|set| {
         let ids = set.registry_names.iter().map(|id| item_location(id))
             .collect::<Vec<_>>().join(", ");
@@ -118,6 +138,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.core.particles.ParticleOptions;
+import net.minecraft.core.particles.SimpleParticleType;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.server.level.ServerLevel;
@@ -186,9 +207,13 @@ public final class EquipmentDamageReduction {{
         double maximumAngle, double spawnYOffset, String cooldownTag, long cooldownMillis) {{}}
     private record BoundTargetRule(ResourceLocation item, List<String> idTags,
         List<String> timestampTags, long windowMillis) {{}}
+    private record AuraParticle(ResourceLocation particle, int count, double spreadX, double spreadY,
+        double spreadZ, double targetHeightOffsetFraction, boolean ignoreRange) {{}}
     private record AuraRule(Set<ResourceLocation> pieces, int interval, double radiusX, double radiusY,
         double radiusZ, boolean playersOnly, int damageAbove, int damageBelow, float healthThreshold,
-        float healPerTargetAbove, float healPerTargetBelow, float healCapAbove, float healCapBelow) {{}}
+        float healPerTargetAbove, float healPerTargetBelow, float healCapAbove, float healCapBelow,
+        List<String> excludedEntityClasses, List<ResourceLocation> blockedEffects,
+        int particleChanceDenominator, List<AuraParticle> particles) {{}}
 
     private EquipmentDamageReduction() {{}}
 
@@ -221,7 +246,7 @@ public final class EquipmentDamageReduction {{
             for (ItemStack stack : player.getArmorSlots()) {{
                 if (!stack.isEmpty()) worn.add(BuiltInRegistries.ITEM.getKey(stack.getItem()));
             }}
-            if (!worn.containsAll(rule.pieces())) continue;
+            if (!worn.containsAll(rule.pieces()) || hasBlockedAuraEffect(player, rule)) continue;
             boolean below = rule.healthThreshold() >= 0.0F
                 && player.getHealth() <= player.getMaxHealth() * rule.healthThreshold();
             int divisor = below && rule.damageBelow() > 0 ? rule.damageBelow() : rule.damageAbove();
@@ -231,8 +256,14 @@ public final class EquipmentDamageReduction {{
                 : player.level().getEntitiesOfClass(LivingEntity.class, bounds, target -> target != player);
             int drained = 0;
             for (LivingEntity target : targets) {{
+                if (isExcludedAuraTarget(target, rule.excludedEntityClasses())) continue;
                 drained++;
                 CombatDamage.dealMaxHealthDamage(player, target, divisor, 1.0F);
+                if (!rule.particles().isEmpty() && rule.particleChanceDenominator() > 0
+                    && player.getRandom().nextInt(rule.particleChanceDenominator()) == 0
+                    && player.level() instanceof ServerLevel level) {{
+                    emitAuraParticles(level, target, rule.particles());
+                }}
             }}
             if (drained > 0) {{
                 float perTarget = below && rule.healPerTargetBelow() >= 0.0F
@@ -241,6 +272,36 @@ public final class EquipmentDamageReduction {{
                     ? rule.healCapBelow() : rule.healCapAbove();
                 player.heal(Math.min(drained * player.getMaxHealth() * perTarget,
                     player.getMaxHealth() * cap));
+            }}
+        }}
+    }}
+
+    private static boolean hasBlockedAuraEffect(Player player, AuraRule rule) {{
+        if (rule.blockedEffects().isEmpty()) return false;
+        for (var effect : player.getActiveEffects()) {{
+            var id = effect.getEffect().unwrapKey().map(key -> key.location()).orElse(null);
+            if (id != null && rule.blockedEffects().contains(id)) return true;
+        }}
+        return false;
+    }}
+
+    private static boolean isExcludedAuraTarget(LivingEntity target, List<String> excluded) {{
+        if (excluded.isEmpty()) return false;
+        for (Class<?> type = target.getClass(); type != null && type != Object.class; type = type.getSuperclass()) {{
+            if (excluded.contains(type.getSimpleName())) return true;
+        }}
+        return false;
+    }}
+
+    private static void emitAuraParticles(ServerLevel level, LivingEntity target, List<AuraParticle> particles) {{
+        for (AuraParticle particle : particles) {{
+            var type = BuiltInRegistries.PARTICLE_TYPE.get(particle.particle());
+            if (!(type instanceof SimpleParticleType simple)) continue;
+            double y = target.getY() + target.getBbHeight() * particle.targetHeightOffsetFraction();
+            for (ServerPlayer recipient : level.players()) {{
+                level.sendParticles(recipient, simple, particle.ignoreRange(),
+                    target.getX(), y, target.getZ(), particle.count(),
+                    particle.spreadX(), particle.spreadY(), particle.spreadZ(), 0.0D);
             }}
         }}
     }}
