@@ -209,6 +209,7 @@ fn record_call(
                 let mapped = if lower.contains("pickaxe") { Some("Pickaxe") }
                     else if lower.contains("axe") { Some("Axe") }
                     else if lower.contains("shovel") { Some("Shovel") }
+                    else if lower.contains("hoe") { Some("Hoe") }
                     else { None };
                 if let Some(mapped) = mapped {
                     properties.insert("destroy_tool".into(), json!(mapped));
@@ -549,6 +550,19 @@ mod tests {
     use super::*;
     use crate::bytecode::classfile::{AttributeInfo, CodeAttribute};
     use crate::bytecode::ConstantPoolEntry;
+
+    #[test]
+    fn compiled_harvest_tool_supports_hoe() {
+        let mut properties = Map::new();
+        record_call(
+            "setHarvestLevel",
+            &[ValueOnStack::Text("hoe".into()), ValueOnStack::Number(1.0)],
+            &mut properties,
+        );
+        assert_eq!(properties["destroy_tool"], "Hoe");
+        assert_eq!(properties["harvest_level"], 1);
+        assert_eq!(properties["requires_correct_tool"], true);
+    }
 
     #[test]
     fn recovers_compiled_static_blockfire_registration_values() {
