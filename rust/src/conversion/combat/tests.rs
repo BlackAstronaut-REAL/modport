@@ -738,9 +738,13 @@ mod tests {
         "#;
         let armor_base = r#"
             class ItemLostArmor {
-                protected boolean isArmorActive(EntityPlayer player) {
+                protected boolean isArmorActive(EntityPlayer player, ItemStack itemStack) {
                     if (player.isPotionActive(PotionInit.NULLIFIED)) return false;
-                    return this.hasFullArmorSet(player);
+                    if (this.hasFullArmorSet(player) && this.equals(this.getArmorSet().helmet)) {
+                        NBTTagCompound tag = itemStack.getTagCompound();
+                        if (!tag.hasKey("setBonus") || tag.getBoolean("setBonus")) return true;
+                    }
+                    return false;
                 }
             }
         "#;
@@ -755,6 +759,7 @@ mod tests {
         let rules = discover_armor_set_auras_with_effect_fields(&[input], &fields);
         assert_eq!(rules.len(), 1);
         assert_eq!(rules[0].blocked_effect_registry_names, vec!["lostinfinity:nullified"]);
+        assert_eq!(rules[0].required_helmet_boolean_tag.as_deref(), Some("setBonus"));
         assert!(rules[0].excluded_entity_classes.is_empty());
         assert!(rules[0].particles.is_empty());
     }
