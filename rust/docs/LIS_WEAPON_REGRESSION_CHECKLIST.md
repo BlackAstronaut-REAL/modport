@@ -76,6 +76,7 @@ The existing candidate table is only a progress index, **not the complete weapon
 
 ### 4. Summons, entities, and defenses
 
+- [~] The generic ISummon adapter now preserves Andromeda's explicit cooldown-visible despawn branch. Andromeda is removed when used during its cooldown, while the ordinary successful summon path keeps the recovered inherited 5,000 ms cooldown and owner/hand/slot/tracked-stack binding. The Andromeda Controller's 60-segment body, CHARGE/TRACER AI, target selection, chasers, Aquatic damage, and rendering remain unported; Abyssal Crabulon's trap AI and ground-contact survival are also still open.
 - [ ] Fix Abyssal Crabulon so ordinary ground contact does not immediately kill it; verify spawn placement, ground collision, health, ownership, AI, and survival without flight.
 - [~] Recover held-item immunity from explicit tooltip descriptions and apply it only to the matching sonic damage type; the Sonic Shield behavior no longer depends on item/class names. In-game verification against the Warden's sonic shriek / sonically charged attack remains open.
 - [ ] Verify summon ownership, lifetime, target selection, pathing, attack behavior, and cleanup for all summon items.

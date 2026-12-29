@@ -1400,6 +1400,92 @@ mod tests {
     }
 
     #[test]
+    fn recovers_andromeda_despawn_when_reused_during_cooldown() {
+        let entities = vec![
+            NativeHeldItemReductionInput {
+                registry_name: "andromeda_controller".into(),
+                class_name: "EntityAndromedaController".into(),
+                source_text: "class EntityAndromedaController extends EntityMinion {}".into(),
+            },
+            NativeHeldItemReductionInput {
+                registry_name: "abyssal_crabulon".into(),
+                class_name: "EntityAbyssalCrabulon".into(),
+                source_text: "class EntityAbyssalCrabulon extends EntityMinion {}".into(),
+            },
+        ];
+        let items = vec![
+            NativeHeldItemReductionInput {
+                registry_name: "andromeda".into(),
+                class_name: "ItemAndromeda".into(),
+                source_text: r#"
+                    class ItemAndromeda extends ItemCooldown implements ISummon {
+                        ActionResult func_77659_a(World world, EntityPlayer player, EnumHand hand) {
+                            ItemStack stack = player.getHeldItem(hand);
+                            if (!this.showDurabilityBar(stack)) {
+                                if (!world.field_72995_K) {
+                                    this.despawnPrevious(player);
+                                    EntityAndromedaController andromeda = new EntityAndromedaController(world);
+                                    andromeda.setOwner(player);
+                                    andromeda.setHand(hand);
+                                    andromeda.setLastSlot(player.inventory.currentItem);
+                                    andromeda.setTrackedItemStack(stack);
+                                    world.spawnEntity(andromeda);
+                                }
+                                this.startCooldown(stack);
+                            } else if (!world.field_72995_K) {
+                                this.despawnPrevious(player);
+                            }
+                            return super.func_77659_a(world, player, hand);
+                        }
+                        protected int getCooldown() { return 5000; }
+                    }
+                "#.into(),
+            },
+            NativeHeldItemReductionInput {
+                registry_name: "abyssal_lantern".into(),
+                class_name: "ItemAbyssalLantern".into(),
+                source_text: r#"
+                    class ItemAbyssalLantern extends ItemCooldown implements ISummon {
+                        ActionResult func_77659_a(World world, EntityPlayer player, EnumHand hand) {
+                            ItemStack stack = player.getHeldItem(hand);
+                            if (!this.showDurabilityBar(stack)) {
+                                if (!world.field_72995_K) {
+                                    this.despawnPrevious(player);
+                                    EntityAbyssalCrabulon crab = new EntityAbyssalCrabulon(world);
+                                    crab.setOwner(player);
+                                    crab.setHand(hand);
+                                    crab.setLastSlot(player.inventory.currentItem);
+                                    crab.setTrackedItemStack(stack);
+                                    world.spawnEntity(crab);
+                                }
+                                this.startCooldown(stack);
+                            }
+                            return super.func_77659_a(world, player, hand);
+                        }
+                        protected int getCooldown() { return 5000; }
+                    }
+                "#.into(),
+            },
+        ];
+
+        let (minions, summons, warnings) = discover_owner_reactive_minions(&entities, &items);
+        assert_eq!(summons.len(), 2, "{warnings:?}");
+        let andromeda = summons.iter().find(|rule| rule.item_registry_name == "andromeda").unwrap();
+        assert_eq!(andromeda.cooldown_millis, 5000);
+        assert!(andromeda.despawn_previous);
+        assert!(andromeda.despawn_on_cooldown);
+        let lantern = summons.iter().find(|rule| rule.item_registry_name == "abyssal_lantern").unwrap();
+        assert!(lantern.despawn_previous);
+        assert!(!lantern.despawn_on_cooldown);
+        assert!(warnings.is_empty(), "{warnings:?}");
+
+        let java = generate_owner_reactive_minion_hooks_java("com.example", "lostinfinity", &minions, &summons, &[]);
+        assert!(java.contains("boolean despawnOnCooldown"));
+        assert!(java.contains("if (rule.despawnOnCooldown())"));
+        assert!(java.contains("for (Entity previous : allOwnedMinions(player)) previous.discard();"));
+    }
+
+    #[test]
     fn discovers_fireball_shooter_for_hotbar_minion_retargeting() {
         let minions = vec![NativeOwnerReactiveMinionRule {
             registry_name: "deviant_minion".into(),

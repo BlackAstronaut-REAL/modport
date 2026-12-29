@@ -184,6 +184,13 @@ Explicit empty-stack return recovery now requires every return value in the sour
 Constant use-animation and duration recovery now validates every return path rather than taking the first return expression. Source methods must return the same supported enum constant on every return and the same integer duration on every return. Compiled methods must have matching constant values immediately before every `ARETURN` or `IRETURN`; mixed values, local/stack-dependent returns, and computed expressions are rejected. Regression fixtures cover conditional BOW/BLOCK and 72,000/32 branches in source and compiled forms. This prevents a dynamic/conditional getter from being flattened into an unconditional constant; generated-world use animation and charging remain unverified.
 
 
+## ISummon cooldown cleanup follow-up
+
+- **Andromeda** (`andromeda`): generic summon recovery now captures the source's cooldown-visible `else if (!world.isRemote) despawnPrevious(player)` branch. A use during cooldown releases the existing owner-bound summon instead of silently leaving it active. The successful path uses the shared summon runtime with the recovered 5,000 ms inherited cooldown and tracked item/hand/slot binding. The Andromeda Controller's 60 segments, CHARGE/TRACER attack cycles, targeting/chaser behavior, Aquatic true-damage attacks, and multipart rendering remain unported.
+- **Abyssal Lantern** (`abyssal_lantern`): its regular summon/despawn path remains distinct. The new cooldown branch is not enabled because its source has no cooldown `else` branch. Crabulon's trap AI, owner-orbit movement, ground-contact survival, and visuals still need dedicated work.
+
+Generated source/generator regression coverage exists for the cooldown cleanup branch. Live summon, cooldown timing, owner tracking, and entity behavior still require generated-world verification.
+
 ## Dedicated multiplayer items — Life Vessel and Puppet Master
 
 Two items in the universal source package are explicitly multiplayer features and now have dedicated NeoForge runtime paths.

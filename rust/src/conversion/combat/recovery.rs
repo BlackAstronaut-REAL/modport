@@ -888,7 +888,62 @@ fn source_right_click_true_damage_rule(
 /// Recover owner-registered minion callbacks and ISummon right-click handlers.
 /// The runtime uses persistent owner UUIDs and life counters rather than depending
 /// on the legacy CommonMinionHandler singleton or entity data-parameter IDs.
-pub fn discover_owner_reactive_minions(
+pub fn java_whitespace_end(source: &str, offset: usize) -> usize {
+    let tail = &source[offset..];
+    offset + tail.len() - tail.trim_start().len()
+}
+
+/// Detect only a top-level source cooldown branch following the successful-use
+/// branch. This avoids inferring it from an unrelated despawnPrevious helper call.
+fn source_summon_despawns_on_cooldown(use_body: &str) -> bool {
+    let Ok(if_pattern) = Regex::new(r"(?is)\bif\s*\(") else { return false; };
+    let Ok(show_durability) = Regex::new(
+        r"(?is)!\s*(?:this\s*\.\s*)?showDurabilityBar\s*\("
+    ) else { return false; };
+    let Ok(server_guard) = Regex::new(
+        r"(?is)!\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:field_72995_K|isRemote|isClientSide)\b"
+    ) else { return false; };
+
+    for matched in if_pattern.find_iter(use_body) {
+        let open = matched.end() - 1;
+        let Ok((condition, after_condition)) =
+            crate::source::java::extract_balanced(use_body, open, '(', ')')
+        else { continue; };
+        if !show_durability.is_match(&condition) { continue; }
+
+        let body_open = java_whitespace_end(use_body, after_condition);
+        if use_body.as_bytes().get(body_open) != Some(&b'{') { continue; }
+        let Ok((_, after_body)) =
+            crate::source::java::extract_balanced(use_body, body_open, '{', '}')
+        else { continue; };
+
+        let else_start = java_whitespace_end(use_body, after_body);
+        if !use_body.get(else_start..).is_some_and(|tail| tail.starts_with("else")) { continue; }
+        let if_start = java_whitespace_end(use_body, else_start + "else".len());
+        if !use_body.get(if_start..).is_some_and(|tail| tail.starts_with("if")) { continue; }
+        let condition_open = java_whitespace_end(use_body, if_start + "if".len());
+        if use_body.as_bytes().get(condition_open) != Some(&b'(') { continue; }
+
+        let Ok((else_condition, after_else_condition)) =
+            crate::source::java::extract_balanced(use_body, condition_open, '(', ')')
+        else { continue; };
+        if !server_guard.is_match(&else_condition) { continue; }
+
+        let else_body_open = java_whitespace_end(use_body, after_else_condition);
+        if use_body.as_bytes().get(else_body_open) != Some(&b'{') { continue; }
+        let Ok((else_body, _)) =
+            crate::source::java::extract_balanced(use_body, else_body_open, '{', '}')
+        else { continue; };
+        if Regex::new(r"(?is)\bdespawnPrevious\s*\(")
+            .is_ok_and(|pattern| pattern.is_match(&else_body))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn discover_owner_reactive_minions(
     entities: &[NativeHeldItemReductionInput],
     items: &[NativeHeldItemReductionInput],
 ) -> (Vec<NativeOwnerReactiveMinionRule>, Vec<NativeMinionSummonRule>, Vec<String>) {
@@ -1113,6 +1168,7 @@ pub fn discover_owner_reactive_minions(
         let tracks_item_stack = body.contains("setTrackedItemStack");
         let sets_hand = body.contains("setHand");
         let sets_last_slot = body.contains("setLastSlot");
+        let despawn_on_cooldown = use_body.is_some_and(source_summon_despawns_on_cooldown);
         let initial_lives = set_lives_pattern.captures(body)
             .and_then(|capture| capture.get(1))
             .and_then(|value| value.as_str().parse::<u32>().ok())
@@ -1158,6 +1214,7 @@ pub fn discover_owner_reactive_minions(
             added_lives,
             cooldown_millis,
             despawn_previous: body.contains("despawnPrevious"),
+            despawn_on_cooldown,
             spawn_count,
             sets_pose,
             tracks_item_stack,
@@ -1503,6 +1560,7 @@ pub fn discover_owner_reactive_minions_with_classes(
             added_lives,
             cooldown_millis,
             despawn_previous: calls.iter().any(|(_, name, _)| name == "despawnPrevious"),
+            despawn_on_cooldown: false,
             spawn_count,
             sets_pose: calls.iter().any(|(_, name, _)| name == "setPose"),
             tracks_item_stack: calls.iter().any(|(_, name, _)| name == "setTrackedItemStack"),

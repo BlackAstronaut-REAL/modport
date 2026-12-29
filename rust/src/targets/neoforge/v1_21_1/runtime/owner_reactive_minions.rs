@@ -51,7 +51,7 @@ pub fn generate_owner_reactive_minion_hooks_java(
         )
     }).collect::<Vec<_>>().join(",\n");
     let summon_entries = summon_rules.iter().map(|rule| format!(
-        "        new SummonRule({}, {}, {}, {}, {}, {}L, {}, {}, {}, {}, {}, {})",
+        "        new SummonRule({}, {}, {}, {}, {}, {}L, {}, {}, {}, {}, {}, {}, {})",
         item_location(&rule.item_registry_name),
         entity_location(&rule.entity_registry_name),
         rule.maximum_lives,
@@ -59,6 +59,7 @@ pub fn generate_owner_reactive_minion_hooks_java(
         rule.added_lives,
         rule.cooldown_millis,
         rule.despawn_previous,
+        rule.despawn_on_cooldown,
         rule.spawn_count,
         rule.sets_pose,
         rule.tracks_item_stack,
@@ -123,7 +124,8 @@ public final class LegacyMinionHooks {{
         List<String> damageClasses) {{}}
     private record SummonRule(ResourceLocation item, ResourceLocation entityType,
         int maximumLives, int initialLives, int addedLives, long cooldownMillis, boolean despawnPrevious,
-        int spawnCount, boolean setsPose, boolean tracksItemStack, boolean setsHand, boolean setsLastSlot) {{}}
+        boolean despawnOnCooldown, int spawnCount, boolean setsPose, boolean tracksItemStack,
+        boolean setsHand, boolean setsLastSlot) {{}}
     private record HotbarTargetRule(ResourceLocation item, ResourceLocation minion,
         String modeTag, int reactiveMode, boolean unwrapProjectileOwner) {{}}
 
@@ -146,7 +148,12 @@ public final class LegacyMinionHooks {{
             if (entityType == null) return;
             long now = System.currentTimeMillis();
             CompoundTag itemData = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
-            if (now - itemData.getLong("lastUse") <= rule.cooldownMillis()) return;
+            if (now - itemData.getLong("lastUse") <= rule.cooldownMillis()) {{
+                if (rule.despawnOnCooldown()) {{
+                    for (Entity previous : allOwnedMinions(player)) previous.discard();
+                }}
+                return;
+            }}
 
             List<Entity> owned = allOwnedMinions(player);
             if (rule.despawnPrevious()) {{

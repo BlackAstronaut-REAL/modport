@@ -319,6 +319,9 @@ pub struct NativeMinionSummonRule {
     pub added_lives: u32,
     pub cooldown_millis: u64,
     pub despawn_previous: bool,
+    /// Source items may despawn their current summon from an else-if cooldown branch.
+    #[serde(default)]
+    pub despawn_on_cooldown: bool,
     #[serde(default)]
     pub spawn_count: u32,
     #[serde(default)]
