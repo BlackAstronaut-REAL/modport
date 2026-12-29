@@ -55,6 +55,39 @@ let armor_aura_inputs = native_armors.iter().map(|armor| {
         .filter(|source| classes.contains(source.class_name.as_str()))
         .map(|source| source.source_text.clone())
         .collect::<Vec<_>>();
+
+    // Armor bases can own the active-set gate shared by all four pieces.
+    // Walk source superclasses so effects such as Nullified suppress inherited auras.
+    let extends = regex::Regex::new(
+        r"(?is)\bclass\s+[A-Za-z_$][A-Za-z0-9_$]*[^;{]*?\bextends\s+([A-Za-z_$][A-Za-z0-9_$.]*)"
+    ).unwrap();
+    let mut pending = source_texts.clone();
+    let mut visited = BTreeSet::new();
+    for _ in 0..8 {
+        let mut parents = BTreeSet::new();
+        for source in &pending {
+            for capture in extends.captures_iter(source) {
+                if let Some(parent) = capture.get(1).map(|value| value.as_str()) {
+                    parents.insert(parent.rsplit(['.', '/', '$']).next().unwrap_or(parent).to_owned());
+                }
+            }
+        }
+        let mut next_sources = Vec::new();
+        for parent in parents {
+            if !visited.insert(parent.clone()) { continue; }
+            let source_path = graph.java_files.iter().find(|(class_name, _)| {
+                class_name.rsplit(['.', '/', '$']).next().unwrap_or(class_name) == parent
+            }).map(|(_, path)| path);
+            let Some(source) = source_path.and_then(|path| std::fs::read_to_string(path).ok()) else {
+                continue;
+            };
+            next_sources.push(source);
+        }
+        if next_sources.is_empty() { break; }
+        source_texts.extend(next_sources.iter().cloned());
+        pending = next_sources;
+    }
+
     source_texts.sort();
     source_texts.dedup();
     crate::conversion::combat::plan::NativeArmorSetAuraInput {
@@ -464,7 +497,9 @@ if !pickle_man_buff_items.is_empty() {
     combat.equipment_reduction = crate::conversion::combat::recovery::merge_bound_target_damage_restrictions(
         combat.equipment_reduction.take(), bound_target_restrictions
     );
-    let armor_auras = crate::conversion::combat::recovery::discover_armor_set_auras(&armor_aura_inputs);
+    let armor_auras = crate::conversion::combat::recovery::discover_armor_set_auras_with_effect_fields(
+        &armor_aura_inputs, &projectile_effect_registry_names
+    );
     if !armor_auras.is_empty() {
         warnings.push(format!(
             "Recovered {} generic full-set armor tick aura(s), including health-scaled life-drain behavior.",
