@@ -459,9 +459,40 @@ fn machine_definitions(
     definitions.into_values().collect()
 }
 
+fn java_list_builder(method_name: &str, element_type: &str, entries: &[String]) -> String {
+    // Keep every generated method well below the JVM's 64 KiB bytecode limit.
+    // A single static List.of(...) initializer grows into one oversized <clinit>
+    // when mods have thousands of loot/acquisition entries.
+    const ENTRIES_PER_METHOD: usize = 24;
+    let suffix = method_name.strip_prefix("create").unwrap_or(method_name);
+    let mut output = format!(
+        "private static List<{element_type}> {method_name}() {{\n    List<{element_type}> entries = new ArrayList<>();\n"
+    );
+    for chunk_index in 0..entries.len().div_ceil(ENTRIES_PER_METHOD) {
+        output.push_str(&format!(
+            "    append{suffix}{chunk_index}(entries);\n"
+        ));
+    }
+    output.push_str("    return List.copyOf(entries);\n}\n\n");
+
+    for (chunk_index, chunk) in entries.chunks(ENTRIES_PER_METHOD).enumerate() {
+        output.push_str(&format!(
+            "private static void append{suffix}{chunk_index}(List<{element_type}> entries) {{\n"
+        ));
+        for entry in chunk {
+            output.push_str(&format!("    entries.add({entry});\n"));
+        }
+        output.push_str("}\n\n");
+    }
+    output
+}
+
 fn machine_definitions_java(definitions: &[MachineDefinition]) -> String {
-    definitions.iter().map(|definition| {
-        let block_items = definition.block_items.iter().map(|item| java_quote(item)).collect::<Vec<_>>().join(", ");
+    let entries = definitions.iter().map(|definition| {
+        let block_items = definition.block_items.iter()
+            .map(|item| java_quote(item))
+            .collect::<Vec<_>>()
+            .join(", ");
         format!(
             "new MachineDefinition({}, {}, {}, new String[]{{{}}})",
             java_quote(&definition.id),
@@ -469,22 +500,27 @@ fn machine_definitions_java(definitions: &[MachineDefinition]) -> String {
             java_quote(&definition.icon_item),
             block_items
         )
-    }).collect::<Vec<_>>().join(",\n        ")
+    }).collect::<Vec<_>>();
+    java_list_builder("createMachineDefinitions", "MachineDefinition", &entries)
 }
 
 fn machine_recipes_java(mod_id: &str, recipes: &[NativeMachineRecipePlan]) -> String {
-    recipes.iter().filter(|recipe| recipe.runtime_supported).map(|recipe| {
+    let entries = recipes.iter().filter(|recipe| recipe.runtime_supported).map(|recipe| {
         let ingredients = recipe.ingredients.iter()
             .map(|ingredient| ingredient.item.as_deref().map(|item| qualified_id(item, mod_id)).unwrap_or_default())
             .map(|item| java_quote(&item))
-            .collect::<Vec<_>>().join(", ");
+            .collect::<Vec<_>>()
+            .join(", ");
         let counts = recipe.ingredients.iter()
             .map(|ingredient| ingredient.count.to_string())
-            .collect::<Vec<_>>().join(", ");
+            .collect::<Vec<_>>()
+            .join(", ");
         let catalyst = recipe.catalyst_item.as_deref()
-            .map(|item| qualified_id(item, mod_id)).unwrap_or_default();
+            .map(|item| qualified_id(item, mod_id))
+            .unwrap_or_default();
         let fuel = recipe.fuel_item.as_deref()
-            .map(|item| qualified_id(item, mod_id)).unwrap_or_default();
+            .map(|item| qualified_id(item, mod_id))
+            .unwrap_or_default();
         format!(
             "new MachineRecipe({}, {}, new String[]{{{}}}, new int[]{{{}}}, {}, {}, {}, {}, {}, {}, {})",
             java_quote(&safe_path(&recipe.machine_id)),
@@ -499,11 +535,12 @@ fn machine_recipes_java(mod_id: &str, recipes: &[NativeMachineRecipePlan]) -> St
             recipe.cook_ticks,
             recipe.fuel_burn_ticks,
         )
-    }).collect::<Vec<_>>().join(",\n        ")
+    }).collect::<Vec<_>>();
+    java_list_builder("createMachineRecipes", "MachineRecipe", &entries)
 }
 
 fn acquisition_java(entries: &[AcquisitionEntry]) -> String {
-    entries.iter().map(|entry| format!(
+    let entries = entries.iter().map(|entry| format!(
         "new ObtainingRecipe({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})",
         java_quote(&entry.id),
         java_quote(&entry.kind),
@@ -516,7 +553,8 @@ fn acquisition_java(entries: &[AcquisitionEntry]) -> String {
         entry.min_count,
         entry.max_count,
         entry.quantity_variable,
-    )).collect::<Vec<_>>().join(",\n        ")
+    )).collect::<Vec<_>>();
+    java_list_builder("createObtainingRecipes", "ObtainingRecipe", &entries)
 }
 
 fn generate_jei_plugin(
@@ -554,15 +592,11 @@ import net.minecraft.world.item.Items;
 @JeiPlugin
 public final class ModportJeiPlugin implements IModPlugin {
     private static final String MOD_ID = "@MOD_ID@";
-    private static final List<MachineDefinition> MACHINE_DEFINITIONS = List.of(
-        @MACHINE_DEFINITIONS@
-    );
-    private static final List<MachineRecipe> MACHINE_RECIPES = List.of(
-        @MACHINE_RECIPES@
-    );
-    private static final List<ObtainingRecipe> OBTAINING_RECIPES = List.of(
-        @OBTAINING_RECIPES@
-    );
+    private static final List<MachineDefinition> MACHINE_DEFINITIONS = createMachineDefinitions();
+    private static final List<MachineRecipe> MACHINE_RECIPES = createMachineRecipes();
+    private static final List<ObtainingRecipe> OBTAINING_RECIPES = createObtainingRecipes();
+
+    @DATA_BUILDERS@
 
     private static final RecipeType<ObtainingRecipe> MOB_DROPS = RecipeType.create(MOD_ID, "obtaining/mob_drops", ObtainingRecipe.class);
     private static final RecipeType<ObtainingRecipe> BLOCK_DROPS = RecipeType.create(MOD_ID, "obtaining/block_drops", ObtainingRecipe.class);
@@ -739,12 +773,16 @@ public final class ModportJeiPlugin implements IModPlugin {
     }
 }
 "#;
+    let data_builders = format!(
+        "{}\n{}\n{}",
+        machine_definitions_java(definitions),
+        machine_recipes_java(mod_id, recipes),
+        acquisition_java(acquisitions),
+    );
     template
         .replace("@PACKAGE@", package)
         .replace("@MOD_ID@", mod_id)
-        .replace("@MACHINE_DEFINITIONS@", &machine_definitions_java(definitions))
-        .replace("@MACHINE_RECIPES@", &machine_recipes_java(mod_id, recipes))
-        .replace("@OBTAINING_RECIPES@", &acquisition_java(acquisitions))
+        .replace("@DATA_BUILDERS@", &data_builders)
 }
 
 fn generate_emi_plugin(
@@ -754,45 +792,12 @@ fn generate_emi_plugin(
     recipes: &[NativeMachineRecipePlan],
     acquisitions: &[AcquisitionEntry],
 ) -> String {
-    let machine_definitions = definitions.iter().map(|definition| {
-        format!(
-            "new MachineDefinition({}, {}, {}, new String[]{{{}}})",
-            java_quote(&definition.id),
-            java_quote(&definition.title),
-            java_quote(&definition.icon_item),
-            definition.block_items.iter().map(|item| java_quote(item)).collect::<Vec<_>>().join(", ")
-        )
-    }).collect::<Vec<_>>().join(",\n        ");
-
-    let machine_recipes = recipes.iter().filter(|recipe| recipe.runtime_supported).map(|recipe| {
-        let ingredients = recipe.ingredients.iter()
-            .map(|ingredient| ingredient.item.as_deref().map(|item| qualified_id(item, mod_id)).unwrap_or_default())
-            .map(|item| java_quote(&item)).collect::<Vec<_>>().join(", ");
-        let counts = recipe.ingredients.iter().map(|ingredient| ingredient.count.to_string()).collect::<Vec<_>>().join(", ");
-        let catalyst = recipe.catalyst_item.as_deref().map(|item| qualified_id(item, mod_id)).unwrap_or_default();
-        let fuel = recipe.fuel_item.as_deref().map(|item| qualified_id(item, mod_id)).unwrap_or_default();
-        format!(
-            "new MachineRecipe({}, {}, new String[]{{{}}}, new int[]{{{}}}, {}, {}, {}, {}, {}, {}, {})",
-            java_quote(&safe_path(&recipe.machine_id)),
-            java_quote(&safe_path(&recipe.recipe_id)),
-            ingredients,
-            counts,
-            java_quote(&catalyst),
-            java_quote(&fuel),
-            java_quote(&qualified_id(&recipe.result_item, mod_id)),
-            recipe.result_count,
-            java_quote(&recipe.matching_mode),
-            recipe.cook_ticks,
-            recipe.fuel_burn_ticks,
-        )
-    }).collect::<Vec<_>>().join(",\n        ");
-
-    let obtain_recipes = acquisitions.iter().map(|entry| format!(
-        "new ObtainingRecipe({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})",
-        java_quote(&entry.id), java_quote(&entry.kind), java_quote(&entry.source_id),
-        java_quote(&entry.source_label), java_quote(&entry.source_item_id), java_quote(&entry.required_item_id),
-        java_quote(&entry.chance_description), java_quote(&entry.item_id), entry.min_count, entry.max_count, entry.quantity_variable
-    )).collect::<Vec<_>>().join(",\n        ");
+    let data_builders = format!(
+        "{}\n{}\n{}",
+        machine_definitions_java(definitions),
+        machine_recipes_java(mod_id, recipes),
+        acquisition_java(acquisitions),
+    );
 
     let template = r#"package @PACKAGE@.client.compat.emi;
 
@@ -817,15 +822,11 @@ import net.minecraft.world.item.Items;
 @EmiEntrypoint
 public final class ModportEmiPlugin implements EmiPlugin {
     private static final String MOD_ID = "@MOD_ID@";
-    private static final List<MachineDefinition> MACHINE_DEFINITIONS = List.of(
-        @MACHINE_DEFINITIONS@
-    );
-    private static final List<MachineRecipe> MACHINE_RECIPES = List.of(
-        @MACHINE_RECIPES@
-    );
-    private static final List<ObtainingRecipe> OBTAINING_RECIPES = List.of(
-        @OBTAINING_RECIPES@
-    );
+    private static final List<MachineDefinition> MACHINE_DEFINITIONS = createMachineDefinitions();
+    private static final List<MachineRecipe> MACHINE_RECIPES = createMachineRecipes();
+    private static final List<ObtainingRecipe> OBTAINING_RECIPES = createObtainingRecipes();
+
+    @DATA_BUILDERS@
 
     private static final EmiRecipeCategory MOB_DROPS = new TitledCategory("obtaining/mob_drops", "Mob Drops", Items.SPAWNER);
     private static final EmiRecipeCategory BLOCK_DROPS = new TitledCategory("obtaining/block_drops", "Block Drops", Items.STONE);
@@ -1027,9 +1028,7 @@ public final class ModportEmiPlugin implements EmiPlugin {
     template
         .replace("@PACKAGE@", package)
         .replace("@MOD_ID@", mod_id)
-        .replace("@MACHINE_DEFINITIONS@", &machine_definitions)
-        .replace("@MACHINE_RECIPES@", &machine_recipes)
-        .replace("@OBTAINING_RECIPES@", &obtain_recipes)
+        .replace("@DATA_BUILDERS@", &data_builders)
 }
 
 pub fn write_recipe_viewer_plugins(
@@ -1258,4 +1257,42 @@ mod tests {
         assert!(!jei.contains("UnsupportedRecipe"));
         assert!(catalog.contains("\"runtime_supported\": false"));
     }
+
+    #[test]
+    fn large_viewer_tables_are_split_across_bounded_java_methods() {
+        let rows = (0..60)
+            .map(|index| format!("java.lang.String.valueOf({index})"))
+            .collect::<Vec<_>>();
+        let builder = java_list_builder("createObtainingRecipes", "String", &rows);
+        assert!(builder.contains("appendObtainingRecipes0(entries);"));
+        assert!(builder.contains("appendObtainingRecipes1(entries);"));
+        assert!(builder.contains("appendObtainingRecipes2(entries);"));
+        assert_eq!(
+            builder.matches("private static void appendObtainingRecipes").count(),
+            3
+        );
+
+        let acquisitions = (0..60).map(|index| AcquisitionEntry {
+            id: format!("mob_drop/mob_{index}/item_{index}"),
+            kind: "mob_drop".to_owned(),
+            source_id: format!("test:mob_{index}"),
+            source_label: format!("Mob drops {index}"),
+            source_item_id: format!("test:mob_{index}_spawn_egg"),
+            required_item_id: String::new(),
+            chance_description: String::new(),
+            item_id: format!("test:item_{index}"),
+            min_count: 1,
+            max_count: 1,
+            quantity_variable: false,
+        }).collect::<Vec<_>>();
+        let jei = generate_jei_plugin("example.test", "test", &[], &[], &acquisitions);
+        let emi = generate_emi_plugin("example.test", "test", &[], &[], &acquisitions);
+        for generated in [&jei, &emi] {
+            assert!(generated.contains("OBTAINING_RECIPES = createObtainingRecipes();"));
+            assert!(generated.contains("appendObtainingRecipes0(entries);"));
+            assert!(generated.contains("appendObtainingRecipes2(entries);"));
+            assert!(!generated.contains("OBTAINING_RECIPES = List.of("));
+        }
+    }
+
 }
