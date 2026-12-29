@@ -661,14 +661,31 @@ pub fn write_mirror_dimension_types(
         let dimension_relative = format!("data/{mod_id}/dimension/{}.json", plan.dimension_slug);
         let dimension_path = resources_root.join(&dimension_relative);
         if let Ok(bytes) = fs::read(&dimension_path) {
-            let mut dimension: serde_json::Value = serde_json::from_slice(&bytes)
+            let mut dimension_json: serde_json::Value = serde_json::from_slice(&bytes)
                 .with_context(|| format!("parsing {}", dimension_path.display()))?;
-            dimension["generator"] = json!({
+            let dimension_plan = dimensions.iter()
+                .find(|dimension| dimension.slug == plan.dimension_slug)
+                .expect("mirror plans are built from the scanned dimension list");
+            // Infinite Murk uses Overworld noise for terrain shape, but it must keep its own
+            // registered biome (infinitemurk), not silently inherit minecraft:overworld.
+            // Preserve an already-emitted custom biome source as a fallback for partial provider scans.
+            let biome_id = dimension_plan.biome_slug.as_deref()
+                .map(|slug| format!("{mod_id}:{slug}"))
+                .or_else(|| dimension_json.pointer("/generator/biome_source/biome")
+                    .and_then(serde_json::Value::as_str)
+                    .filter(|biome| *biome != "minecraft:the_void")
+                    .map(str::to_owned))
+                .or_else(|| dimension_json.pointer("/generator/settings/biome")
+                    .and_then(serde_json::Value::as_str)
+                    .filter(|biome| *biome != "minecraft:the_void")
+                    .map(str::to_owned))
+                .unwrap_or_else(|| "minecraft:the_void".to_owned());
+            dimension_json["generator"] = json!({
                 "type": "minecraft:noise",
                 "settings": "minecraft:overworld",
-                "biome_source": { "type": "minecraft:multi_noise", "preset": "minecraft:overworld" }
+                "biome_source": { "type": "minecraft:fixed", "biome": biome_id }
             });
-            fs::write(&dimension_path, serde_json::to_vec_pretty(&dimension)?)?;
+            fs::write(&dimension_path, serde_json::to_vec_pretty(&dimension_json)?)?;
             written.push(dimension_relative);
         }
     }
@@ -786,6 +803,40 @@ mod tests {
     }
 
     #[test]
+    fn mirrored_dimension_keeps_its_registered_biome_when_using_overworld_noise() {
+        let temp = tempdir().unwrap();
+        let dimension_dir = temp.path().join("data/ported/dimension");
+        let type_dir = temp.path().join("data/ported/dimension_type");
+        fs::create_dir_all(&dimension_dir).unwrap();
+        fs::create_dir_all(&type_dir).unwrap();
+        fs::write(type_dir.join("infinite_murk.json"),
+            r#"{"min_y":-64,"height":384,"logical_height":384}"#).unwrap();
+        fs::write(dimension_dir.join("infinite_murk.json"),
+            r#"{"type":"minecraft:overworld","generator":{"type":"minecraft:flat","settings":{"biome":"minecraft:the_void"}}}"#).unwrap();
+
+        let dim = LegacyDimension {
+            slug: "infinite_murk".into(), provider_class: "WorldProviderInfiniteMurk".into(),
+            display_name: "Infinite Murk".into(), has_skylight: false, has_ceiling: true,
+            natural: true, fixed_time: None, chunk_generator: Some("ChunkGeneratorInfiniteMurk".into()),
+            biome_provider: Some("BiomeProviderInfiniteMurk".into()),
+            biome_slug: Some("infinitemurk".into()), void_terrain: true, fixed_placements: Vec::new(),
+        };
+        let plan = LegacyDimensionMirrorPlan {
+            dimension_slug: "infinite_murk".into(), handler_class: "EventsMurk".into(),
+            target_blocks: BTreeMap::new(), preserve_source_blocks: BTreeSet::new(),
+        };
+        write_mirror_dimension_types(temp.path(), "ported", &[dim], &[plan]).unwrap();
+
+        let value: serde_json::Value = serde_json::from_slice(
+            &fs::read(dimension_dir.join("infinite_murk.json")).unwrap()
+        ).unwrap();
+        assert_eq!(value["generator"]["type"], "minecraft:noise");
+        assert_eq!(value["generator"]["settings"], "minecraft:overworld");
+        assert_eq!(value["generator"]["biome_source"]["type"], "minecraft:fixed");
+        assert_eq!(value["generator"]["biome_source"]["biome"], "ported:infinitemurk");
+    }
+
+    #[test]
     fn mirrored_dimensions_use_the_original_256_block_height() {
         let temp = tempdir().unwrap();
         let path = temp.path().join("data/ported/dimension_type/infinite_murk.json");
@@ -795,7 +846,7 @@ mod tests {
             slug: "infinite_murk".into(), provider_class: "WorldProviderInfiniteMurk".into(),
             display_name: "Infinite Murk".into(), has_skylight: false, has_ceiling: true,
             natural: true, fixed_time: None, chunk_generator: None, biome_provider: None,
-            biome_slug: None, void_terrain: true, fixed_placements: Vec::new(),
+            biome_slug: Some("infinitemurk".into()), void_terrain: true, fixed_placements: Vec::new(),
         };
         let plan = LegacyDimensionMirrorPlan {
             dimension_slug: "infinite_murk".into(), handler_class: "EventsMurk".into(),
