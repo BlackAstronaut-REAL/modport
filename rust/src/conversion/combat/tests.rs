@@ -3440,6 +3440,7 @@ mod tests {
             heal_cap_below_fraction: None,
             excluded_entity_classes: Vec::new(),
             blocked_effect_registry_names: Vec::new(),
+            required_helmet_boolean_tag: None,
             particle_chance_denominator: 0,
             particles: Vec::new(),
         });
@@ -3473,6 +3474,7 @@ mod tests {
             heal_cap_below_fraction: Some(0.5),
             excluded_entity_classes: vec!["EntityImmaterial".into()],
             blocked_effect_registry_names: vec!["lostinfinity:nullified".into()],
+            required_helmet_boolean_tag: Some("setBonus".into()),
             particle_chance_denominator: 2,
             particles: vec![NativeArmorSetAuraParticleEffect {
                 registry_name: "blood_drop".into(),
@@ -3486,6 +3488,8 @@ mod tests {
         });
         let java = generate_equipment_damage_reduction_java("xol.lostinfinity", "lostinfinity", Some(&plan));
         assert!(java.contains("hasBlockedAuraEffect(player, rule)"));
+        assert!(java.contains("helmetSetBonusEnabled(player, rule)"));
+        assert!(java.contains("tag.getBoolean(rule.helmetBooleanTag())"));
         assert!(java.contains("isExcludedAuraTarget(target, rule.excludedEntityClasses())"));
         assert!(java.contains("rule.particleChanceDenominator() > 0"));
         assert!(java.contains("level.random.nextInt(rule.particleChanceDenominator()) == 0"));
