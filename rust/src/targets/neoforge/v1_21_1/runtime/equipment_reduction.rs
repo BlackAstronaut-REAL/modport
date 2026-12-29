@@ -102,6 +102,8 @@ pub fn generate_equipment_damage_reduction_java(
                 java_string_literal(namespace), java_string_literal(path)
             )
         }).collect::<Vec<_>>().join(", ");
+        let helmet_boolean_tag = rule.required_helmet_boolean_tag.as_deref()
+            .map(java_string_literal).unwrap_or_else(|| "null".to_owned());
         let particles = rule.particles.iter().map(|particle| {
             let (namespace, path) = particle.registry_name.split_once(':')
                 .unwrap_or((mod_id, particle.registry_name.as_str()));
@@ -113,12 +115,12 @@ pub fn generate_equipment_damage_reduction_java(
             )
         }).collect::<Vec<_>>().join(",\n");
         Some(format!(
-            "        new AuraRule(Set.of({ids}), {}, {}D, {}D, {}D, {}, {}, {}, {}, {}, {}, {}, {}, List.of({}), List.of({}), {}, List.of({}))",
+            "        new AuraRule(Set.of({ids}), {}, {}D, {}D, {}D, {}, {}, {}, {}, {}, {}, {}, {}, List.of({}), List.of({}), {}, {}, List.of({}))",
             rule.interval_ticks, rule.radius_x, rule.radius_y, rule.radius_z,
             rule.target_players_only, rule.damage_divisor_above_threshold, below_divisor,
             threshold, java_float_literal(rule.heal_per_target_above_fraction), heal_below,
             java_float_literal(rule.heal_cap_above_fraction), cap_below,
-            excluded, blocked, rule.particle_chance_denominator, particles
+            excluded, blocked, helmet_boolean_tag, rule.particle_chance_denominator, particles
         ))
     }).collect::<Vec<_>>().join(",\n");
     let sets = plan.armor_sets.iter().filter_map(|set| {
@@ -141,6 +143,7 @@ import net.minecraft.core.particles.ParticleOptions;
 import net.minecraft.core.particles.SimpleParticleType;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
@@ -213,7 +216,7 @@ public final class EquipmentDamageReduction {{
         double radiusZ, boolean playersOnly, int damageAbove, int damageBelow, float healthThreshold,
         float healPerTargetAbove, float healPerTargetBelow, float healCapAbove, float healCapBelow,
         List<String> excludedEntityClasses, List<ResourceLocation> blockedEffects,
-        int particleChanceDenominator, List<AuraParticle> particles) {{}}
+        String helmetBooleanTag, int particleChanceDenominator, List<AuraParticle> particles) {{}}
 
     private EquipmentDamageReduction() {{}}
 
@@ -246,7 +249,8 @@ public final class EquipmentDamageReduction {{
             for (ItemStack stack : player.getArmorSlots()) {{
                 if (!stack.isEmpty()) worn.add(BuiltInRegistries.ITEM.getKey(stack.getItem()));
             }}
-            if (!worn.containsAll(rule.pieces()) || hasBlockedAuraEffect(player, rule)) continue;
+            if (!worn.containsAll(rule.pieces()) || hasBlockedAuraEffect(player, rule)
+                || !helmetSetBonusEnabled(player, rule)) continue;
             boolean below = rule.healthThreshold() >= 0.0F
                 && player.getHealth() <= player.getMaxHealth() * rule.healthThreshold();
             int divisor = below && rule.damageBelow() > 0 ? rule.damageBelow() : rule.damageAbove();
@@ -283,6 +287,14 @@ public final class EquipmentDamageReduction {{
             if (id != null && rule.blockedEffects().contains(id)) return true;
         }}
         return false;
+    }}
+
+    private static boolean helmetSetBonusEnabled(Player player, AuraRule rule) {{
+        if (rule.helmetBooleanTag() == null) return true;
+        ItemStack helmet = player.getItemBySlot(EquipmentSlot.HEAD);
+        if (helmet.isEmpty()) return false;
+        CompoundTag tag = helmet.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+        return !tag.contains(rule.helmetBooleanTag()) || tag.getBoolean(rule.helmetBooleanTag());
     }}
 
     private static boolean isExcludedAuraTarget(LivingEntity target, List<String> excluded) {{
