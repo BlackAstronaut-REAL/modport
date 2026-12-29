@@ -515,6 +515,7 @@ fn write_life_vessel_item_override(
     let mut registry_source = fs::read_to_string(&registry_file)
         .with_context(|| format!("reading {}", registry_file.display()))?;
 
+    let registry_keys = [registry_path, registry_name];
     let line_start = registry_source
         .match_indices('\n')
         .map(|(index, _)| index + 1)
@@ -523,8 +524,10 @@ fn write_life_vessel_item_override(
         .find(|start| {
             let end = registry_source[*start..].find('\n').map(|offset| *start + offset).unwrap_or(registry_source.len());
             let line = &registry_source[*start..end];
-            line.contains(&format!("register(\"{registry_path}\""))
-                || line.contains(&format!("registerSimpleItem(\"{registry_path}\""))
+            registry_keys.iter().any(|key| {
+                line.contains(&format!("register(\"{key}\""))
+                    || line.contains(&format!("registerSimpleItem(\"{key}\""))
+            })
         })
         .context("Life Vessel was discovered but its ModItems registration was not emitted")?;
     let line_end = registry_source[line_start..]
@@ -535,8 +538,12 @@ fn write_life_vessel_item_override(
     let item_class = "LifeVesselItem";
     let qualified_class = format!("{package}.item.{item_class}");
 
-    let simple_prefix = format!("ITEMS.registerSimpleItem(\"{registry_path}\", ");
-    let register_prefix = format!("ITEMS.register(\"{registry_path}\", ");
+    let matched_registry_key = registry_keys.iter().copied().find(|key| {
+        line.contains(&format!("ITEMS.registerSimpleItem(\"{key}\", "))
+            || line.contains(&format!("ITEMS.register(\"{key}\", "))
+    }).context("Life Vessel registration line did not contain a supported DeferredRegister call")?;
+    let simple_prefix = format!("ITEMS.registerSimpleItem(\"{matched_registry_key}\", ");
+    let register_prefix = format!("ITEMS.register(\"{matched_registry_key}\", ");
     let parent_class;
     let replacement;
     if let Some(prefix_index) = line.find(&simple_prefix) {
@@ -547,7 +554,7 @@ fn write_life_vessel_item_override(
             .trim();
         parent_class = "Item".to_owned();
         replacement = format!(
-            "{}ITEMS.register(\"{registry_path}\", () -> new {qualified_class}({properties}));",
+            "{}ITEMS.register(\"{matched_registry_key}\", () -> new {qualified_class}({properties}));",
             &line[..prefix_index]
         );
     } else if let Some(prefix_index) = line.find(&register_prefix) {
