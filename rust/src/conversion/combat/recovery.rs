@@ -943,7 +943,7 @@ fn source_summon_despawns_on_cooldown(use_body: &str) -> bool {
     false
 }
 
-fn discover_owner_reactive_minions(
+pub(crate) fn discover_owner_reactive_minions(
     entities: &[NativeHeldItemReductionInput],
     items: &[NativeHeldItemReductionInput],
 ) -> (Vec<NativeOwnerReactiveMinionRule>, Vec<NativeMinionSummonRule>, Vec<String>) {
