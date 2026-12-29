@@ -534,9 +534,18 @@ fn write_life_vessel_item_override(
         .find('\n')
         .map(|offset| line_start + offset)
         .unwrap_or(registry_source.len());
-    let line = registry_source[line_start..line_end].to_owned();
+    let mut line = registry_source[line_start..line_end].to_owned();
     let item_class = "LifeVesselItem";
     let qualified_class = format!("{package}.item.{item_class}");
+
+    // DeferredItem<T> is invariant: when the factory changes to a subclass, update T as well.
+    let deferred_type_start = line.find("DeferredItem<")
+        .context("Life Vessel registration has no DeferredItem field type")? + "DeferredItem<".len();
+    let deferred_type_end = line[deferred_type_start..]
+        .find('>')
+        .map(|offset| deferred_type_start + offset)
+        .context("Life Vessel DeferredItem field type is not closed")?;
+    line.replace_range(deferred_type_start..deferred_type_end, &qualified_class);
 
     let matched_registry_key = registry_keys.iter().copied().find(|key| {
         line.contains(&format!("ITEMS.registerSimpleItem(\"{key}\", "))
@@ -670,6 +679,9 @@ public final class ModItems {
 
         let registry = std::fs::read_to_string(registry_dir.join("ModItems.java")).unwrap();
         assert!(registry.contains(
+            "DeferredItem<com.example.item.LifeVesselItem> LIFE_VESSEL"
+        ));
+        assert!(registry.contains(
             "ITEMS.register(\"lifevessel\", () -> new com.example.item.LifeVesselItem(new Item.Properties().stacksTo(1)))"
         ));
         assert!(!registry.contains("registerSimpleItem(\"lifevessel\""));
@@ -699,6 +711,7 @@ public final class ModItems {
 
         write_life_vessel_item_override(temp.path(), "com.example", "lostinfinity:lifevessel").unwrap();
         let registry = std::fs::read_to_string(registry_dir.join("ModItems.java")).unwrap();
+        assert!(registry.contains("DeferredItem<com.example.item.LifeVesselItem> LIFE_VESSEL"));
         assert!(registry.contains("new com.example.item.LifeVesselItem(new Item.Properties())"));
         let item = std::fs::read_to_string(
             temp.path().join("src/main/java/com/example/item/LifeVesselItem.java")
