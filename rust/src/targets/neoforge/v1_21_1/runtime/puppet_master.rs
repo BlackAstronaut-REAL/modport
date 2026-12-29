@@ -1,5 +1,6 @@
 //! NeoForge 1.21.1 runtime for the Lost Infinity Puppet Master multiplayer item.
 
+use anyhow::Context;
 use std::fs;
 use std::path::Path;
 
