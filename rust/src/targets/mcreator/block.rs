@@ -796,7 +796,7 @@ pub fn source_block_properties_with_registry_map(
     ]);
     // Forge multiplies the legacy setter argument by three internally.
     let resistance = modern_resistance
-        .or_else(|| legacy_resistance.map(|value| value * 3.0))
+        .or_else(|| legacy_resistance.map(|value| value * 0.6))
         .unwrap_or(1.0)
         .max(0.0);
     let friction = number_after(text, &[
@@ -1546,7 +1546,7 @@ mod tests{
             source_path: "BlastResistantBlock.java".to_owned(),
             source_text: "setResistance(5.0F);".to_owned(),
         };
-        assert_eq!(source_block_properties(&legacy_resistance)["resistance"], 15.0);
+        assert_eq!(source_block_properties(&legacy_resistance)["resistance"], 3.0);
 
         let constant_method_ice = BlockSource {
             class_name: "ConstantMethodIce".to_owned(),

@@ -184,8 +184,9 @@ fn record_call(
         }
         "setResistance" | "func_149752_b" => {
             if let Some(value) = as_number(first) {
-                // Legacy Forge setResistance scales its input by three internally.
-                properties.insert("resistance".into(), json!(value.max(0.0) * 3.0));
+                // Legacy setResistance stores 3x its input and getExplosionResistance divides by 5,
+                // so the effective blast resistance (what `strength()` takes now) is 0.6x.
+                properties.insert("resistance".into(), json!(((value.max(0.0) * 0.6) * 1000.0).round() / 1000.0));
             }
         }
         "setLightLevel" | "func_149715_a" => {
@@ -540,7 +541,7 @@ mod tests {
         index.parsed_class_paths.insert(path, class);
         let found = extract_block_properties(&index, "GlowBlock");
         assert_eq!(found["hardness"], 2.0);
-        assert_eq!(found["resistance"], 6.0);
+        assert_eq!(found["resistance"], 1.2);
         assert_eq!(found["light_level"], 12.0);
         assert_eq!(found["light_opacity"], 4);
         assert_eq!(found["random_ticks"], true);
@@ -557,7 +558,7 @@ mod tests {
         };
         let normalized = crate::targets::mcreator::elements::block::source_block_properties(&block_source);
         assert_eq!(normalized["hardness"], 2.0);
-        assert_eq!(normalized["resistance"], 6.0);
+        assert_eq!(normalized["resistance"], 1.2);
         assert_eq!(normalized["light_level"], 12.0);
         assert_eq!(normalized["light_opacity"], 4);
         assert_eq!(normalized["random_ticks"], true);
