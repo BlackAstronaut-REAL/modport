@@ -63,20 +63,27 @@ pub fn generate_player_life_events_java(
             UUID targetId = data.getUUID("target");
             ServerPlayer victim = owner.getServer() == null ? null
                 : owner.getServer().getPlayerList().getPlayer(targetId);
-            if (victim == null) {
+            // Preserve the binding while the target is offline. The owner takes this
+            // hit normally; forwarding resumes when the target reconnects.
+            if (victim == null) return false;
+            if (victim.isRemoved() || !victim.isAlive()) {
                 clearLifeVesselStack(vessel);
                 return false;
             }
-            if (!victim.isRemoved()) {
-                if (victim.getHealth() - effectiveDamage <= 0.0F) {
-                    clearLifeVesselStack(vessel);
-                    owner.level().playSound(null, owner.blockPosition(), SoundEvents.PLAYER_DEATH,
-                        SoundSource.MASTER, 1.0F, 1.0F);
-                }
-                CombatDamage.dealTrueDamageWithoutHitReactions(owner, victim, effectiveDamage);
-                return true;
+
+            DamageResult redirected = CombatDamage.dealTrueDamageWithoutHitReactions(
+                owner, victim, effectiveDamage
+            );
+            // A rejected redirect must not silently eat the owner's incoming hit.
+            if (!redirected.didSuccessfulHit()) return false;
+
+            // End the bond only after the target actually dies from an applied hit.
+            if (!victim.isAlive()) {
+                clearLifeVesselStack(vessel);
+                owner.level().playSound(null, owner.blockPosition(), SoundEvents.PLAYER_DEATH,
+                    SoundSource.MASTER, 1.0F, 1.0F);
             }
-            return false;
+            return true;
         }
 
         if (owner.getMaxHealth() > 0.0F) {
@@ -772,7 +779,10 @@ public final class ModItems {
         assert!(java.contains("ensureVesselData(ItemStack stack)"));
         assert!(java.contains("CompoundTag data = ensureVesselData(vessel)"));
         assert!(java.contains("CombatDamage.dealMaxHealthDamage(player, target, 10, 7.0F)"));
-        assert!(java.contains("CombatDamage.dealTrueDamageWithoutHitReactions(owner, victim, effectiveDamage)"));
+        assert!(java.contains("CombatDamage.dealTrueDamageWithoutHitReactions("));
+        assert!(java.contains("if (victim == null) return false;"));
+        assert!(java.contains("if (!redirected.didSuccessfulHit()) return false;"));
+        assert!(java.contains("if (!victim.isAlive())"));
         assert!(java.contains("onLifeVesselTooltip(ItemTooltipEvent event)"));
         assert!(java.contains("While in hotbar this charges when you take max health damage."));
         assert!(java.contains("Shift Right Click: Deal 70% max hp"));

@@ -732,6 +732,17 @@ jobs:
           public final class RuntimeSmokeEntity {}
           '@ | Set-Content -Encoding utf8 -Path (Join-Path $entityPackage "RuntimeSmokeEntity.java")
 
+          # Full conversion emits this registry helper; this reduced fixture has no sounds.
+          $registryPackage = Join-Path $lisOutput "src/main/java/com/modport/lostinfinity/registry"
+          New-Item -ItemType Directory -Force -Path $registryPackage | Out-Null
+          @'
+          package com.modport.lostinfinity.registry;
+          import net.minecraft.sounds.SoundEvent;
+          public final class LegacySounds {
+              public static SoundEvent vanilla(String id) { return null; }
+          }
+          '@ | Set-Content -Encoding utf8 -Path (Join-Path $registryPackage "LegacySounds.java")
+
           $combat = Join-Path $lisOutput "src/main/java/com/modport/lostinfinity/combat"
           $lifePath = Join-Path $combat "PlayerLifeEvents.java"
           $lifeItemPath = Join-Path $lisOutput "src/main/java/com/modport/lostinfinity/item/LifeVesselItem.java"
