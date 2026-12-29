@@ -1701,7 +1701,7 @@ pub(super) fn generate_projectile_java(package: &str, projectile: &ProjectileRec
             let float_literal = crate::targets::neoforge::v1_21_1::runtime::java::java_float_literal(gravity);
             let literal = float_literal.strip_suffix('F').unwrap_or(&float_literal);
             format!(
-                "    @Override\\n    protected double getDefaultGravity() {{ return {literal}D; }}\\n",
+                "    @Override\n    protected double getDefaultGravity() {{ return {literal}D; }}\n",
             )
         })
         .unwrap_or_default();
@@ -1820,6 +1820,8 @@ mod tests {
         assert!(generated.contains("int additionalTargets = Math.max(0, this.modportPiercedTargets.size() - 1);"));
         assert!(generated.contains("CombatDamage.dealMaxHealthDamage(this, target, rule.divisor(), scaledMultiplier)"));
         assert!(generated.contains("protected double getDefaultGravity() { return 0.02D; }"));
+        assert!(generated.contains("@Override\n    protected double getDefaultGravity() { return 0.02D; }"));
+        assert!(!generated.contains("@Override\\\\n    protected double getDefaultGravity()"));
         assert!(!generated.contains("protected double getDefaultGravity() { return 0.0D; }"));
     }
 
