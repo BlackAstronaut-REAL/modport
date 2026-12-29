@@ -177,12 +177,11 @@ public final class LegacyBloodDropParticle implements ParticleProvider<SimplePar
             this.sprites = sprites;
             RandomSource random = RandomSource.create();
             this.xd = 0.5D - random.nextDouble();
-            this.yd = ySpeed;
+            this.yd = 0.2D;
             this.zd = 0.5D - random.nextDouble();
             this.quadSize = random.nextFloat() * 0.5F;
             this.lifetime = 30 + random.nextInt(20);
             this.gravity = 0.0F;
-            this.friction = 0.96F;
             this.hasPhysics = true;
             this.setSpriteFromAge(sprites);
         }}
@@ -192,20 +191,20 @@ public final class LegacyBloodDropParticle implements ParticleProvider<SimplePar
             this.xo = this.x;
             this.yo = this.y;
             this.zo = this.z;
-            if (this.age++ >= this.lifetime) {{
-                this.remove();
-                return;
-            }}
             if (this.quadSize < 10.0F) this.quadSize = Math.min(10.0F, this.quadSize + 0.05F);
-            if (this.age >= 30) this.alpha = Math.max(0.0F, this.alpha - 0.05F);
-            this.yd -= this.age >= 30 ? 0.02D : 0.01D;
+            if (this.age++ >= this.lifetime) {{
+                this.alpha -= 0.05F;
+                if (this.alpha <= 0.0F) this.remove();
+                this.yd -= 0.02D;
+            }} else {{
+                this.yd -= 0.01D;
+            }}
             this.move(this.xd, this.yd, this.zd);
             if (this.y == this.yo) {{
                 this.xd *= 1.1D;
                 this.zd *= 1.1D;
             }}
             this.xd *= 0.96D;
-            this.yd *= 0.96D;
             this.zd *= 0.96D;
             if (this.onGround) {{
                 this.xd *= 0.7D;
