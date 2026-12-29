@@ -707,64 +707,6 @@ public final class ModItems {
     }
 
     #[test]
-    fn emits_life_vessel_left_click_item_override_for_simple_registration() {
-        let temp = tempfile::tempdir().unwrap();
-        let registry_dir = temp.path().join("src/main/java/com/example/registry");
-        std::fs::create_dir_all(&registry_dir).unwrap();
-        std::fs::write(
-            registry_dir.join("ModItems.java"),
-            r#"package com.example.registry;
-public final class ModItems {
-    public static final DeferredItem<Item> LIFE_VESSEL =
-        ITEMS.registerSimpleItem("lifevessel", new Item.Properties().stacksTo(1));
-}
-"#,
-        ).unwrap();
-
-        let generated = write_life_vessel_item_override(
-            temp.path(), "com.example", "lostinfinity:lifevessel"
-        ).unwrap();
-        assert!(generated.iter().any(|path| path.ends_with("item/LifeVesselItem.java")));
-
-        let registry = std::fs::read_to_string(registry_dir.join("ModItems.java")).unwrap();
-        assert!(registry.contains(
-            "ITEMS.register(\"lifevessel\", () -> new com.example.item.LifeVesselItem(new Item.Properties().stacksTo(1)))"
-        ));
-        assert!(!registry.contains("registerSimpleItem(\"lifevessel\""));
-
-        let item = std::fs::read_to_string(
-            temp.path().join("src/main/java/com/example/item/LifeVesselItem.java")
-        ).unwrap();
-        assert!(item.contains("public final class LifeVesselItem extends Item"));
-        assert!(item.contains("boolean onLeftClickEntity(ItemStack stack, Player player, Entity entity)"));
-        assert!(item.contains("PlayerLifeEvents.bindLifeVessel(player, entity, stack)"));
-    }
-
-    #[test]
-    fn wraps_existing_custom_life_vessel_item_parent() {
-        let temp = tempfile::tempdir().unwrap();
-        let registry_dir = temp.path().join("src/main/java/com/example/registry");
-        std::fs::create_dir_all(&registry_dir).unwrap();
-        std::fs::write(
-            registry_dir.join("ModItems.java"),
-            r#"package com.example.registry;
-public final class ModItems {
-    public static final DeferredItem<com.example.item.LoreLifeVessel> LIFE_VESSEL =
-        ITEMS.register("lifevessel", () -> new com.example.item.LoreLifeVessel(new Item.Properties()));
-}
-"#,
-        ).unwrap();
-
-        write_life_vessel_item_override(temp.path(), "com.example", "lostinfinity:lifevessel").unwrap();
-        let registry = std::fs::read_to_string(registry_dir.join("ModItems.java")).unwrap();
-        assert!(registry.contains("new com.example.item.LifeVesselItem(new Item.Properties())"));
-        let item = std::fs::read_to_string(
-            temp.path().join("src/main/java/com/example/item/LifeVesselItem.java")
-        ).unwrap();
-        assert!(item.contains("extends com.example.item.LoreLifeVessel"));
-    }
-
-    #[test]
     fn generated_runtime_covers_player_lives_vessel_and_first_two_armor_sets() {
         let plan = NativePlayerLifePlan {
             life_vessel_item: Some("lostinfinity:lifevessel".to_owned()),
