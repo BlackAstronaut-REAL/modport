@@ -421,6 +421,58 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn writes_vampyreon_particle_texture_descriptors_from_aura_rules() {
+        let output = tempfile::tempdir().unwrap();
+        let resources = output.path().join("src/main/resources");
+        fs::create_dir_all(&resources).unwrap();
+        let mut equipment = crate::conversion::combat::plan::NativeEquipmentReductionPlan::default();
+        equipment.armor_set_auras.push(crate::conversion::combat::plan::NativeArmorSetAuraRule {
+            registry_names: vec![
+                "vampyreon_prime_helmet".into(), "vampyreon_prime_chestplate".into(),
+                "vampyreon_prime_leggings".into(), "vampyreon_prime_boots".into(),
+            ],
+            interval_ticks: 10,
+            radius_x: 25.0, radius_y: 15.0, radius_z: 25.0,
+            target_players_only: false,
+            damage_divisor_above_threshold: 8,
+            damage_divisor_below_threshold: Some(4),
+            health_threshold_fraction: Some(0.5),
+            heal_per_target_above_fraction: 0.02,
+            heal_per_target_below_fraction: Some(0.05),
+            heal_cap_above_fraction: 0.25,
+            heal_cap_below_fraction: Some(0.5),
+            excluded_entity_classes: vec!["EntityImmaterial".into()],
+            blocked_effect_registry_names: Vec::new(),
+            particle_chance_denominator: 2,
+            particles: vec![
+                crate::conversion::combat::plan::NativeArmorSetAuraParticleEffect {
+                    registry_name: "claw_marks".into(), count: 2,
+                    spread_x: 2.0, spread_y: 1.0, spread_z: 2.0,
+                    target_height_offset_fraction: 0.5, ignore_range: true,
+                },
+                crate::conversion::combat::plan::NativeArmorSetAuraParticleEffect {
+                    registry_name: "blood_drop".into(), count: 2,
+                    spread_x: 2.0, spread_y: 1.0, spread_z: 2.0,
+                    target_height_offset_fraction: 0.5, ignore_range: true,
+                },
+            ],
+        });
+        let plan = NativeCombatPlan {
+            equipment_reduction: Some(equipment),
+            ..Default::default()
+        };
+        let (generated_java, generated_resources) = write_native_combat_with_adapters(
+            output.path(), &resources, "xol.lostinfinity", "lostinfinity",
+            &plan, false, false,
+        ).unwrap();
+        assert!(generated_java.iter().any(|path| path.ends_with("LegacyBloodDropParticle.java")));
+        assert!(generated_resources.contains(&"assets/lostinfinity/particles/claw_marks.json".to_owned()));
+        assert!(generated_resources.contains(&"assets/lostinfinity/particles/blood_drop.json".to_owned()));
+        assert!(resources.join("assets/lostinfinity/particles/claw_marks.json").is_file());
+        assert!(resources.join("assets/lostinfinity/particles/blood_drop.json").is_file());
+    }
+
+    #[test]
     fn avaritia_mixins_are_only_emitted_when_the_adapter_requests_them() {
         let unrelated = tempfile::tempdir().unwrap();
         let unrelated_resources = unrelated.path().join("src/main/resources");

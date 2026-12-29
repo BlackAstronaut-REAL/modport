@@ -191,6 +191,14 @@ Constant use-animation and duration recovery now validates every return path rat
 
 Generated source/generator regression coverage exists for the cooldown cleanup branch. Live summon, cooldown timing, owner tracking, and entity behavior still require generated-world verification.
 
+## Vampyreon armor life-drain aura — normal and Prime
+
+The full-set aura adapter keeps the two source implementations separate.
+
+- **Vampyreon (normal):** every 10 ticks, drains only other players inside a 4×4×4 box for 1/20 of their maximum health. The wearer heals 2% of max health per eligible player, capped at 10% per cycle. The inherited armor-active gate disables this bonus while Nullified is active.
+- **Vampyreon Prime:** every 10 ticks, drains living entities in a 25×15×25 box except the wearer and EntityImmaterial. Above 50% wearer health it uses divisor 8, heals 2% per target and caps at 25%; at or below 50% it uses divisor 4, heals 5% per target and caps at 50%. Each eligible target independently has a 50% chance to emit both two-count CLAW_MARKS and BLOOD_DROP particle bundles (2×1×2 spread, half-height origin, ignore-range).
+- Source recovery, generated filters, Nullified suppression, and Prime particle registrations have regression coverage. Generated-world damage balance, cadence, and particle visuals still need in-game verification.
+
 ## Dedicated multiplayer items — Life Vessel and Puppet Master
 
 Two items in the universal source package are explicitly multiplayer features and now have dedicated NeoForge runtime paths.

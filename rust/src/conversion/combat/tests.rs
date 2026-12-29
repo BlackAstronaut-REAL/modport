@@ -48,8 +48,9 @@ use crate::targets::neoforge::v1_21_1::runtime::combat::{
     write_native_combat, write_native_combat_with_player_life,
 };
 use crate::targets::neoforge::v1_21_1::runtime::particles::{
-    generate_legacy_claw_marks_particle_java, generate_legacy_laser_fizzle_particle_java,
-    generate_legacy_particle_registry_java, generate_legacy_particle_registry_java_with_laser_fizzle,
+    generate_legacy_claw_marks_particle_java, generate_legacy_blood_drop_particle_java,
+    generate_legacy_laser_fizzle_particle_java, generate_legacy_particle_registry_java,
+    generate_legacy_particle_registry_java_with_laser_fizzle,
     generate_legacy_projectile_trails_java, generate_legacy_quantum_mark_particle_java,
 };
 use crate::targets::neoforge::v1_21_1::runtime::potion_effects::{
@@ -3450,6 +3451,56 @@ mod tests {
         assert!(java.contains("getEntitiesOfClass(Player.class"));
         assert!(java.contains("CombatDamage.dealMaxHealthDamage(player, target, divisor, 1.0F)"));
         assert!(java.contains("drained * player.getMaxHealth() * perTarget"));
+    }
+
+    #[test]
+    fn generates_vampyreon_prime_aura_exclusions_effect_gate_and_particles() {
+        let mut plan = NativeEquipmentReductionPlan::default();
+        plan.armor_set_auras.push(NativeArmorSetAuraRule {
+            registry_names: vec![
+                "vampyreon_prime_helmet".into(), "vampyreon_prime_chestplate".into(),
+                "vampyreon_prime_leggings".into(), "vampyreon_prime_boots".into(),
+            ],
+            interval_ticks: 10,
+            radius_x: 25.0, radius_y: 15.0, radius_z: 25.0,
+            target_players_only: false,
+            damage_divisor_above_threshold: 8,
+            damage_divisor_below_threshold: Some(4),
+            health_threshold_fraction: Some(0.5),
+            heal_per_target_above_fraction: 0.02,
+            heal_per_target_below_fraction: Some(0.05),
+            heal_cap_above_fraction: 0.25,
+            heal_cap_below_fraction: Some(0.5),
+            excluded_entity_classes: vec!["EntityImmaterial".into()],
+            blocked_effect_registry_names: vec!["lostinfinity:nullified".into()],
+            particle_chance_denominator: 2,
+            particles: vec![NativeArmorSetAuraParticleEffect {
+                registry_name: "blood_drop".into(),
+                count: 2,
+                spread_x: 2.0,
+                spread_y: 1.0,
+                spread_z: 2.0,
+                target_height_offset_fraction: 0.5,
+                ignore_range: true,
+            }],
+        });
+        let java = generate_equipment_damage_reduction_java("xol.lostinfinity", "lostinfinity", Some(&plan));
+        assert!(java.contains("hasBlockedAuraEffect(player, rule)"));
+        assert!(java.contains("isExcludedAuraTarget(target, rule.excludedEntityClasses())"));
+        assert!(java.contains("rule.particleChanceDenominator() > 0"));
+        assert!(java.contains("BuiltInRegistries.PARTICLE_TYPE.get(particle.particle())"));
+        assert!(java.contains("level.sendParticles(recipient, simple, particle.ignoreRange()"));
+        assert!(java.contains("new AuraParticle(ResourceLocation.fromNamespaceAndPath(\"lostinfinity\", \"blood_drop\"), 2, 2D, 1D, 2D, 0.5D, true)"));
+    }
+
+    #[test]
+    fn legacy_blood_drop_particle_has_a_registered_client_provider() {
+        let registry = generate_legacy_particle_registry_java("xol.lostinfinity", "lostinfinity");
+        assert!(registry.contains("BLOOD_DROP"));
+        let java = generate_legacy_blood_drop_particle_java("xol.lostinfinity");
+        assert!(java.contains("LegacyParticleRegistry.BLOOD_DROP.get()"));
+        assert!(java.contains("this.quadSize < 10.0F"));
+        assert!(java.contains("this.alpha - 0.05F"));
     }
 
     #[test]
