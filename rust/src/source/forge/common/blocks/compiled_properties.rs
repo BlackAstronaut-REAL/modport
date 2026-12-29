@@ -14,6 +14,7 @@ enum ValueOnStack {
     Number(f64),
     Text(String),
     Enum(String),
+    Field(String),
     This,
     Unknown,
 }
@@ -406,6 +407,101 @@ pub fn source_fragment(index: &CompiledRegistryIndex, class_name: &str) -> Strin
     fragment_from_properties(&extract_block_properties(index, class_name))
 }
 
+/// Recover legacy BlockFire registration calls from compiled class initializers and helpers.
+/// The first argument must resolve to a registered block static field; dynamic expressions
+/// are intentionally skipped rather than guessed.
+pub fn scan_legacy_fire_info(
+    index: &CompiledRegistryIndex,
+) -> std::collections::BTreeMap<String, (u32, u32)> {
+    let mut output = std::collections::BTreeMap::new();
+
+    for class in index.parsed_classes.values() {
+        for method in &class.methods {
+            let Some(code) = method.code.as_ref() else { continue };
+            let Ok(instructions) = decode_instructions(&code.code) else { continue };
+            let mut stack = Vec::<ValueOnStack>::new();
+            let mut locals = vec![ValueOnStack::Unknown; code.max_locals as usize];
+
+            for instruction in &instructions {
+                if let Some(value) = literal(class, instruction) {
+                    stack.push(value);
+                    continue;
+                }
+                if let Some(local) = load_local(instruction) {
+                    stack.push(locals.get(local).cloned().unwrap_or(ValueOnStack::Unknown));
+                    continue;
+                }
+                if let Some(local) = store_local(instruction) {
+                    let value = pop(&mut stack);
+                    if let Some(target) = locals.get_mut(local) {
+                        *target = value;
+                    }
+                    continue;
+                }
+
+                match instruction.opcode {
+                    0x01 => stack.push(ValueOnStack::Unknown),
+                    0x57 => { let _ = pop(&mut stack); }
+                    0x58 => { let _ = pop(&mut stack); let _ = pop(&mut stack); }
+                    0x59 => {
+                        let value = stack.last().cloned().unwrap_or(ValueOnStack::Unknown);
+                        stack.push(value);
+                    }
+                    0xb2 => {
+                        let cp = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+                        let value = class.member_reference(cp).map(|(owner, field, _)| {
+                            index.field_registry.get(&field)
+                                .map(|registry| ValueOnStack::Field(registry.clone()))
+                                .unwrap_or_else(|| ValueOnStack::Enum(format!(
+                                    "{}.{field}", owner.rsplit('/').next().unwrap_or(&owner)
+                                )))
+                        }).unwrap_or(ValueOnStack::Unknown);
+                        stack.push(value);
+                    }
+                    0xb3 => { let _ = pop(&mut stack); }
+                    0xb6..=0xb9 => {
+                        let cp = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+                        let Some((owner, name, descriptor)) = class.member_reference(cp) else { continue };
+                        let Some(parsed) = parse_method_descriptor(&descriptor).ok() else { continue };
+                        let arguments = pop_arguments(&mut stack, parsed.argument_value_count());
+                        let receiver = if instruction.opcode == 0xb8 {
+                            ValueOnStack::Unknown
+                        } else {
+                            pop(&mut stack)
+                        };
+
+                        let owner_name = owner.rsplit('/').next().unwrap_or(&owner);
+                        let fire_setter = (owner_name == "BlockFire"
+                            && matches!(name.as_str(), "setFireInfo" | "func_180686_a"))
+                            || (owner_name == "aqq" && name == "a");
+                        if fire_setter && arguments.len() == 3 {
+                            let registered_block = match &arguments[0] {
+                                ValueOnStack::Field(registry) => Some(registry.clone()),
+                                _ => None,
+                            };
+                            let encouragement = as_number(arguments.get(1)).filter(|value| *value >= 0.0).map(|v| v as u32);
+                            let flammability = as_number(arguments.get(2)).filter(|value| *value >= 0.0).map(|v| v as u32);
+                            if let (Some(registry), Some(encouragement), Some(flammability)) =
+                                (registered_block, encouragement, flammability)
+                            {
+                                output.insert(registry, (encouragement.min(300), flammability.min(300)));
+                            }
+                        }
+
+                        if !matches!(parsed.return_type, JvmType::Void) {
+                            stack.push(ValueOnStack::Unknown);
+                        }
+                        let _ = receiver;
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    output
+}
+
 fn fragment_from_properties(properties: &Map<String, Value>) -> String {
     if properties.is_empty() { return String::new(); }
     let mut output = String::from("\n/* Recovered from compiled block constructor bytecode. */\n");
@@ -453,6 +549,73 @@ mod tests {
     use super::*;
     use crate::bytecode::classfile::{AttributeInfo, CodeAttribute};
     use crate::bytecode::ConstantPoolEntry;
+
+    #[test]
+    fn recovers_compiled_static_blockfire_registration_values() {
+        use crate::bytecode::ConstantPoolEntry;
+
+        let mut cp = vec![None; 21];
+        cp[1] = Some(ConstantPoolEntry::Utf8("demo/FireInit".into()));
+        cp[2] = Some(ConstantPoolEntry::Class { name_index: 1 });
+        cp[3] = Some(ConstantPoolEntry::Utf8("demo/BlockInit".into()));
+        cp[4] = Some(ConstantPoolEntry::Class { name_index: 3 });
+        cp[5] = Some(ConstantPoolEntry::Utf8("RUBY_ORE".into()));
+        cp[6] = Some(ConstantPoolEntry::Utf8("Lnet/minecraft/block/Block;".into()));
+        cp[7] = Some(ConstantPoolEntry::NameAndType { name_index: 5, descriptor_index: 6 });
+        cp[8] = Some(ConstantPoolEntry::Fieldref { class_index: 4, name_and_type_index: 7 });
+        cp[9] = Some(ConstantPoolEntry::Utf8("net/minecraft/init/Blocks".into()));
+        cp[10] = Some(ConstantPoolEntry::Class { name_index: 9 });
+        cp[11] = Some(ConstantPoolEntry::Utf8("FIRE".into()));
+        cp[12] = Some(ConstantPoolEntry::Utf8("Lnet/minecraft/block/BlockFire;".into()));
+        cp[13] = Some(ConstantPoolEntry::NameAndType { name_index: 11, descriptor_index: 12 });
+        cp[14] = Some(ConstantPoolEntry::Fieldref { class_index: 10, name_and_type_index: 13 });
+        cp[15] = Some(ConstantPoolEntry::Utf8("net/minecraft/block/BlockFire".into()));
+        cp[16] = Some(ConstantPoolEntry::Class { name_index: 15 });
+        cp[17] = Some(ConstantPoolEntry::Utf8("func_180686_a".into()));
+        cp[18] = Some(ConstantPoolEntry::Utf8("(Lnet/minecraft/block/Block;II)V".into()));
+        cp[19] = Some(ConstantPoolEntry::NameAndType { name_index: 17, descriptor_index: 18 });
+        cp[20] = Some(ConstantPoolEntry::Methodref { class_index: 16, name_and_type_index: 19 });
+
+        let class = ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 0x0021,
+            this_class: 2,
+            super_class: 0,
+            interfaces: Vec::new(),
+            constant_pool: cp,
+            fields: Vec::new(),
+            methods: vec![MemberInfo {
+                access_flags: 0x0008,
+                name: "<clinit>".into(),
+                descriptor: "()V".into(),
+                attributes: vec![AttributeInfo { name: "Code".into(), info: Vec::new() }],
+                code: Some(CodeAttribute {
+                    max_stack: 4,
+                    max_locals: 0,
+                    code: vec![
+                        0xb2, 0x00, 0x0e,
+                        0xb2, 0x00, 0x08,
+                        0x08,
+                        0x10, 0x14,
+                        0xb6, 0x00, 0x14,
+                        0xb1,
+                    ],
+                    exception_table: Vec::new(),
+                    attributes: Vec::new(),
+                    line_numbers: Vec::new(),
+                }),
+            }],
+            attributes: Vec::new(),
+            bootstrap_methods: Vec::new(),
+        };
+        let mut index = CompiledRegistryIndex::default();
+        index.field_registry.insert("RUBY_ORE".into(), "ruby_ore".into());
+        index.parsed_classes.insert("FireInit".into(), std::sync::Arc::new(class));
+
+        let found = scan_legacy_fire_info(&index);
+        assert_eq!(found.get("ruby_ore"), Some(&(5, 20)));
+    }
 
     #[test]
     fn extracts_legacy_setters_from_compiled_block_constructor() {

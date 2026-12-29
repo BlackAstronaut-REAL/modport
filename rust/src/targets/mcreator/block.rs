@@ -397,6 +397,8 @@ pub fn discover_block_sources(source_roots: &[PathBuf]) -> Result<Vec<BlockSourc
     }
     let field_ids = field_registry_map(&combined);
     let legacy_fire_info = legacy_fire_info_by_registry(&combined, &field_ids);
+    let compiled_fire_info =
+        crate::source::forge::common::blocks::compiled_properties::scan_legacy_fire_info(&compiled);
     let mut class_ids = BTreeMap::<String, BTreeSet<String>>::new();
 
     for (field, class) in &field_classes {
@@ -442,7 +444,10 @@ pub fn discover_block_sources(source_roots: &[PathBuf]) -> Result<Vec<BlockSourc
         source_text.push_str(&crate::source::forge::common::blocks::compiled_properties::source_fragment(&compiled, &class));
         let Some(source_path) = class_paths.get(&class) else { continue };
         for registry in registries {
-            if let Some((encouragement, flammability)) = legacy_fire_info.get(&normalize_registry(&registry)) {
+            let normalized_registry = normalize_registry(&registry);
+            if let Some((encouragement, flammability)) = legacy_fire_info.get(&normalized_registry)
+                .or_else(|| compiled_fire_info.get(&normalized_registry))
+            {
                 source_text.push_str(&format!("\nModPortFireInfo({encouragement}, {flammability});\n"));
             }
             let source = BlockSource {
