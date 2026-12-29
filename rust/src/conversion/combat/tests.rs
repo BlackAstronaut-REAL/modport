@@ -713,6 +713,111 @@ mod tests {
     }
 
     #[test]
+    fn recovers_vampyreon_nullified_gate_from_shared_armor_base() {
+        let aura_source = r#"
+            class ItemVampyreonArmor {
+                protected void handleSpecialArmorBonus(EntityPlayer player) {
+                    World world = player.world;
+                    if (!world.isRemote && player.ticksExisted % 10 == 0) {
+                        int leeched = 0;
+                        for (EntityPlayer target : world.getEntitiesWithinAABB(
+                            EntityPlayer.class, player.getBoundingBox().inflate(4.0D, 4.0D, 4.0D))) {
+                            if (target != player) {
+                                ++leeched;
+                                IMaxAttack.dealMaxHealth(player, target, 20);
+                            }
+                        }
+                        if (leeched > 0) {
+                            player.heal(Math.min(leeched * (player.getMaxHealth() / 50.0F),
+                                player.getMaxHealth() / 10.0F));
+                        }
+                    }
+                }
+            }
+        "#;
+        let armor_base = r#"
+            class ItemLostArmor {
+                protected boolean isArmorActive(EntityPlayer player) {
+                    if (player.isPotionActive(PotionInit.NULLIFIED)) return false;
+                    return this.hasFullArmorSet(player);
+                }
+            }
+        "#;
+        let input = NativeArmorSetAuraInput {
+            registry_names: vec!["vampyreon_helmet".into(),"vampyreon_chestplate".into(),
+                "vampyreon_leggings".into(),"vampyreon_boots".into()],
+            source_texts: vec![aura_source.into(), armor_base.into()],
+        };
+        let fields = BTreeMap::from([
+            ("NULLIFIED".to_owned(), "lostinfinity:nullified".to_owned()),
+        ]);
+        let rules = discover_armor_set_auras_with_effect_fields(&[input], &fields);
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].blocked_effect_registry_names, vec!["lostinfinity:nullified"]);
+        assert!(rules[0].excluded_entity_classes.is_empty());
+        assert!(rules[0].particles.is_empty());
+    }
+
+    #[test]
+    fn recovers_vampyreon_prime_immaterial_exclusion_and_blood_claw_particle_bundle() {
+        let source = r#"
+            class ItemVampyreonPrimeArmor {
+                protected void handleSpecialArmorBonus(EntityPlayer player) {
+                    World world = player.world;
+                    if (!world.isRemote && player.ticksExisted % 10 == 0) {
+                        boolean belowHalf = player.getHealth() <= player.getMaxHealth() / 2.0F;
+                        int leeched = 0;
+                        for (EntityLivingBase target : world.getEntitiesWithinAABB(
+                            EntityLivingBase.class, player.getBoundingBox().inflate(25.0D, 15.0D, 25.0D))) {
+                            if (target != player && !(target instanceof EntityImmaterial)) {
+                                ++leeched;
+                                IMaxAttack.dealMaxHealth(player, target, belowHalf ? 4 : 8);
+                                if (world.rand.nextBoolean()) {
+                                    CustomParticleConfig config1 = new CustomParticleConfig();
+                                    config1.createInstance().setParticle(ParticleInit.CLAW_MARKS)
+                                        .setSpread(2.0D, 1.0D, 2.0D).setCount(2).setIgnoreRange(true);
+                                    IParticleSpawner.spawnParticle(world, config1, target.field_70165_t,
+                                        target.field_70163_u + target.field_70131_O / 2.0F, target.field_70161_v);
+                                    CustomParticleConfig config2 = new CustomParticleConfig();
+                                    config2.createInstance().setParticle(ParticleInit.BLOOD_DROP)
+                                        .setSpread(2.0D, 1.0D, 2.0D).setCount(2).setIgnoreRange(true);
+                                    IParticleSpawner.spawnParticle(world, config2, target.field_70165_t,
+                                        target.field_70163_u + target.field_70131_O / 2.0F, target.field_70161_v);
+                                }
+                            }
+                        }
+                        if (leeched > 0) {
+                            float healing = Math.min(leeched * (player.getMaxHealth() / (float)(belowHalf ? 20 : 50)),
+                                player.getMaxHealth() / (float)(belowHalf ? 2 : 4));
+                            player.heal(healing);
+                        }
+                    }
+                }
+            }
+        "#;
+        let input = NativeArmorSetAuraInput {
+            registry_names: vec!["vampyreon_prime_helmet".into(),"vampyreon_prime_chestplate".into(),
+                "vampyreon_prime_leggings".into(),"vampyreon_prime_boots".into()],
+            source_texts: vec![source.into()],
+        };
+        let rules = discover_armor_set_auras(&[input]);
+        assert_eq!(rules.len(), 1);
+        let rule = &rules[0];
+        assert!(!rule.target_players_only);
+        assert_eq!(rule.excluded_entity_classes, vec!["EntityImmaterial"]);
+        assert_eq!(rule.particle_chance_denominator, 2);
+        assert_eq!(rule.particles.len(), 2);
+        for particle in &rule.particles {
+            assert_eq!(particle.count, 2);
+            assert_eq!((particle.spread_x, particle.spread_y, particle.spread_z), (2.0, 1.0, 2.0));
+            assert_eq!(particle.target_height_offset_fraction, 0.5);
+            assert!(particle.ignore_range);
+        }
+        assert_eq!(rule.particles[0].registry_name, "claw_marks");
+        assert_eq!(rule.particles[1].registry_name, "blood_drop");
+    }
+
+    #[test]
     fn recovers_equipment_reduction_and_full_set_bonuses_from_generic_source() {
         let dir = tempdir().unwrap();
         fs::write(dir.path().join("VitalityResolver.java"), r#"
@@ -3332,6 +3437,10 @@ mod tests {
             heal_per_target_below_fraction: None,
             heal_cap_above_fraction: 0.1,
             heal_cap_below_fraction: None,
+            excluded_entity_classes: Vec::new(),
+            blocked_effect_registry_names: Vec::new(),
+            particle_chance_denominator: 0,
+            particles: Vec::new(),
         });
         let java = generate_equipment_damage_reduction_java("com.example", "example", Some(&plan));
         assert!(java.contains("@EventBusSubscriber(modid = NeoForgeMod.MOD_ID)"));
