@@ -41,6 +41,7 @@ import net.neoforged.bus.api.ICancellableEvent;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.fml.common.EventBusSubscriber.Bus;
+import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
@@ -340,6 +341,11 @@ public final class PuppetMasterEvents {{
     }}
 
     @SubscribeEvent
+    public static void onDeath(LivingDeathEvent event) {{
+        if (event.getEntity() instanceof ServerPlayer player) endPair(player.getUUID());
+    }}
+
+    @SubscribeEvent
     public static void onLogout(PlayerEvent.PlayerLoggedOutEvent event) {{
         endPair(event.getEntity().getUUID());
     }}
@@ -521,6 +527,7 @@ mod tests {
         assert!(server.contains("tracePlayer(ServerPlayer player)"));
         assert!(server.contains("scale(60.0D)"));
         assert!(server.contains("PlayerEvent.PlayerLoggedOutEvent"));
+        assert!(server.contains("LivingDeathEvent event"));
         assert!(server.contains("holdingItem(player)"));
         assert!(server.contains("Float.isFinite(payload.forward())"));
         assert!(server.contains("!controlled.isAlive()"));
