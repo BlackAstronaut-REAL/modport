@@ -65,7 +65,7 @@ The existing candidate table is only a progress index, **not the complete weapon
 - [~] Source-backed projectile impact recovery now distinguishes block-only piercing from entity-hit impact; The Apex collects nearby living targets and resolves its 60% max-health base plus 30% per additional target only on block impact. Source/compiled homing profiles preserve target acquisition and steering, and didSuccessfulHit() gates projectile-applied potion effects. General return, stack-lock and impact-family runtime coverage remains open.
 - [~] Source-backed projectile collision helpers recover radial potion effects and radius, and generated impact code applies registered effects to each selected nearby living target. Compiled bytecode recovery is now fixture-tested with multiple registered effects scoped to their own `PotionEffect` constructors; constructors without a registered `PotionInit` field are ignored. Every weapon's target/radius filters and live-world verification remain open.
 - [~] Self-splitting projectiles now preserve a literal delay, child count, launch velocity/inaccuracy, source sound and the item-side setSplitting() activation; the current regression covers a 15-tick, 12-child split. Sky-summoned and other timed-spawn patterns remain open.
-- [ ] Verify projectile return, ownership, stack handoff, and state reset for returning weapons.
+- [~] Generic returning projectiles now bind a unique ID to the exact thrown stack, restore only that matching copy, clear the token on return, and stop the tick immediately after completing/discarding a return. Infinity Trident MK1 and MK2 both use this path; generated-world return, death/relog, duplicates, and multiplayer checks remain open.
 
 ### 3. Effects, consumables, and ability activation
 
@@ -83,6 +83,8 @@ The existing candidate table is only a progress index, **not the complete weapon
 
 ### 5. Selection and multi-form items
 
+- [~] Blades of Duality (bladesofduality) and its Convergence upgrade (bladesofconvergence) use the recovered per-hit mode toggle: Duality launches attacker/direct target at Y velocity 4 or deals max-health true damage above Y=100; Convergence applies the corresponding launch or execution to a 15-block area. Mode and model state are stored on the held stack, with server-player velocity synchronization and cancelled-attack protection. Generated-world combat, target filtering, model updates, and multiplayer parity remain open.
+
 - [~] Shared selection runtime now advances exactly once per shift-right-click and no longer schedules held-tick cycling. Verify Sword of Selection and Sniper of Selection in a generated world.
 - [~] Legacy fractional item-model thresholds are normalized to ordered discrete CustomModelData states. Audit every real selection model and verify every recovered option's matching model/texture in-game.
 - [ ] Verify that selected state is stored once, used consistently by attacks/projectiles/tooltips, synchronized to clients, and preserved after relog or stack movement.
@@ -94,6 +96,8 @@ The existing candidate table is only a progress index, **not the complete weapon
 - [ ] Verify that block-use weapons work both with and without sneaking exactly as the source specifies.
 
 ### 7. Cross-cutting verification
+
+- [~] Head Hunter (head_hunter) recovers its 500-block, 0.3-tolerance player ray, 200%-max-health true damage, 20-tick cooldown, and held-player location feed/HUD. The generated damage adapter now checks every online server player (including players not loaded in the viewer's dimension) and damages every ray intersection rather than only the nearest same-dimension player. Generated-world targeting, cooldown, HUD orientation, and multiplayer verification remain open.
 
 - [ ] Add a shared regression fixture for every repaired behavior family and include multiple distinct LIS items in each family where available.
 - [ ] Generate the full LIS NeoForge 1.21.1 project and pass Rust tests, formatting/lints, generated Java compilation, resource validation, and registry loading.
@@ -112,13 +116,13 @@ The older `rust/docs/LIS_WEAPON_PARITY.md` inventory names the following source-
 | Vitalitus | Health-percentage exchange | [ ] Re-test |
 | Multiversal Blade | Ghost-strike / true damage | [ ] Re-test |
 | Sword of Selection | Selection groups and timed selection | [ ] Re-test |
-| Blades of Duality / Convergence | Mode switching, melee damage, launch effects | [ ] Re-test |
+| Blades of Duality / Convergence | Mode switching, melee damage, launch effects | [~] Re-test generated-world behavior |
 | Cane of Venoms / Chain of Venoms | Mode switching, potion-scaled melee, chain targeting | [ ] Re-test |
 | Phantom Blade | Teleport, targeting, potion/effect transfer | [ ] Re-test |
-| HeadHunter | Right-click damage and held-player tracking | [ ] Re-test |
+| HeadHunter | Right-click damage and held-player tracking | [~] Re-test generated-world behavior |
 | Forgefire Pickaxe | Crystal charges, mining, lava interaction | [ ] Re-test |
 | Ranged launcher family | Bow/gun launch classification and projectile binding | [ ] Re-test every member |
-| Infinity Trident / Infinity Trident MKII | Projectile launch, impact, return, state | [ ] Re-test both |
+| Infinity Trident / Infinity Trident MKII | Projectile launch, impact, return, state | [~] Re-test both in a generated world |
 | Astral Bow and other bows/guns | Charge, ammo, launch, projectile visuals/effects | [ ] Re-test every member |
 | Ethereal Grasp | Non-bow ability behavior and projectile/action path | [ ] Re-test |
 | Razor of Infinity | True damage and returning projectile | [ ] Re-test |
@@ -145,6 +149,7 @@ The older `rust/docs/LIS_WEAPON_PARITY.md` inventory names the following source-
 
 | Date | Shared fix / behavior family | Affected items | Tests and runtime verification |
 |---|---|---|---|
+| 2026-12-29 | Restore source-matched Head Hunter multi-target player ray; guard cancelled duality attacks; bind returning projectiles to the exact originating stack and make return completion one-shot | Head Hunter; Blades of Duality and Convergence; Infinity Trident MK1/MK2 plus all shared returning projectiles | Regression assertions cover server-wide all-player ray intersections, cancelled attack protection, actual duality registry IDs, unique stack tokens, and single-tick return completion. Generated-world gameplay and multiplayer acceptance remain open |
 | 2026-12-28 | Recover nearest-entity homing, source-aligned block-position search bounds, lifetime/delay and normalized steering; gate projectile potion effects behind a positive successful-hit result | Astral Bow / EntityAstralShot and other projectiles sharing those patterns | Source fixtures cover target radius, owner UUID exclusion, delay, steering, target-height offset, timeout, Darkborn true damage and Distortion only after a successful hit; generated Java tests assert search bounds, tick calls and effect-gate ordering. Generated-world homing and multiplayer remain open |
 | 2026-12-28 | Recover delayed self-splitting projectile behavior and launcher activation | Fury-style projectiles using setSplitting(); shared split-projectile family | Source and emitter fixtures cover 15-tick delay, 12 children, 1.5 velocity, 20 inaccuracy, split sound and item-side activation; game-world child trajectories, duplicate spawning and removal remain unverified |
 | 2026-12-28 | Preserve The Apex source-specific piercing collection, block-only damage, gravity and trail behavior | The Apex / EntityPiercingShot | Source and emitter fixtures cover 0.5-expanded living-entity collection without an invented owner exclusion, block-hit-only damage at divisor 10 with 6% + 3% per additional target, 0.02 gravity, and one LASER_FIZZLE particle per client tick; launcher fixture covers 750 ms cooldown, cooldown-bar guard, single shot, speed 3 and zero inaccuracy. Generated-world and multiplayer verification remain open |

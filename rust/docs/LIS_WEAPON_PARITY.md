@@ -1,6 +1,6 @@
 # Lost Infinity weapon parity inventory
 
-Last audited: 2026-12-24
+Last audited: 2026-12-29
 
 This is a source-recovery inventory, not an in-game certification. A weapon is only marked **implemented (source-backed)** when the Rust discovery/generation path and a focused regression test or committed fixture exist. All recovered abilities still require comparison in a generated NeoForge world.
 
@@ -17,11 +17,11 @@ This is a source-recovery inventory, not an in-game certification. A weapon is o
 | Vitalitus | Player/target health-percentage exchange on hit | Implemented; regression test |
 | Multiversal Blade | Ghost-strike true damage against living entities | Implemented; regression test |
 | Sword of Selection | Name/group cycling, timed selection and damage behavior | Implemented; regression test |
-| Blades of Duality / Convergence | Mode switching, mode-dependent melee damage and launch effects | Implemented; launch regression coverage; in-game verification pending |
+| Blades of Duality / Convergence | Per-hit mode toggle; Y=100 max-health execution; Y=4 launch; Convergence 15-block area variants | Source-backed discovery/generation tests; server-synchronized launch and model state; generated-world verification pending |
 | Cane of Venoms | Bane-mode switching, potion-scaled melee damage and right-click mode behavior | Implemented; regression tests |
 | Chain of Venoms | Right-click chain targeting and recovered damage profile | Implemented; regression test |
 | Phantom Blade | Teleport/targeting behavior and potion/effect transfer | Implemented; regression test |
-| HeadHunter | Right-click true damage and held-player tracking | Implemented; regression test |
+| HeadHunter | 200%-max-health player ray, 500-block range, 20-tick cooldown, held-player tracking HUD | Source-backed adapter hits every online server player intersecting the ray; tracker/HUD and multi-target regression coverage; generated-world/multiplayer verification pending |
 | Forgefire Pickaxe | Correct item identity, crystal progression/mining behavior and lava-contact transfer | Implemented across native tool-charge and item-action paths; in-game verification pending |
 | Ranged launcher family | Source-driven bow charge vs click-fire gun classification, launcher/projectile binding and projectile visual separation | Generic support implemented; per-weapon verification pending |
 | Melee potion-effect family | Source-driven potion effects applied by melee hits | Generic support implemented; per-weapon verification pending |
@@ -35,10 +35,13 @@ This is a source-recovery inventory, not an in-game certification. A weapon is o
 
 ## Partial / needs in-game verification
 
+- **Blades of Duality / Convergence:** the base blade alternates a direct Y=4 launch of attacker/target with a Y>100 max-health execution; Convergence keeps the same mode semantics but applies the launch or execution to the 15-block area. Stack mode and model state are updated together, player launches are synchronized, and cancelled attack events no longer toggle or trigger the ability. Source-backed generator tests cover both real registry IDs; live combat, model transitions, and multiplayer behavior are not yet certified.
+- **HeadHunter:** right-click now checks every online server player, applying 200%-max-health true damage to every player AABB intersecting the 500-block ray with 0.3 tolerance, including online players outside the viewer's current dimension. The 20-tick cooldown and held-player position feed/HUD remain shared generated adapters. Single-/multiplayer targeting, HUD alignment, and actual combat still need an in-game pass.
+
 - **Hyper Knuckle:** the compiled secondary right-click hook requires a Hyper Knuckle or Hypercron offhand, traces living targets within 10 blocks, requires the target below one-third health, applies a 10-tick cooldown, teleports to the target, heals to full, and deals twice the target's current health as true damage. Its `EXECUTE_EFFECT` sound (PLAYERS, volume 1.0, pitch 0.8–1.2) and eight `CLAW_MARKS` particles (4 × 1 × 4 spread, ignore-range) are now discovered and emitted with a registered NeoForge particle provider. Generated compilation and in-game behavior still need verification.
 - **Fury of the Feared:** its available launcher implementation creates and throws `EntityFearBomb` without calling `setSplitting()`. Keep its ordinary shot non-splitting; the split mode is a separate launch path, not a missing Fury trigger.
 - **Flurry of the Forbidden:** the 1.12.2 decompile now confirms `ItemFlurryOfTheForbidden` is the `setSplitting()` caller; its generated launcher arms the source-derived Fear Bomb split profile. The projectile tick waits 15 ticks, spawns 12 children with the original thrower and re-launched motion (1.5 velocity, 20 inaccuracy), plays `GENERIC_POP`, and removes the parent. Children are intentionally not armed. Focused source-pattern and generated-code regressions cover the adapter; generated-world runtime verification remains pending. Fury of the Feared shares the projectile but does not call `setSplitting()`, so its ordinary shot remains non-splitting.
-- **Infinity Trident / Infinity Trident MKII:** both compiled projectile impact and return profiles are emitted. The reference classes extend plain `Item` and call the SRG max-stack setter with `1`; MK1 is no longer inferred as a Sword from its name. Both variants use generic Item-based launcher subclasses with `.stacksTo(1)`, and MK1 throws the registered `trident` projectile at the recovered 2.0 velocity with zero inaccuracy, `empty_data` lock, return-item binding, and essence handoff. Both variants' in-game return/state visuals still need verification.
+- **Infinity Trident / Infinity Trident MKII:** both compiled projectile impact and return profiles are emitted. MK1 deals 90% max-health true damage and returns the original trident; MK2 deals 100% max-health Aquatic true damage, collects nearby valid targets within 15 blocks, and chains sequentially. MK2's 10-essence attack uses the MK2 chain projectile and consumes the stored essence; below 10, it uses the upgraded base projectile and returns the remaining essence to MK2. Both use the shared empty_data lock, 3.5-block return distance, 0.1-to-1.5 acceleration, and zero gravity. The generic return adapter now binds a unique ID to the exact thrown stack, avoiding unlocking a duplicate copy, and exits the tick after a return is completed so it cannot issue the item twice. Generated-world hit/chain/return, visuals, death/relog, and multiplayer checks remain open.
 - **Astral Bow and other recovered bows/guns:** launcher classification and projectile binding have regression coverage, but individual charge timing, ammo, projectile models, impact effects, and sounds still need in-game checks.
 - **All entries above:** regression tests establish discovery/generation behavior, not complete gameplay parity. Check activation gates, cooldowns, target selection, damage, potion effects, animations, and multiplayer behavior.
 

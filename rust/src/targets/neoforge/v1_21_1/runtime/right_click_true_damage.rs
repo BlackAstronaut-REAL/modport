@@ -78,12 +78,29 @@ public final class RightClickTrueDamage {{
             Vec3 end = start.add(player.getLookAngle().scale(rule.range()));
             AABB searchBounds = player.getBoundingBox()
                 .expandTowards(end.subtract(start)).inflate(rule.tolerance());
+            if (rule.targetPlayersOnly()) {{
+                // Head Hunter checks every connected player, including players
+                // who are not currently loaded in the viewer's dimension.
+                if (player.getServer() != null) {{
+                    for (net.minecraft.server.level.ServerPlayer target
+                            : player.getServer().getPlayerList().getPlayers()) {{
+                        if (target == player) continue;
+                        var intersection = target.getBoundingBox()
+                            .inflate(rule.tolerance()).clip(start, end);
+                        if (intersection.isPresent()) {{
+                            renderTrace(player, start, target.getEyePosition());
+                            CombatDamage.dealTrueDamage(
+                                player, target, target.getMaxHealth() * rule.multiplier()
+                            );
+                        }}
+                    }}
+                }}
+                return;
+            }}
             LivingEntity selectedTarget = null;
             double closestHitDistance = Double.MAX_VALUE;
             for (LivingEntity target : player.level().getEntitiesOfClass(
-                LivingEntity.class, searchBounds,
-                candidate -> candidate != player
-                    && (!rule.targetPlayersOnly() || candidate instanceof Player)
+                LivingEntity.class, searchBounds, candidate -> candidate != player
             )) {{
                 var intersection = target.getBoundingBox().inflate(rule.tolerance()).clip(start, end);
                 if (intersection.isPresent()) {{

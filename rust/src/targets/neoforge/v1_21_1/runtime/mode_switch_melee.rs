@@ -83,6 +83,7 @@ public final class ModeSwitchMelee {{
 
     @SubscribeEvent
     public static void onAttack(AttackEntityEvent event) {{
+        if (event.isCanceled()) return;
         Player player = event.getEntity();
         if (player.level().isClientSide()) return;
         Entity entity = event.getTarget();

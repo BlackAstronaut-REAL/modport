@@ -4351,8 +4351,12 @@ mod projectile_launcher_profile_tests {
         assert!(java.contains("data.putInt(\"essence\", this.getEssence())"));
         assert!(java.contains("public void setEssence(int essence)"));
         assert!(java.contains("setReturnItem(String itemId)"));
+        assert!(java.contains("setReturnStackId(String stackId)"));
         assert!(java.contains("getPersistentData().getString(\"modport_return_item\")"));
-        assert!(java.contains("if (existing.is(getReturnItem()))"));
+        assert!(java.contains("getPersistentData().getString(\"modport_return_stack_id\")"));
+        assert!(java.contains("returnStackId.equals(existingReturnId)"));
+        assert!(java.contains("data.remove(\"modport_return_id\")"));
+        assert!(java.contains("if (this.isRemoved()) return;"));
     }
 
     #[test]
@@ -4467,6 +4471,8 @@ mod projectile_launcher_profile_tests {
         assert!(launcher.contains("new ConvertedProjectileEntityInfinityTrident("));
         assert!(launcher.contains("branchState.putInt(\"essence\", 0)"));
         assert!(launcher.contains("projectile.setReturnItem(\"infinity_trident_mk2\")"));
+        assert!(launcher.contains("projectile.setReturnStackId(stack.getOrDefault"));
+        assert!(launcher.contains("weaponState.putString(\"modport_return_id\", java.util.UUID.randomUUID().toString())"));
         assert!(launcher.contains("projectile.setEssence(stack.getOrDefault"));
         let fallback = launcher.find("} else {").expect("fallback branch");
         assert!(!launcher[..fallback].contains("projectile.setUpgraded()"));

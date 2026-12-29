@@ -458,6 +458,10 @@ fn launcher_variant_launch_code(
                 "{indent}    projectile.setReturnItem({});\n",
                 java_string_literal(&item.id)
             ));
+            code.push_str(&format!(
+                "{indent}    projectile.setReturnStackId(stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().getString({}));\n",
+                java_string_literal("modport_return_id")
+            ));
             if let Some(tag) = returning.essence_tag.as_deref() {
                 code.push_str(&format!(
                     "{indent}    projectile.setEssence(stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().getInt({}));\n",
@@ -712,6 +716,7 @@ fn generate_projectile_launcher_java_with_variants_and_parent(
             if (!weaponState.contains({tag})) weaponState.putInt({tag}, 0);
             if (weaponState.getInt({tag}) != 0) return InteractionResultHolder.fail(stack);
             weaponState.putInt({tag}, 1);
+            weaponState.putString("modport_return_id", java.util.UUID.randomUUID().toString());
             stack.set(DataComponents.CUSTOM_DATA, CustomData.of(weaponState));
             stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(1));
 "#)
@@ -958,6 +963,10 @@ pub(super) fn generate_projectile_return_methods(projectile: &ProjectileRecord) 
         this.getPersistentData().putString("modport_return_item", itemId);
     }}
 
+    public void setReturnStackId(String stackId) {{
+        this.getPersistentData().putString("modport_return_stack_id", stackId);
+    }}
+
     private Item getReturnItem() {{
         return switch (this.getPersistentData().getString("modport_return_item")) {{
 {item_cases}            default -> {default_item};
@@ -974,15 +983,21 @@ pub(super) fn generate_projectile_return_methods(projectile: &ProjectileRecord) 
     private void restoreReturnedStack(ItemStack stack) {{
         CompoundTag data = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
         data.putInt({tag}, 0);
+        data.remove("modport_return_id");
 {save_essence}        stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
         stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(0));
     }}
 
     private void finishReturn(Player player) {{
         boolean restored = false;
+        String returnStackId = this.getPersistentData().getString("modport_return_stack_id");
         for (int slot = 0; slot < player.getInventory().getContainerSize(); slot++) {{
             ItemStack existing = player.getInventory().getItem(slot);
-            if (existing.is(getReturnItem())) {{
+            String existingReturnId = existing.isEmpty() ? ""
+                : existing.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY)
+                    .copyTag().getString("modport_return_id");
+            if (existing.is(getReturnItem()) && !returnStackId.isEmpty()
+                    && returnStackId.equals(existingReturnId)) {{
                 restoreReturnedStack(existing);
                 restored = true;
                 break;
@@ -1017,7 +1032,10 @@ pub(super) fn generate_projectile_return_methods(projectile: &ProjectileRecord) 
 
     @Override
     public void tick() {{
-        if (!this.level().isClientSide() && this.modportReturning) tickReturning();
+        if (!this.level().isClientSide() && this.modportReturning) {{
+            tickReturning();
+            if (this.isRemoved()) return;
+        }}
         super.tick();
 {chain_tick_call}{homing_tick_call}        if (!this.level().isClientSide()) {{
 {timeout_return}            if (this.modportReturning && this.getOwner() instanceof Player player

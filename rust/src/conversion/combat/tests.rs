@@ -3165,7 +3165,7 @@ mod tests {
     #[test]
     fn discovers_duality_and_convergence_style_mode_switch_melee() {
         let duality = NativeHeldItemReductionInput {
-            registry_name: "blade_of_duality".into(),
+            registry_name: "bladesofduality".into(),
             class_name: "ItemBladesOfDuality".into(),
             source_text: r#"
                 class ItemBladesOfDuality {
@@ -3188,7 +3188,7 @@ mod tests {
             "#.into(),
         };
         let convergence = NativeHeldItemReductionInput {
-            registry_name: "blade_of_convergence".into(),
+            registry_name: "bladesofconvergence".into(),
             class_name: "ItemBladesOfConvergence".into(),
             source_text: r#"
                 class ItemBladesOfConvergence {
@@ -3218,7 +3218,7 @@ mod tests {
         };
         let rules = discover_mode_switch_melee_items(&[duality, convergence]);
         assert_eq!(rules.len(), 2);
-        let duality = rules.iter().find(|rule| rule.registry_name == "blade_of_duality").unwrap();
+        let duality = rules.iter().find(|rule| rule.registry_name == "bladesofduality").unwrap();
         assert_eq!(duality.mode_tag, "mode");
         assert_eq!(duality.max_health_divisor, 1);
         assert_eq!(duality.target_y_min, Some(100.0));
@@ -3227,7 +3227,7 @@ mod tests {
         assert_eq!(duality.launch_area_radius, None);
         assert!(duality.launch_attacker);
 
-        let convergence = rules.iter().find(|rule| rule.registry_name == "blade_of_convergence").unwrap();
+        let convergence = rules.iter().find(|rule| rule.registry_name == "bladesofconvergence").unwrap();
         assert_eq!(convergence.area_radius, Some(15.0));
         assert_eq!(convergence.launch_area_radius, Some(15.0));
         assert_eq!(convergence.target_y_min, Some(100.0));
@@ -3237,7 +3237,7 @@ mod tests {
     fn generates_registry_driven_duality_mode_switch_runtime() {
         let java = generate_mode_switch_melee_java("com.example", "example", &[
             NativeModeSwitchMeleeRule {
-                registry_name: "blade_of_convergence".into(),
+                registry_name: "bladesofconvergence".into(),
                 mode_tag: "mode".into(),
                 max_health_divisor: 1,
                 target_y_min: Some(100.0),
@@ -3248,6 +3248,7 @@ mod tests {
             }
         ]);
         assert!(java.contains("AttackEntityEvent"));
+        assert!(java.contains("if (event.isCanceled()) return;"));
         assert!(java.contains("LivingKnockBackEvent"));
         assert!(java.contains("preserveLaunchThroughVanillaKnockback"));
         assert!(java.contains("PENDING_LAUNCHES.put(directTarget.getUUID(), rule.launchY())"));
@@ -4084,6 +4085,10 @@ mod tests {
         assert!(tracker.contains("target.getX()"));
         assert!(client.contains("RenderGuiEvent.Post"));
         assert!(ray.contains("CombatDamage.dealTrueDamage"));
+        assert!(ray.contains("player.getServer().getPlayerList().getPlayers()"));
+        assert!(ray.contains("for (net.minecraft.server.level.ServerPlayer target"));
+        assert!(ray.contains("target.getBoundingBox()"));
+        assert!(ray.contains("target.getMaxHealth() * rule.multiplier()"));
     }
 
     #[test]
