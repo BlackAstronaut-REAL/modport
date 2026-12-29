@@ -565,6 +565,9 @@ pub struct NativeArmorSetAuraRule {
     /// Effects which disable this aura according to the source armor-active gate.
     #[serde(default)]
     pub blocked_effect_registry_names: Vec<String>,
+    /// Optional boolean on the equipped helmet that must be absent or true for the aura to run.
+    #[serde(default)]
+    pub required_helmet_boolean_tag: Option<String>,
     /// A bundle of particles emitted together for one eligible target at this chance.
     #[serde(default)]
     pub particle_chance_denominator: u32,
