@@ -220,7 +220,7 @@ The older `rust/docs/LIS_WEAPON_PARITY.md` inventory names the following source-
 
 - [~] **Vampyreon (normal)** requires the complete four-piece set. Every 10 server ticks, it targets only other players inside a 4×4×4 box, deals max-health-scaled damage with divisor 20, and heals 2% of the wearer's max health per eligible target up to 10% per cycle. The inherited armor-active gate suppresses the aura while Nullified is active; the equipped helmet's `setBonus` boolean also suppresses it when present and false, while an absent tag leaves it enabled.
 - [~] **Vampyreon Prime** is a separate source profile. Every 10 server ticks it targets living entities inside a 25×15×25 box, excluding the wearer and EntityImmaterial. Above half health it uses divisor 8, heals 2% per target up to 25%; at/below half it uses divisor 4, heals 5% per target up to 50%. Each eligible target has an independent 50% chance to emit both CLAW_MARKS and BLOOD_DROP, two particles each, 2×1×2 spread, at half target height with ignore-range.
-- [ ] Generated-world verification: confirm both full-set gates, exact 10-tick cadence, normal player-only targeting, Prime EntityImmaterial exclusion, damage divisors, healing rates/caps, Nullified suppression, and Prime particle timing/visibility in single-player and multiplayer.
+- [ ] Generated-world verification: confirm both full-set gates, exact 10-tick cadence, normal player-only targeting, Prime EntityImmaterial exclusion, damage divisors, healing rates/caps, Nullified and helmet `setBonus` suppression, and Prime particle timing/visibility in single-player and multiplayer.
 
 ## 9. Dedicated multiplayer weapons — Life Vessel and Puppet Master
 
