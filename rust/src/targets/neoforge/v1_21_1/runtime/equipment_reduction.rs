@@ -298,9 +298,12 @@ public final class EquipmentDamageReduction {{
             var type = BuiltInRegistries.PARTICLE_TYPE.get(particle.particle());
             if (!(type instanceof SimpleParticleType simple)) continue;
             double y = target.getY() + target.getBbHeight() * particle.targetHeightOffsetFraction();
+            double x = target.getX();
+            double z = target.getZ();
             for (ServerPlayer recipient : level.players()) {{
+                if (recipient.distanceToSqr(x, y, z) > 8100.0D) continue;
                 level.sendParticles(recipient, simple, particle.ignoreRange(),
-                    target.getX(), y, target.getZ(), particle.count(),
+                    x, y, z, particle.count(),
                     particle.spreadX(), particle.spreadY(), particle.spreadZ(), 0.0D);
             }}
         }}
