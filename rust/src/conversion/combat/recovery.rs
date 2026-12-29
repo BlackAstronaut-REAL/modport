@@ -5460,7 +5460,117 @@ fn aura_damage_divisors(expression: &str) -> Option<(u32, Option<u32>)> {
     (value > 0).then_some((value, None))
 }
 
-fn recover_armor_set_aura(source: &str, registry_names: &[String]) -> Option<NativeArmorSetAuraRule> {
+fn source_armor_aura_excluded_entity_classes(body: &str) -> Vec<String> {
+    let loops = Regex::new(r"(?is)\bfor\s*\(\s*[A-Za-z_$][A-Za-z0-9_$.<>]*\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*:").unwrap();
+    let mut excluded = BTreeSet::new();
+    for capture in loops.captures_iter(body) {
+        let Some(variable) = capture.get(1).map(|value| value.as_str()) else { continue; };
+        let pattern = Regex::new(&format!(
+            r"(?is)!\s*\(?\s*{}\s+instanceof\s+([A-Za-z_$][A-Za-z0-9_$.]*)",
+            regex::escape(variable)
+        )).unwrap();
+        for matched in pattern.captures_iter(body) {
+            if let Some(class_name) = matched.get(1).map(|value| value.as_str()) {
+                excluded.insert(class_name.rsplit(['.', '/', '$']).next().unwrap_or(class_name).to_owned());
+            }
+        }
+    }
+    excluded.into_iter().collect()
+}
+
+fn source_armor_aura_particle_effects(body: &str) -> (u32, Vec<NativeArmorSetAuraParticleEffect>) {
+    let configs = Regex::new(
+        r"(?is)\bCustomParticleConfig\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*new\s+CustomParticleConfig\s*\(\s*\)\s*;"
+    ).unwrap();
+    let numbers = Regex::new(r"(?is)-?(?:\d+(?:\.\d*)?|\.\d+)").unwrap();
+    let mut particles = Vec::new();
+    for capture in configs.captures_iter(body) {
+        let Some(variable) = capture.get(1).map(|value| value.as_str()) else { continue; };
+        let initializer = Regex::new(&format!(
+            r"(?is)\b{}\s*\.\s*createInstance\s*\(\s*\)([^;]*);",
+            regex::escape(variable)
+        )).unwrap();
+        let Some(instance) = initializer.captures(body) else { continue; };
+        let chain = instance.get(1).map(|value| value.as_str()).unwrap_or("");
+        let Some(particle_name) = Regex::new(
+            r"(?is)\.\s*setParticle\s*\(\s*ParticleInit\s*\.\s*([A-Z][A-Z0-9_]*)\s*\)"
+        ).ok().and_then(|pattern| pattern.captures(chain))
+            .and_then(|matched| matched.get(1))
+            .map(|value| value.as_str().to_ascii_lowercase()) else { continue; };
+
+        let mut spread = [0.0_f64; 3];
+        if let Some(call) = Regex::new(r"(?is)\.\s*setSpread\s*\(").unwrap().find(chain) {
+            if let Some(open) = call.end().checked_sub(1) {
+                if let Ok((arguments, _)) = crate::source::java::extract_balanced(chain, open, '(', ')') {
+                    for (index, value) in numbers.find_iter(&arguments).take(3).enumerate() {
+                        spread[index] = value.as_str().parse::<f64>().unwrap_or(0.0);
+                    }
+                }
+            }
+        }
+        let count = Regex::new(r"(?is)\.\s*setCount\s*\(\s*(\d+)\s*\)").unwrap()
+            .captures(chain).and_then(|matched| matched.get(1))
+            .and_then(|value| value.as_str().parse::<u32>().ok()).unwrap_or(1).max(1);
+        let ignore_range = Regex::new(r"(?is)\.\s*setIgnoreRange\s*\(\s*true\s*\)").unwrap().is_match(chain);
+
+        let mut target_height_offset_fraction = 0.0_f64;
+        let spawns = Regex::new(r"(?is)\bIParticleSpawner\s*\.\s*spawnParticle\s*\(").unwrap();
+        for spawn in spawns.find_iter(body) {
+            let Some(open) = spawn.end().checked_sub(1) else { continue; };
+            let Ok((arguments, _)) = crate::source::java::extract_balanced(body, open, '(', ')') else { continue; };
+            let arguments = crate::source::java::split_top_level(&arguments, ',');
+            if arguments.get(1).is_none_or(|value| value.trim() != variable) { continue; }
+            if let Some(y_expression) = arguments.get(3) {
+                if let Some(denominator) = Regex::new(
+                    r"(?is)(?:field_70131_O|getBbHeight|\.height)\s*/\s*(?:\(float\)\s*)?(\d+(?:\.\d+)?)"
+                ).unwrap().captures(y_expression).and_then(|matched| matched.get(1))
+                    .and_then(|value| value.as_str().parse::<f64>().ok()).filter(|value| *value > 0.0)
+                {
+                    target_height_offset_fraction = 1.0 / denominator;
+                }
+            }
+            break;
+        }
+        particles.push(NativeArmorSetAuraParticleEffect {
+            registry_name: particle_name, count,
+            spread_x: spread[0], spread_y: spread[1], spread_z: spread[2],
+            target_height_offset_fraction, ignore_range,
+        });
+    }
+    let chance_denominator = if particles.is_empty() { 0 }
+    else if Regex::new(r"(?is)\.\s*nextBoolean\s*\(\s*\)").unwrap().is_match(body) { 2 }
+    else {
+        Regex::new(r"(?is)\.\s*nextInt\s*\(\s*(\d+)\s*\)\s*==\s*\d+").unwrap()
+            .captures(body).and_then(|matched| matched.get(1))
+            .and_then(|value| value.as_str().parse::<u32>().ok()).filter(|value| *value > 0).unwrap_or(0)
+    };
+    (chance_denominator, particles)
+}
+
+fn source_armor_aura_blocked_effects(
+    source_texts: &[String], effect_fields: &BTreeMap<String, String>,
+) -> Vec<String> {
+    let check = Regex::new(
+        r"(?is)(?:func_70644_a|isPotionActive|hasEffect)\s*\(\s*(?:PotionInit\s*\.\s*)?([A-Z][A-Z0-9_]*)\s*\)"
+    ).unwrap();
+    let false_return = Regex::new(r"(?is)\breturn\s+false\s*;").unwrap();
+    let mut blocked = BTreeSet::new();
+    for source in source_texts {
+        if source.trim().is_empty() { continue; }
+        let stripped = crate::source::java::strip_java_comments(source);
+        for (name, body) in source_method_bodies(&stripped) {
+            if name != "isArmorActive" || !false_return.is_match(&body) { continue; }
+            for capture in check.captures_iter(&body) {
+                if let Some(field) = capture.get(1).map(|value| value.as_str()) {
+                    if let Some(id) = effect_fields.get(field) { blocked.insert(id.clone()); }
+                }
+            }
+        }
+    }
+    blocked.into_iter().collect()
+}
+
+fn recover_armor_set_aura(source: &str, registry_names: &[String], blocked_effect_registry_names: &[String]) -> Option<NativeArmorSetAuraRule> {
     let source = crate::source::java::strip_java_comments(source);
     let interval = Regex::new(r"(?is)(?:field_70173_aa|ticksExisted|tickCount)\s*%\s*(\d+)\s*==\s*0").ok()?;
     let radius = Regex::new(
@@ -5512,6 +5622,8 @@ fn recover_armor_set_aura(source: &str, registry_names: &[String]) -> Option<Nat
             .filter(|v| !v.is_empty()).collect::<Vec<_>>();
         ids.sort(); ids.dedup();
         if ids.len() != 4 { continue; }
+        let excluded_entity_classes = source_armor_aura_excluded_entity_classes(&body);
+        let (particle_chance_denominator, particles) = source_armor_aura_particle_effects(&body);
         return Some(NativeArmorSetAuraRule {
             registry_names: ids,
             interval_ticks: ticks,
@@ -5524,6 +5636,10 @@ fn recover_armor_set_aura(source: &str, registry_names: &[String]) -> Option<Nat
             heal_per_target_below_fraction: heal_low,
             heal_cap_above_fraction: cap_high,
             heal_cap_below_fraction: cap_low,
+            excluded_entity_classes,
+            blocked_effect_registry_names: blocked_effect_registry_names.to_vec(),
+            particle_chance_denominator,
+            particles,
         });
     }
     None
@@ -5532,12 +5648,25 @@ fn recover_armor_set_aura(source: &str, registry_names: &[String]) -> Option<Nat
 /// Recover full-set aura handlers from armor piece source; runtime set identity is
 /// determined by all four registered item IDs, not by the original class name.
 pub fn discover_armor_set_auras(inputs: &[NativeArmorSetAuraInput]) -> Vec<NativeArmorSetAuraRule> {
+    discover_armor_set_auras_with_effect_fields(inputs, &BTreeMap::new())
+}
+
+pub fn discover_armor_set_auras_with_effect_fields(
+    inputs: &[NativeArmorSetAuraInput],
+    effect_fields: &BTreeMap<String, String>,
+) -> Vec<NativeArmorSetAuraRule> {
     let mut output = Vec::new();
     for input in inputs {
+        let blocked_effect_registry_names =
+            source_armor_aura_blocked_effects(&input.source_texts, effect_fields);
         let mut seen = BTreeSet::new();
         for source in &input.source_texts {
             if source.trim().is_empty() || !seen.insert(source) { continue; }
-            if let Some(rule) = recover_armor_set_aura(source,&input.registry_names) {
+            if let Some(rule) = recover_armor_set_aura(
+                source,
+                &input.registry_names,
+                &blocked_effect_registry_names,
+            ) {
                 output.push(rule);
                 break;
             }
