@@ -255,6 +255,15 @@ if native_combat.is_none() && !hyper_knuckle_execute_items.is_empty() {
         ..Default::default()
     });
 }
+let armor_auras = crate::conversion::combat::recovery::discover_armor_set_auras_with_effect_fields(
+    &armor_aura_inputs, &projectile_effect_registry_names
+);
+if native_combat.is_none() && !armor_auras.is_empty() {
+    native_combat = Some(crate::conversion::combat::plan::NativeCombatPlan {
+        source_class: "ArmorAuraAdapter".to_owned(),
+        ..Default::default()
+    });
+}
 if let Some(combat) = native_combat.as_mut() {
     combat.melee_potion_effect_items = melee_potion_effect_items;
     combat.projectile_ward_hit_reactions = projectile_ward_hit_reactions;
@@ -496,9 +505,6 @@ if !pickle_man_buff_items.is_empty() {
     }
     combat.equipment_reduction = crate::conversion::combat::recovery::merge_bound_target_damage_restrictions(
         combat.equipment_reduction.take(), bound_target_restrictions
-    );
-    let armor_auras = crate::conversion::combat::recovery::discover_armor_set_auras_with_effect_fields(
-        &armor_aura_inputs, &projectile_effect_registry_names
     );
     if !armor_auras.is_empty() {
         warnings.push(format!(
