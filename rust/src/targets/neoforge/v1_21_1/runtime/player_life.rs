@@ -525,36 +525,44 @@ fn write_life_vessel_item_override(
                 let end = source[start..].find('\n').map(|offset| start + offset).unwrap_or(source.len());
                 let line = &source[start..end];
                 registry_keys.iter().any(|key| {
-                    line.contains(&format!("register(\"{key}\""))
-                        || line.contains(&format!("registerSimpleItem(\"{key}\""))
+                    line.contains(&format!("registerSimpleItem(\"{key}\""))
+                        || line.contains(&format!("register(\"{key}\""))
                 }).then(|| (start, end, line.to_owned()))
             })
     };
+
     let (line_start, _, initial_line) = find_registration_line(&registry_source)
         .context("Life Vessel was discovered but its ModItems registration was not emitted")?;
-    let item_class = "LifeVesselItem";
-    let qualified_class = format!("{package}.item.{item_class}");
     let matched_registry_key = registry_keys.iter().copied().find(|key| {
-        initial_line.contains(&format!("ITEMS.registerSimpleItem(\"{key}\", "))
-            || initial_line.contains(&format!("ITEMS.register(\"{key}\", "))
-    }).context("Life Vessel registration line did not contain a supported DeferredRegister call")?;
+        initial_line.contains(&format!("registerSimpleItem(\"{key}\""))
+            || initial_line.contains(&format!("register(\"{key}\""))
+    }).context("Life Vessel registration did not contain its registry name")?;
 
-    // The generated registration often spans multiple lines: the DeferredItem<T> declaration is
-    // above the ITEMS.register(...) factory. Find the closest preceding field type, not just this
-    // factory line, and update T because DeferredItem is invariant.
-    let registration_offset = line_start + initial_line.find("ITEMS.register")
-        .context("Life Vessel registration does not call DeferredRegister.Items")?;
-    let deferred_type_open = registry_source[..registration_offset].rfind("DeferredItem<")
+    // DeferredItem<T> is invariant. The field declaration may be on the line immediately above
+    // the factory, so locate the nearest DeferredItem type preceding this exact registration.
+    let call_offset = line_start + initial_line
+        .find("ITEMS.register")
+        .context("Life Vessel registration does not use DeferredRegister.Items")?;
+    let deferred_type_open = registry_source[..call_offset]
+        .rfind("DeferredItem<")
         .context("Life Vessel field declaration has no DeferredItem type")?;
     let deferred_type_start = deferred_type_open + "DeferredItem<".len();
     let deferred_type_end = registry_source[deferred_type_start..]
         .find('>')
         .map(|offset| deferred_type_start + offset)
         .context("Life Vessel DeferredItem field type is not closed")?;
+    let item_class = "LifeVesselItem";
+    let qualified_class = format!("{package}.item.{item_class}");
     registry_source.replace_range(deferred_type_start..deferred_type_end, &qualified_class);
 
+    // Re-find the factory because changing its field declaration may shift the byte offsets.
     let (line_start, line_end, line) = find_registration_line(&registry_source)
         .context("Life Vessel registration disappeared while updating its field type")?;
+    let simple_prefix = format!("ITEMS.registerSimpleItem(\"{matched_registry_key}\", ");
+    let register_prefix = format!("ITEMS.register(\"{matched_registry_key}\", ");
+    let parent_class: String;
+    let replacement: String;
+
     if let Some(prefix_index) = line.find(&simple_prefix) {
         let properties_start = prefix_index + simple_prefix.len();
         let properties = line[properties_start..]
