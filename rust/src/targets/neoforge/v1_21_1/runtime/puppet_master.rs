@@ -272,9 +272,12 @@ public final class PuppetMasterEvents {{
         if (target == null || target == controller) return;
         UUID previousTarget = TARGETS_BY_CONTROLLER.get(controller.getUUID());
         if (target.getUUID().equals(previousTarget)) return;
-        if (previousTarget != null) endPair(controller.getUUID());
-        UUID previousController = CONTROLLERS_BY_TARGET.get(target.getUUID());
-        if (previousController != null) endPair(previousController);
+
+        // Each local client has one control state (NONE, CONTROLLED, or CONTROLLING).
+        // End both players' existing relationships before creating a new pair so a target
+        // cannot remain controller of somebody else while being controlled itself.
+        endPair(controller.getUUID());
+        endPair(target.getUUID());
 
         TARGETS_BY_CONTROLLER.put(controller.getUUID(), target.getUUID());
         CONTROLLERS_BY_TARGET.put(target.getUUID(), controller.getUUID());
@@ -532,6 +535,8 @@ mod tests {
         assert!(server.contains("Float.isFinite(payload.forward())"));
         assert!(server.contains("!controlled.isAlive()"));
         assert!(server.contains("CONTROLLERS_BY_TARGET.remove(id)"));
+        assert!(server.contains("endPair(controller.getUUID())"));
+        assert!(server.contains("endPair(target.getUUID())"));
         assert!(server.contains("ParticleTypes.WITCH"));
         assert!(client.contains("ClientTickEvent.Post"));
         assert!(client.contains("MovementInputUpdateEvent"));
