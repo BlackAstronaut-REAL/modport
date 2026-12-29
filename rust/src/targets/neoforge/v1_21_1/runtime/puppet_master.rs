@@ -546,12 +546,62 @@ public final class PuppetMasterClient {{
 "#, package=package)
 }
 
+fn enforce_puppet_master_single_stack(
+    output_root: &Path,
+    package: &str,
+    registry_name: &str,
+) -> anyhow::Result<String> {
+    let package_path = package.replace('.', "/");
+    let item_id = registry_name.rsplit(':').next().unwrap_or(registry_name);
+    let registry_file = output_root.join("src/main/java")
+        .join(&package_path).join("registry/ModItems.java");
+    let mut source = fs::read_to_string(&registry_file)
+        .with_context(|| format!("reading {}", registry_file.display()))?;
+
+    let find_registration_line = |source: &str| -> Option<(usize, usize, String)> {
+        source.match_indices('\n')
+            .map(|(index, _)| index + 1)
+            .chain(std::iter::once(0))
+            .filter(|start| *start < source.len())
+            .find_map(|start| {
+                let end = source[start..].find('\n')
+                    .map(|offset| start + offset).unwrap_or(source.len());
+                let line = &source[start..end];
+                (line.contains(&format!("registerSimpleItem(\"{item_id}\""))
+                    || line.contains(&format!("register(\"{item_id}\"")))
+                    .then(|| (start, end, line.to_owned()))
+            })
+    };
+
+    let (line_start, line_end, line) = find_registration_line(&source)
+        .context("Puppet Master was discovered but its ModItems registration was not emitted")?;
+    let properties_marker = "new Item.Properties()";
+    let properties_start = line.find(properties_marker)
+        .context("Puppet Master registration has no inline Item.Properties factory")?;
+    let properties_end = properties_start + properties_marker.len();
+
+    let replacement = if let Some(stack_offset) = line[properties_end..].find(".stacksTo(") {
+        let value_start = properties_end + stack_offset + ".stacksTo(".len();
+        let value_end = line[value_start..].find(')')
+            .map(|offset| value_start + offset)
+            .context("Puppet Master stack-size property is not closed")?;
+        format!("{}1{}", &line[..value_start], &line[value_end..])
+    } else {
+        format!("{}.stacksTo(1){}", &line[..properties_end], &line[properties_end..])
+    };
+
+    source.replace_range(line_start..line_end, &replacement);
+    fs::write(&registry_file, source)?;
+    Ok(format!("src/main/java/{package_path}/registry/ModItems.java"))
+}
+
 pub fn write_puppet_master_runtime_java(
     output_root: &Path,
     package: &str,
     mod_id: &str,
     item_id: &str,
 ) -> anyhow::Result<Vec<String>> {
+    let registry_path = enforce_puppet_master_single_stack(output_root, package, item_id)?;
     let root = output_root.join("src/main/java").join(package.replace('.', "/"));
     let combat_root = root.join("combat");
     let client_root = root.join("client");
@@ -564,12 +614,37 @@ pub fn write_puppet_master_runtime_java(
     Ok(vec![
         format!("src/main/java/{}/combat/PuppetMasterEvents.java", package.replace('.', "/")),
         format!("src/main/java/{}/client/PuppetMasterClient.java", package.replace('.', "/")),
+        registry_path,
     ])
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn enforces_single_stack_limit_in_puppet_master_registration() {
+        let temp = tempfile::tempdir().unwrap();
+        let registry_dir = temp.path().join("src/main/java/com/example/registry");
+        std::fs::create_dir_all(&registry_dir).unwrap();
+        std::fs::write(
+            registry_dir.join("ModItems.java"),
+            r#"package com.example.registry;
+public final class ModItems {
+    public static final DeferredItem<Item> PUPPET_MASTER =
+        ITEMS.registerSimpleItem("puppet_master", new Item.Properties().stacksTo(64));
+}
+"#,
+        ).unwrap();
+
+        let generated = write_puppet_master_runtime_java(
+            temp.path(), "com.example", "example", "lostinfinity:puppet_master"
+        ).unwrap();
+        assert!(generated.iter().any(|path| path.ends_with("registry/ModItems.java")));
+        let registry = std::fs::read_to_string(registry_dir.join("ModItems.java")).unwrap();
+        assert!(registry.contains("new Item.Properties().stacksTo(1)"));
+        assert!(!registry.contains(".stacksTo(64)"));
+    }
 
     #[test]
     fn emits_server_authoritative_controller_and_target_input_payloads() {
