@@ -559,6 +559,28 @@ pub struct NativeArmorSetAuraRule {
     pub heal_per_target_below_fraction: Option<f32>,
     pub heal_cap_above_fraction: f32,
     pub heal_cap_below_fraction: Option<f32>,
+    /// Legacy instanceof exclusions applied to each candidate before it is drained.
+    #[serde(default)]
+    pub excluded_entity_classes: Vec<String>,
+    /// Effects which disable this aura according to the source armor-active gate.
+    #[serde(default)]
+    pub blocked_effect_registry_names: Vec<String>,
+    /// A bundle of particles emitted together for one eligible target at this chance.
+    #[serde(default)]
+    pub particle_chance_denominator: u32,
+    #[serde(default)]
+    pub particles: Vec<NativeArmorSetAuraParticleEffect>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct NativeArmorSetAuraParticleEffect {
+    pub registry_name: String,
+    pub count: u32,
+    pub spread_x: f64,
+    pub spread_y: f64,
+    pub spread_z: f64,
+    pub target_height_offset_fraction: f64,
+    pub ignore_range: bool,
 }
 
 #[derive(Debug, Clone)]
