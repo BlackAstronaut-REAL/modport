@@ -189,3 +189,7 @@ pub mod model_motion;
 
 /// NeoForge entity render-layer helper for textures with partial alpha.
 pub mod translucent_mobs;
+
+
+/// Optional JEI and EMI recipe-viewer plugin generation and acquisition catalog.
+pub mod recipe_viewers;

@@ -1,0 +1,1261 @@
+//! Optional JEI and EMI recipe-viewer plugins for generated NeoForge projects.
+//!
+//! The integration is generated for every port, but both viewer APIs remain compile-only
+//! and the plugin entrypoints are isolated in their own client compatibility packages.
+//! Vanilla datapack recipes continue to be handled by the viewers' built-in integrations.
+
+use anyhow::Result;
+use regex::Regex;
+use serde::Serialize;
+use serde_json::{json, Value};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::Path,
+};
+use walkdir::WalkDir;
+
+use crate::{
+    conversion::recipes::machine_recipes::NativeMachineRecipePlan,
+    discovery::mod_graph::EntityMetadata,
+};
+
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct NativeRecipeViewerReport {
+    pub jei_categories: usize,
+    pub emi_categories: usize,
+    pub machine_categories: usize,
+    pub machine_recipes_registered: usize,
+    pub unsupported_machine_recipes: usize,
+    pub mob_drop_entries: usize,
+    pub block_drop_entries: usize,
+    pub other_loot_entries: usize,
+    pub acquisition_catalog: String,
+}
+
+pub struct RecipeViewerWriteResult {
+    pub report: NativeRecipeViewerReport,
+    pub generated_java_files: Vec<String>,
+    pub generated_resource_files: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct AcquisitionEntry {
+    id: String,
+    kind: String,
+    source_id: String,
+    source_label: String,
+    source_item_id: String,
+    required_item_id: String,
+    chance_description: String,
+    item_id: String,
+    min_count: u32,
+    max_count: u32,
+    quantity_variable: bool,
+}
+
+#[derive(Debug, Clone)]
+struct MachineDefinition {
+    id: String,
+    title: String,
+    icon_item: String,
+    block_items: Vec<String>,
+}
+
+fn qualified_id(value: &str, mod_id: &str) -> String {
+    let value = value.trim();
+    if value.contains(':') {
+        value.to_owned()
+    } else {
+        format!("{mod_id}:{value}")
+    }
+}
+
+fn safe_path(value: &str) -> String {
+    let mut output = String::new();
+    for character in value.chars() {
+        if character.is_ascii_alphanumeric() || matches!(character, '_' | '-' | '/' | '.') {
+            output.push(character.to_ascii_lowercase());
+        } else if !output.is_empty() && !output.ends_with('_') {
+            output.push('_');
+        }
+    }
+    let output = output.trim_matches(|character| matches!(character, '_' | '/' | '.'));
+    if output.is_empty() { "unknown".to_owned() } else { output.to_owned() }
+}
+
+fn java_quote(value: &str) -> String {
+    let mut output = String::from("\"");
+    for character in value.chars() {
+        match character {
+            '\\' => output.push_str("\\\\"),
+            '"' => output.push_str("\\\""),
+            '\n' => output.push_str("\\n"),
+            '\r' => output.push_str("\\r"),
+            '\t' => output.push_str("\\t"),
+            character if character.is_control() => output.push(' '),
+            character => output.push(character),
+        }
+    }
+    output.push('"');
+    output
+}
+
+fn title_case(value: &str) -> String {
+    value
+        .split(|character: char| character == '_' || character == '-' || character == '/')
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            let mut characters = part.chars();
+            match characters.next() {
+                Some(first) => first.to_ascii_uppercase().to_string() + characters.as_str(),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn item_count_range(entry: &Value) -> (u32, u32) {
+    let mut minimum = entry.get("count").and_then(Value::as_u64).map(|v| v as u32);
+    let mut maximum = minimum;
+    if let Some(functions) = entry.get("functions").and_then(Value::as_array) {
+        for function in functions {
+            let name = function.get("function").and_then(Value::as_str).unwrap_or_default();
+            if !name.ends_with("set_count") {
+                continue;
+            }
+            if let Some(count) = function.get("count") {
+                match count {
+                    Value::Number(number) => {
+                        if let Some(value) = number.as_u64() {
+                            minimum = Some(value as u32);
+                            maximum = Some(value as u32);
+                        }
+                    }
+                    Value::Object(object) => {
+                        let min = object.get("min").and_then(Value::as_u64).map(|v| v as u32);
+                        let max = object.get("max").and_then(Value::as_u64).map(|v| v as u32);
+                        if min.is_some() || max.is_some() {
+                            minimum = min.or(max).or(minimum);
+                            maximum = max.or(min).or(maximum);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    let minimum = minimum.unwrap_or(1);
+    let maximum = maximum.unwrap_or(minimum).max(minimum);
+    (minimum, maximum)
+}
+
+fn merge_acquisition(
+    entries: &mut BTreeMap<(String, String, String, String), AcquisitionEntry>,
+    entry: AcquisitionEntry,
+) {
+    let key = (entry.kind.clone(), entry.source_id.clone(), entry.required_item_id.clone(), entry.item_id.clone());
+    entries
+        .entry(key)
+        .and_modify(|existing| {
+            existing.min_count = existing.min_count.min(entry.min_count);
+            existing.max_count = existing.max_count.max(entry.max_count);
+            existing.quantity_variable |= entry.quantity_variable
+                || existing.min_count != existing.max_count;
+        })
+        .or_insert(entry);
+}
+
+fn visit_loot_entry(
+    entry: &Value,
+    namespace: &str,
+    kind: &str,
+    source_id: &str,
+    source_label: &str,
+    source_item_id: &str,
+    entries: &mut BTreeMap<(String, String, String, String), AcquisitionEntry>,
+) {
+    let entry_type = entry.get("type").and_then(Value::as_str).unwrap_or_default();
+    if entry_type.ends_with(":item") || entry_type == "item" {
+        if let Some(item_name) = entry.get("name").and_then(Value::as_str) {
+            let item_id = qualified_id(item_name, namespace);
+            let (min_count, max_count) = item_count_range(entry);
+            let id = safe_path(&format!("{kind}/{source_id}/{item_id}"));
+            merge_acquisition(entries, AcquisitionEntry {
+                id,
+                kind: kind.to_owned(),
+                source_id: source_id.to_owned(),
+                source_label: source_label.to_owned(),
+                source_item_id: source_item_id.to_owned(),
+                required_item_id: String::new(),
+                chance_description: String::new(),
+                item_id,
+                min_count,
+                max_count,
+                quantity_variable: true,
+            });
+        }
+    }
+
+    for key in ["children", "entries"] {
+        if let Some(children) = entry.get(key).and_then(Value::as_array) {
+            for child in children {
+                visit_loot_entry(
+                    child, namespace, kind, source_id, source_label, source_item_id, entries,
+                );
+            }
+        }
+    }
+}
+
+fn source_item_for_loot_group(group: &str, source_id: &str) -> (String, String) {
+    match group {
+        "entities" => (
+            format!("{source_id}_spawn_egg"),
+            format!("Mob drops · {}", title_case(source_id.rsplit(':').next().unwrap_or(source_id))),
+        ),
+        "blocks" => (
+            source_id.to_owned(),
+            format!("Block drops · {}", title_case(source_id.rsplit(':').next().unwrap_or(source_id))),
+        ),
+        "fishing" => ("minecraft:fishing_rod".to_owned(), "Fishing loot".to_owned()),
+        "archaeology" => ("minecraft:brush".to_owned(), "Archaeology loot".to_owned()),
+        "chests" => ("minecraft:chest".to_owned(), "Chest loot".to_owned()),
+        "gameplay" => ("minecraft:chest".to_owned(), "Gameplay loot".to_owned()),
+        _ => ("minecraft:chest".to_owned(), "Other loot".to_owned()),
+    }
+}
+
+fn scan_loot_tables(
+    resources_root: &Path,
+    entity_names: &BTreeMap<String, String>,
+    entries: &mut BTreeMap<(String, String, String, String), AcquisitionEntry>,
+) -> Result<()> {
+    let data_root = resources_root.join("data");
+    if !data_root.exists() {
+        return Ok(());
+    }
+
+    for file in WalkDir::new(&data_root).follow_links(false).into_iter().filter_map(|entry| entry.ok()) {
+        if !file.file_type().is_file()
+            || file.path().extension().and_then(|extension| extension.to_str()) != Some("json")
+        {
+            continue;
+        }
+        let relative = match file.path().strip_prefix(&data_root) {
+            Ok(relative) => relative,
+            Err(_) => continue,
+        };
+        let parts = relative
+            .components()
+            .filter_map(|component| component.as_os_str().to_str().map(str::to_owned))
+            .collect::<Vec<_>>();
+        if parts.len() < 4 || !matches!(parts[1].as_str(), "loot_table" | "loot_tables") {
+            continue;
+        }
+
+        let namespace = parts[0].clone();
+        let group = parts[2].as_str();
+        let Some(kind) = (match group {
+            "entities" => Some("mob_drop"),
+            "blocks" => Some("block_drop"),
+            "chests" | "fishing" | "archaeology" | "gameplay" => Some("other_loot"),
+            _ => None,
+        }) else {
+            continue;
+        };
+
+        let mut table_parts = parts[3..].to_vec();
+        if let Some(last) = table_parts.last_mut() {
+            *last = last.trim_end_matches(".json").to_owned();
+        }
+        let table_name = table_parts.join("/");
+        if table_name.is_empty() {
+            continue;
+        }
+        let source_id = format!("{namespace}:{table_name}");
+        let (source_item_id, fallback_label) = source_item_for_loot_group(group, &source_id);
+        let source_label = if group == "entities" {
+            entity_names.get(&source_id).map(|name| format!("Mob drops · {name}"))
+                .unwrap_or(fallback_label)
+        } else if group == "blocks" {
+            fallback_label
+        } else {
+            format!("{fallback_label} · {}", title_case(&table_name))
+        };
+
+        let Ok(bytes) = fs::read(file.path()) else { continue };
+        let Ok(table) = serde_json::from_slice::<Value>(&bytes) else { continue };
+        let Some(pools) = table.get("pools").and_then(Value::as_array) else { continue };
+        for pool in pools {
+            if let Some(pool_entries) = pool.get("entries").and_then(Value::as_array) {
+                for entry in pool_entries {
+                    visit_loot_entry(
+                        entry, &namespace, kind, &source_id, &source_label, &source_item_id, entries,
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn scan_legacy_mob_drops(
+    output_root: &Path,
+    package: &str,
+    mod_id: &str,
+    entities: &[EntityMetadata],
+    entries: &mut BTreeMap<(String, String, String, String), AcquisitionEntry>,
+) -> Result<usize> {
+    let entity_dir = output_root.join("src/main/java").join(package.replace('.', "/")).join("entity");
+    let drop_pattern = Regex::new(
+        r#"LegacyDrops\.drop\(this,\s*"([^"]+)"\s*,\s*([^)]+)\)"#,
+    )?;
+    let mut recovered = 0usize;
+    for entity in entities {
+        let path = entity_dir.join(format!("Converted{}.java", entity.class_name));
+        let Ok(source) = fs::read_to_string(&path) else { continue };
+        let source_id = qualified_id(&entity.registry_name, mod_id);
+        let source_item_id = format!("{source_id}_spawn_egg");
+        for capture in drop_pattern.captures_iter(&source) {
+            let Some(item_name) = capture.get(1).map(|value| value.as_str()) else { continue };
+            let item_id = qualified_id(item_name, mod_id);
+            let count_expression = capture.get(2).map(|value| value.as_str().trim()).unwrap_or("1");
+            let fixed_count = count_expression.parse::<u32>().ok();
+            let count = fixed_count.unwrap_or(1);
+            let id = safe_path(&format!("legacy_mob/{source_id}/{item_id}"));
+            merge_acquisition(entries, AcquisitionEntry {
+                id,
+                kind: "mob_drop".to_owned(),
+                source_id: source_id.clone(),
+                source_label: if fixed_count.is_some() {
+                    format!("Mob drops · {}", entity.display_name)
+                } else {
+                    format!("Mob drops · {} (dynamic count)", entity.display_name)
+                },
+                source_item_id: source_item_id.clone(),
+                required_item_id: String::new(),
+                chance_description: String::new(),
+                item_id,
+                min_count: count,
+                max_count: count,
+                quantity_variable: fixed_count.is_none(),
+            });
+            recovered += 1;
+        }
+    }
+    Ok(recovered)
+}
+
+fn scan_legacy_chest_hooks(
+    output_root: &Path,
+    package: &str,
+    mod_id: &str,
+    entries: &mut BTreeMap<(String, String, String, String), AcquisitionEntry>,
+) -> Result<usize> {
+    let path = output_root
+        .join("src/main/java")
+        .join(package.replace('.', "/"))
+        .join("registry/LegacyChestHooks.java");
+    let Ok(source) = fs::read_to_string(path) else {
+        return Ok(0);
+    };
+    let pattern = Regex::new(
+        r#"add\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\);"#,
+    )?;
+    let mut rows = Vec::new();
+    let mut total_weights = BTreeMap::<String, u32>::new();
+    for capture in pattern.captures_iter(&source) {
+        let table = capture[1].to_owned();
+        let item = capture[2].to_owned();
+        let minimum = capture[3].parse::<u32>().unwrap_or(1).max(1);
+        let maximum = capture[4].parse::<u32>().unwrap_or(minimum).max(minimum);
+        let weight = capture[5].parse::<u32>().unwrap_or(1).max(1);
+        *total_weights.entry(table.clone()).or_insert(0) += weight;
+        rows.push((table, item, minimum, maximum, weight));
+    }
+
+    for (table, item, minimum, maximum, weight) in &rows {
+        let item_id = qualified_id(item, mod_id);
+        let table_name = table.rsplit('/').next().unwrap_or(table);
+        let total = total_weights.get(table).copied().unwrap_or(*weight);
+        merge_acquisition(entries, AcquisitionEntry {
+            id: safe_path(&format!("legacy_chest/{table}/{item_id}")),
+            kind: "other_loot".to_owned(),
+            source_id: table.to_owned(),
+            source_label: format!("Legacy chest loot · {}", title_case(table_name)),
+            source_item_id: "minecraft:chest".to_owned(),
+            required_item_id: String::new(),
+            chance_description: format!("Weighted custom pool: {weight} of {total}"),
+            item_id,
+            min_count: *minimum,
+            max_count: *maximum,
+            quantity_variable: minimum != maximum,
+        });
+    }
+
+    Ok(rows.len())
+}
+
+fn add_mining_bonus_drops(
+    mod_id: &str,
+    rules: &[crate::conversion::combat::plan::NativeMiningBonusDropRule],
+    entries: &mut BTreeMap<(String, String, String, String), AcquisitionEntry>,
+) {
+    for rule in rules {
+        let tool_id = qualified_id(&rule.tool_registry_name, mod_id);
+        let drop_id = qualified_id(&rule.drop_registry_name, mod_id);
+        let denominator = rule.chance_denominator.max(1);
+        let chance_description = if denominator == 1 {
+            "Chance: guaranteed".to_owned()
+        } else {
+            format!("Chance: 1 in {denominator}")
+        };
+        for block in &rule.block_registry_names {
+            let block_id = qualified_id(block, mod_id);
+            let source_name = title_case(block_id.rsplit(':').next().unwrap_or(&block_id));
+            let tool_name = title_case(tool_id.rsplit(':').next().unwrap_or(&tool_id));
+            merge_acquisition(entries, AcquisitionEntry {
+                id: safe_path(&format!("mining_bonus/{block_id}/{tool_id}/{drop_id}")),
+                kind: "block_drop".to_owned(),
+                source_id: block_id.clone(),
+                source_label: format!("Bonus mining drop · {source_name}"),
+                source_item_id: block_id,
+                required_item_id: tool_id.clone(),
+                chance_description: format!("{chance_description} with {tool_name}"),
+                item_id: drop_id.clone(),
+                min_count: rule.quantity.max(1),
+                max_count: rule.quantity.max(1),
+                quantity_variable: false,
+            });
+        }
+    }
+}
+
+fn machine_definitions(
+    mod_id: &str,
+    recipes: &[NativeMachineRecipePlan],
+) -> Vec<MachineDefinition> {
+    let mut definitions = BTreeMap::<String, MachineDefinition>::new();
+    for recipe in recipes.iter().filter(|recipe| recipe.runtime_supported) {
+        let id = safe_path(&recipe.machine_id);
+        let block_items = if recipe.associated_blocks.is_empty() {
+            vec![qualified_id(&recipe.machine_id, mod_id)]
+        } else {
+            recipe.associated_blocks.iter()
+                .map(|block| qualified_id(block, mod_id))
+                .collect()
+        };
+        let icon_item = block_items.first().cloned()
+            .unwrap_or_else(|| qualified_id(&recipe.machine_id, mod_id));
+        definitions.entry(id.clone()).or_insert_with(|| MachineDefinition {
+            id,
+            title: title_case(recipe.machine_id.rsplit(':').next().unwrap_or(&recipe.machine_id)),
+            icon_item,
+            block_items,
+        });
+    }
+    definitions.into_values().collect()
+}
+
+fn machine_definitions_java(definitions: &[MachineDefinition]) -> String {
+    definitions.iter().map(|definition| {
+        let block_items = definition.block_items.iter().map(|item| java_quote(item)).collect::<Vec<_>>().join(", ");
+        format!(
+            "new MachineDefinition({}, {}, {}, new String[]{{{}}})",
+            java_quote(&definition.id),
+            java_quote(&definition.title),
+            java_quote(&definition.icon_item),
+            block_items
+        )
+    }).collect::<Vec<_>>().join(",\n        ")
+}
+
+fn machine_recipes_java(mod_id: &str, recipes: &[NativeMachineRecipePlan]) -> String {
+    recipes.iter().filter(|recipe| recipe.runtime_supported).map(|recipe| {
+        let ingredients = recipe.ingredients.iter()
+            .map(|ingredient| ingredient.item.as_deref().map(|item| qualified_id(item, mod_id)).unwrap_or_default())
+            .map(|item| java_quote(&item))
+            .collect::<Vec<_>>().join(", ");
+        let counts = recipe.ingredients.iter()
+            .map(|ingredient| ingredient.count.to_string())
+            .collect::<Vec<_>>().join(", ");
+        let catalyst = recipe.catalyst_item.as_deref()
+            .map(|item| qualified_id(item, mod_id)).unwrap_or_default();
+        let fuel = recipe.fuel_item.as_deref()
+            .map(|item| qualified_id(item, mod_id)).unwrap_or_default();
+        format!(
+            "new MachineRecipe({}, {}, new String[]{{{}}}, new int[]{{{}}}, {}, {}, {}, {}, {}, {}, {})",
+            java_quote(&safe_path(&recipe.machine_id)),
+            java_quote(&safe_path(&recipe.recipe_id)),
+            ingredients,
+            counts,
+            java_quote(&catalyst),
+            java_quote(&fuel),
+            java_quote(&qualified_id(&recipe.result_item, mod_id)),
+            recipe.result_count,
+            java_quote(&recipe.matching_mode),
+            recipe.cook_ticks,
+            recipe.fuel_burn_ticks,
+        )
+    }).collect::<Vec<_>>().join(",\n        ")
+}
+
+fn acquisition_java(entries: &[AcquisitionEntry]) -> String {
+    entries.iter().map(|entry| format!(
+        "new ObtainingRecipe({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})",
+        java_quote(&entry.id),
+        java_quote(&entry.kind),
+        java_quote(&entry.source_id),
+        java_quote(&entry.source_label),
+        java_quote(&entry.source_item_id),
+        java_quote(&entry.required_item_id),
+        java_quote(&entry.chance_description),
+        java_quote(&entry.item_id),
+        entry.min_count,
+        entry.max_count,
+        entry.quantity_variable,
+    )).collect::<Vec<_>>().join(",\n        ")
+}
+
+fn generate_jei_plugin(
+    package: &str,
+    mod_id: &str,
+    definitions: &[MachineDefinition],
+    recipes: &[NativeMachineRecipePlan],
+    acquisitions: &[AcquisitionEntry],
+) -> String {
+    let template = r#"package @PACKAGE@.client.compat.jei;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import mezz.jei.api.IModPlugin;
+import mezz.jei.api.JeiPlugin;
+import mezz.jei.api.gui.builder.IRecipeLayoutBuilder;
+import mezz.jei.api.gui.drawable.IDrawable;
+import mezz.jei.api.helpers.IGuiHelper;
+import mezz.jei.api.recipe.IFocusGroup;
+import mezz.jei.api.recipe.RecipeIngredientRole;
+import mezz.jei.api.recipe.RecipeType;
+import mezz.jei.api.recipe.category.IRecipeCategory;
+import mezz.jei.api.registration.IRecipeCatalystRegistration;
+import mezz.jei.api.registration.IRecipeCategoryRegistration;
+import mezz.jei.api.registration.IRecipeRegistration;
+import net.minecraft.client.Minecraft;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+
+@JeiPlugin
+public final class ModportJeiPlugin implements IModPlugin {
+    private static final String MOD_ID = "@MOD_ID@";
+    private static final List<MachineDefinition> MACHINE_DEFINITIONS = List.of(
+        @MACHINE_DEFINITIONS@
+    );
+    private static final List<MachineRecipe> MACHINE_RECIPES = List.of(
+        @MACHINE_RECIPES@
+    );
+    private static final List<ObtainingRecipe> OBTAINING_RECIPES = List.of(
+        @OBTAINING_RECIPES@
+    );
+
+    private static final RecipeType<ObtainingRecipe> MOB_DROPS = RecipeType.create(MOD_ID, "obtaining/mob_drops", ObtainingRecipe.class);
+    private static final RecipeType<ObtainingRecipe> BLOCK_DROPS = RecipeType.create(MOD_ID, "obtaining/block_drops", ObtainingRecipe.class);
+    private static final RecipeType<ObtainingRecipe> OTHER_LOOT = RecipeType.create(MOD_ID, "obtaining/other_loot", ObtainingRecipe.class);
+
+    private final List<MachineCategory> machineCategories = new ArrayList<>();
+
+    @Override
+    public ResourceLocation getPluginUid() {
+        return ResourceLocation.fromNamespaceAndPath(MOD_ID, "recipe_viewer");
+    }
+
+    @Override
+    public void registerCategories(IRecipeCategoryRegistration registration) {
+        IGuiHelper gui = registration.getJeiHelpers().getGuiHelper();
+        machineCategories.clear();
+        for (MachineDefinition definition : MACHINE_DEFINITIONS) {
+            MachineCategory category = new MachineCategory(gui, definition);
+            machineCategories.add(category);
+            registration.addRecipeCategories(category);
+        }
+        if (hasKind("mob_drop")) registration.addRecipeCategories(new ObtainingCategory(gui, MOB_DROPS, "Mob Drops", Items.SPAWNER));
+        if (hasKind("block_drop")) registration.addRecipeCategories(new ObtainingCategory(gui, BLOCK_DROPS, "Block Drops", Items.STONE));
+        if (hasKind("other_loot")) registration.addRecipeCategories(new ObtainingCategory(gui, OTHER_LOOT, "Other Loot", Items.CHEST));
+    }
+
+    @Override
+    public void registerRecipes(IRecipeRegistration registration) {
+        for (MachineCategory category : machineCategories) {
+            registration.addRecipes(category.recipeType, MACHINE_RECIPES.stream()
+                .filter(recipe -> recipe.machineId.equals(category.definition.id)).toList());
+        }
+        if (hasKind("mob_drop")) registration.addRecipes(MOB_DROPS, OBTAINING_RECIPES.stream().filter(recipe -> recipe.kind.equals("mob_drop")).toList());
+        if (hasKind("block_drop")) registration.addRecipes(BLOCK_DROPS, OBTAINING_RECIPES.stream().filter(recipe -> recipe.kind.equals("block_drop")).toList());
+        if (hasKind("other_loot")) registration.addRecipes(OTHER_LOOT, OBTAINING_RECIPES.stream().filter(recipe -> recipe.kind.equals("other_loot")).toList());
+    }
+
+    @Override
+    public void registerRecipeCatalysts(IRecipeCatalystRegistration registration) {
+        for (MachineCategory category : machineCategories) {
+            for (String blockId : category.definition.blockItems) {
+                ItemStack block = stack(blockId, 1);
+                if (!block.isEmpty()) registration.addRecipeCatalysts(category.recipeType, block);
+            }
+        }
+    }
+
+    private static boolean hasKind(String kind) {
+        return OBTAINING_RECIPES.stream().anyMatch(recipe -> recipe.kind.equals(kind));
+    }
+
+    private static ItemStack stack(String id, int count) {
+        if (id == null || id.isBlank()) return ItemStack.EMPTY;
+        ResourceLocation location = ResourceLocation.tryParse(id);
+        if (location == null) return ItemStack.EMPTY;
+        Item item = BuiltInRegistries.ITEM.get(location);
+        if (item == Items.AIR) return ItemStack.EMPTY;
+        return new ItemStack(item, Math.max(1, count));
+    }
+
+    private static ItemStack sourceStack(ObtainingRecipe recipe) {
+        return stack(recipe.sourceItemId, 1);
+    }
+
+    private record MachineDefinition(String id, String title, String iconItem, String[] blockItems) {}
+    private record MachineRecipe(String machineId, String id, String[] ingredients, int[] counts,
+                                 String catalyst, String fuel, String result, int resultCount,
+                                 String matching, int cookTicks, int fuelTicks) {}
+    private record ObtainingRecipe(String id, String kind, String sourceId, String sourceLabel,
+                                   String sourceItemId, String requiredItemId, String chanceDescription,
+                                   String itemId, int minCount, int maxCount, boolean quantityVariable) {}
+
+    private static final class MachineCategory implements IRecipeCategory<MachineRecipe> {
+        private final MachineDefinition definition;
+        private final RecipeType<MachineRecipe> recipeType;
+        private final IDrawable background;
+
+        private MachineCategory(IGuiHelper gui, MachineDefinition definition) {
+            this.definition = definition;
+            this.recipeType = RecipeType.create(MOD_ID, "machine/" + definition.id, MachineRecipe.class);
+            this.background = gui.createBlankDrawable(184, 116);
+            this.gui = gui;
+        }
+
+        private final IGuiHelper gui;
+        @Override public RecipeType<MachineRecipe> getRecipeType() { return recipeType; }
+        @Override public Component getTitle() { return Component.literal(definition.title); }
+        @Override public IDrawable getBackground() { return background; }
+        @Override public IDrawable getIcon() {
+            ItemStack icon = stack(definition.iconItem, 1);
+            return gui.createDrawableItemStack(icon.isEmpty() ? new ItemStack(Items.CRAFTING_TABLE) : icon);
+        }
+
+        @Override
+        public void setRecipe(IRecipeLayoutBuilder builder, MachineRecipe recipe, IFocusGroup focuses) {
+            for (int index = 0; index < recipe.ingredients.length && index < 16; index++) {
+                String itemId = recipe.ingredients[index];
+                if (itemId == null || itemId.isBlank()) continue;
+                int count = index < recipe.counts.length ? recipe.counts[index] : 1;
+                ItemStack ingredient = stack(itemId, count);
+                if (!ingredient.isEmpty()) {
+                    builder.addSlot(RecipeIngredientRole.INPUT, 8 + (index % 4) * 22, 8 + (index / 4) * 22)
+                        .addItemStack(ingredient);
+                }
+            }
+            if (!recipe.catalyst.isBlank()) {
+                ItemStack catalyst = stack(recipe.catalyst, 1);
+                if (!catalyst.isEmpty()) builder.addSlot(RecipeIngredientRole.CATALYST, 104, 8).addItemStack(catalyst);
+            }
+            if (!recipe.fuel.isBlank()) {
+                ItemStack fuel = stack(recipe.fuel, 1);
+                if (!fuel.isEmpty()) builder.addSlot(RecipeIngredientRole.INPUT, 104, 38).addItemStack(fuel);
+            }
+            ItemStack output = stack(recipe.result, recipe.resultCount);
+            if (!output.isEmpty()) builder.addSlot(RecipeIngredientRole.OUTPUT, 156, 30).addItemStack(output);
+        }
+
+        @Override
+        public void draw(MachineRecipe recipe, mezz.jei.api.gui.ingredient.IRecipeSlotsView slots,
+                         net.minecraft.client.gui.GuiGraphics graphics, double mouseX, double mouseY) {
+            graphics.drawString(Minecraft.getInstance().font, Component.literal("Mode: " + recipe.matching), 8, 96, 0x404040, false);
+            if (recipe.cookTicks > 0) {
+                graphics.drawString(Minecraft.getInstance().font, Component.literal("Time: " + recipe.cookTicks + " ticks"), 8, 107, 0x404040, false);
+            }
+        }
+    }
+
+    private static final class ObtainingCategory implements IRecipeCategory<ObtainingRecipe> {
+        private final IGuiHelper gui;
+        private final RecipeType<ObtainingRecipe> recipeType;
+        private final String title;
+        private final Item iconItem;
+        private final IDrawable background;
+
+        private ObtainingCategory(IGuiHelper gui, RecipeType<ObtainingRecipe> recipeType, String title, Item iconItem) {
+            this.gui = gui;
+            this.recipeType = recipeType;
+            this.title = title;
+            this.iconItem = iconItem;
+            this.background = gui.createBlankDrawable(184, 84);
+        }
+
+        @Override public RecipeType<ObtainingRecipe> getRecipeType() { return recipeType; }
+        @Override public Component getTitle() { return Component.literal(title); }
+        @Override public IDrawable getBackground() { return background; }
+        @Override public IDrawable getIcon() { return gui.createDrawableItemStack(new ItemStack(iconItem)); }
+
+        @Override
+        public void setRecipe(IRecipeLayoutBuilder builder, ObtainingRecipe recipe, IFocusGroup focuses) {
+            ItemStack source = sourceStack(recipe);
+            ItemStack required = stack(recipe.requiredItemId, 1);
+            ItemStack output = stack(recipe.itemId, recipe.maxCount);
+            if (!required.isEmpty()) builder.addSlot(RecipeIngredientRole.INPUT, 42, 32).addItemStack(required);
+            if (!source.isEmpty()) builder.addSlot(RecipeIngredientRole.CATALYST, 8, 32).addItemStack(source);
+            if (!output.isEmpty()) builder.addSlot(RecipeIngredientRole.OUTPUT, 132, 32).addItemStack(output);
+        }
+
+        @Override
+        public void draw(ObtainingRecipe recipe, mezz.jei.api.gui.ingredient.IRecipeSlotsView slots,
+                         net.minecraft.client.gui.GuiGraphics graphics, double mouseX, double mouseY) {
+            graphics.drawString(Minecraft.getInstance().font, Component.literal(recipe.sourceLabel), 8, 7, 0x404040, false);
+            String count = recipe.quantityVariable
+                ? (recipe.minCount == recipe.maxCount
+                    ? "Quantity: roll-dependent"
+                    : "Quantity: " + recipe.minCount + "–" + recipe.maxCount + " per roll")
+                : (recipe.minCount == recipe.maxCount
+                    ? "Quantity: " + recipe.minCount
+                    : "Quantity: " + recipe.minCount + "–" + recipe.maxCount);
+            graphics.drawString(Minecraft.getInstance().font, Component.literal(count), 8, 57, 0x404040, false);
+            if (!recipe.chanceDescription.isBlank()) {
+                graphics.drawString(Minecraft.getInstance().font, Component.literal(recipe.chanceDescription), 8, 68, 0x404040, false);
+            }
+        }
+    }
+}
+"#;
+    template
+        .replace("@PACKAGE@", package)
+        .replace("@MOD_ID@", mod_id)
+        .replace("@MACHINE_DEFINITIONS@", &machine_definitions_java(definitions))
+        .replace("@MACHINE_RECIPES@", &machine_recipes_java(mod_id, recipes))
+        .replace("@OBTAINING_RECIPES@", &acquisition_java(acquisitions))
+}
+
+fn generate_emi_plugin(
+    package: &str,
+    mod_id: &str,
+    definitions: &[MachineDefinition],
+    recipes: &[NativeMachineRecipePlan],
+    acquisitions: &[AcquisitionEntry],
+) -> String {
+    let machine_definitions = definitions.iter().map(|definition| {
+        format!(
+            "new MachineDefinition({}, {}, {}, new String[]{{{}}})",
+            java_quote(&definition.id),
+            java_quote(&definition.title),
+            java_quote(&definition.icon_item),
+            definition.block_items.iter().map(|item| java_quote(item)).collect::<Vec<_>>().join(", ")
+        )
+    }).collect::<Vec<_>>().join(",\n        ");
+
+    let machine_recipes = recipes.iter().filter(|recipe| recipe.runtime_supported).map(|recipe| {
+        let ingredients = recipe.ingredients.iter()
+            .map(|ingredient| ingredient.item.as_deref().map(|item| qualified_id(item, mod_id)).unwrap_or_default())
+            .map(|item| java_quote(&item)).collect::<Vec<_>>().join(", ");
+        let counts = recipe.ingredients.iter().map(|ingredient| ingredient.count.to_string()).collect::<Vec<_>>().join(", ");
+        let catalyst = recipe.catalyst_item.as_deref().map(|item| qualified_id(item, mod_id)).unwrap_or_default();
+        let fuel = recipe.fuel_item.as_deref().map(|item| qualified_id(item, mod_id)).unwrap_or_default();
+        format!(
+            "new MachineRecipe({}, {}, new String[]{{{}}}, new int[]{{{}}}, {}, {}, {}, {}, {}, {}, {})",
+            java_quote(&safe_path(&recipe.machine_id)),
+            java_quote(&safe_path(&recipe.recipe_id)),
+            ingredients,
+            counts,
+            java_quote(&catalyst),
+            java_quote(&fuel),
+            java_quote(&qualified_id(&recipe.result_item, mod_id)),
+            recipe.result_count,
+            java_quote(&recipe.matching_mode),
+            recipe.cook_ticks,
+            recipe.fuel_burn_ticks,
+        )
+    }).collect::<Vec<_>>().join(",\n        ");
+
+    let obtain_recipes = acquisitions.iter().map(|entry| format!(
+        "new ObtainingRecipe({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})",
+        java_quote(&entry.id), java_quote(&entry.kind), java_quote(&entry.source_id),
+        java_quote(&entry.source_label), java_quote(&entry.source_item_id), java_quote(&entry.required_item_id),
+        java_quote(&entry.chance_description), java_quote(&entry.item_id), entry.min_count, entry.max_count, entry.quantity_variable
+    )).collect::<Vec<_>>().join(",\n        ");
+
+    let template = r#"package @PACKAGE@.client.compat.emi;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import dev.emi.emi.api.EmiEntrypoint;
+import dev.emi.emi.api.EmiPlugin;
+import dev.emi.emi.api.EmiRegistry;
+import dev.emi.emi.api.recipe.EmiRecipe;
+import dev.emi.emi.api.recipe.EmiRecipeCategory;
+import dev.emi.emi.api.stack.EmiIngredient;
+import dev.emi.emi.api.stack.EmiStack;
+import dev.emi.emi.api.widget.WidgetHolder;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+
+@EmiEntrypoint
+public final class ModportEmiPlugin implements EmiPlugin {
+    private static final String MOD_ID = "@MOD_ID@";
+    private static final List<MachineDefinition> MACHINE_DEFINITIONS = List.of(
+        @MACHINE_DEFINITIONS@
+    );
+    private static final List<MachineRecipe> MACHINE_RECIPES = List.of(
+        @MACHINE_RECIPES@
+    );
+    private static final List<ObtainingRecipe> OBTAINING_RECIPES = List.of(
+        @OBTAINING_RECIPES@
+    );
+
+    private static final EmiRecipeCategory MOB_DROPS = new TitledCategory("obtaining/mob_drops", "Mob Drops", Items.SPAWNER);
+    private static final EmiRecipeCategory BLOCK_DROPS = new TitledCategory("obtaining/block_drops", "Block Drops", Items.STONE);
+    private static final EmiRecipeCategory OTHER_LOOT = new TitledCategory("obtaining/other_loot", "Other Loot", Items.CHEST);
+
+    @Override
+    public void register(EmiRegistry registry) {
+        List<MachineDefinition> definitions = new ArrayList<>();
+        for (MachineDefinition definition : MACHINE_DEFINITIONS) {
+            MachineDefinition registered = definition.withCategory();
+            definitions.add(registered);
+            registry.addCategory(registered.category);
+            for (String blockId : registered.blockItems) {
+                ItemStack block = stack(blockId, 1);
+                if (!block.isEmpty()) registry.addWorkstation(registered.category, EmiStack.of(block));
+            }
+        }
+
+        for (MachineRecipe recipe : MACHINE_RECIPES) {
+            MachineDefinition definition = definitions.stream()
+                .filter(candidate -> candidate.id.equals(recipe.machineId)).findFirst().orElse(null);
+            if (definition != null) registry.addRecipe(new EmiMachineRecipe(definition, recipe));
+        }
+
+        if (hasKind("mob_drop")) {
+            registry.addCategory(MOB_DROPS);
+            for (ObtainingRecipe recipe : OBTAINING_RECIPES) if (recipe.kind.equals("mob_drop")) registry.addRecipe(new EmiObtainingRecipe(MOB_DROPS, recipe));
+        }
+        if (hasKind("block_drop")) {
+            registry.addCategory(BLOCK_DROPS);
+            for (ObtainingRecipe recipe : OBTAINING_RECIPES) if (recipe.kind.equals("block_drop")) registry.addRecipe(new EmiObtainingRecipe(BLOCK_DROPS, recipe));
+        }
+        if (hasKind("other_loot")) {
+            registry.addCategory(OTHER_LOOT);
+            for (ObtainingRecipe recipe : OBTAINING_RECIPES) if (recipe.kind.equals("other_loot")) registry.addRecipe(new EmiObtainingRecipe(OTHER_LOOT, recipe));
+        }
+    }
+
+    private static boolean hasKind(String kind) {
+        return OBTAINING_RECIPES.stream().anyMatch(recipe -> recipe.kind.equals(kind));
+    }
+
+    private static ItemStack stack(String id, int count) {
+        if (id == null || id.isBlank()) return ItemStack.EMPTY;
+        ResourceLocation location = ResourceLocation.tryParse(id);
+        if (location == null) return ItemStack.EMPTY;
+        Item item = BuiltInRegistries.ITEM.get(location);
+        if (item == Items.AIR) return ItemStack.EMPTY;
+        return new ItemStack(item, Math.max(1, count));
+    }
+
+    private static ItemStack sourceStack(ObtainingRecipe recipe) {
+        return stack(recipe.sourceItemId, 1);
+    }
+
+    private record MachineDefinition(String id, String title, String iconItem, String[] blockItems, EmiRecipeCategory category) {
+        private MachineDefinition(String id, String title, String iconItem, String[] blockItems) {
+            this(id, title, iconItem, blockItems, null);
+        }
+        private MachineDefinition withCategory() {
+            ItemStack iconStack = stack(iconItem, 1);
+            EmiStack icon = iconStack.isEmpty() ? EmiStack.of(Items.CRAFTING_TABLE) : EmiStack.of(iconStack);
+            EmiRecipeCategory category = new TitledCategory("machine/" + id, title, icon);
+            return new MachineDefinition(id, title, iconItem, blockItems, category);
+        }
+    }
+
+    private record MachineRecipe(String machineId, String id, String[] ingredients, int[] counts,
+                                 String catalyst, String fuel, String result, int resultCount,
+                                 String matching, int cookTicks, int fuelTicks) {}
+
+    private record ObtainingRecipe(String id, String kind, String sourceId, String sourceLabel,
+                                   String sourceItemId, String requiredItemId, String chanceDescription,
+                                   String itemId, int minCount, int maxCount, boolean quantityVariable) {}
+
+    private static final class TitledCategory extends EmiRecipeCategory {
+        private final Component title;
+        private TitledCategory(String path, String title, Item icon) {
+            this(path, title, EmiStack.of(new ItemStack(icon)));
+        }
+        private TitledCategory(String path, String title, EmiStack icon) {
+            super(ResourceLocation.fromNamespaceAndPath(MOD_ID, path), icon);
+            this.title = Component.literal(title);
+        }
+        @Override public Component getName() { return title; }
+    }
+
+    private static final class EmiMachineRecipe implements EmiRecipe {
+        private final MachineDefinition definition;
+        private final MachineRecipe recipe;
+        private EmiMachineRecipe(MachineDefinition definition, MachineRecipe recipe) {
+            this.definition = definition;
+            this.recipe = recipe;
+        }
+        @Override public EmiRecipeCategory getCategory() { return definition.category; }
+        @Override public ResourceLocation getId() {
+            return ResourceLocation.fromNamespaceAndPath(MOD_ID, "/machine/" + recipe.machineId + "/" + recipe.id);
+        }
+        @Override public List<EmiIngredient> getInputs() {
+            List<EmiIngredient> ingredients = new ArrayList<>();
+            for (int index = 0; index < recipe.ingredients.length; index++) {
+                String id = recipe.ingredients[index];
+                if (id == null || id.isBlank()) continue;
+                int count = index < recipe.counts.length ? recipe.counts[index] : 1;
+                ItemStack item = stack(id, count);
+                if (!item.isEmpty()) ingredients.add(EmiStack.of(item));
+            }
+            if (!recipe.fuel.isBlank()) {
+                ItemStack fuel = stack(recipe.fuel, 1);
+                if (!fuel.isEmpty()) ingredients.add(EmiStack.of(fuel));
+            }
+            return ingredients;
+        }
+        @Override public List<EmiIngredient> getCatalysts() {
+            if (recipe.catalyst.isBlank()) return List.of();
+            ItemStack catalyst = stack(recipe.catalyst, 1);
+            return catalyst.isEmpty() ? List.of() : List.of(EmiStack.of(catalyst));
+        }
+        @Override public List<EmiStack> getOutputs() {
+            ItemStack output = stack(recipe.result, recipe.resultCount);
+            return output.isEmpty() ? List.of() : List.of(EmiStack.of(output));
+        }
+        @Override public int getDisplayWidth() { return 184; }
+        @Override public int getDisplayHeight() { return 116; }
+        @Override public void addWidgets(WidgetHolder widgets) {
+            for (int index = 0; index < recipe.ingredients.length && index < 16; index++) {
+                String id = recipe.ingredients[index];
+                if (id == null || id.isBlank()) continue;
+                int count = index < recipe.counts.length ? recipe.counts[index] : 1;
+                ItemStack ingredient = stack(id, count);
+                if (!ingredient.isEmpty()) widgets.addSlot(EmiStack.of(ingredient), 8 + (index % 4) * 22, 8 + (index / 4) * 22);
+            }
+            if (!recipe.catalyst.isBlank()) {
+                ItemStack catalyst = stack(recipe.catalyst, 1);
+                if (!catalyst.isEmpty()) widgets.addSlot(EmiStack.of(catalyst), 104, 8);
+            }
+            if (!recipe.fuel.isBlank()) {
+                ItemStack fuel = stack(recipe.fuel, 1);
+                if (!fuel.isEmpty()) widgets.addSlot(EmiStack.of(fuel), 104, 38);
+            }
+            ItemStack output = stack(recipe.result, recipe.resultCount);
+            if (!output.isEmpty()) widgets.addSlot(EmiStack.of(output), 156, 30).recipeContext(this);
+            widgets.addText(Component.literal("Mode: " + recipe.matching), 8, 96, 0x404040, false);
+            if (recipe.cookTicks > 0) widgets.addText(Component.literal("Time: " + recipe.cookTicks + " ticks"), 8, 107, 0x404040, false);
+        }
+    }
+
+    private static final class EmiObtainingRecipe implements EmiRecipe {
+        private final EmiRecipeCategory category;
+        private final ObtainingRecipe recipe;
+        private EmiObtainingRecipe(EmiRecipeCategory category, ObtainingRecipe recipe) {
+            this.category = category;
+            this.recipe = recipe;
+        }
+        @Override public EmiRecipeCategory getCategory() { return category; }
+        @Override public ResourceLocation getId() {
+            return ResourceLocation.fromNamespaceAndPath(MOD_ID, "/obtaining/" + recipe.kind + "/" + recipe.id);
+        }
+        @Override public List<EmiIngredient> getInputs() {
+            if (recipe.requiredItemId.isBlank()) return List.of();
+            ItemStack required = stack(recipe.requiredItemId, 1);
+            return required.isEmpty() ? List.of() : List.of(EmiStack.of(required));
+        }
+        @Override public List<EmiIngredient> getCatalysts() {
+            ItemStack source = sourceStack(recipe);
+            return source.isEmpty() ? List.of() : List.of(EmiStack.of(source));
+        }
+        @Override public List<EmiStack> getOutputs() {
+            ItemStack output = stack(recipe.itemId, recipe.maxCount);
+            return output.isEmpty() ? List.of() : List.of(EmiStack.of(output));
+        }
+        @Override public int getDisplayWidth() { return 184; }
+        @Override public int getDisplayHeight() { return 84; }
+        @Override public void addWidgets(WidgetHolder widgets) {
+            ItemStack source = sourceStack(recipe);
+            if (!source.isEmpty()) widgets.addSlot(EmiStack.of(source), 8, 32);
+            if (!recipe.requiredItemId.isBlank()) {
+                ItemStack required = stack(recipe.requiredItemId, 1);
+                if (!required.isEmpty()) widgets.addSlot(EmiStack.of(required), 42, 32);
+            }
+            ItemStack output = stack(recipe.itemId, recipe.maxCount);
+            if (!output.isEmpty()) widgets.addSlot(EmiStack.of(output), 132, 32).recipeContext(this);
+            widgets.addText(Component.literal(recipe.sourceLabel), 8, 7, 0x404040, false);
+            String count = recipe.quantityVariable
+                ? (recipe.minCount == recipe.maxCount
+                    ? "Quantity: roll-dependent"
+                    : "Quantity: " + recipe.minCount + "–" + recipe.maxCount + " per roll")
+                : (recipe.minCount == recipe.maxCount
+                    ? "Quantity: " + recipe.minCount
+                    : "Quantity: " + recipe.minCount + "–" + recipe.maxCount);
+            widgets.addText(Component.literal(count), 8, 57, 0x404040, false);
+            if (!recipe.chanceDescription.isBlank()) {
+                widgets.addText(Component.literal(recipe.chanceDescription), 8, 68, 0x404040, false);
+            }
+        }
+    }
+}
+"#;
+    template
+        .replace("@PACKAGE@", package)
+        .replace("@MOD_ID@", mod_id)
+        .replace("@MACHINE_DEFINITIONS@", &machine_definitions)
+        .replace("@MACHINE_RECIPES@", &machine_recipes)
+        .replace("@OBTAINING_RECIPES@", &obtain_recipes)
+}
+
+pub fn write_recipe_viewer_plugins(
+    output_root: &Path,
+    resources_root: &Path,
+    package: &str,
+    mod_id: &str,
+    machine_recipes: &[NativeMachineRecipePlan],
+    entities: &[EntityMetadata],
+    mining_bonus_drops: &[crate::conversion::combat::plan::NativeMiningBonusDropRule],
+) -> Result<RecipeViewerWriteResult> {
+    let mut acquisitions = BTreeMap::<(String, String, String, String), AcquisitionEntry>::new();
+    let entity_names = entities.iter()
+        .map(|entity| (qualified_id(&entity.registry_name, mod_id), entity.display_name.clone()))
+        .collect::<BTreeMap<_, _>>();
+    scan_loot_tables(resources_root, &entity_names, &mut acquisitions)?;
+    scan_legacy_mob_drops(output_root, package, mod_id, entities, &mut acquisitions)?;
+    scan_legacy_chest_hooks(output_root, package, mod_id, &mut acquisitions)?;
+    add_mining_bonus_drops(mod_id, mining_bonus_drops, &mut acquisitions);
+    let acquisitions = acquisitions.into_values().collect::<Vec<_>>();
+    let definitions = machine_definitions(mod_id, machine_recipes);
+    let supported_machine_recipes = machine_recipes.iter().filter(|recipe| recipe.runtime_supported).count();
+    let unsupported_machine_recipes = machine_recipes.len().saturating_sub(supported_machine_recipes);
+
+    let java_root = output_root.join("src/main/java").join(package.replace('.', "/")).join("client/compat");
+    let jei_path = java_root.join("jei/ModportJeiPlugin.java");
+    let emi_path = java_root.join("emi/ModportEmiPlugin.java");
+    fs::create_dir_all(jei_path.parent().expect("JEI source path has a parent"))?;
+    fs::create_dir_all(emi_path.parent().expect("EMI source path has a parent"))?;
+    fs::write(&jei_path, generate_jei_plugin(package, mod_id, &definitions, machine_recipes, &acquisitions))?;
+    fs::write(&emi_path, generate_emi_plugin(package, mod_id, &definitions, machine_recipes, &acquisitions))?;
+
+    let catalog_path = resources_root.join("data").join(mod_id).join("modport/acquisition_catalog.json");
+    if let Some(parent) = catalog_path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let catalog = json!({
+        "format_version": 1,
+        "machine_recipes": machine_recipes,
+        "obtaining_methods": acquisitions,
+        "viewer_plugins": {
+            "jei": "optional",
+            "emi": "optional"
+        },
+        "notes": [
+            "Standard crafting, cooking, brewing, smithing, and stonecutting JSON recipes remain native datapack recipes and are displayed by viewer built-ins.",
+            "Only machine recipes marked runtime_supported are exposed as craftable custom machine recipes.",
+            "Loot-table conditions and roll probabilities are retained by their original loot tables; the catalog lists possible item outputs and count ranges without inventing drop chances."
+        ]
+    });
+    fs::write(&catalog_path, format!("{}\n", serde_json::to_string_pretty(&catalog)?))?;
+
+    let mob_drop_entries = acquisitions.iter().filter(|entry| entry.kind == "mob_drop").count();
+    let block_drop_entries = acquisitions.iter().filter(|entry| entry.kind == "block_drop").count();
+    let other_loot_entries = acquisitions.iter().filter(|entry| entry.kind == "other_loot").count();
+    let machine_categories = definitions.len();
+    let acquisition_categories = ["mob_drop", "block_drop", "other_loot"]
+        .iter().filter(|kind| acquisitions.iter().any(|entry| entry.kind.as_str() == **kind)).count();
+    let catalog_relative = catalog_path.strip_prefix(resources_root).unwrap_or(&catalog_path)
+        .to_string_lossy().replace('\\', "/");
+
+    Ok(RecipeViewerWriteResult {
+        report: NativeRecipeViewerReport {
+            jei_categories: machine_categories + acquisition_categories,
+            emi_categories: machine_categories + acquisition_categories,
+            machine_categories,
+            machine_recipes_registered: supported_machine_recipes,
+            unsupported_machine_recipes,
+            mob_drop_entries,
+            block_drop_entries,
+            other_loot_entries,
+            acquisition_catalog: catalog_relative.clone(),
+        },
+        generated_java_files: vec![
+            jei_path.strip_prefix(output_root).unwrap_or(&jei_path).to_string_lossy().replace('\\', "/"),
+            emi_path.strip_prefix(output_root).unwrap_or(&emi_path).to_string_lossy().replace('\\', "/"),
+        ],
+        generated_resource_files: vec![catalog_relative],
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn loot_catalog_separates_mobs_blocks_and_other_sources_and_keeps_count_ranges() {
+        let temp = tempdir().unwrap();
+        let resources = temp.path().join("resources");
+        let write = |path: &str, body: &str| {
+            let path = resources.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, body).unwrap();
+        };
+        write(
+            "data/lostinfinity/loot_table/entities/void_stalker.json",
+            r#"{"pools":[{"entries":[{"type":"minecraft:item","name":"lostinfinity:void_shard","functions":[{"function":"minecraft:set_count","count":{"min":2,"max":5}}]}]}]}"#,
+        );
+        write(
+            "data/lostinfinity/loot_table/blocks/void_ore.json",
+            r#"{"pools":[{"entries":[{"type":"minecraft:item","name":"lostinfinity:void_ore"}]}]}"#,
+        );
+        write(
+            "data/lostinfinity/loot_table/chests/void_cache.json",
+            r#"{"pools":[{"entries":[{"type":"minecraft:item","name":"lostinfinity:void_key"}]}]}"#,
+        );
+
+        let mut entries = BTreeMap::new();
+        scan_loot_tables(&resources, &BTreeMap::new(), &mut entries).unwrap();
+        let values = entries.into_values().collect::<Vec<_>>();
+        assert_eq!(values.iter().filter(|entry| entry.kind == "mob_drop").count(), 1);
+        assert_eq!(values.iter().filter(|entry| entry.kind == "block_drop").count(), 1);
+        assert_eq!(values.iter().filter(|entry| entry.kind == "other_loot").count(), 1);
+        let mob = values.iter().find(|entry| entry.kind == "mob_drop").unwrap();
+        assert_eq!((mob.min_count, mob.max_count), (2, 5));
+        assert!(mob.source_item_id.ends_with("void_stalker_spawn_egg"));
+    }
+
+    #[test]
+    fn legacy_chest_hook_rewards_are_exposed_as_other_loot() {
+        let temp = tempdir().unwrap();
+        let output = temp.path();
+        let source = output.join("src/main/java/example/ported/registry/LegacyChestHooks.java");
+        fs::create_dir_all(source.parent().unwrap()).unwrap();
+        fs::write(
+            &source,
+            r#"static {
+    add("minecraft:chests/simple_dungeon", "lostinfinity:star_fragment", 2, 5, 3);
+    add("minecraft:chests/simple_dungeon", "lostinfinity:void_key", 1, 1, 7);
+}"#,
+        ).unwrap();
+
+        let mut entries = BTreeMap::new();
+        let scanned = scan_legacy_chest_hooks(output, "example.ported", "lostinfinity", &mut entries).unwrap();
+        assert_eq!(scanned, 2);
+        let values = entries.into_values().collect::<Vec<_>>();
+        assert_eq!(values.len(), 2);
+        let shard = values.iter().find(|entry| entry.item_id == "lostinfinity:star_fragment").unwrap();
+        assert_eq!(shard.kind, "other_loot");
+        assert_eq!(shard.source_item_id, "minecraft:chest");
+        assert_eq!((shard.min_count, shard.max_count), (2, 5));
+        assert!(shard.chance_description.contains("3 of 10"));
+    }
+
+    #[test]
+    fn mining_bonus_drop_records_tool_and_recovered_chance() {
+        let rule = crate::conversion::combat::plan::NativeMiningBonusDropRule {
+            tool_registry_name: "lostinfinity:starforge_pickaxe".into(),
+            block_registry_names: vec!["lostinfinity:ancient_ore".into()],
+            drop_registry_name: "lostinfinity:star_fragment".into(),
+            chance_denominator: 7,
+            chance_numerator: 3,
+            quantity: 2,
+        };
+        let mut entries = BTreeMap::new();
+        add_mining_bonus_drops("lostinfinity", &[rule], &mut entries);
+        let entry = entries.into_values().next().unwrap();
+        assert_eq!(entry.kind, "block_drop");
+        assert_eq!(entry.source_item_id, "lostinfinity:ancient_ore");
+        assert_eq!(entry.required_item_id, "lostinfinity:starforge_pickaxe");
+        assert_eq!(entry.item_id, "lostinfinity:star_fragment");
+        assert_eq!((entry.min_count, entry.max_count), (2, 2));
+        assert!(entry.chance_description.contains("1 in 7"));
+        assert!(entry.chance_description.contains("Starforge Pickaxe"));
+    }
+
+    #[test]
+    fn writer_emits_both_optional_plugins_and_catalog_with_unsupported_recipes_excluded_from_viewers() {
+        let temp = tempdir().unwrap();
+        let output = temp.path().join("port");
+        let resources = output.join("src/main/resources");
+        fs::create_dir_all(&resources).unwrap();
+        let recipes = vec![
+            NativeMachineRecipePlan {
+                machine_id: "chemical_table".into(),
+                source_recipe_class: "ChemicalRecipe".into(),
+                source_path: "src/ChemicalRecipe.java".into(),
+                recipe_id: "void_shard".into(),
+                ingredients: vec![],
+                result_item: "lostinfinity:void_shard".into(),
+                result_count: 1,
+                matching_mode: "ordered_selection".into(),
+                catalyst_item: None,
+                fuel_item: None,
+                fuel_burn_ticks: 0,
+                cook_ticks: 20,
+                associated_blocks: vec!["chemical_table".into()],
+                gui_slot_count: 3,
+                runtime_supported: true,
+                warnings: vec![],
+            },
+            NativeMachineRecipePlan {
+                machine_id: "chemical_table".into(),
+                source_recipe_class: "UnsupportedRecipe".into(),
+                source_path: "src/UnsupportedRecipe.java".into(),
+                recipe_id: "unknown".into(),
+                ingredients: vec![],
+                result_item: "lostinfinity:unknown".into(),
+                result_count: 1,
+                matching_mode: "unknown".into(),
+                catalyst_item: None,
+                fuel_item: None,
+                fuel_burn_ticks: 0,
+                cook_ticks: 0,
+                associated_blocks: vec!["chemical_table".into()],
+                gui_slot_count: 0,
+                runtime_supported: false,
+                warnings: vec!["not implemented".into()],
+            },
+        ];
+        let result = write_recipe_viewer_plugins(
+            &output, &resources, "example.ported", "lostinfinity", &recipes, &[], &[],
+        ).unwrap();
+
+        assert_eq!(result.report.machine_categories, 1);
+        assert_eq!(result.report.machine_recipes_registered, 1);
+        assert_eq!(result.report.unsupported_machine_recipes, 1);
+        let jei = fs::read_to_string(output.join("src/main/java/example/ported/client/compat/jei/ModportJeiPlugin.java")).unwrap();
+        let emi = fs::read_to_string(output.join("src/main/java/example/ported/client/compat/emi/ModportEmiPlugin.java")).unwrap();
+        let catalog = fs::read_to_string(resources.join("data/lostinfinity/modport/acquisition_catalog.json")).unwrap();
+        assert!(jei.contains("@JeiPlugin"));
+        assert!(emi.contains("@EmiEntrypoint"));
+        assert!(jei.contains("void_shard"));
+        assert!(emi.contains("void_shard"));
+        assert!(!jei.contains("UnsupportedRecipe"));
+        assert!(catalog.contains("\"runtime_supported\": false"));
+    }
+}

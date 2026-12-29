@@ -461,6 +461,9 @@ sourceSets.main.resources {
 repositories {
     // NeoForge artifacts are hosted separately from Maven Central.
     maven { url = 'https://maven.neoforged.net/releases' }
+    // Optional recipe-viewer APIs: generated plugins load only when a viewer is installed.
+    maven { url = 'https://maven.blamejared.com/' }
+    maven { url = 'https://repo.sleeping.town/' }
     mavenCentral()
 }
 
@@ -504,6 +507,9 @@ configurations {
 
 dependencies {
     implementation "net.neoforged:neoforge:$neo_version"
+    // Compile-only APIs keep JEI and EMI optional at runtime.
+    compileOnly "mezz.jei:jei-1.21.1-neoforge-api:19.69.0.457"
+    compileOnly "dev.emi:emi-neoforge:1.1.24+1.21.1:api"
     annotationProcessor "org.spongepowered:mixin:0.8.7:processor"
 }
 

@@ -48,6 +48,7 @@ use crate::conversion::entities::multilife::NativeMultiLifePlan;
 use crate::conversion::recipes::machine_recipes::discover_compiled_native_machine_recipes;
 use crate::conversion::recipes::machine_recipes::discover_native_machine_recipes;
 use crate::targets::neoforge::v1_21_1::runtime::machine_recipes::write_machine_recipe_resources;
+use crate::targets::neoforge::v1_21_1::runtime::recipe_viewers::write_recipe_viewer_plugins;
 use crate::conversion::recipes::machine_recipes::NativeMachineRecipePlan;
 use crate::conversion::items::lore::{extract_legacy_lore, lore_component_expressions, LegacyLanguageLoreIndex};
 use crate::conversion::items::recovery::*;
@@ -531,6 +532,26 @@ pub fn port_to_neoforge(
     crate::timing::lap("finalize_layout");
     finalize_target_resource_layout(output_root, &target_mod_id, &graph.java_files, &mut warnings);
 
+    crate::timing::lap("recipe_viewers");
+    let viewer_output = write_recipe_viewer_plugins(
+        output_root,
+        &resources_root,
+        &target_package,
+        &target_mod_id,
+        &native_machine_recipes,
+        &native_entities,
+        native_combat.as_ref().map(|combat| combat.mining_bonus_drops.as_slice()).unwrap_or(&[]),
+    )?;
+    generated_java_files.extend(viewer_output.generated_java_files);
+    generated_resource_files.extend(viewer_output.generated_resource_files);
+    let recipe_viewers = viewer_output.report;
+    if recipe_viewers.unsupported_machine_recipes > 0 {
+        warnings.push(format!(
+            "Excluded {} recovered custom machine recipe(s) from JEI/EMI because their runtime adapter is not yet supported.",
+            recipe_viewers.unsupported_machine_recipes
+        ));
+    }
+
     crate::timing::lap("report");
     let analysis_file = output_root.join("modport/port-analysis.json");
     let target_api_knowledge = target_api_dictionary();
@@ -573,6 +594,7 @@ pub fn port_to_neoforge(
         resource_files_copied,
         native_recipes: native_recipes.clone(),
         machine_recipes: native_machine_recipes.clone(),
+        recipe_viewers,
         generated_java_files,
         generated_resource_files,
         detected_domains,

@@ -66,6 +66,14 @@ let status = json!({
         "recipes": report.native_recipes.generated.len(),
         "custom_machine_recipes": report.machine_recipes.len(),
         "runtime_machine_recipes": report.machine_recipes.iter().filter(|recipe| recipe.runtime_supported).count(),
+        "jei_recipe_categories": report.recipe_viewers.jei_categories,
+        "emi_recipe_categories": report.recipe_viewers.emi_categories,
+        "machine_recipe_viewer_entries": report.recipe_viewers.machine_recipes_registered,
+        "unsupported_machine_recipe_viewer_entries": report.recipe_viewers.unsupported_machine_recipes,
+        "mob_drop_viewer_entries": report.recipe_viewers.mob_drop_entries,
+        "block_drop_viewer_entries": report.recipe_viewers.block_drop_entries,
+        "other_loot_viewer_entries": report.recipe_viewers.other_loot_entries,
+        "acquisition_catalog": report.recipe_viewers.acquisition_catalog,
         "resource_files": report.resource_files_copied
     },
     "recognized_but_pending": {

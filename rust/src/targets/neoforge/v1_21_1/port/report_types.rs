@@ -217,6 +217,7 @@ pub struct NeoForgePortReport {
     pub resource_files_copied: usize,
     pub native_recipes: NativeRecipeReport,
     pub machine_recipes: Vec<NativeMachineRecipePlan>,
+    pub recipe_viewers: crate::targets::neoforge::v1_21_1::runtime::recipe_viewers::NativeRecipeViewerReport,
     pub generated_java_files: Vec<String>,
     pub generated_resource_files: Vec<String>,
     pub detected_domains: Vec<String>,
