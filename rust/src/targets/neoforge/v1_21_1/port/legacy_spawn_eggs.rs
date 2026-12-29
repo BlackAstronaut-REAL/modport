@@ -5,6 +5,10 @@
 use super::*;
 use regex::Regex;
 
+fn spawn_egg_item_field(item_id: &str) -> String {
+    super::java_field_name(item_id, "ITEM")
+}
+
 pub(super) fn write(
     output_root: &Path,
     resources_root: &Path,
@@ -32,9 +36,10 @@ pub(super) fn write(
         let Some(holder) = holders.get(&registry) else { continue };
         let item_id = format!("{registry}_spawn_egg");
         if items.contains(&format!("\"{item_id}\"")) { continue; }
+        let field = spawn_egg_item_field(&item_id);
         lines.push_str(&format!(
-            "    public static final DeferredItem<Item> ITEM_{} = ITEMS.register(\"{item_id}\", () -> new net.neoforged.neoforge.common.DeferredSpawnEggItem(() -> (EntityType<? extends net.minecraft.world.entity.Mob>) (EntityType<?>) ModEntities.{holder}.get(), 0x{:06X}, 0x{:06X}, new Item.Properties()));\n",
-            item_id.to_ascii_uppercase(), primary & 0xFFFFFF, secondary & 0xFFFFFF
+            "    public static final DeferredItem<Item> {field} = ITEMS.register(\"{item_id}\", () -> new net.neoforged.neoforge.common.DeferredSpawnEggItem(() -> (EntityType<? extends net.minecraft.world.entity.Mob>) (EntityType<?>) ModEntities.{holder}.get(), 0x{:06X}, 0x{:06X}, new Item.Properties()));\n",
+            primary & 0xFFFFFF, secondary & 0xFFFFFF
         ));
         let model = assets.join(format!("models/item/{item_id}.json"));
         if !model.exists() {
@@ -58,4 +63,21 @@ pub(super) fn write(
     let values: Vec<Value> = egg_ids.iter().map(|id| json!(format!("{mod_id}:{id}"))).collect();
     fs::write(&tag, serde_json::to_vec_pretty(&json!({ "replace": false, "values": values }))?)?;
     Ok(egg_ids.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::spawn_egg_item_field;
+
+    #[test]
+    fn spawn_egg_fields_are_valid_java_identifiers_for_resource_paths() {
+        assert_eq!(
+            spawn_egg_item_field("orespawn:alpha.beta/mob_spawn_egg"),
+            "ITEM_ALPHA_BETA_MOB_SPAWN_EGG"
+        );
+        assert_eq!(
+            spawn_egg_item_field("orespawn:plain_mob_spawn_egg"),
+            "ITEM_PLAIN_MOB_SPAWN_EGG"
+        );
+    }
 }
