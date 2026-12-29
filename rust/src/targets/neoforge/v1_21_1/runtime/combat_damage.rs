@@ -386,15 +386,15 @@ public final class CombatDamage {{
             target.getPersistentData().getBoolean("modport_armor_reduction_preapplied");
         target.getPersistentData().putBoolean("modport_armor_reduction_preapplied", true);
         boolean accepted;
-        try {
+        try {{
             accepted = damageApplier.apply(target, source, amount);
-        } finally {
-            if (hadPreappliedArmorReduction) {
+        }} finally {{
+            if (hadPreappliedArmorReduction) {{
                 target.getPersistentData().putBoolean("modport_armor_reduction_preapplied", true);
-            } else {
+            }} else {{
                 target.getPersistentData().remove("modport_armor_reduction_preapplied");
-            }
-        }
+            }}
+        }}
         result.finish(before, target.getHealth(), accepted, amount);
         return result;
     }}
