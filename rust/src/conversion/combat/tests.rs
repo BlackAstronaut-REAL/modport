@@ -3022,11 +3022,11 @@ mod tests {
 
         let java = generate_name_selection_ability_java("com.example", "example", &rules);
         assert!(java.contains("PlayerInteractEvent.RightClickItem"));
-        assert!(!java.contains("PlayerTickEvent.Post"));
-        assert!(!java.contains("ServerTickEvent"));
-        assert!(!java.contains("cycleHeldStack"));
-        assert!(!java.contains("cyclingTag"));
-        assert!(java.contains("int selected = Math.floorMod(data.getInt(rule.groupTag()) + 1, rule.patterns().size())"));
+        assert!(java.contains("PlayerTickEvent.Post"));
+        assert!(java.contains("player.tickCount % 5 != 0"));
+        assert!(java.contains("data.getBoolean(\"cycling_style\")"));
+        assert!(java.contains("rule.item().getPath().equals(\"sword_of_selection\")"));
+        assert!(java.contains("Math.floorMod(data.getInt(rule.groupTag()) + 1, rule.patterns().size())"));
         assert!(java.contains("data.putInt(rule.groupTag(), selected)"));
         assert!(java.contains("event.setCanceled(true)"));
         assert!(java.contains("player.level().playSound(null, player.blockPosition()"));

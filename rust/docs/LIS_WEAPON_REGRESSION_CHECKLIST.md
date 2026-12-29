@@ -85,7 +85,7 @@ The existing candidate table is only a progress index, **not the complete weapon
 
 - [~] Blades of Duality (bladesofduality) and its Convergence upgrade (bladesofconvergence) use the recovered per-hit mode toggle: Duality launches attacker/direct target at Y velocity 4 or deals max-health true damage above Y=100; Convergence applies the corresponding launch or execution to a 15-block area. Mode and model state are stored on the held stack, with server-player velocity synchronization and cancelled-attack protection. Generated-world combat, target filtering, model updates, and multiplayer parity remain open.
 
-- [~] Shared selection runtime now advances exactly once per shift-right-click and no longer schedules held-tick cycling. Verify Sword of Selection and Sniper of Selection in a generated world.
+- [~] Shared selection runtime restores the source five-tick held cycle for both items, gated by each stack's `cycling_style` flag. Sword of Selection toggles cycling on ordinary right-click; Sniper of Selection retains its `IModeSelect`/shared mode-toggle path. Each tick advances `characters_data`, updates CustomModelData, and plays its recovered cycle cue. Verify all four groups, pause/stop toggling, stack swaps, relog, and generated-world behavior.
 - [~] Legacy fractional item-model thresholds are normalized to ordered discrete CustomModelData states. Audit every real selection model and verify every recovered option's matching model/texture in-game.
 - [ ] Verify that selected state is stored once, used consistently by attacks/projectiles/tooltips, synchronized to clients, and preserved after relog or stack movement.
 
@@ -115,7 +115,7 @@ The older `rust/docs/LIS_WEAPON_PARITY.md` inventory names the following source-
 | Abyssal Curse | Compiled max-health melee attack | [ ] Re-test |
 | Vitalitus | Health-percentage exchange | [ ] Re-test |
 | Multiversal Blade | Ghost-strike / true damage | [ ] Re-test |
-| Sword of Selection | Selection groups and timed selection | [ ] Re-test |
+| Sword of Selection | Four prefix groups, right-click cycling toggle, five-tick held cycle, melee max-health hit | [~] Re-test generated-world behavior |
 | Blades of Duality / Convergence | Mode switching, melee damage, launch effects | [~] Re-test generated-world behavior |
 | Cane of Venoms / Chain of Venoms | Mode switching, potion-scaled melee, chain targeting | [ ] Re-test |
 | Phantom Blade | Teleport, targeting, potion/effect transfer | [ ] Re-test |
@@ -133,7 +133,7 @@ The older `rust/docs/LIS_WEAPON_PARITY.md` inventory names the following source-
 | Fury of the Feared / Flurry of the Forbidden | Area damage, Fear Bomb split and child projectiles | [ ] Re-test both |
 | Sabre of the Pickle Lord | Death-save, Pickle Man summon/buff | [ ] Re-test |
 | World Splitter | Summon and periodic aura | [ ] Re-test |
-| Sniper of Selection | Selection cycling and multi-life shot | [ ] Re-test |
+| Sniper of Selection | Four prefix groups, IModeSelect cycling toggle, 100-block shot, 150% max-health damage, 4-life removal, 50-tick cooldown | [~] Re-test generated-world behavior |
 | Ray of Selection | Selection-filtered laser projectile | [ ] Re-test |
 | Blade of the Forbidden | Two-mode area health/damage behavior | [ ] Re-test |
 | Rapier of Revenge | Death-save and timed damage state | [ ] Re-test |

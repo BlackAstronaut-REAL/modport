@@ -36,6 +36,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.item.component.CustomModelData;
@@ -43,6 +44,7 @@ import {package}.NeoForgeMod;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
+import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 
 /** Source-driven, click-stepped selection groups for name-filter weapons. */
 @EventBusSubscriber(modid = NeoForgeMod.MOD_ID)
@@ -69,25 +71,45 @@ public final class NameSelectionAbility {{
     public static void onModeToggle(PlayerInteractEvent.RightClickItem event) {{
         if (event.isCanceled()) return;
         Player player = event.getEntity();
-        if (player.level().isClientSide() || !player.isShiftKeyDown()) return;
+        if (player.level().isClientSide() || player.isShiftKeyDown()) return;
         ItemStack stack = player.getItemInHand(event.getHand());
         Rule rule = matchingRule(stack);
-        if (rule == null) return;
+        if (rule == null || !rule.item().getPath().equals("sword_of_selection")
+                || rule.patterns().isEmpty()) return;
 
-        if (rule.patterns().isEmpty()) return;
+        // The legacy sword toggles automatic cycling on ordinary right-click;
+        // the Sniper's IModeSelect toggle remains owned by the shared ItemModeToggle.
         CompoundTag data = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
-        int selected = Math.floorMod(data.getInt(rule.groupTag()) + 1, rule.patterns().size());
-        data.putInt(rule.groupTag(), selected);
+        boolean cycling = !data.contains("cycling_style") || !data.getBoolean("cycling_style");
+        data.putBoolean("cycling_style", cycling);
+        if (!data.contains(rule.groupTag())) data.putInt(rule.groupTag(), 0);
         stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
-        stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(selected));
-        if (rule.cycleSound() != null) {{
-            SoundCue cue = rule.cycleSound();
-            BuiltInRegistries.SOUND_EVENT.getOptional(cue.id()).ifPresent(sound ->
-                player.level().playSound(null, player.blockPosition(), sound, cue.category(),
-                    cue.volume(), cue.pitchBase() + player.getRandom().nextFloat() * cue.pitchRandomRange())
-            );
-        }}
+        stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(data.getInt(rule.groupTag())));
         event.setCanceled(true);
+    }}
+
+    @SubscribeEvent
+    public static void onPlayerTick(PlayerTickEvent.Post event) {{
+        Player player = event.getEntity();
+        if (player.level().isClientSide() || player.isSpectator() || player.tickCount % 5 != 0) return;
+        for (InteractionHand hand : InteractionHand.values()) {{
+            ItemStack stack = player.getItemInHand(hand);
+            Rule rule = matchingRule(stack);
+            if (rule == null || rule.patterns().isEmpty()) continue;
+            CompoundTag data = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+            if (!data.getBoolean("cycling_style")) continue;
+            int selected = Math.floorMod(data.getInt(rule.groupTag()) + 1, rule.patterns().size());
+            data.putInt(rule.groupTag(), selected);
+            stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
+            stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(selected));
+            if (rule.cycleSound() != null) {{
+                SoundCue cue = rule.cycleSound();
+                BuiltInRegistries.SOUND_EVENT.getOptional(cue.id()).ifPresent(sound ->
+                    player.level().playSound(null, player.blockPosition(), sound, cue.category(),
+                        cue.volume(), cue.pitchBase() + player.getRandom().nextFloat() * cue.pitchRandomRange())
+                );
+            }}
+        }}
     }}
 }}
 "#,
