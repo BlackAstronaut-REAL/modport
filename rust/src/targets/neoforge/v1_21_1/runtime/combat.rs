@@ -443,6 +443,7 @@ mod tests {
             heal_cap_below_fraction: Some(0.5),
             excluded_entity_classes: vec!["EntityImmaterial".into()],
             blocked_effect_registry_names: Vec::new(),
+            required_helmet_boolean_tag: Some("setBonus".into()),
             particle_chance_denominator: 2,
             particles: vec![
                 crate::conversion::combat::plan::NativeArmorSetAuraParticleEffect {
