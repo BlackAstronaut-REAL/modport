@@ -1867,7 +1867,7 @@ mod tests {
         assert!(registry.contains("EFFECTS.register(\"blood_toxin\", () -> new LegacyMobEffect(true, 16711757));"));
         assert!(registry.contains("DeferredRegister.create(Registries.MOB_EFFECT, \"ported\")"));
         let subclass = generate_legacy_mob_effect_java("com.example");
-        assert!(subclass.contains("super(MobEffectCategory.BENEFICIAL, liquidColor);"));
+        assert!(subclass.contains("super(negativeLostEffect ? MobEffectCategory.HARMFUL : MobEffectCategory.BENEFICIAL, liquidColor);"));
         assert!(subclass.contains("negativeLostEffect()"));
         assert!(subclass.contains("fillEffectCures(Set<EffectCure> cures, MobEffectInstance effectInstance)"));
         assert!(subclass.contains("PotionBasic.getCurativeItems() returned an empty list."));

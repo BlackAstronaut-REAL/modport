@@ -48,9 +48,9 @@ public final class LegacyMobEffect extends MobEffect {{
     private final boolean negativeLostEffect;
 
     public LegacyMobEffect(boolean negativeLostEffect, int liquidColor) {{
-        // Legacy PotionBasic always called Potion(false, color); preserve its
-        // vanilla category while retaining the mod-specific negative flag.
-        super(MobEffectCategory.BENEFICIAL, liquidColor);
+        // Legacy PotionBasic always called Potion(false, color) and kept its own bad-effect flag, so that
+        // flag decides whether the effect is shown (and tooltipped) as harmful.
+        super(negativeLostEffect ? MobEffectCategory.HARMFUL : MobEffectCategory.BENEFICIAL, liquidColor);
         this.negativeLostEffect = negativeLostEffect;
     }}
 
@@ -244,7 +244,10 @@ pub fn write_legacy_potion_effect_icons(
             let sprite_column = local_x.rem_euclid(8) as u32;
             let sprite_row = (local_x.div_euclid(8) + effect.icon_y) as u32;
             let source_x = sprite_column * 18;
-            let source_y = sprite_row * 18;
+            // Vanilla's status icon grid starts 198px down its texture; legacy mods keep that layout, so use
+            // it whenever the atlas has artwork there, and the top of the image otherwise.
+            let grid_top = if *height > 198 + 18 && pixels[((198 * *width) * 4) as usize..].chunks_exact(4).any(|pixel| pixel[3] > 0) { 198 } else { 0 };
+            let source_y = grid_top + sprite_row * 18;
             if source_x + 18 <= *width && source_y + 18 <= *height {
                 let mut icon = Vec::with_capacity(18 * 18 * 4);
                 for row in 0..18u32 {
@@ -276,6 +279,17 @@ pub fn write_legacy_potion_effect_icons(
     Ok(generated)
 }
 
+/// Mean color of the opaque pixels of an effect icon, as a packed RGB int.
+fn icon_average_color(path: &Path) -> Option<i32> {
+    let (_, _, rgba) = decode_png_rgba(path).ok()?;
+    let (mut r, mut g, mut b, mut n) = (0u64, 0u64, 0u64, 0u64);
+    for pixel in rgba.chunks_exact(4).filter(|pixel| pixel[3] > 128) {
+        r += pixel[0] as u64; g += pixel[1] as u64; b += pixel[2] as u64; n += 1;
+    }
+    if n == 0 { return None; }
+    Some((((r / n) as i32) << 16) | (((g / n) as i32) << 8) | (b / n) as i32)
+}
+
 pub fn write_legacy_potion_effects(
     output_root: &Path,
     resources_root: &Path,
@@ -290,9 +304,18 @@ pub fn write_legacy_potion_effects(
     fs::create_dir_all(&effect_root)?;
     fs::create_dir_all(&registry_root)?;
     fs::write(effect_root.join("LegacyMobEffect.java"), generate_legacy_mob_effect_java(package))?;
+    // Icons first: when every effect shares one placeholder liquid color, each effect takes its icon's average color.
+    let generated_resources = write_legacy_potion_effect_icons(resources_root, mod_id, effects)?;
+    let mut colored = effects.to_vec();
+    if colored.len() > 1 && colored.iter().all(|effect| effect.liquid_color == colored[0].liquid_color) {
+        for effect in &mut colored {
+            let icon = resources_root.join("assets").join(mod_id).join("textures/mob_effect").join(format!("{}.png", effect.registry_name));
+            if let Some(color) = icon_average_color(&icon) { effect.liquid_color = color; }
+        }
+    }
     fs::write(
         registry_root.join("ModEffects.java"),
-        generate_legacy_potion_effect_registry_java(package, mod_id, effects),
+        generate_legacy_potion_effect_registry_java(package, mod_id, &colored),
     )?;
 
     let entrypoint = java_root.join("NeoForgeMod.java");
@@ -304,15 +327,14 @@ pub fn write_legacy_potion_effects(
             source = source.replacen(&package_line, &format!("{package_line}\n{import}"), 1);
         }
         if !source.contains("ModEffects.register(modEventBus);") {
-            let constructor = "public NeoForgeMod(IEventBus modEventBus) {";
-            let position = source.find(constructor)
+            let constructor = regex::Regex::new(r"public NeoForgeMod\([^)]*\) \{")?
+                .find(&source)
                 .ok_or_else(|| anyhow::anyhow!("Could not locate NeoForgeMod constructor for custom effect registration"))?;
-            source.insert_str(position + constructor.len(), "\n        ModEffects.register(modEventBus);");
+            source.insert_str(constructor.end(), "\n        ModEffects.register(modEventBus);");
         }
         fs::write(&entrypoint, source)?;
     }
 
-    let generated_resources = write_legacy_potion_effect_icons(resources_root, mod_id, effects)?;
     Ok((
         vec![
             format!("src/main/java/{}/effect/LegacyMobEffect.java", package.replace('.', "/")),
@@ -332,7 +354,8 @@ mod tests {
         let mut pixels = Vec::with_capacity(256 * 256 * 4);
         for y in 0..256u32 {
             for x in 0..256u32 {
-                pixels.extend_from_slice(&[x as u8, y as u8, blue, 255]);
+                let alpha = if y >= 198 { 255 } else { 0 };
+                pixels.extend_from_slice(&[x as u8, y as u8, blue, alpha]);
             }
         }
         let file = fs::File::create(path).unwrap();
@@ -414,10 +437,10 @@ mod tests {
         assert_eq!(generated_resources.len(), 2);
         let blood_icon = resources_root.join("assets/ported/textures/mob_effect/blood_toxin.png");
         let (_, _, blood_pixels) = decode_png_rgba(&blood_icon).unwrap();
-        assert_eq!(&blood_pixels[0..4], &[108, 36, 10, 255]);
+        assert_eq!(&blood_pixels[0..4], &[108, 234, 10, 255]);
         let distortion_icon = resources_root.join("assets/ported/textures/mob_effect/distortion.png");
         let (_, _, distortion_pixels) = decode_png_rgba(&distortion_icon).unwrap();
-        assert_eq!(&distortion_pixels[0..4], &[0, 0, 20, 255]);
+        assert_eq!(&distortion_pixels[0..4], &[0, 198, 20, 255]);
         assert!(temp.path().join("src/main/java/com/example/effect/LegacyMobEffect.java").is_file());
         let registry = fs::read_to_string(
             temp.path().join("src/main/java/com/example/registry/ModEffects.java")
