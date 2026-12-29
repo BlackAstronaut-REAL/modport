@@ -340,6 +340,33 @@ public final class ModBlocks {{
         }
 "#);
         }
+        if let Some(boxed) = block.properties.get("shape_box").and_then(Value::as_array)
+            .filter(|values| values.len() == 6)
+        {
+            let n: Vec<f64> = boxed.iter().filter_map(Value::as_f64).collect();
+            if n.len() == 6 {
+                let shape = format!(
+                    "net.minecraft.world.level.block.Block.box({:.4}, {:.4}, {:.4}, {:.4}, {:.4}, {:.4})",
+                    n[0] * 16.0, n[1] * 16.0, n[2] * 16.0, n[3] * 16.0, n[4] * 16.0, n[5] * 16.0
+                );
+                anonymous_methods.push_str(&format!(r#"
+        private static final net.minecraft.world.phys.shapes.VoxelShape LEGACY_SHAPE = {shape};
+
+        @Override
+        protected net.minecraft.world.phys.shapes.VoxelShape getShape(BlockState state, BlockGetter level, BlockPos pos, net.minecraft.world.phys.shapes.CollisionContext context) {{
+            return LEGACY_SHAPE;
+        }}
+"#));
+                if !no_collision {
+                    anonymous_methods.push_str(r#"
+        @Override
+        protected net.minecraft.world.phys.shapes.VoxelShape getCollisionShape(BlockState state, BlockGetter level, BlockPos pos, net.minecraft.world.phys.shapes.CollisionContext context) {
+            return LEGACY_SHAPE;
+        }
+"#);
+                }
+            }
+        }
         let light_opacity_override = if anonymous_methods.is_empty() { String::new() } else { format!(" {{{anonymous_methods}    }}") };
         let mut properties = if block.shape == "torch" {
             "BlockBehaviour.Properties.of().instabreak().sound(SoundType.WOOD).pushReaction(net.minecraft.world.level.material.PushReaction.DESTROY)".to_owned()

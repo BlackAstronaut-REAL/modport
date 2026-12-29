@@ -1,5 +1,5 @@
 use serde_json::{json, Map, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 #[cfg(test)]
 use std::path::PathBuf;
 
@@ -23,7 +23,9 @@ fn literal(class: &ClassFile, instruction: &Instruction) -> Option<ValueOnStack>
     let op = instruction.opcode;
     let number = match op {
         0x02..=0x08 => Some((op as i32 - 0x03) as f64),
+        0x09..=0x0a => Some((op as i32 - 0x09) as f64),
         0x0b..=0x0d => Some((op as i32 - 0x0b) as f64),
+        0x0e..=0x0f => Some((op as i32 - 0x0e) as f64),
         0x10 => instruction.operands.first().map(|value| *value as i8 as f64),
         0x11 => instruction.operands.get(..2)
             .map(|bytes| i16::from_be_bytes([bytes[0], bytes[1]]) as f64),
@@ -229,6 +231,10 @@ fn record_call(
                 properties.insert("registry_name".into(), json!(name));
             }
         }
+        "setBlockBounds" | "func_149676_a" => {
+            let numbers: Vec<f64> = args.iter().filter_map(|arg| as_number(Some(arg))).collect();
+            if numbers.len() == 6 { insert_shape_box(properties, &numbers); }
+        }
         "setTickRandomly" | "func_149675_a" => {
             if let Some(value) = as_bool(first) {
                 properties.insert("random_ticks".into(), json!(value));
@@ -238,6 +244,93 @@ fn record_call(
             if let Some(value) = as_text(first).and_then(|value| sound_type(&value)) {
                 properties.insert("step_sound".into(), json!(value));
             }
+        }
+        _ => {}
+    }
+}
+
+fn insert_shape_box(properties: &mut Map<String, Value>, b: &[f64]) {
+    let full = b[0] <= 0.0 && b[1] <= 0.0 && b[2] <= 0.0 && b[3] >= 1.0 && b[4] >= 1.0 && b[5] >= 1.0;
+    if full || b.iter().any(|v| !v.is_finite()) { return; }
+    let r = |v: f64| (v.clamp(0.0, 1.0) * 10000.0).round() / 10000.0;
+    properties.insert("shape_box".into(), json!([r(b[0]), r(b[1]), r(b[2]), r(b[3]), r(b[4]), r(b[5])]));
+}
+
+/// Last `new AxisAlignedBB(6 doubles)` built in `method`; `putstatic` targets are returned by field.
+fn aabb_constructions(class: &ClassFile, method: &MemberInfo) -> (Vec<[f64; 6]>, BTreeMap<String, [f64; 6]>) {
+    let mut all = Vec::new();
+    let mut by_field = BTreeMap::new();
+    let Some(code) = method.code.as_ref() else { return (all, by_field) };
+    let Ok(instructions) = decode_instructions(&code.code) else { return (all, by_field) };
+    let mut numbers: Vec<f64> = Vec::new();
+    let mut last: Option<[f64; 6]> = None;
+    for i in &instructions {
+        if let Some(ValueOnStack::Number(n)) = literal(class, i) { numbers.push(n); continue; }
+        match i.opcode {
+            0xb7 if i.operands.len() >= 2 => {
+                let idx = u16::from_be_bytes([i.operands[0], i.operands[1]]);
+                if let Some((owner, name, descriptor)) = class.member_reference(idx) {
+                    if name == "<init>" && descriptor == "(DDDDDD)V" && owner.ends_with("AxisAlignedBB") && numbers.len() >= 6 {
+                        let n = numbers.len();
+                        let b = [numbers[n-6], numbers[n-5], numbers[n-4], numbers[n-3], numbers[n-2], numbers[n-1]];
+                        all.push(b);
+                        last = Some(b);
+                    }
+                }
+                numbers.clear();
+            }
+            0xb3 if i.operands.len() >= 2 => {
+                let idx = u16::from_be_bytes([i.operands[0], i.operands[1]]);
+                if let (Some((_, name, _)), Some(b)) = (class.member_reference(idx), last.take()) { by_field.insert(name, b); }
+            }
+            0xb6..=0xb9 | 0xbb | 0xb2 => numbers.clear(),
+            _ => {}
+        }
+    }
+    (all, by_field)
+}
+
+/// `getBoundingBox(state, world, pos)` returning a constant box (directly or via a static field).
+fn bounding_box_from_getter(class: &ClassFile, properties: &mut Map<String, Value>) {
+    let Some(getter) = class.methods.iter().find(|m| {
+        (m.name == "func_185496_a" || m.name == "getBoundingBox") && m.descriptor.ends_with("Lnet/minecraft/util/math/AxisAlignedBB;")
+    }) else { return };
+    let Some(code) = getter.code.as_ref() else { return };
+    let Ok(instructions) = decode_instructions(&code.code) else { return };
+    // Variable boxes (switch/branches) can't be a single shape.
+    if instructions.iter().any(|i| matches!(i.opcode, 0x99..=0xa8 | 0xaa | 0xab | 0xc6 | 0xc7)) { return; }
+    let (direct, _) = aabb_constructions(class, getter);
+    if let [b] = direct.as_slice() { insert_shape_box(properties, b); return; }
+    for i in &instructions {
+        if i.opcode == 0xb2 && i.operands.len() >= 2 {
+            let idx = u16::from_be_bytes([i.operands[0], i.operands[1]]);
+            let Some((_, field, _)) = class.member_reference(idx) else { continue };
+            let Some(clinit) = class.methods.iter().find(|m| m.name == "<clinit>") else { return };
+            let (_, fields) = aabb_constructions(class, clinit);
+            if let Some(b) = fields.get(&field) { insert_shape_box(properties, b); }
+            return;
+        }
+    }
+}
+
+/// Direct writes to Block's protected fields (`this.slipperiness = 0.98F;`).
+fn record_field_write(field: &str, number: f64, properties: &mut Map<String, Value>) {
+    match field {
+        "slipperiness" | "field_149765_K" => {
+            properties.insert("friction".into(), json!((number.clamp(0.0, 1.0) * 10000.0).round() / 10000.0));
+        }
+        "blockHardness" | "field_149782_v" => {
+            properties.insert("hardness".into(), json!(number));
+        }
+        // Already stored in the legacy 3x form; blast resistance divides by 5.
+        "blockResistance" | "field_149781_w" => {
+            properties.insert("resistance".into(), json!(((number.max(0.0) * 0.2) * 1000.0).round() / 1000.0));
+        }
+        "lightValue" | "field_149784_t" => {
+            properties.insert("light_level".into(), json!(number.clamp(0.0, 15.0).floor()));
+        }
+        "lightOpacity" | "field_149786_r" => {
+            properties.insert("light_opacity".into(), json!(number.round() as i64));
         }
         _ => {}
     }
@@ -312,7 +405,16 @@ fn execute_constructor(
             }
             0xb3 => { let _ = pop(&mut stack); }
             0xb4 => { let _ = pop(&mut stack); stack.push(ValueOnStack::Unknown); }
-            0xb5 => { let _ = pop(&mut stack); let _ = pop(&mut stack); }
+            0xb5 => {
+                let value = pop(&mut stack);
+                let receiver = pop(&mut stack);
+                let cp = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+                if matches!(receiver, ValueOnStack::This) {
+                    if let (Some((_, field, _)), Some(number)) = (class.member_reference(cp), as_number(Some(&value))) {
+                        record_field_write(&field, number, properties);
+                    }
+                }
+            }
             0xb6..=0xb9 => {
                 let cp = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
                 let Some((owner, name, descriptor)) = class.member_reference(cp) else { continue };
@@ -371,6 +473,23 @@ fn getter_constant(class: &ClassFile, method: &MemberInfo) -> Option<f64> {
     returned.iter().all(|value| (*value - first).abs() < f64::EPSILON).then_some(first)
 }
 
+/// Constant-returning overrides (`getBoundingBox`, `getSlipperiness`) on the class and its ancestors.
+fn apply_class_getters(index: &CompiledRegistryIndex, class: &ClassFile, properties: &mut Map<String, Value>) {
+    let mut current = Some(class);
+    for _ in 0..12 {
+        let Some(class) = current else { break };
+        if !properties.contains_key("shape_box") { bounding_box_from_getter(class, properties); }
+        if !properties.contains_key("friction") {
+            for method in class.methods.iter().filter(|m| m.name == "getSlipperiness" || m.name == "func_149712_f") {
+                if let Some(value) = getter_constant(class, method) {
+                    properties.insert("friction".into(), json!((value.clamp(0.0, 1.0) * 10000.0).round() / 10000.0));
+                }
+            }
+        }
+        current = class.super_name().and_then(|name| class_for_name(index, &name));
+    }
+}
+
 pub fn extract_block_properties(index: &CompiledRegistryIndex, class_name: &str) -> Map<String, Value> {
     let mut properties = Map::new();
     let mut active = BTreeSet::new();
@@ -387,13 +506,7 @@ pub fn extract_block_properties(index: &CompiledRegistryIndex, class_name: &str)
             execute_constructor(index, class, constructor, &[], &mut properties, &mut active, 0);
         }
     }
-    for method in class.methods.iter().filter(|method| {
-        method.name == "getSlipperiness" || method.name == "func_149712_f"
-    }) {
-        if let Some(value) = getter_constant(class, method) {
-            properties.insert("friction".into(), json!(value.clamp(0.0, 1.0)));
-        }
-    }
+    apply_class_getters(index, class, &mut properties);
     properties
 }
 
@@ -516,6 +629,10 @@ fn fragment_from_properties(properties: &Map<String, Value>) -> String {
     }
     if let Some(value) = properties.get("light_level").and_then(number_text) {
         output.push_str(&format!(".lightLevel(() -> {value});\n"));
+    }
+    if let Some(values) = properties.get("shape_box").and_then(Value::as_array) {
+        let numbers: Vec<String> = values.iter().filter_map(number_text).collect();
+        if numbers.len() == 6 { output.push_str(&format!("legacyShapeBox({});\n", numbers.join(", "))); }
     }
     if let Some(value) = properties.get("friction").and_then(number_text) {
         output.push_str(&format!(".friction({value}F);\n"));
@@ -854,6 +971,7 @@ pub fn scan_block_instance_fragments(index: &CompiledRegistryIndex) -> std::coll
                                     {
                                         execute_constructor(index, owner_class, constructor, &args, &mut instances[id].properties, &mut active, 0);
                                     }
+                                    apply_class_getters(index, owner_class, &mut instances[id].properties);
                                 }
                                 instances[id].name = args.iter().find_map(|value| as_text(Some(value)));
                             }
