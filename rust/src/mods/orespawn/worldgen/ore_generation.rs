@@ -568,3 +568,26 @@ pub fn write(output_root: &Path, package: &str, mod_id: &str, java_files: &BTree
     }
     Ok((written, 0))
 }
+
+/// Registry paths of the blocks OreSpawn places in the overworld (`generateSurface`), used to decide which ores get a
+/// deepslate counterpart and a modernized stone-hosted texture. Ores that only appear in the Nether stay as they are.
+pub fn overworld_ore_block_ids(java_files: &BTreeMap<String, PathBuf>, mod_id: &str) -> Option<std::collections::BTreeSet<String>> {
+    let (main_path, world_path) = (java_files.get("OreSpawnMain")?, java_files.get("OreSpawnWorld")?);
+    let (main, world) = (fs::read_to_string(main_path).ok()?, fs::read_to_string(world_path).ok()?);
+    let reg_re = Regex::new(r#"GameRegistry\.registerBlock\((\w+),\s*"([^"]+)""#).ok()?;
+    let blocks: BTreeMap<String, String> = reg_re.captures_iter(&main).map(|c| (c[1].to_owned(), registry_id(mod_id, &c[2]))).collect();
+    let mut surface = world.find("public void generateRuby(").or_else(|| world.find("public void generateOres("))
+        .map(|i| world[i..].to_owned())?;
+    if let Some(a) = surface.find("private void generateNether(") {
+        let end = surface[a..].find("\n   public ").map_or(surface.len(), |i| a + i);
+        surface.replace_range(a..end, "");
+    }
+    let mut ids = std::collections::BTreeSet::new();
+    let mut add = |field: &str| {
+        if let Some(id) = blocks.get(field.trim_start_matches("OreSpawnMain.")) { ids.insert(id.rsplit(':').next().unwrap_or(id).to_owned()); }
+    };
+    for c in Regex::new(r"new WorldGenMinable\(([\w.]+),").ok()?.captures_iter(&surface) { add(&c[1]); }
+    for c in Regex::new(r"case \d+:\s*b = OreSpawnMain\.(\w+);").ok()?.captures_iter(&surface) { add(&c[1]); }
+    for field in ["RedAntTroll", "TermiteTroll", "MyOreRubyBlock"] { add(field); }
+    Some(ids)
+}

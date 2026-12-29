@@ -955,6 +955,7 @@ mod tests {
             ]),
             registrations: Vec::new(), entities: BTreeMap::new(), registry_names: BTreeMap::new(),
             field_registry: BTreeMap::new(),
+            egg_colors: BTreeMap::new(),
             warnings: Vec::new(),
         };
         let plan = discover_multi_life_entities(&graph, &[mock_entity("AscendedMob")]).unwrap();
@@ -997,6 +998,7 @@ mod tests {
             entities: BTreeMap::new(),
             registry_names: BTreeMap::new(),
             field_registry: BTreeMap::new(),
+            egg_colors: BTreeMap::new(),
             warnings: Vec::new(),
         };
         let plan = discover_multi_life_entities(&graph, &[mock_entity("StagedMob")]).unwrap();
@@ -1176,6 +1178,7 @@ mod tests {
         let class_path = root.join("mob/entity/boss/EntityOzor.class");
         let graph = ModGraph {
             class_files: BTreeMap::from([("EntityOzor".to_owned(), class_path)]),
+            egg_colors: BTreeMap::new(),
             field_registry: BTreeMap::from([
                 ("xol/lostinfinity/init/ItemInit#arenaCard".to_owned(), "arena_card".to_owned()),
             ]),

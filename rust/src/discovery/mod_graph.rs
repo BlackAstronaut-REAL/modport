@@ -187,6 +187,10 @@ pub struct ModGraph {
     /// Static JVM field -> registry path recovered from compiled item/block registration.
     #[serde(default)]
     pub field_registry: BTreeMap<String, String>,
+    /// Entity class (simple name) -> (primary, secondary) spawn egg colors from `registerModEntity`/`registerGlobalEntityID`
+    /// or a helper taking `(Class, String, int, int)`.
+    #[serde(default)]
+    pub egg_colors: BTreeMap<String, (i32, i32)>,
     #[serde(default)]
     pub warnings: Vec<String>,
 }
@@ -1813,6 +1817,45 @@ fn compiled_registry_names(compiled: &crate::discovery::compiled_registry::Compi
 }
 
 
+/// Spawn egg colors passed to a legacy entity registration. Registration helpers that skip the egg (names containing
+/// "eggless") are ignored.
+fn compiled_egg_colors(compiled: &crate::discovery::compiled_registry::CompiledRegistryIndex) -> BTreeMap<String, (i32, i32)> {
+    let mut result = BTreeMap::new();
+    for info in compiled.classes.values() {
+        let Some(class) = compiled.parsed_class_paths.get(&info.path) else { continue };
+        let class = class.as_ref();
+        for method in &class.methods {
+            let Some(code) = method.code.as_ref() else { continue };
+            let Ok(instructions) = decode_instructions(&code.code) else { continue };
+            let mut recent_class = String::new();
+            let mut ints: Vec<i32> = Vec::new();
+            for instruction in &instructions {
+                if instruction.opcode == 0x12 || instruction.opcode == 0x13 || (0x02..=0x11).contains(&instruction.opcode) {
+                    match compiled_constant(class, instruction) {
+                        Some(CompiledValue::Class(value)) => { recent_class = simple_name(&value).to_owned(); ints.clear(); }
+                        Some(CompiledValue::Number(value)) if value.fract() == 0.0 => ints.push(value as i32),
+                        Some(CompiledValue::Text(_)) => ints.clear(),
+                        _ => {}
+                    }
+                }
+                if !matches!(instruction.opcode, 0xb6..=0xb9) { continue; }
+                let Some(index) = compiled_u16(&instruction.operands, 0) else { continue };
+                let Some((_, name, descriptor)) = class.member_reference(index) else { continue };
+                let lower = name.to_ascii_lowercase();
+                let registers = descriptor.starts_with("(Ljava/lang/Class;Ljava/lang/String;")
+                    && ["entity", "entry", "mob", "register"].iter().any(|token| lower.contains(token))
+                    && !lower.contains("eggless") && !lower.contains("projectile");
+                if registers && !recent_class.is_empty() && ints.len() >= 2 {
+                    let (primary, secondary) = (ints[ints.len() - 2], ints[ints.len() - 1]);
+                    if descriptor.contains("II") { result.entry(recent_class.clone()).or_insert((primary, secondary)); }
+                }
+                ints.clear();
+            }
+        }
+    }
+    result
+}
+
 fn entity_attribute_name(field: &str) -> Option<&'static str> {
     match field {
         "field_111267_a" | "maxHealth" | "MAX_HEALTH" | "GENERIC_MAX_HEALTH" => Some("health"),
@@ -2622,6 +2665,7 @@ fn scan_mod_graph_uncached(root: &Path, source_roots: &[PathBuf]) -> Result<ModG
         registrations,
         entities,
         registry_names: registry,
+        egg_colors: compiled_egg_colors(&compiled_content),
         field_registry: compiled_content.field_registry,
         warnings,
     })

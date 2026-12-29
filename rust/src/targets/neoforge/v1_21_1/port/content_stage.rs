@@ -205,32 +205,12 @@ pub(super) fn discover_target_content(
         // All import formats converge here, so compiled jars, decompiled trees, and
         // source projects receive identical generic treatment.
         let namespace_assets_root = resources_root.join("assets").join(target_mod_id);
-        let ore_texture_report =
-            crate::conversion::ore_modernization::modernize_texture_tree(&namespace_assets_root)?;
-        resource_files_copied += ore_texture_report.modernized.len()
-            + ore_texture_report.deepslate_variants.len();
-        warnings.extend(ore_texture_report.warnings.iter().cloned());
-        if !ore_texture_report.modernized.is_empty() {
-            warnings.push(format!(
-                "Modernized {} legacy ore texture(s) using ModPort's bundled host-rock textures.",
-                ore_texture_report.modernized.len()
-            ));
-        }
-
-        // Every stone-hosted cube ore with a matching bundled deepslate sprite
-        // receives a registered counterpart. Nether and End ores do not.
+        // Only ores that replace stone in the overworld are modernized and get a deepslate counterpart. Where the mod's
+        // world generation is known, ores that only appear elsewhere (the Nether, say) are skipped.
+        let overworld_ores = crate::mods::orespawn::worldgen::ore_generation::overworld_ore_block_ids(&graph.java_files, target_mod_id);
         let texture_index = TextureIndex::build(&namespace_assets_root.join("textures"));
-        let mut occupied_block_ids: BTreeSet<String> =
-            block_records.iter().map(|block| block.id.to_ascii_lowercase()).collect();
-        let mut deepslate_blocks = Vec::<BlockRecord>::new();
-        let mut recognized_ore_block_ids = BTreeSet::<String>::new();
-        let mut deepslate_ore_block_ids = BTreeSet::<String>::new();
-        let mut generated_deepslate_resources = 0usize;
-        for block in &block_records {
-            if block.shape != "cube" {
-                continue;
-            }
-            let base_texture = find_block_texture_from_blockstate(
+        let resolve_base_texture = |block: &BlockRecord| -> Option<String> {
+            find_block_texture_from_blockstate(
                 &texture_index, target_mod_id, &namespace_assets_root, &block.id
             ).or_else(|| {
                 find_icon_hint_preferring(
@@ -252,8 +232,44 @@ pub(super) fn discover_target_content(
                 find_texture_reference_indexed(
                     &texture_index, target_mod_id, &block.id, &block.class_name
                 )
-            });
-            let Some(base_texture) = base_texture else {
+            })
+        };
+        let replaces_stone = |block: &BlockRecord| -> bool {
+            overworld_ores.as_ref().map_or(true, |set| set.contains(&block.id.to_ascii_lowercase()))
+        };
+        let mut skip_stems = BTreeSet::<String>::new();
+        for block in block_records.iter().filter(|block| block.shape == "cube" && !replaces_stone(block)) {
+            if let Some(texture) = resolve_base_texture(block) {
+                if let Some(stem) = Path::new(texture.as_str()).file_stem().and_then(|name| name.to_str()) {
+                    skip_stems.insert(stem.to_ascii_lowercase());
+                }
+            }
+        }
+        let ore_texture_report =
+            crate::conversion::ore_modernization::modernize_texture_tree_skipping(&namespace_assets_root, &skip_stems)?;
+        resource_files_copied += ore_texture_report.modernized.len()
+            + ore_texture_report.deepslate_variants.len();
+        warnings.extend(ore_texture_report.warnings.iter().cloned());
+        if !ore_texture_report.modernized.is_empty() {
+            warnings.push(format!(
+                "Modernized {} legacy ore texture(s) using ModPort's bundled host-rock textures.",
+                ore_texture_report.modernized.len()
+            ));
+        }
+
+        // Every stone-hosted cube ore with a matching bundled deepslate sprite
+        // receives a registered counterpart. Nether and End ores do not.
+        let mut occupied_block_ids: BTreeSet<String> =
+            block_records.iter().map(|block| block.id.to_ascii_lowercase()).collect();
+        let mut deepslate_blocks = Vec::<BlockRecord>::new();
+        let mut recognized_ore_block_ids = BTreeSet::<String>::new();
+        let mut deepslate_ore_block_ids = BTreeSet::<String>::new();
+        let mut generated_deepslate_resources = 0usize;
+        for block in &block_records {
+            if block.shape != "cube" {
+                continue;
+            }
+            let Some(base_texture) = resolve_base_texture(block) else {
                 continue;
             };
             let texture_path = base_texture.split_once(':').map(|(_, path)| path)
@@ -269,6 +285,9 @@ pub(super) fn discover_target_content(
                 .unwrap_or("");
             if crate::conversion::ore_modernization::classify_ore_texture_name(texture_name).is_some() {
                 recognized_ore_block_ids.insert(block.id.clone());
+            }
+            if !replaces_stone(block) {
+                continue;
             }
             let Some(deepslate_texture) =
                 crate::conversion::ore_modernization::find_deepslate_texture_for_reference(

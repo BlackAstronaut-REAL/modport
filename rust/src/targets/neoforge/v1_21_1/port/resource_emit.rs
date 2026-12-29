@@ -269,7 +269,17 @@ pub(super) fn write_native_resources(
 
     for block in blocks {
         let key = format!("block.{mod_id}.{}", block.id);
-        localize_generated_entry(&mut localization, key, mod_id, "block", &block.id, &block.source_text);
+        if block.properties.get("generated_deepslate_ore").and_then(Value::as_bool) == Some(true) {
+            // Generated deepslate ores read "Deepslate <ore name>", like the vanilla ones.
+            let base = block.id.strip_suffix("_deepslate").unwrap_or(&block.id);
+            let base_name = localization.get(&format!("block.{mod_id}.{base}")).and_then(Value::as_str).map(str::to_owned)
+                .unwrap_or_else(|| fallback_display_name(mod_id, base));
+            let plain = base_name.trim().trim_end_matches("Deepslate").trim();
+            let name = if plain.to_ascii_lowercase().starts_with("deepslate ") { plain.to_owned() } else { format!("Deepslate {plain}") };
+            localization.insert(key, json!(name));
+        } else {
+            localize_generated_entry(&mut localization, key, mod_id, "block", &block.id, &block.source_text);
+        }
 
         let block_model = namespace_root.join(format!("models/block/{}.json", block.id));
         let block_state = namespace_root.join(format!("blockstates/{}.json", block.id));

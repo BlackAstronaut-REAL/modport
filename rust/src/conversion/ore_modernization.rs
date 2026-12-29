@@ -248,6 +248,12 @@ pub fn modernize_ore_texture_file(path: &Path, texture_name: &str) -> Result<Opt
 /// Modernize every texture whose basename contains ore in a copied namespace.
 /// The input roots are never modified.
 pub fn modernize_texture_tree(namespace_assets_root: &Path) -> Result<OreTextureReport> {
+    modernize_texture_tree_skipping(namespace_assets_root, &std::collections::BTreeSet::new())
+}
+
+/// Like [`modernize_texture_tree`], but leaves the textures named in `skip_stems` (lower-case file stems) alone: ores
+/// that replace Nether or End rock keep their own look and get no deepslate counterpart.
+pub fn modernize_texture_tree_skipping(namespace_assets_root: &Path, skip_stems: &std::collections::BTreeSet<String>) -> Result<OreTextureReport> {
     let textures_root = namespace_assets_root.join("textures");
     let mut report = OreTextureReport::default();
     if !textures_root.is_dir() {
@@ -267,7 +273,7 @@ pub fn modernize_texture_tree(namespace_assets_root: &Path) -> Result<OreTexture
 
     for path in candidates {
         let name = path.file_stem().and_then(|value| value.to_str()).unwrap_or("");
-        if classify_ore_texture_name(name).is_none() {
+        if classify_ore_texture_name(name).is_none() || skip_stems.contains(&name.to_ascii_lowercase()) {
             continue;
         }
         match modernize_ore_texture_file(&path, name) {

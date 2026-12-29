@@ -77,6 +77,7 @@ use legacy_behavior_recovery_stage::*;
 mod runtime_behavior_emit_stage;
 use runtime_behavior_emit_stage::*;
 
+mod legacy_spawn_eggs;
 mod compiled_worldgen_stage;
 use compiled_worldgen_stage::*;
 
@@ -463,6 +464,12 @@ pub fn port_to_neoforge(
         generated_resource_files: &mut generated_resource_files,
         warnings: &mut warnings,
     });
+
+    match legacy_spawn_eggs::write(output_root, &resources_root, &target_package, &target_mod_id, &graph) {
+        Ok(0) => {}
+        Ok(count) => warnings.push(format!("Generated {count} colored spawn egg item(s) from the legacy entity registrations.")),
+        Err(error) => warnings.push(format!("Could not generate spawn eggs: {error:#}")),
+    }
 
     crate::timing::lap("runtime_behavior");
     emit_runtime_behavior_stage(RuntimeBehaviorEmitContext {
