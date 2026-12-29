@@ -99,6 +99,10 @@ pub fn write_native_combat_with_adapters(
         crate::targets::neoforge::v1_21_1::runtime::particles::generate_legacy_claw_marks_particle_java(package),
     )?;
     fs::write(
+        java_root.join("LegacyBloodDropParticle.java"),
+        crate::targets::neoforge::v1_21_1::runtime::particles::generate_legacy_blood_drop_particle_java(package),
+    )?;
+    fs::write(
         java_root.join("LegacyQuantumMarkParticle.java"),
         crate::targets::neoforge::v1_21_1::runtime::particles::generate_legacy_quantum_mark_particle_java(package),
     )?;
@@ -112,26 +116,33 @@ pub fn write_native_combat_with_adapters(
             crate::targets::neoforge::v1_21_1::runtime::particles::generate_legacy_projectile_trails_java(package, mod_id, &plan.projectile_trails),
         )?;
     }
-    if plan.forbidden_blade_area_items.iter()
-        .any(|rule| rule.particle_registry_name.as_deref() == Some("quantum_mark")) {
+    let aura_uses_particle = |name: &str| {
+        plan.equipment_reduction.as_ref().is_some_and(|reduction| {
+            reduction.armor_set_auras.iter().any(|rule| {
+                rule.particles.iter().any(|particle| particle.registry_name == name)
+            })
+        })
+    };
+    let needs_claw_marks = plan.hyper_knuckle_execute_items.iter()
+        .any(|rule| rule.particle_registry_name.as_deref() == Some("claw_marks"))
+        || aura_uses_particle("claw_marks");
+    let needs_blood_drop = aura_uses_particle("blood_drop");
+    if needs_claw_marks || needs_blood_drop {
         let particle_dir = output_root.join("src/main/resources/assets")
             .join(mod_id).join("particles");
         fs::create_dir_all(&particle_dir)?;
-        fs::write(
-            particle_dir.join("quantum_mark.json"),
-            format!(r#"{{"textures":["{mod_id}:quantum_mark"]}}"#),
-        )?;
-    }
-
-    if plan.hyper_knuckle_execute_items.iter()
-        .any(|rule| rule.particle_registry_name.as_deref() == Some("claw_marks")) {
-        let particle_dir = output_root.join("src/main/resources/assets")
-            .join(mod_id).join("particles");
-        fs::create_dir_all(&particle_dir)?;
-        fs::write(
-            particle_dir.join("claw_marks.json"),
-            format!(r#"{{"textures":["{mod_id}:claw_marks"]}}"#),
-        )?;
+        if needs_claw_marks {
+            fs::write(
+                particle_dir.join("claw_marks.json"),
+                format!(r#"{{"textures":["{mod_id}:claw_marks"]}}"#),
+            )?;
+        }
+        if needs_blood_drop {
+            fs::write(
+                particle_dir.join("blood_drop.json"),
+                format!(r#"{{"textures":["{mod_id}:blood_drop"]}}"#),
+            )?;
+        }
     }
 
     fs::write(
@@ -247,6 +258,7 @@ pub fn write_native_combat_with_adapters(
         format!("src/main/java/{}/combat/ItemModeToggle.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/MeleeMaxHealthAbility.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/PhantomBladeAbility.java", package.replace('.', "/")),
+        format!("src/main/java/{}/combat/LegacyBloodDropParticle.java", package.replace('.', "/")),
     ];
     if !plan.potion_add_reactions.is_empty() {
         generated_java.push(format!("src/main/java/{}/combat/LegacyPotionItemReactions.java", package.replace('.', "/")));
@@ -279,6 +291,23 @@ pub fn write_native_combat_with_adapters(
     }
 
     let mut generated_resources = vec![format!("{mod_id}.mixins.json")];
+    let aura_uses_particle = |name: &str| {
+        plan.equipment_reduction.as_ref().is_some_and(|reduction| {
+            reduction.armor_set_auras.iter().any(|rule| {
+                rule.particles.iter().any(|particle| particle.registry_name == name)
+            })
+        })
+    };
+    let needs_claw_marks = plan.hyper_knuckle_execute_items.iter()
+        .any(|rule| rule.particle_registry_name.as_deref() == Some("claw_marks"))
+        || aura_uses_particle("claw_marks");
+    let needs_blood_drop = aura_uses_particle("blood_drop");
+    if needs_claw_marks {
+        generated_resources.push(format!("assets/{mod_id}/particles/claw_marks.json"));
+    }
+    if needs_blood_drop {
+        generated_resources.push(format!("assets/{mod_id}/particles/blood_drop.json"));
+    }
     if plan.projectile_trails.iter().any(|rule| rule.particle_registry_name == "laser_fizzle") {
         let particle_dir = resources_root.join("assets").join(mod_id).join("particles");
         fs::create_dir_all(&particle_dir)?;
