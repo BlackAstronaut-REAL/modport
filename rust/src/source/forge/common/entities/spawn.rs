@@ -59,12 +59,39 @@ pub fn scan_spawn_rules(index: &CompiledRegistryIndex) -> Vec<SpawnRule> {
             let mut spawn_ints: Vec<i32> = Vec::new();
             let mut types: Vec<String> = Vec::new();
             let mut fields: Vec<String> = Vec::new();
+            // `Biome[] ocean = toArray(BiomeDictionary.getBiomes(Type.OCEAN));` kept in a local
+            // and passed to the spawn constructor later.
+            let mut pending_types: Vec<String> = Vec::new();
+            let mut local_types: BTreeMap<u16, Vec<String>> = BTreeMap::new();
+            let mut loaded_types: Vec<String> = Vec::new();
             for i in &instructions {
+                let astore = match i.opcode {
+                    0x3a => i.operands.first().map(|b| *b as u16),
+                    0x4b..=0x4e => Some((i.opcode - 0x4b) as u16),
+                    _ => None,
+                };
+                if let Some(slot) = astore {
+                    if pending_types.is_empty() { local_types.remove(&slot); }
+                    else { local_types.insert(slot, std::mem::take(&mut pending_types)); }
+                    continue;
+                }
+                let aload = match i.opcode {
+                    0x19 => i.operands.first().map(|b| *b as u16),
+                    0x2a..=0x2d => Some((i.opcode - 0x2a) as u16),
+                    _ => None,
+                };
+                if let Some(slot) = aload {
+                    if entity.is_some() {
+                        if let Some(found) = local_types.get(&slot) { loaded_types.extend(found.iter().cloned()); }
+                    }
+                    continue;
+                }
                 if matches!(i.opcode, 0x12 | 0x13 | 0x14) {
                     let idx = if i.opcode == 0x12 { i.operands.first().map(|b| *b as u16) }
                         else { i.operands.get(..2).map(|b| u16::from_be_bytes([b[0], b[1]])) };
                     if let Some(ConstantValue::Class(name)) = idx.and_then(|idx| class.constant(idx)) {
                         entity = Some(simple(&name));
+                        loaded_types.clear();
                         ints.clear();
                         creature = None;
                         types.clear();
@@ -87,6 +114,8 @@ pub fn scan_spawn_rules(index: &CompiledRegistryIndex) -> Vec<SpawnRule> {
                                 fields.clear();
                             } else if owner.ends_with("BiomeDictionary$Type") && creature.is_some() {
                                 types.push(name);
+                            } else if owner.ends_with("BiomeDictionary$Type") {
+                                pending_types.push(name);
                             } else if creature.is_some() && class.member_reference(idx)
                                 .is_some_and(|(_, _, descriptor)| descriptor.ends_with("/Biome;") || descriptor.ends_with("/BiomeGenBase;"))
                             {
@@ -102,6 +131,7 @@ pub fn scan_spawn_rules(index: &CompiledRegistryIndex) -> Vec<SpawnRule> {
                         {
                             continue;
                         }
+                        for ty in loaded_types.drain(..) { if !types.contains(&ty) { types.push(ty); } }
                         if let (Some(entity), Some(kind)) = (entity.clone(), creature.clone()) {
                             if spawn_ints.len() >= 3 {
                                 let n = spawn_ints.len();
