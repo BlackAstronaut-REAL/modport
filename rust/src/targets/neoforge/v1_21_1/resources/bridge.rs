@@ -559,6 +559,26 @@ mod tests {
     }
 
     #[test]
+    fn copies_legacy_plural_particle_textures_to_modern_particle_folder() {
+        let temp = tempdir().unwrap();
+        let source = temp.path().join("source");
+        let output = temp.path().join("output");
+        let textures = source.join("assets/lostinfinity/textures/particles");
+        fs::create_dir_all(&textures).unwrap();
+        fs::write(textures.join("blood_drop.png"), b"blood texture").unwrap();
+        fs::write(textures.join("blood_drop.png.mcmeta"), br#"{"animation":{}}"#).unwrap();
+
+        copy_source_resources(&source, &output, Some("lostinfinity"), Some("ported")).unwrap();
+
+        let legacy = output.join("assets/ported/textures/particles/blood_drop.png");
+        let modern = output.join("assets/ported/textures/particle/blood_drop.png");
+        let modern_meta = output.join("assets/ported/textures/particle/blood_drop.png.mcmeta");
+        assert_eq!(fs::read(&legacy).unwrap(), b"blood texture");
+        assert_eq!(fs::read(&modern).unwrap(), b"blood texture");
+        assert_eq!(fs::read(&modern_meta).unwrap(), br#"{"animation":{}}"#);
+    }
+
+    #[test]
     fn unprefixed_vanilla_texture_references_resolve_to_minecraft_namespace() {
         let temp = tempdir().unwrap();
         let resources = temp.path();
