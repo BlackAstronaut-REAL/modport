@@ -722,6 +722,16 @@ jobs:
           .\rust\target\release\mojmodelbridge.exe port-neoforge "$lisOutput" "$lisSource"
           if ($LASTEXITCODE -ne 0) { throw "Lost Infinity multiplayer runtime generation failed." }
 
+          # The general combat compatibility runtime emits an entity-package wildcard even when
+          # the tiny multiplayer fixture contains no source entities. LIS itself supplies many;
+          # add a harmless stand-in so this focused smoke build models that generated package.
+          $entityPackage = Join-Path $lisOutput "src/main/java/com/modport/lostinfinity/entity"
+          New-Item -ItemType Directory -Force -Path $entityPackage | Out-Null
+          @'
+          package com.modport.lostinfinity.entity;
+          public final class RuntimeSmokeEntity {}
+          '@ | Set-Content -Encoding utf8 -Path (Join-Path $entityPackage "RuntimeSmokeEntity.java")
+
           $combat = Join-Path $lisOutput "src/main/java/com/modport/lostinfinity/combat"
           $lifePath = Join-Path $combat "PlayerLifeEvents.java"
           $lifeItemPath = Join-Path $lisOutput "src/main/java/com/modport/lostinfinity/item/LifeVesselItem.java"
