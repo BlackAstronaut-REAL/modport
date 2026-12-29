@@ -260,8 +260,8 @@ public final class EquipmentDamageReduction {{
                 drained++;
                 CombatDamage.dealMaxHealthDamage(player, target, divisor, 1.0F);
                 if (!rule.particles().isEmpty() && rule.particleChanceDenominator() > 0
-                    && player.getRandom().nextInt(rule.particleChanceDenominator()) == 0
-                    && player.level() instanceof ServerLevel level) {{
+                    && player.level() instanceof ServerLevel level
+                    && level.random.nextInt(rule.particleChanceDenominator()) == 0) {{
                     emitAuraParticles(level, target, rule.particles());
                 }}
             }}
