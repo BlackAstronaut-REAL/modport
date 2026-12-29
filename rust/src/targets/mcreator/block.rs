@@ -1168,15 +1168,8 @@ pub fn build_block_element(
     if recovered.get("replaceable").and_then(Value::as_bool).unwrap_or(false) {
         definition.insert("isReplaceable".to_owned(), json!(true));
     }
-    if source.source_text.contains("BlockTags.MINEABLE_WITH_PICKAXE") || source.source_text.contains("pickaxe") {
-        definition.insert("destroyTool".to_owned(),json!("Pickaxe"));
-    }
-    if source.source_text.contains("BlockTags.MINEABLE_WITH_AXE") || source.source_text.contains("axe") {
-        definition.insert("destroyTool".to_owned(),json!("Axe"));
-    }
-    if source.source_text.contains("BlockTags.MINEABLE_WITH_SHOVEL") || source.source_text.contains("shovel") {
-        definition.insert("destroyTool".to_owned(),json!("Shovel"));
-    }
+    // Mining tools are already normalized by source_block_properties_with_registry_map.
+    // Do not infer a tool from incidental words in unrelated block behavior.
     if source.source_text.contains("randomTicks") || source.source_text.contains("tickRandomly") {
         definition.insert("tickRandomly".to_owned(),json!(true));
     }
@@ -1654,6 +1647,26 @@ mod tests{
             &fields,
         );
         assert_eq!(values.get("ruby_ore"), Some(&(5, 20)));
+    }
+
+    #[test]
+    fn ignores_incidental_tool_words_when_extracting_mining_tool_category() {
+        let block = BlockSource {
+            class_name: "AxeThemedOre".to_owned(),
+            superclass: "Block".to_owned(),
+            registry_name: "axe_themed_ore".to_owned(),
+            source_path: "AxeThemedOre.java".to_owned(),
+            source_text: r#"
+                class AxeThemedOre extends Block {
+                    void describe() {
+                        String hint = "use an axe near pickaxe storage";
+                    }
+                }
+            "#.to_owned(),
+        };
+        let properties = source_block_properties(&block);
+        assert!(properties.get("destroy_tool").is_none());
+        assert_eq!(properties["requires_correct_tool"], false);
     }
 
     #[test]
