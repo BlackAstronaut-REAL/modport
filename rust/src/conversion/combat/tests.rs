@@ -3524,6 +3524,13 @@ mod tests {
         let reduction = generate_equipment_damage_reduction_java(
             "com.example.ported", "ported", None
         );
+        assert!(reduction.contains("event.getSource().is(DamageTypeTags.BYPASSES_ARMOR)"));
+        assert!(reduction.contains("event.setAmount(event.getAmount() * armorMultiplier)"));
+        assert!(reduction.contains("private static float armorPieceReductionMultiplier(Player player)"));
+        assert!(reduction.contains("modport_armor_reduction_preapplied"));
+        assert!(java.contains("modport_armor_reduction_preapplied"));
+        assert!(java.contains("try {"));
+        assert!(java.contains("finally {"));
         assert!(reduction.contains("return apply(target, result == null ? null : result.getAttacker(), damage, result);"));
         assert!(java.contains("if (!result.wasHitValid()) return result;"));
         assert!(java.contains("dealTrueDamage(new DamageResult(attacker, target, amount, damageClasses)"));

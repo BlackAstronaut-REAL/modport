@@ -1547,7 +1547,7 @@ mod tests {
         let entrypoint = generate_mod_entrypoint(
             "com.example", "example",
             false, false, false, false, false, false,
-            false, false, false, false, true,
+            false, false, false, false, true, false,
         );
         assert!(entrypoint.contains("import com.example.registry.ModCreativeTabs;"));
         assert!(entrypoint.contains("ModCreativeTabs.register(modEventBus);"));
@@ -1847,6 +1847,80 @@ mod tests {
         ] {
             assert!(generated.contains(expected), "missing generated property {expected}: {generated}");
         }
+    }
+
+    #[test]
+    fn flammability_setup_registers_recovered_legacy_fire_values_on_the_mod_bus() {
+        let block = BlockRecord {
+            id: "oak_log".to_owned(),
+            class_name: "OakLog".to_owned(),
+            source_path: "OakLog.java".to_owned(),
+            properties: serde_json::from_value(json!({
+                "fire_spread_speed": 5,
+                "flammability": 20
+            })).unwrap(),
+            plant_like: false,
+            shape: "cube".to_owned(),
+            source_text: String::new(),
+            warnings: Vec::new(),
+        };
+        let generated = generate_block_flammability_java("com.example", &[block])
+            .expect("flammability setup should be generated");
+        assert!(generated.contains("event.enqueueWork"));
+        assert!(generated.contains("FireBlock fire = (FireBlock) Blocks.FIRE;"));
+        assert!(generated.contains("fire.setFlammable(ModBlocks.BLOCK_OAK_LOG.get(), 5, 20);"));
+
+        let entrypoint = generate_mod_entrypoint(
+            "com.example", "example",
+            false, false, false, false, false, false,
+            false, false, false, false, false, true,
+        );
+        assert!(entrypoint.contains("import com.example.registry.ModBlockFlammability;"));
+        assert!(entrypoint.contains("modEventBus.addListener(ModBlockFlammability::setup);"));
+    }
+
+    #[test]
+    fn block_mining_tags_and_static_drops_preserve_tool_and_tier_requirements() {
+        let temp = tempdir().unwrap();
+        let resources = temp.path().join("resources");
+        let block = BlockRecord {
+            id: "ruby_ore".to_owned(),
+            class_name: "RubyOre".to_owned(),
+            source_path: "RubyOre.java".to_owned(),
+            properties: serde_json::from_value(json!({
+                "hardness": 3.5,
+                "resistance": 12.0,
+                "requires_correct_tool": true,
+                "destroy_tool": "Pickaxe",
+                "harvest_level": 2,
+                "custom_drop_resource": "example:ruby_shard",
+                "drop_amount": 3
+            })).unwrap(),
+            plant_like: false,
+            shape: "cube".to_owned(),
+            source_text: String::new(),
+            warnings: Vec::new(),
+        };
+        let mut written = Vec::new();
+        write_native_block_data(&resources, "example", &[block], &mut written).unwrap();
+
+        let pickaxe: Value = serde_json::from_slice(
+            &fs::read(resources.join("data/minecraft/tags/block/mineable/pickaxe.json")).unwrap()
+        ).unwrap();
+        assert!(pickaxe["values"].as_array().unwrap().contains(&json!("example:ruby_ore")));
+        let iron: Value = serde_json::from_slice(
+            &fs::read(resources.join("data/minecraft/tags/block/needs_iron_tool.json")).unwrap()
+        ).unwrap();
+        assert!(iron["values"].as_array().unwrap().contains(&json!("example:ruby_ore")));
+
+        let loot: Value = serde_json::from_slice(
+            &fs::read(resources.join("data/example/loot_table/blocks/ruby_ore.json")).unwrap()
+        ).unwrap();
+        assert_eq!(loot["pools"][0]["entries"][0]["name"], "example:ruby_shard");
+        assert_eq!(loot["pools"][0]["entries"][0]["functions"][0]["count"], 3);
+        assert_eq!(loot["pools"][0]["conditions"][0]["condition"], "minecraft:survives_explosion");
+        assert!(written.iter().any(|path| path.contains("mineable/pickaxe.json")));
+        assert!(written.iter().any(|path| path.contains("needs_iron_tool.json")));
     }
 
     #[test]

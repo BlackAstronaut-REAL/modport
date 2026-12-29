@@ -19,6 +19,7 @@ pub(super) fn generate_mod_entrypoint(
     has_held_item_hooks: bool,
     has_legacy_particles: bool,
     has_creative_tabs: bool,
+    has_flammable_blocks: bool,
 ) -> String {
     let mut body = format!(r#"package {package};
 
@@ -59,6 +60,9 @@ import net.neoforged.fml.common.Mod;
     }
     if has_legacy_particles {
         body.push_str(&format!("import {package}.combat.LegacyParticleRegistry;\n"));
+    }
+    if has_flammable_blocks {
+        body.push_str(&format!("import {package}.registry.ModBlockFlammability;\n"));
     }
     body.push_str(&format!(r#"
 @Mod("{mod_id}")
@@ -102,6 +106,9 @@ public final class NeoForgeMod {{
     }
     if has_legacy_particles {
         body.push_str("        LegacyParticleRegistry.register(modEventBus);\n");
+    }
+    if has_flammable_blocks {
+        body.push_str("        modEventBus.addListener(ModBlockFlammability::setup);\n");
     }
     body.push_str("    }\n}\n");
     body

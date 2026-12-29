@@ -719,3 +719,44 @@ pub(super) fn java_block_sound_type(value: &str) -> &'static str {
         _ => "STONE",
     }
 }
+
+
+/// Apply recovered legacy fire encouragement/flammability values to registered blocks
+/// during common setup. Vanilla handles the resulting fire behavior after registration.
+pub(super) fn generate_block_flammability_java(
+    package: &str,
+    blocks: &[BlockRecord],
+) -> Option<String> {
+    let registrations = blocks.iter().filter_map(|block| {
+        let spread = block.properties.get("fire_spread_speed")
+            .and_then(Value::as_u64).unwrap_or(0).min(300);
+        let flammability = block.properties.get("flammability")
+            .and_then(Value::as_u64).unwrap_or(0).min(300);
+        (spread > 0 || flammability > 0).then(|| {
+            let field = java_field_name(&block.id, "BLOCK");
+            format!(
+                "            fire.setFlammable(ModBlocks.{field}.get(), {spread}, {flammability});\n"
+            )
+        })
+    }).collect::<String>();
+    if registrations.is_empty() {
+        return None;
+    }
+
+    Some(format!(r#"package {package}.registry;
+
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.FireBlock;
+import net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent;
+
+public final class ModBlockFlammability {{
+    private ModBlockFlammability() {{}}
+
+    public static void setup(FMLCommonSetupEvent event) {{
+        event.enqueueWork(() -> {{
+            FireBlock fire = (FireBlock) Blocks.FIRE;
+{registrations}        }});
+    }}
+}}
+"#))
+}

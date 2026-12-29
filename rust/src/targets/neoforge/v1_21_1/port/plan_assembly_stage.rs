@@ -282,7 +282,7 @@ if block_records.iter().any(|block| block.properties.get("has_gravity").and_then
     warnings.push("Falling blocks use native FallingBlock physics; custom landing callbacks and specialized fall damage remain unported.".to_owned());
 }
 if block_records.iter().any(|block| block.properties.contains_key("custom_drop")) {
-    warnings.push("Custom block drop expressions were detected, but loot-table or getDrops adapters are not yet generated.".to_owned());
+    warnings.push("Static block drop items and counts are emitted as native loot tables; dynamic or conditional getDrops expressions still require a block-specific adapter.".to_owned());
 }
 
     let native_projectiles: Vec<NativeProjectilePlan> = native_projectile_records.iter().map(|projectile| {

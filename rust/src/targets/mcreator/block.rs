@@ -203,6 +203,56 @@ fn field_registry_map(source: &str) -> BTreeMap<String, String> {
     result
 }
 
+fn legacy_fire_info_by_registry(
+    source: &str,
+    field_ids: &BTreeMap<String, String>,
+) -> BTreeMap<String, (u32, u32)> {
+    use crate::source::java::{extract_balanced, split_top_level};
+
+    let source = strip_comments(source);
+    let pattern = crate::parsing::regex_cache::cached_regex(
+        r"(?i)\b(?:[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*)?setFireInfo\s*\("
+    ).expect("static legacy fire registration regex");
+    let fields = crate::parsing::regex_cache::cached_regex(
+        r"\b([A-Za-z_$][A-Za-z0-9_$]*)\b"
+    ).expect("static Java field identifier regex");
+    let mut output = BTreeMap::new();
+
+    for matched in pattern.find_iter(&source) {
+        let open = matched.end().saturating_sub(1);
+        let Ok((raw_arguments, _)) = extract_balanced(&source, open, '(', ')') else {
+            continue;
+        };
+        let arguments = split_top_level(&raw_arguments, ',');
+        if arguments.len() < 3 {
+            continue;
+        }
+        let block_expression = arguments[0].trim();
+        let registry = quoted_values(block_expression).last()
+            .map(|value| normalize_registry(value))
+            .filter(|value| !value.is_empty())
+            .or_else(|| {
+                fields.captures_iter(block_expression).find_map(|capture| {
+                    field_ids.get(capture.get(1)?.as_str()).cloned()
+                })
+            });
+        let Some(registry) = registry else { continue };
+        let parse_integer = |value: &str| {
+            value.trim()
+                .trim_end_matches(|character: char| character.is_ascii_alphabetic())
+                .parse::<u32>().ok()
+        };
+        let (Some(encouragement), Some(flammability)) = (
+            parse_integer(&arguments[1]),
+            parse_integer(&arguments[2]),
+        ) else {
+            continue;
+        };
+        output.insert(registry, (encouragement.min(300), flammability.min(300)));
+    }
+    output
+}
+
 fn modern_block_registrations(source: &str) -> Vec<(String, String)> {
     let regex = crate::parsing::regex_cache::cached_regex(
         r#"(?s)\b(?:BLOCKS|BLOCK_REGISTRY)\s*\.\s*register\s*\(\s*"([^"]+)"\s*,\s*([^;]{0,1600})"#
@@ -346,6 +396,7 @@ pub fn discover_block_sources(source_roots: &[PathBuf]) -> Result<Vec<BlockSourc
         parents.entry(class.clone()).or_insert_with(|| info.superclass.clone());
     }
     let field_ids = field_registry_map(&combined);
+    let legacy_fire_info = legacy_fire_info_by_registry(&combined, &field_ids);
     let mut class_ids = BTreeMap::<String, BTreeSet<String>>::new();
 
     for (field, class) in &field_classes {
@@ -391,6 +442,9 @@ pub fn discover_block_sources(source_roots: &[PathBuf]) -> Result<Vec<BlockSourc
         source_text.push_str(&crate::source::forge::common::blocks::compiled_properties::source_fragment(&compiled, &class));
         let Some(source_path) = class_paths.get(&class) else { continue };
         for registry in registries {
+            if let Some((encouragement, flammability)) = legacy_fire_info.get(&normalize_registry(&registry)) {
+                source_text.push_str(&format!("\nModPortFireInfo({encouragement}, {flammability});\n"));
+            }
             let source = BlockSource {
                 class_name:class.clone(),
                 superclass:superclass.clone(),
@@ -840,6 +894,29 @@ pub fn source_block_properties_with_registry_map(
     }
     properties.insert("light_level".to_owned(), json!(light));
 
+    let registered_fire_info = crate::parsing::regex_cache::cached_regex(
+        r"(?is)\bModPortFireInfo\s*\(\s*(\d+)\s*,\s*(\d+)\s*\)"
+    ).expect("static normalized fire info regex")
+        .captures(text)
+        .and_then(|capture| Some((
+            capture.get(1)?.as_str().parse::<u32>().ok()?,
+            capture.get(2)?.as_str().parse::<u32>().ok()?,
+        )));
+    let fire_spread_speed = registered_fire_info.map(|values| values.0).or_else(|| number_after(text, &[
+        r"(?is)\bgetFireSpreadSpeed\s*\([^)]*\)\s*\{[^{}]*\breturn\s+(\d+)\s*;",
+        r"(?i)\b(?:fireSpreadSpeed|fire_spread_speed)\s*=\s*(\d+)\b",
+    ]).map(|value| value as u32));
+    let flammability = registered_fire_info.map(|values| values.1).or_else(|| number_after(text, &[
+        r"(?is)\bgetFlammability\s*\([^)]*\)\s*\{[^{}]*\breturn\s+(\d+)\s*;",
+        r"(?i)\bflammability\s*=\s*(\d+)\b",
+    ]).map(|value| value as u32));
+    if let Some(value) = fire_spread_speed {
+        properties.insert("fire_spread_speed".to_owned(), json!(value.min(300)));
+    }
+    if let Some(value) = flammability {
+        properties.insert("flammability".to_owned(), json!(value.min(300)));
+    }
+
     for (property, methods) in [
         ("no_collision", &["noCollission", "noCollision"][..]),
         ("no_occlusion", &["noOcclusion"][..]),
@@ -935,18 +1012,63 @@ pub fn source_block_properties_with_registry_map(
         properties.insert("step_sound".to_owned(), json!(sound));
     }
 
-    let destroy_tool = if text.contains("BlockTags.MINEABLE_WITH_PICKAXE") || text.contains("pickaxe") {
-        Some("Pickaxe")
-    } else if text.contains("BlockTags.MINEABLE_WITH_AXE") || text.contains("axe") {
-        Some("Axe")
-    } else if text.contains("BlockTags.MINEABLE_WITH_SHOVEL") || text.contains("shovel") {
-        Some("Shovel")
-    } else {
-        None
-    };
-    if let Some(tool) = destroy_tool {
-        properties.insert("destroy_tool".to_owned(), json!(tool));
+    let normalized_tool_source = text.to_ascii_lowercase();
+    let tool_tag = crate::parsing::regex_cache::cached_regex(
+        r"(?i)\b(?:BlockTags|Tags\s*\.\s*Blocks)\s*\.\s*MINEABLE_WITH_(PICKAXE|AXE|SHOVEL|HOE)\b"
+    ).expect("static mineable block tag regex")
+        .captures(text)
+        .and_then(|capture| capture.get(1))
+        .map(|value| value.as_str().to_ascii_lowercase());
+    let harvest_tool = crate::parsing::regex_cache::cached_regex(
+        r#"(?i)\bsetHarvestLevel\s*\(\s*["'](pickaxe|axe|shovel|hoe)["']"#
+    ).expect("static legacy harvest tool regex")
+        .captures(text)
+        .and_then(|capture| capture.get(1))
+        .map(|value| value.as_str().to_ascii_lowercase())
+        .or_else(|| {
+            crate::parsing::regex_cache::cached_regex(
+                r#"(?is)\bgetHarvestTool\s*\([^)]*\)\s*\{[^{}]*\breturn\s+(?:ToolType\s*\.\s*)?["']?(pickaxe|axe|shovel|hoe)["']?\s*;"#
+            ).expect("static harvest tool override regex")
+                .captures(text)
+                .and_then(|capture| capture.get(1))
+                .map(|value| value.as_str().to_ascii_lowercase())
+        });
+    let destroy_tool = tool_tag.or(harvest_tool);
+    if let Some(tool) = destroy_tool.as_deref() {
+        let display = match tool {
+            "pickaxe" => "Pickaxe",
+            "axe" => "Axe",
+            "shovel" => "Shovel",
+            "hoe" => "Hoe",
+            _ => unreachable!("tool is constrained by the extraction patterns"),
+        };
+        properties.insert("destroy_tool".to_owned(), json!(display));
     }
+
+    let needs_stone = normalized_tool_source.contains("needs_stone_tool");
+    let needs_iron = normalized_tool_source.contains("needs_iron_tool");
+    let needs_diamond = normalized_tool_source.contains("needs_diamond_tool")
+        || normalized_tool_source.contains("needs_netherite_tool");
+    let explicit_harvest_level = number_after(text, &[
+        r#"(?i)\bsetHarvestLevel\s*\(\s*["'][^"']+["']\s*,\s*(\d+)"#,
+        r"(?i)\bharvestLevel\s*\(\s*(\d+)",
+    ]);
+    let harvest_level = explicit_harvest_level
+        .map(|value| value as u32)
+        .or_else(|| needs_diamond.then_some(3))
+        .or_else(|| needs_iron.then_some(2))
+        .or_else(|| needs_stone.then_some(1))
+        .unwrap_or(0);
+    properties.insert("harvest_level".to_owned(), json!(harvest_level));
+
+    let requires_correct_tool = crate::parsing::regex_cache::cached_regex(
+        r"(?i)\.\s*requiresCorrectToolForDrops\s*\(\s*\)"
+    ).expect("static correct-tool property regex").is_match(text)
+        || crate::parsing::regex_cache::cached_regex(
+            r"(?i)\bsetHarvestLevel\s*\("
+        ).expect("static legacy harvest level regex").is_match(text)
+        || needs_stone || needs_iron || needs_diamond;
+    properties.insert("requires_correct_tool".to_owned(), json!(requires_correct_tool));
     if let Some((drop, amount)) = extract_block_drop(text, field_registry_map) {
         properties.insert("custom_drop".to_owned(), json!(drop));
         properties.insert("drop_amount".to_owned(), json!(amount));
@@ -1455,6 +1577,83 @@ mod tests{
         assert_eq!(properties["is_view_blocking"], false);
         assert_eq!(properties["is_redstone_conductor"], true);
         assert_eq!(properties["has_post_process"], true);
+    }
+
+    #[test]
+    fn attaches_legacy_static_fire_registration_to_the_correct_block() {
+        let temp = tempdir().unwrap();
+        fs::write(temp.path().join("Registry.java"), r#"
+            class Registry {
+                static Block RUBY_ORE = new RubyOre();
+                static void register() {
+                    GameRegistry.registerBlock(RUBY_ORE, "ruby_ore");
+                }
+            }
+            class RubyOre extends Block { }
+            class FireInfo {
+                static {
+                    BlockFire.setFireInfo(Registry.RUBY_ORE, 5, 20);
+                }
+            }
+        "#).unwrap();
+
+        let blocks = discover_block_sources(&[temp.path().to_path_buf()]).unwrap();
+        let ruby_ore = blocks.iter().find(|block| block.registry_name == "ruby_ore").unwrap();
+        let properties = source_block_properties(ruby_ore);
+        assert!(ruby_ore.source_text.contains("ModPortFireInfo(5, 20)"));
+        assert_eq!(properties["fire_spread_speed"], 5);
+        assert_eq!(properties["flammability"], 20);
+    }
+
+    #[test]
+    fn extracts_basic_mining_tool_requirements_and_fire_properties() {
+        let modern = BlockSource {
+            class_name: "RubyOre".to_owned(),
+            superclass: "Block".to_owned(),
+            registry_name: "ruby_ore".to_owned(),
+            source_path: "RubyOre.java".to_owned(),
+            source_text: r#"
+                BlockBehaviour.Properties.of().strength(3.5F, 12.0F)
+                    .requiresCorrectToolForDrops();
+                BlockTags.MINEABLE_WITH_PICKAXE;
+                BlockTags.NEEDS_IRON_TOOL;
+                ModPortFireInfo(5, 20);
+            "#.to_owned(),
+        };
+        let properties = source_block_properties(&modern);
+        assert_eq!(properties["hardness"], 3.5);
+        assert_eq!(properties["resistance"], 12.0);
+        assert_eq!(properties["requires_correct_tool"], true);
+        assert_eq!(properties["destroy_tool"], "Pickaxe");
+        assert_eq!(properties["harvest_level"], 2);
+        assert_eq!(properties["fire_spread_speed"], 5);
+        assert_eq!(properties["flammability"], 20);
+
+        let legacy = BlockSource {
+            source_text: r#"
+                setHarvestLevel("axe", 1);
+                public String getHarvestTool(IBlockState state) { return "axe"; }
+                public int getFireSpreadSpeed(IBlockState state, IBlockAccess world, BlockPos pos, EnumFacing face) { return 8; }
+                public int getFlammability(IBlockState state, IBlockAccess world, BlockPos pos, EnumFacing face) { return 30; }
+            "#.to_owned(),
+            ..modern
+        };
+        let properties = source_block_properties(&legacy);
+        assert_eq!(properties["requires_correct_tool"], true);
+        assert_eq!(properties["destroy_tool"], "Axe");
+        assert_eq!(properties["harvest_level"], 1);
+        assert_eq!(properties["fire_spread_speed"], 8);
+        assert_eq!(properties["flammability"], 30);
+    }
+
+    #[test]
+    fn links_legacy_set_fire_info_to_its_registered_block() {
+        let fields = BTreeMap::from([("RUBY_ORE".to_owned(), "ruby_ore".to_owned())]);
+        let values = legacy_fire_info_by_registry(
+            "BlockFire.setFireInfo(BlockInit.RUBY_ORE, 5, 20);",
+            &fields,
+        );
+        assert_eq!(values.get("ruby_ore"), Some(&(5, 20)));
     }
 
     #[test]

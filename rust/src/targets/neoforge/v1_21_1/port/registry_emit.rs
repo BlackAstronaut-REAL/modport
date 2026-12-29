@@ -287,6 +287,11 @@ pub(super) fn write_native_registries(
         registry_root.join("ModBlocks.java"),
         generate_blocks_java(package, mod_id, blocks, block_entities, tool_charge_systems)
     )?;
+
+    let flammability_java = generate_block_flammability_java(package, blocks);
+    if let Some(source) = flammability_java.as_deref() {
+        fs::write(registry_root.join("ModBlockFlammability.java"), source)?;
+    }
     if blocks.iter().any(|block| block.shape == "torch") {
         let block_dir = java_base.join("block");
         fs::create_dir_all(&block_dir)?;
@@ -337,6 +342,9 @@ pub(super) fn write_native_registries(
         format!("src/main/java/{}/registry/ModBlocks.java", package.replace('.', "/")),
         format!("src/main/java/{}/registry/ModItems.java", package.replace('.', "/")),
     ];
+    if flammability_java.is_some() {
+        generated.push(format!("src/main/java/{}/registry/ModBlockFlammability.java", package.replace('.', "/")));
+    }
     if !fluids.is_empty() {
         fs::write(registry_root.join("ModFluids.java"), generate_mod_fluids_java(package, mod_id, fluids))?;
         generated.push(format!("src/main/java/{}/registry/ModFluids.java", package.replace('.', "/")));
@@ -630,6 +638,7 @@ pub(super) fn write_native_registries(
         || !custom_creative_tabs.is_empty()
         || health_overlay.is_some()
         || multi_life.is_some()
+        || flammability_java.is_some()
         || native_combat.is_some()
         || !tool_charge_systems.is_empty()
         || item_actions.iter().any(|action| {
@@ -659,6 +668,7 @@ pub(super) fn write_native_registries(
             !held_items.is_empty() || !effect_ticks.is_empty(),
             native_combat.is_some(),
             !creative_tabs.is_empty() || !custom_creative_tabs.is_empty() || !fluids.is_empty(),
+            flammability_java.is_some(),
         ))?;
         generated.push(format!("src/main/java/{}/NeoForgeMod.java", package.replace('.', "/")));
     }

@@ -382,7 +382,19 @@ public final class CombatDamage {{
         }}
 
         float before = target.getHealth();
-        boolean accepted = damageApplier.apply(target, source, amount);
+        boolean hadPreappliedArmorReduction =
+            target.getPersistentData().getBoolean("modport_armor_reduction_preapplied");
+        target.getPersistentData().putBoolean("modport_armor_reduction_preapplied", true);
+        boolean accepted;
+        try {
+            accepted = damageApplier.apply(target, source, amount);
+        } finally {
+            if (hadPreappliedArmorReduction) {
+                target.getPersistentData().putBoolean("modport_armor_reduction_preapplied", true);
+            } else {
+                target.getPersistentData().remove("modport_armor_reduction_preapplied");
+            }
+        }
         result.finish(before, target.getHealth(), accepted, amount);
         return result;
     }}

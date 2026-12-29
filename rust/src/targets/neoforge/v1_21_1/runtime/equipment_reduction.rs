@@ -138,6 +138,7 @@ import java.util.List;
 import java.util.Set;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.core.particles.ParticleOptions;
 import net.minecraft.core.particles.SimpleParticleType;
@@ -226,15 +227,26 @@ public final class EquipmentDamageReduction {{
         if (!(event.getEntity() instanceof Player player) || player.level().isClientSide) return;
         ResourceLocation damageType = event.getSource().typeHolder().unwrapKey()
             .map(key -> key.location()).orElse(null);
-        if (damageType == null) return;
-        for (ItemStack held : List.of(player.getMainHandItem(), player.getOffhandItem())) {{
-            if (held.isEmpty()) continue;
-            ResourceLocation heldId = BuiltInRegistries.ITEM.getKey(held.getItem());
-            for (HeldRule rule : HELD_ITEM_RULES) {{
-                if (heldId.equals(rule.item()) && rule.damageTypeImmunities().contains(damageType.toString())) {{
-                    event.setCanceled(true);
-                    return;
+        if (damageType != null) {{
+            for (ItemStack held : List.of(player.getMainHandItem(), player.getOffhandItem())) {{
+                if (held.isEmpty()) continue;
+                ResourceLocation heldId = BuiltInRegistries.ITEM.getKey(held.getItem());
+                for (HeldRule rule : HELD_ITEM_RULES) {{
+                    if (heldId.equals(rule.item()) && rule.damageTypeImmunities().contains(damageType.toString())) {{
+                        event.setCanceled(true);
+                        return;
+                    }}
                 }}
+            }}
+        }}
+
+        // External damage adapters may already have run the same source-backed
+        // reducer before invoking hurt(); avoid applying the armor component twice.
+        if (!player.getPersistentData().getBoolean("modport_armor_reduction_preapplied")
+            && !ARMOR_PIECES.isEmpty() && !event.getSource().is(DamageTypeTags.BYPASSES_ARMOR)) {{
+            float armorMultiplier = Math.max(armorPieceReductionMultiplier(player), MINIMUM_MULTIPLIER);
+            if (armorMultiplier < 1.0F) {{
+                event.setAmount(event.getAmount() * armorMultiplier);
             }}
         }}
     }}
@@ -346,6 +358,27 @@ public final class EquipmentDamageReduction {{
         }}
     }}
 
+    /** Return the source-defined multiplier contributed by custom armor pieces and full sets. */
+    private static float armorPieceReductionMultiplier(Player player) {{
+        float multiplier = 1.0F;
+        Set<ResourceLocation> worn = new HashSet<>();
+        for (ItemStack stack : player.getArmorSlots()) {{
+            if (stack.isEmpty()) continue;
+            ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
+            if (ARMOR_PIECES.contains(id)) {{
+                multiplier -= PER_PIECE;
+                worn.add(id);
+            }}
+        }}
+
+        boolean completeSet = ARMOR_SETS.stream().anyMatch(rule -> worn.containsAll(rule.pieces()));
+        if (completeSet) {{
+            boolean enhanced = worn.stream().anyMatch(ENHANCED_PIECES::contains);
+            multiplier -= enhanced ? ENHANCED_SET_BONUS : NORMAL_SET_BONUS;
+        }}
+        return multiplier;
+    }}
+
     public static float apply(LivingEntity target, float damage, DamageResult result) {{
         return apply(target, result == null ? null : result.getAttacker(), damage, result);
     }}
@@ -376,22 +409,7 @@ public final class EquipmentDamageReduction {{
                 }}
             }}
         }}
-        float multiplier = 1.0F;
-        Set<ResourceLocation> worn = new HashSet<>();
-        for (ItemStack stack : player.getArmorSlots()) {{
-            if (stack.isEmpty()) continue;
-            ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
-            if (ARMOR_PIECES.contains(id)) {{
-                multiplier -= PER_PIECE;
-                worn.add(id);
-            }}
-        }}
-
-        boolean completeSet = ARMOR_SETS.stream().anyMatch(rule -> worn.containsAll(rule.pieces()));
-        if (completeSet) {{
-            boolean enhanced = worn.stream().anyMatch(ENHANCED_PIECES::contains);
-            multiplier -= enhanced ? ENHANCED_SET_BONUS : NORMAL_SET_BONUS;
-        }}
+        float multiplier = armorPieceReductionMultiplier(player);
 
         for (ItemStack held : List.of(player.getMainHandItem(), player.getOffhandItem())) {{
             if (held.isEmpty()) continue;
