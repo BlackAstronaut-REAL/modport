@@ -9,6 +9,8 @@ pub(super) enum ResourceJobKind {
     AssetJson { is_language_file: bool, is_sounds_json: bool },
     /// Data JSON: namespace rewrite, biome-modifier and recipe migration.
     DataJson { is_recipe: bool },
+    /// Legacy Forge asset loot table migrated to a modern datapack loot table.
+    LegacyLootTableJson,
     /// Plain copy-if-missing.
     Plain,
 }
@@ -49,6 +51,14 @@ pub(super) fn run_resource_job(job: &ResourceJob, source_modid: &str, target_mod
                 if *is_recipe {
                     payload = migrate_legacy_recipe_result(payload);
                 }
+                write_json(destination, &payload)?;
+                return Ok(1);
+            }
+            Ok(copy_if_missing(source, destination)? as usize)
+        }
+        ResourceJobKind::LegacyLootTableJson => {
+            if let Some(payload) = read_json(source) {
+                let payload = migrate_legacy_loot_table(payload, source_modid, target_modid);
                 write_json(destination, &payload)?;
                 return Ok(1);
             }
