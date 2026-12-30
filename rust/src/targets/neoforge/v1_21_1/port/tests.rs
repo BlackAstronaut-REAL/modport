@@ -5140,6 +5140,39 @@ mod legacy_mob_attack_event_regression_tests {
     }
 
     #[test]
+    fn deviant_mutation_advances_only_explicitly_and_selects_supermutant_loot_at_stage_three() {
+        use crate::conversion::entities::legacy_interactions::LegacyDeviantLootTables;
+        use crate::discovery::mod_graph::{EntityBehavior, EntityMetadata};
+
+        let entity = EntityMetadata {
+            class_name: "EntityDeviantBear".into(),
+            display_name: "Deviant Bear".into(),
+            registry_name: "deviant_bear".into(),
+            superclass: "EntityDeviantMob".into(),
+            width: 1.0, height: 1.6, health: 120.0,
+            movement_speed: 0.3, attack_damage: 1.0, armor: 0.0,
+            follow_range: 32.0, xp: 5, fire_immune: false,
+            water_mob: false, flying_mob: false, ai_classes: Vec::new(),
+            warnings: Vec::new(), behavior: EntityBehavior::default(),
+        };
+        let tables = LegacyDeviantLootTables {
+            entity_class: "EntityDeviantBear".into(),
+            deviant_table: "lostinfinity:deviantbear".into(),
+            supermutant_table: "lostinfinity:supermutantbear".into(),
+        };
+        let java = generate_entity_java_with_mutation(
+            "com.example", "ported", &entity, None, None, true, false, false,
+            None, None, None, None, Some(&tables), &[],
+        );
+        assert!(!java.contains("healthRatio"));
+        assert!(!java.contains("nextStage"));
+        assert!(java.contains("this.getLegacyMutation() == 3 ? \"supermutantbear\" : \"deviantbear\""));
+        assert!(java.contains("ResourceKey.create("));
+        assert!(java.contains("ResourceLocation.fromNamespaceAndPath(\"ported\", table)"));
+        assert!(java.contains("Math.clamp(mutation, 0, 3)") || java.contains("Mth.clamp(mutation, 0, 3)"));
+    }
+
+    #[test]
     fn fixed_compiled_max_health_attack_does_not_require_mutation_state() {
         use crate::conversion::entities::legacy_interactions::LegacyMutationAttackBehavior;
         use crate::discovery::mod_graph::{EntityBehavior, EntityMetadata};
