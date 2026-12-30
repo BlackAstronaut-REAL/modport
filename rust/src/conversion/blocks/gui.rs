@@ -206,37 +206,85 @@ fn dimension(source: &str, names: &[&str], fallback: u32) -> u32 {
     fallback
 }
 
+fn is_player_inventory_owner(owner: &str) -> bool {
+    let owner = owner.to_ascii_lowercase().replace([' ', '\\t'], "");
+    owner == "player"
+        || owner == "playerin"
+        || owner.contains("playerinventory")
+        || owner.contains("inventoryplayer")
+        || owner.contains("invplayer")
+        || owner.contains("field_71071_by")
+}
+
+fn flatten_inventory_slots(raw_slots: Vec<(String, usize, i32, i32)>) -> Vec<NativeGuiSlot> {
+    let mut seen = BTreeSet::<(String, usize)>::new();
+    let mut inventory_order = Vec::<String>::new();
+    let mut maximum_index = BTreeMap::<String, usize>::new();
+    let mut unique_slots = Vec::<(String, usize, i32, i32)>::new();
+
+    for (owner, index, x, y) in raw_slots {
+        let owner = owner.to_ascii_lowercase().replace([' ', '\\t'], "");
+        if owner.is_empty() || is_player_inventory_owner(&owner)
+            || !seen.insert((owner.clone(), index))
+        {
+            continue;
+        }
+        if !maximum_index.contains_key(&owner) {
+            inventory_order.push(owner.clone());
+        }
+        maximum_index.entry(owner.clone())
+            .and_modify(|maximum| *maximum = (*maximum).max(index))
+            .or_insert(index);
+        unique_slots.push((owner, index, x, y));
+    }
+
+    // The generated machine block entity uses one flattened inventory. Preserve
+    // each legacy backing inventory's own indices, then place the next backing
+    // inventory after the previous one's highest slot instead of merging equal
+    // indices from (for example) inputSlots[0] and outputSlot[0].
+    let mut offsets = BTreeMap::<String, usize>::new();
+    let mut next_index = 0usize;
+    for owner in inventory_order {
+        let offset = next_index;
+        offsets.insert(owner.clone(), offset);
+        next_index = next_index.saturating_add(maximum_index[&owner].saturating_add(1));
+    }
+
+    let mut result = unique_slots.into_iter().map(|(owner, index, x, y)| {
+        NativeGuiSlot {
+            index: offsets[&owner].saturating_add(index),
+            x,
+            y,
+        }
+    }).collect::<Vec<_>>();
+    result.sort_by_key(|slot| slot.index);
+    result
+}
+
 fn slots(source: &str) -> Vec<NativeGuiSlot> {
     let source = crate::source::java::strip_java_comments(source);
     let pattern = crate::parsing::regex_cache::cached_regex(
-        r"new\s+(?:[A-Za-z_$][A-Za-z0-9_$]*Slot|Slot)[A-Za-z0-9_$]*\s*\("
+        r"new\\s+(?:[A-Za-z_$][A-Za-z0-9_$]*Slot|Slot)[A-Za-z0-9_$]*\\s*\\("
     ).expect("static GUI slot-constructor regex");
-    let mut result = Vec::new();
-    let mut seen = BTreeSet::new();
+    let mut raw_slots = Vec::new();
     for matched in pattern.find_iter(&source) {
         let open = matched.end().saturating_sub(1);
         let Ok((arguments, _)) = extract_balanced(&source, open, '(', ')') else { continue };
         let args = crate::source::java::split_top_level(&arguments, ',');
         if args.len() < 4 { continue; }
-        // Player inventory and hotbar slots belong to the viewer, not the
-        // machine's backing inventory. Only keep slots owned by the machine.
-        let owner = args[0].trim().to_ascii_lowercase();
-        let owner = owner.strip_prefix("this.").unwrap_or(&owner);
-        if args.len() == 4
-            && matches!(owner, "player" | "playerin" | "playerinventory" | "inventoryplayer" | "invplayer")
-        {
-            continue;
-        }
+
+        // Vanilla Slot takes (inventory, index, x, y). Custom output/fuel slots
+        // commonly take (player, inventory, index, x, y), so the inventory is
+        // always the argument four places from the end, just before the slot
+        // index and GUI coordinates.
+        let inventory = args[args.len() - 4].trim().to_owned();
         let tail = &args[args.len() - 3..];
         let Some(index) = tail[0].trim().parse::<usize>().ok() else { continue };
         let Some(x) = tail[1].trim().parse::<i32>().ok() else { continue };
         let Some(y) = tail[2].trim().parse::<i32>().ok() else { continue };
-        if seen.insert(index) {
-            result.push(NativeGuiSlot { index, x, y });
-        }
+        raw_slots.push((inventory, index, x, y));
     }
-    result.sort_by_key(|slot| slot.index);
-    result
+    flatten_inventory_slots(raw_slots)
 }
 
 fn gui_coordinate_offset(source: &str, variable: &str, gui_axis: &str) -> Option<i32> {
@@ -673,6 +721,43 @@ mod tests {
     }
 
     #[test]
+    fn keeps_overlapping_indices_from_separate_machine_and_output_inventories() {
+        let source = r#"
+            class ContainerRecipeMachine {
+                void setup() {
+                    addSlotToContainer(new Slot(this.inputSlots, 0, 17, 17));
+                    addSlotToContainer(new Slot(this.inputSlots, 1, 35, 17));
+                    addSlotToContainer(new Slot(this.inputSlots, 2, 53, 17));
+                    addSlotToContainer(new Slot(this.outputSlot, 0, 134, 35));
+                }
+            }
+        "#;
+        assert_eq!(slots(source), vec![
+            NativeGuiSlot { index: 0, x: 17, y: 17 },
+            NativeGuiSlot { index: 1, x: 35, y: 17 },
+            NativeGuiSlot { index: 2, x: 53, y: 17 },
+            NativeGuiSlot { index: 3, x: 134, y: 35 },
+        ]);
+    }
+
+    #[test]
+    fn custom_output_slots_use_the_backing_inventory_argument_not_the_player_argument() {
+        let source = r#"
+            class ContainerRecipeMachine {
+                void setup() {
+                    addSlotToContainer(new Slot(this.inputSlots, 0, 17, 17));
+                    addSlotToContainer(new SlotRecipeOutput(player, this.outputSlot, 0, 134, 35));
+                    addSlotToContainer(new Slot(player, 9, 8, 84));
+                }
+            }
+        "#;
+        assert_eq!(slots(source), vec![
+            NativeGuiSlot { index: 0, x: 17, y: 17 },
+            NativeGuiSlot { index: 1, x: 134, y: 35 },
+        ]);
+    }
+
+    #[test]
     fn recovers_custom_slot_subclasses_with_trailing_coordinates() {
         let source = r#"
             class ContainerExample {
@@ -844,26 +929,277 @@ fn compiled_open_gui_ids(class: &ClassFile) -> BTreeSet<i32> {
     ids
 }
 
+fn compiled_slot_inventory_owner(
+    class: &ClassFile,
+    instruction: &Instruction,
+    constructor_descriptor: &str,
+) -> String {
+    match instruction.opcode {
+        0xb4 | 0xb2 if instruction.operands.len() >= 2 => {
+            let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+            let Some((owner, name, descriptor)) = class.member_reference(index) else {
+                return "unresolved_inventory".to_owned();
+            };
+            if descriptor.contains("InventoryPlayer")
+                || name == "field_71071_by"
+                || name.to_ascii_lowercase().contains("playerinventory")
+            {
+                "player_inventory".to_owned()
+            } else {
+                format!("field:{owner}#{name}")
+            }
+        }
+        0x2b | 0x19 => {
+            let local = if instruction.opcode == 0x19 {
+                instruction.operands.first().copied().unwrap_or(255)
+            } else {
+                instruction.opcode - 0x2a
+            };
+            // In the 1.12 menu constructors, InventoryPlayer is normally the
+            // first reference parameter (local 1). Exclude its 36 slots; those
+            // are appended by the generated menu separately.
+            if local == 1 && constructor_descriptor.contains("InventoryPlayer") {
+                "player_inventory".to_owned()
+            } else {
+                format!("local:{local}")
+            }
+        }
+        0x2a | 0x2c | 0x2d => {
+            let local = instruction.opcode - 0x2a;
+            format!("local:{local}")
+        }
+        _ => "unresolved_inventory".to_owned(),
+    }
+}
+
 fn compiled_container_slots(class: &ClassFile) -> Vec<NativeGuiSlot> {
-    let mut slots = Vec::new();
-    let Some(method) = class.methods.iter().find(|m| m.name == "<init>") else { return slots };
-    let Some(code) = method.code.as_ref() else { return slots };
-    let Ok(instructions) = decode_instructions(&code.code) else { return slots };
-    for (n, i) in instructions.iter().enumerate() {
-        if i.opcode != 0xb7 || i.operands.len() < 2 || n < 3 { continue; }
-        let index = u16::from_be_bytes([i.operands[0], i.operands[1]]);
+    let Some(method) = class.methods.iter().find(|method| method.name == "<init>") else {
+        return Vec::new();
+    };
+    let Some(code) = method.code.as_ref() else { return Vec::new() };
+    let Ok(instructions) = decode_instructions(&code.code) else { return Vec::new() };
+    let mut raw_slots = Vec::new();
+    for (n, instruction) in instructions.iter().enumerate() {
+        if instruction.opcode != 0xb7 || instruction.operands.len() < 2 || n < 4 {
+            continue;
+        }
+        let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
         let Some((owner, name, _)) = class.member_reference(index) else { continue };
         let owner_simple = bc_simple(&owner);
-        if name != "<init>" || !(owner_simple.starts_with("Slot") || owner_simple.contains("Slot") || owner_simple.contains('$')) { continue; }
-        // new Slot(inventory, index, x, y): the three trailing int pushes.
-        let (Some(slot), Some(x), Some(y)) = (
-            bc_int(class, &instructions[n - 3]), bc_int(class, &instructions[n - 2]), bc_int(class, &instructions[n - 1]),
-        ) else { continue };
-        if slot >= 0 && !slots.iter().any(|s: &NativeGuiSlot| s.index == slot as usize) {
-            slots.push(NativeGuiSlot { index: slot as usize, x, y });
+        if name != "<init>"
+            || !(owner_simple.starts_with("Slot") || owner_simple.contains("Slot") || owner_simple.contains('
+
+fn compiled_screen_info(class: &ClassFile) -> (Option<String>, Option<u32>, Option<u32>) {
+    let mut texture = None;
+    let (mut width, mut height) = (None, None);
+    for method in &class.methods {
+        let Some(code) = method.code.as_ref() else { continue };
+        let Ok(instructions) = decode_instructions(&code.code) else { continue };
+        let mut last_int = None;
+        // `new ResourceLocation("modid", "textures/gui/x.png")` pushes the namespace
+        // as the string constant right before the path.
+        let mut previous_string: Option<String> = None;
+        for i in &instructions {
+            if let Some(v) = bc_int(class, i) { last_int = Some(v); }
+            let preceding_namespace = previous_string.take();
+            if matches!(i.opcode, 0x12 | 0x13) {
+                let idx = if i.opcode == 0x12 { i.operands.first().map(|b| *b as u16) }
+                    else { i.operands.get(..2).map(|b| u16::from_be_bytes([b[0], b[1]])) };
+                if let Some(ConstantValue::String(text)) = idx.and_then(|idx| class.constant(idx)) {
+                    previous_string = Some(text.clone());
+                    if texture.is_none() && text.to_ascii_lowercase().contains(".png") {
+                        let explicit_namespace = preceding_namespace.as_deref().filter(|ns| {
+                            !ns.is_empty() && !ns.contains(['/', '.', ':', ' '])
+                        });
+                        let path = match explicit_namespace {
+                            Some(ns) => format!("{ns}:{}", text.replace('\\', "/")),
+                            None => text.replace('\\', "/"),
+                        };
+                        // A bare ResourceLocation("textures/...") resolves to minecraft:, so it
+                        // must not be rebased onto the mod namespace; "<mod>:x" is the mod's own.
+                        let (own_namespace, rest) = match path.split_once(':') {
+                            Some((ns, rest)) => (!ns.eq_ignore_ascii_case("minecraft"), rest.to_owned()),
+                            None => (false, path.clone()),
+                        };
+                        let rest = if rest.contains("textures/") { rest[rest.find("textures/").unwrap_or(0)..].to_owned() }
+                            else { format!("textures/gui/{rest}") };
+                        texture = Some(if own_namespace || !path.starts_with("textures/") { rest } else { format!("minecraft:{rest}") });
+                    }
+                }
+            }
+            if i.opcode == 0xb5 && i.operands.len() >= 2 {
+                let idx = u16::from_be_bytes([i.operands[0], i.operands[1]]);
+                if let Some((_, name, _)) = class.member_reference(idx) {
+                    match (name.as_str(), last_int) {
+                        ("field_146999_f" | "xSize", Some(v)) if (16..=1024).contains(&v) => width = Some(v as u32),
+                        ("field_147000_g" | "ySize", Some(v)) if (16..=1024).contains(&v) => height = Some(v as u32),
+                        _ => {}
+                    }
+                }
+            }
         }
     }
-    slots
+    (texture, width, height)
+}
+
+/// Bytecode counterpart of `discover_block_guis` for compiled-only mods.
+pub fn discover_compiled_block_guis(
+    index: &CompiledRegistryIndex,
+    block_bindings: &[(String, String)],
+) -> Vec<NativeGuiPlan> {
+    let by_simple = |name: &str| -> Option<&ClassFile> {
+        index.classes.get(name).and_then(|info| index.parsed_class_paths.get(&info.path)).map(|c| c.as_ref())
+    };
+    let mut handlers: BTreeMap<i32, (String, Option<String>, Option<String>)> = BTreeMap::new();
+    for class in index.parsed_classes.values() {
+        if !class.interfaces_contain("IGuiHandler") { continue; }
+        let handler = class.this_name().map(bc_simple).unwrap_or_default();
+        let server = handler_cases(class, "getServerGuiElement");
+        let client = handler_cases(class, "getClientGuiElement");
+        for id in server.keys().chain(client.keys()).copied().collect::<BTreeSet<_>>() {
+            handlers.entry(id).or_insert((handler.clone(), client.get(&id).cloned(), server.get(&id).cloned()));
+        }
+    }
+    let mut output = Vec::new();
+    let mut seen = BTreeSet::new();
+    for (block_id, block_class) in block_bindings {
+        let Some(block) = by_simple(block_class) else { continue };
+        for gui_id in compiled_open_gui_ids(block) {
+            let Some((handler, screen, menu)) = handlers.get(&gui_id) else { continue };
+            let gui_key = gui_id.to_string();
+            let key = linked_block_key(block_id, &gui_key);
+            if !seen.insert(key.clone()) { continue; }
+            let mut warnings = Vec::new();
+            let slots = menu.as_deref().and_then(by_simple).map(compiled_container_slots).unwrap_or_default();
+            if slots.is_empty() && menu.is_some() {
+                warnings.push(format!("No constant Slot positions were recovered from container {}.", menu.clone().unwrap_or_default()));
+            }
+            let (texture, width, height) = screen.as_deref().and_then(by_simple).map(compiled_screen_info)
+                .unwrap_or((None, None, None));
+            if texture.is_none() && screen.is_some() {
+                warnings.push(format!("Could not resolve a static texture for GUI screen {}.", screen.clone().unwrap_or_default()));
+            }
+            warnings.push(
+                "Bytecode-recovered GUI: only constant slot positions, texture and size are reconstructed; buttons, progress bars and machine logic need dedicated adapters.".to_owned()
+            );
+            output.push(NativeGuiPlan {
+                key,
+                source_gui_id: gui_key,
+                source_handler_class: handler.clone(),
+                source_screen_class: screen.clone().unwrap_or_default(),
+                source_menu_class: menu.clone().unwrap_or_default(),
+                source_path: String::new(),
+                texture_path: texture,
+                image_width: width.unwrap_or(176),
+                image_height: height.unwrap_or(166),
+                slots,
+                buttons: Vec::new(),
+                associated_blocks: vec![block_id.clone()],
+                warnings,
+            });
+        }
+    }
+    output.extend(discover_enum_registered_guis(index, block_bindings, &seen));
+    output.sort_by(|a, b| a.associated_blocks.cmp(&b.associated_blocks).then(a.source_gui_id.cmp(&b.source_gui_id)));
+    output
+}
+
+fn pascal_case(constant: &str) -> String {
+    constant.split('_').filter(|p| !p.is_empty()).map(|part| {
+        let lower = part.to_ascii_lowercase();
+        let mut chars = lower.chars();
+        chars.next().map(|c| c.to_ascii_uppercase().to_string() + chars.as_str()).unwrap_or_default()
+    }).collect()
+}
+
+/// Handlers that dispatch through an inner enum of GUIs (`RegisteredGuis.MODULATOR`)
+/// instead of a plain int switch. Containers/screens are paired by name
+/// (`MODULATOR` -> `ContainerModulator` / `GuiModulator`) and blocks by registry name.
+fn discover_enum_registered_guis(
+    index: &CompiledRegistryIndex,
+    block_bindings: &[(String, String)],
+    seen: &BTreeSet<String>,
+) -> Vec<NativeGuiPlan> {
+    let by_simple = |name: &str| -> Option<&ClassFile> {
+        index.classes.get(name).and_then(|info| index.parsed_class_paths.get(&info.path)).map(|c| c.as_ref())
+    };
+    let mut output = Vec::new();
+    let mut emitted = BTreeSet::new();
+    for handler in index.parsed_classes.values().filter(|c| c.interfaces_contain("IGuiHandler")) {
+        let Some(handler_name) = handler.this_name() else { continue };
+        let handler_simple = bc_simple(handler_name);
+        for enum_class in index.parsed_classes.values() {
+            let Some(enum_name) = enum_class.this_name() else { continue };
+            if !enum_name.starts_with(&format!("{handler_name}$")) || enum_class.super_name() != Some("java/lang/Enum") { continue; }
+            let own_descriptor = format!("L{enum_name};");
+            for field in enum_class.fields.iter().filter(|f| f.descriptor == own_descriptor && f.access_flags & 0x4000 != 0) {
+                let pascal = pascal_case(&field.name);
+                let menu = format!("Container{pascal}");
+                let screen = format!("Gui{pascal}");
+                let Some(menu_class) = by_simple(&menu) else { continue };
+                let normalize = |value: &str| value.chars().filter(|c| c.is_ascii_alphanumeric())
+                    .collect::<String>().to_ascii_lowercase();
+                let wanted = normalize(&field.name);
+                let mut linked: Vec<String> = block_bindings.iter()
+                    .filter(|(block_id, _)| normalize(block_id) == wanted)
+                    .map(|(block_id, _)| block_id.clone()).collect();
+                if linked.is_empty() {
+                    // Registry names often drop or add separators or a suffix
+                    // (`COMPRESSION_TABLE` vs `compressiontable_block`); accept a
+                    // single unambiguous containment match only.
+                    let loose: Vec<String> = block_bindings.iter()
+                        .filter(|(block_id, _)| { let id = normalize(block_id); id.contains(&wanted) || (id.len() >= 6 && wanted.contains(&id)) })
+                        .map(|(block_id, _)| block_id.clone()).collect();
+                    if loose.len() == 1 { linked = loose; }
+                }
+                let key = linked_block_key(linked.first().map(String::as_str).unwrap_or(&field.name.to_ascii_lowercase()), &field.name.to_ascii_lowercase());
+                if seen.contains(&key) || !emitted.insert(key.clone()) { continue; }
+                let slots = compiled_container_slots(menu_class);
+                let (texture, width, height) = by_simple(&screen).map(compiled_screen_info).unwrap_or((None, None, None));
+                let mut warnings = vec![
+                    "Bytecode-recovered GUI: only constant slot positions, texture and size are reconstructed; buttons, progress bars and machine logic need dedicated adapters.".to_owned(),
+                ];
+                if linked.is_empty() {
+                    warnings.push(format!("No registered block matched GUI {}; it has a menu and screen but nothing opens it yet.", field.name));
+                }
+                output.push(NativeGuiPlan {
+                    key,
+                    source_gui_id: field.name.clone(),
+                    source_handler_class: handler_simple.clone(),
+                    source_screen_class: if by_simple(&screen).is_some() { screen } else { String::new() },
+                    source_menu_class: menu,
+                    source_path: String::new(),
+                    texture_path: texture,
+                    image_width: width.unwrap_or(176),
+                    image_height: height.unwrap_or(166),
+                    slots,
+                    buttons: Vec::new(),
+                    associated_blocks: linked,
+                    warnings,
+                });
+            }
+        }
+    }
+    output
+}
+))
+        {
+            continue;
+        }
+
+        // Constructor bytecode pushes the inventory owner immediately before
+        // the three literal values (slot index, x, y). Keep backing-inventory
+        // identity so equal indices in input/output inventories don't collide.
+        let (Some(slot), Some(x), Some(y)) = (
+            bc_int(class, &instructions[n - 3]),
+            bc_int(class, &instructions[n - 2]),
+            bc_int(class, &instructions[n - 1]),
+        ) else { continue };
+        if slot < 0 { continue; }
+        let inventory = compiled_slot_inventory_owner(class, &instructions[n - 4], &method.descriptor);
+        raw_slots.push((inventory, slot as usize, x, y));
+    }
+    flatten_inventory_slots(raw_slots)
 }
 
 fn compiled_screen_info(class: &ClassFile) -> (Option<String>, Option<u32>, Option<u32>) {
