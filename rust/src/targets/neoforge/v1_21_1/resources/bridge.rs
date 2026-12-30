@@ -161,6 +161,26 @@ pub fn copy_source_resources(
                 && relative_parts[1].eq_ignore_ascii_case("lang");
             let extension_is = |ext: &str| source.extension().and_then(|v| v.to_str())
                 .is_some_and(|value| value.eq_ignore_ascii_case(ext));
+            // Forge 1.12 stores entity loot tables under assets/<namespace>/loot_tables.
+            // NeoForge 1.21.1 resolves these as datapack resources under
+            // data/<namespace>/loot_table (singular).
+            if relative_parts.len() >= 3
+                && relative_parts[1].eq_ignore_ascii_case("loot_tables")
+                && extension_is("json")
+            {
+                let namespace = relative_parts.first().map(String::as_str).unwrap_or(target_modid);
+                let mut destination_relative = PathBuf::from(namespace).join("loot_table");
+                for part in relative_parts.iter().skip(2) {
+                    destination_relative.push(part);
+                }
+                jobs.push(ResourceJob {
+                    index: jobs.len(),
+                    source,
+                    destination: output_resources.join("data").join(destination_relative),
+                    kind: ResourceJobKind::LegacyLootTableJson,
+                });
+                continue;
+            }
             if is_language_file && extension_is("lang") {
                 let locale = source.file_stem().and_then(|value| value.to_str()).unwrap_or("en_us").to_ascii_lowercase();
                 let mut language_relative = relative.clone();
