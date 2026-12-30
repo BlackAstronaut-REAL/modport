@@ -440,7 +440,7 @@ fn discover_deviant_loot_tables(
     let mut registry_fields = BTreeMap::<String, String>::new();
     if let Some(registry) = classes.get("LootTableRegistry") {
         let field = Regex::new(
-            r#"(?is)\\bResourceLocation\\s+([A-Za-z_$][A-Za-z0-9_$]*)\\s*=\\s*[^;]*?new\\s+ResourceLocation\\s*\\(\\s*"([^"]+)"\\s*,\\s*"([^"]+)"\\s*\\)"#
+            r#"(?is)\bResourceLocation\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*[^;]*?new\s+ResourceLocation\s*\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*\)"#
         ).unwrap();
         for capture in field.captures_iter(&registry.source) {
             let (Some(name), Some(namespace), Some(path)) =
@@ -452,7 +452,7 @@ fn discover_deviant_loot_tables(
         }
     }
     let returned_field = Regex::new(
-        r#"(?is)\\breturn\\s+(?:[A-Za-z_$][A-Za-z0-9_$]*\\s*\\.\\s*)*([A-Za-z_$][A-Za-z0-9_$]*)\\s*;"#
+        r#"(?is)\breturn\s+(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)*([A-Za-z_$][A-Za-z0-9_$]*)\s*;"#
     ).unwrap();
     let mut output = Vec::new();
     for class_name in deviant_classes {
