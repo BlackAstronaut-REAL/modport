@@ -232,7 +232,11 @@ pub fn write_legacy_potion_effect_icons(
     let mut decoded = BTreeMap::<usize, (u32, u32, Vec<u8>)>::new();
     let mut generated = Vec::new();
 
+    let mut seen_registry_names = std::collections::BTreeSet::new();
     for effect in effects {
+        // Alias fields share the same underlying icon resource; keep the first
+        // recovered definition so a synthetic alias cannot overwrite its icon.
+        if !seen_registry_names.insert(effect.registry_name.as_str()) { continue; }
         let page = effect.icon_x.div_euclid(24);
         let page = if (0..=1).contains(&page) { page as usize } else { 0 };
         if !decoded.contains_key(&page) {
