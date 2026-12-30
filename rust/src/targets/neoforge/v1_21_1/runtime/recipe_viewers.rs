@@ -735,8 +735,8 @@ public final class ModportJeiPlugin implements IModPlugin {
                     graphics.drawString(Minecraft.getInstance().font,
                         Component.literal(Integer.toString(index + 1)), x + 5, y, 0x404040, false);
                 }
-                graphics.drawString(Minecraft.getInstance().font, Component.literal("3 physical input slots"), 104, 8, 0x404040, false);
-                graphics.drawString(Minecraft.getInstance().font, Component.literal("Output"), 156, 8, 0x404040, false);
+                graphics.drawString(Minecraft.getInstance().font, Component.literal("3 inputs"), 104, 8, 0x404040, false);
+                graphics.drawString(Minecraft.getInstance().font, Component.literal("Out"), 156, 8, 0x404040, false);
                 graphics.drawString(Minecraft.getInstance().font, Component.literal("Select the matching input each step"), 8, 85, 0x404040, false);
             } else if (recipe.fuelTicks > 0) {
                 graphics.drawString(Minecraft.getInstance().font,
@@ -996,11 +996,11 @@ public final class ModportEmiPlugin implements EmiPlugin {
                 else widgets.addSlot(EmiStack.of(ingredient), x, y).drawBack(true);
             }
             if (sequence) {
-                widgets.addText(Component.literal("3 physical input slots"), 104, 8, 0x404040, false);
+                widgets.addText(Component.literal("3 inputs"), 104, 8, 0x404040, false);
                 for (int inputSlot = 0; inputSlot < 3; inputSlot++) {
                     widgets.addSlot(EmiStack.EMPTY, 104, 18 + inputSlot * 24).drawBack(true);
                 }
-                widgets.addText(Component.literal("Output"), 156, 8, 0x404040, false);
+                widgets.addText(Component.literal("Out"), 156, 8, 0x404040, false);
                 widgets.addText(Component.literal("Select the matching input each step"), 8, 85, 0x404040, false);
             } else {
                 if (!recipe.catalyst.isBlank()) {
@@ -1386,7 +1386,7 @@ mod tests {
         for generated in [&jei, &emi] {
             assert!(generated.contains("recipe.matching.equals(\"sequence\")"));
             assert!(generated.contains("Integer.toString(index + 1)"));
-            assert!(generated.contains("3 physical input slots"));
+            assert!(generated.contains("3 inputs"));
             assert!(generated.contains("Select the matching input each step"));
             assert!(generated.contains("Fuel burn: \" + recipe.fuelTicks + \" ticks"));
             assert!(generated.contains("sequence ? 8 + (index % 3) * 27"));
