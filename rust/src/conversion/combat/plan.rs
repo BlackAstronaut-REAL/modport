@@ -59,6 +59,8 @@ pub struct NativeCombatPlan {
     pub hotbar_minion_target_reactions: Vec<NativeHotbarMinionTargetRule>,
     #[serde(default)]
     pub damage_redirect_rules: Vec<NativeDamageRedirectRule>,
+    #[serde(default)]
+    pub temporal_rewind_items: Vec<NativeTemporalRewindRule>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -161,6 +163,14 @@ pub struct NativeMeleeTrueDamageRule {
     pub reduce_negative_effect_amplifiers: bool,
     #[serde(default)]
     pub heal_to_full_on_kill: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct NativeTemporalRewindRule {
+    pub registry_name: String,
+    pub rewind_millis: u64,
+    pub cooldown_millis: u64,
+    pub cooldown_tag: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -319,6 +329,9 @@ pub struct NativeMinionSummonRule {
     pub added_lives: u32,
     pub cooldown_millis: u64,
     pub despawn_previous: bool,
+    /// Retain an existing same-type summon while removing other minion types.
+    #[serde(default)]
+    pub preserve_existing: bool,
     /// Source items may despawn their current summon from an else-if cooldown branch.
     #[serde(default)]
     pub despawn_on_cooldown: bool,
@@ -541,6 +554,8 @@ pub struct NativeEquipmentReductionPlan {
     #[serde(default)]
     pub bound_target_restrictions: Vec<NativeBoundTargetDamageRestrictionRule>,
     #[serde(default)]
+    pub paired_weapon_reactions: Vec<NativePairedWeaponRule>,
+    #[serde(default)]
     pub armor_set_auras: Vec<NativeArmorSetAuraRule>,
 }
 
@@ -600,6 +615,25 @@ pub struct NativeHeldItemReactionRule {
     /// Radius used by IMaxNullable.trueNullableReaction on true damage.
     #[serde(default)]
     pub true_damage_reflected_damage_radius: Option<f32>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct NativePairedWeaponRule {
+    pub registry_name: String,
+    pub paired_item_registry_name: String,
+    pub mode_tag: String,
+    pub grounded_mode: i32,
+    pub restoring_mode: i32,
+    pub grounded_target_divisor: u32,
+    pub grounded_target_multiplier: f32,
+    pub airborne_target_multiplier: f32,
+    pub restoring_target_multiplier: f32,
+    pub normal_guard_mode: i32,
+    pub normal_guard_chance: f32,
+    pub normal_guard_heals_full: bool,
+    pub true_guard_mode: i32,
+    pub true_guard_chance: f32,
+    pub true_guard_requires_airborne_attacker: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
