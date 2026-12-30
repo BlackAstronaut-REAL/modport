@@ -49,7 +49,8 @@ pub fn discover_paired_weapon_rules(items:&[NativeHeldItemReductionInput])->Vec<
   let Some(pair_class)=instance.captures(pair_body).and_then(|c|c.get(1)).map(|v|simple_class_name(v.as_str()).to_owned())else{continue;};
   let Some(paired_item_registry_name)=paired_id(&pair_class,items).map(str::to_ascii_lowercase)else{continue;};
   let Some(tag)=method(&methods,"getMode").and_then(mode_tag)else{continue;};
-  if !["toggleMode","modeUpdate"].iter().filter_map(|n|method(&methods,n)).any(|b|b.contains(&tag)&&b.contains("% 2")){continue;}
+  let modulo_two=Regex::new(r"(?is)%\\s*2\\b").unwrap();
+  if !["toggleMode","modeUpdate"].iter().filter_map(|n|method(&methods,n)).any(|b|b.contains(&tag)&&modulo_two.is_match(b)){continue;}
   if !hit.contains("onGround")&&!hit.contains("field_70122_E"){continue;}
   let Some((divisor,multiplier))=max_health_call(hit)else{continue;};
   let damage_modes=true_damage_multipliers(hit);if damage_modes.len()<2{continue;}
