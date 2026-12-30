@@ -803,18 +803,28 @@ pub(super) fn generate_entity_java_with_mutation(
 "#.replace("CLASS_NAME", &class_name)
     } else { String::new() };
     let mutation_loot_table_method = entity_loot_tables.map(|tables| {
-        let default_table = tables.default_table.split_once(':')
-            .map(|(_, path)| path).unwrap_or(tables.default_table.as_str());
+        let source_namespace = entity.registry_name.split_once(':')
+            .map(|(namespace, _)| namespace).unwrap_or(mod_id);
+        let table_location = |id: &str| {
+            let (namespace, path) = id.split_once(':').unwrap_or((source_namespace, id));
+            let namespace = if namespace.eq_ignore_ascii_case(source_namespace) {
+                mod_id
+            } else {
+                namespace
+            };
+            (namespace.to_owned(), path.to_owned())
+        };
+        let (default_namespace, default_path) = table_location(&tables.default_table);
         if let Some(max_mutation_table) = tables.max_mutation_table.as_deref() {
-            let max_mutation_table = max_mutation_table.split_once(':')
-                .map(|(_, path)| path).unwrap_or(max_mutation_table);
+            let (max_namespace, max_path) = table_location(max_mutation_table);
             format!(r#"
     @Override
     protected net.minecraft.resources.ResourceKey<net.minecraft.world.level.storage.loot.LootTable> getDefaultLootTable() {{
-        String table = this.getLegacyMutation() == 3 ? "{max_mutation_table}" : "{default_table}";
+        net.minecraft.resources.ResourceLocation table = this.getLegacyMutation() == 3
+            ? net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("{max_namespace}", "{max_path}")
+            : net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("{default_namespace}", "{default_path}");
         return net.minecraft.resources.ResourceKey.create(
-            net.minecraft.core.registries.Registries.LOOT_TABLE,
-            net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("{mod_id}", table)
+            net.minecraft.core.registries.Registries.LOOT_TABLE, table
         );
     }}
 "#)
@@ -824,7 +834,7 @@ pub(super) fn generate_entity_java_with_mutation(
     protected net.minecraft.resources.ResourceKey<net.minecraft.world.level.storage.loot.LootTable> getDefaultLootTable() {{
         return net.minecraft.resources.ResourceKey.create(
             net.minecraft.core.registries.Registries.LOOT_TABLE,
-            net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("{mod_id}", "{default_table}")
+            net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("{default_namespace}", "{default_path}")
         );
     }}
 "#)
