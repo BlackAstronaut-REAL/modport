@@ -993,7 +993,7 @@ fn recover_compiled_entity_physics(class: &ClassFile, behavior: &mut EntityBehav
         let Ok(instructions) = decode_instructions(&code.code) else { continue; };
         for (index, instruction) in instructions.iter().enumerate() {
             if instruction.opcode == 0xb5 {
-                if let Some((_, field, descriptor)) = compiled_u16(&instruction.operands, 0)
+                if let Some((_, field, descriptor)) = instruction.operands.get(0..2).map(|bytes| u16::from_be_bytes([bytes[0], bytes[1]]))
                     .and_then(|index| class.member_reference(index)) {
                     if descriptor == "Z" && compiled_entity_previous_true_argument(&instructions, index) {
                         if matches!(field.as_str(), "field_70145_X" | "noClip" | "noPhysics") {
@@ -1003,7 +1003,7 @@ fn recover_compiled_entity_physics(class: &ClassFile, behavior: &mut EntityBehav
                 }
             }
             if matches!(instruction.opcode, 0xb6 | 0xb7 | 0xb8 | 0xb9) {
-                if let Some((_, name, descriptor)) = compiled_u16(&instruction.operands, 0)
+                if let Some((_, name, descriptor)) = instruction.operands.get(0..2).map(|bytes| u16::from_be_bytes([bytes[0], bytes[1]]))
                     .and_then(|index| class.member_reference(index)) {
                     if descriptor == "(Z)V"
                         && matches!(name.as_str(), "func_189654_d" | "setNoGravity")
@@ -1182,7 +1182,7 @@ fn compiled_constant(class: &ClassFile, instruction: &Instruction) -> Option<Com
     if let Some(value) = number { return Some(CompiledValue::Number(value)); }
     let index = match op {
         0x12 => *instruction.operands.first()? as u16,
-        0x13 | 0x14 => compiled_u16(&instruction.operands, 0)?,
+        0x13 | 0x14 => instruction.operands.get(0..2).map(|bytes| u16::from_be_bytes([bytes[0], bytes[1]]))?,
         _ => return None,
     };
     match class.constant(index)? {
@@ -1250,7 +1250,7 @@ fn compiled_pathfinding_malus(class: &ClassFile) -> BTreeMap<String, f64> {
         let Ok(instructions) = decode_instructions(&code.code) else { continue; };
         for (index, instruction) in instructions.iter().enumerate() {
             if !matches!(instruction.opcode, 0xb6..=0xb9) { continue; }
-            let cp_index = compiled_u16(&instruction.operands, 0).unwrap_or(0);
+            let cp_index = instruction.operands.get(0..2).map(|bytes| u16::from_be_bytes([bytes[0], bytes[1]])).unwrap_or(0);
             let Some((_, name, _)) = class.member_reference(cp_index) else { continue; };
             if !matches!(name.as_str(), "func_184644_a" | "setPathfindingMalus") { continue; }
 
@@ -1560,7 +1560,7 @@ pub fn renderer_texture_for_entity(class: &ClassFile, chain: &[String]) -> Optio
     for instruction in &instructions {
         match instruction.opcode {
             0xc1 => {
-                pending = compiled_u16(&instruction.operands, 0).and_then(|i| class.class_name(i)).map(|name| simple_name(name).to_owned());
+                pending = instruction.operands.get(0..2).map(|bytes| u16::from_be_bytes([bytes[0], bytes[1]])).and_then(|i| class.class_name(i)).map(|name| simple_name(name).to_owned());
             }
             0xb2 if instruction.operands.len() >= 2 => {
                 let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
@@ -1607,7 +1607,7 @@ pub fn renderer_model_info(class: &ClassFile) -> (Option<String>, Option<f64>) {
     let mut shadow = None;
     for instruction in &instructions {
         if instruction.opcode == 0xbb && model.is_none() {
-            if let Some(name) = compiled_u16(&instruction.operands, 0).and_then(|i| class.class_name(i)) {
+            if let Some(name) = instruction.operands.get(0..2).map(|bytes| u16::from_be_bytes([bytes[0], bytes[1]])).and_then(|i| class.class_name(i)) {
                 if simple_name(name).starts_with("Model") { model = Some(simple_name(name).to_owned()); }
             }
         }
@@ -1654,7 +1654,7 @@ fn compiled_mutation_texture_references(class: &ClassFile) -> BTreeMap<u32, Stri
         let Ok(instructions) = decode_instructions(&code.code) else { continue; };
         let reads_mutation = instructions.iter().any(|instruction| {
             matches!(instruction.opcode, 0xb6..=0xb9)
-                && compiled_u16(&instruction.operands, 0)
+                && instruction.operands.get(0..2).map(|bytes| u16::from_be_bytes([bytes[0], bytes[1]]))
                     .and_then(|index| class.member_reference(index))
                     .is_some_and(|(_, name, _)| name == "getMutation")
         });
@@ -1722,7 +1722,7 @@ fn parse_compiled_registration_class_file(class: &ClassFile, path: &Path) -> Res
         };
         if !instructions.iter().any(|instruction| {
             matches!(instruction.opcode, 0xb6..=0xb9)
-                && compiled_u16(&instruction.operands, 0)
+                && instruction.operands.get(0..2).map(|bytes| u16::from_be_bytes([bytes[0], bytes[1]]))
                     .and_then(|index| class.member_reference(index))
                     .map(|(_, name, _)| matches!(name.as_str(),
                         "registerEntityRenderingHandler" | "registerRender" |
@@ -1771,7 +1771,7 @@ fn parse_compiled_registration_class_file(class: &ClassFile, path: &Path) -> Res
             match op {
                 0x01 => stack.push(CompiledValue::Null),
                 0xbb => {
-                    let index = compiled_u16(&instruction.operands, 0).unwrap_or(0);
+                    let index = instruction.operands.get(0..2).map(|bytes| u16::from_be_bytes([bytes[0], bytes[1]])).unwrap_or(0);
                     let name = class.class_name(index).unwrap_or("java/lang/Object").to_owned();
                     let object_index = objects.len();
                     objects.push(CompiledObject { class_name: name, arguments: Vec::new() });
@@ -1808,7 +1808,7 @@ fn parse_compiled_registration_class_file(class: &ClassFile, path: &Path) -> Res
                     }
                 }
                 0xb2 => {
-                    let index = compiled_u16(&instruction.operands, 0).unwrap_or(0);
+                    let index = instruction.operands.get(0..2).map(|bytes| u16::from_be_bytes([bytes[0], bytes[1]])).unwrap_or(0);
                     let field = class.member_reference(index)
                         .map(|(owner, name, _)| format!("{}.{}", simple_name(&owner), name))
                         .unwrap_or_default();
@@ -1821,7 +1821,7 @@ fn parse_compiled_registration_class_file(class: &ClassFile, path: &Path) -> Res
                 0xb3 => { let _ = compiled_pop(&mut stack); }
                 0xb5 => { let _ = compiled_pop(&mut stack); let _ = compiled_pop(&mut stack); }
                 0xb6..=0xb9 => {
-                    let cp_index = compiled_u16(&instruction.operands, 0).unwrap_or(0);
+                    let cp_index = instruction.operands.get(0..2).map(|bytes| u16::from_be_bytes([bytes[0], bytes[1]])).unwrap_or(0);
                     let Some((owner, name, descriptor)) = class.member_reference(cp_index) else { continue; };
                     let parsed = match parse_method_descriptor(&descriptor) {
                         Ok(parsed) => parsed,
@@ -1851,7 +1851,7 @@ fn parse_compiled_registration_class_file(class: &ClassFile, path: &Path) -> Res
                     }
                 }
                 0xba => {
-                    let cp_index = compiled_u16(&instruction.operands, 0).unwrap_or(0);
+                    let cp_index = instruction.operands.get(0..2).map(|bytes| u16::from_be_bytes([bytes[0], bytes[1]])).unwrap_or(0);
                     let argument_count = class.invoke_dynamic(cp_index)
                         .and_then(|(_, _, descriptor)| parse_method_descriptor(&descriptor).ok())
                         .map(|descriptor| descriptor.parameters.len())
@@ -1905,7 +1905,7 @@ fn compiled_registry_names(compiled: &crate::discovery::compiled_registry::Compi
                     }
                 }
                 if !matches!(instruction.opcode, 0xb6..=0xb9) { continue; }
-                let Some(index) = compiled_u16(&instruction.operands, 0) else { continue; };
+                let Some(index) = instruction.operands.get(0..2).map(|bytes| u16::from_be_bytes([bytes[0], bytes[1]])) else { continue; };
                 let Some((_, name, descriptor)) = class.member_reference(index) else { continue; };
                 // 1.12 mods usually wrap EntityEntryBuilder in a helper such as
                 // customEntityEntry(Class, String, int, int): any call shaped
@@ -1948,7 +1948,7 @@ fn compiled_egg_colors(compiled: &crate::discovery::compiled_registry::CompiledR
                     }
                 }
                 if !matches!(instruction.opcode, 0xb6..=0xb9) { continue; }
-                let Some(index) = compiled_u16(&instruction.operands, 0) else { continue };
+                let Some(index) = instruction.operands.get(0..2).map(|bytes| u16::from_be_bytes([bytes[0], bytes[1]])) else { continue };
                 let Some((_, name, descriptor)) = class.member_reference(index) else { continue };
                 let lower = name.to_ascii_lowercase();
                 let registers = descriptor.starts_with("(Ljava/lang/Class;Ljava/lang/String;")
@@ -2225,7 +2225,7 @@ fn parse_entity_class_metadata_from_class(class: &ClassFile, class_name: &str, r
             match op {
                 0x01 => stack.push(CompiledValue::Null),
                 0xbb => {
-                    let index = compiled_u16(&instruction.operands, 0).unwrap_or(0);
+                    let index = instruction.operands.get(0..2).map(|bytes| u16::from_be_bytes([bytes[0], bytes[1]])).unwrap_or(0);
                     let name = class.class_name(index).unwrap_or("java/lang/Object").to_owned();
                     let simple = simple_name(&name);
                     if simple.starts_with("EntityAI") || simple.ends_with("Goal") {
@@ -2260,7 +2260,7 @@ fn parse_entity_class_metadata_from_class(class: &ClassFile, class_name: &str, r
                     }
                 }
                 0xb2 => {
-                    let index = compiled_u16(&instruction.operands, 0).unwrap_or(0);
+                    let index = instruction.operands.get(0..2).map(|bytes| u16::from_be_bytes([bytes[0], bytes[1]])).unwrap_or(0);
                     if let Some((owner, name, _)) = class.member_reference(index) {
                         current_attribute = entity_attribute_name(&name).or(current_attribute);
                         stack.push(CompiledValue::Field(format!("{}.{}", simple_name(&owner), name)));
@@ -2270,7 +2270,7 @@ fn parse_entity_class_metadata_from_class(class: &ClassFile, class_name: &str, r
                 }
                 0xb4 => {
                     let _ = compiled_pop(&mut stack);
-                    let field = compiled_u16(&instruction.operands, 0)
+                    let field = instruction.operands.get(0..2).map(|bytes| u16::from_be_bytes([bytes[0], bytes[1]]))
                         .and_then(|index| class.member_reference(index))
                         .map(|(_, name, _)| name)
                         .filter(|name| matches!(name.as_str(), "field_70714_bg" | "field_70715_bh" | "tasks" | "targetTasks" | "goalSelector" | "targetSelector"));
@@ -2280,7 +2280,7 @@ fn parse_entity_class_metadata_from_class(class: &ClassFile, class_name: &str, r
                 0xb5 => {
                     let value = compiled_pop(&mut stack);
                     let _owner = compiled_pop(&mut stack);
-                    if let Some((_, field, _)) = class.member_reference(compiled_u16(&instruction.operands, 0).unwrap_or(0)) {
+                    if let Some((_, field, _)) = class.member_reference(instruction.operands.get(0..2).map(|bytes| u16::from_be_bytes([bytes[0], bytes[1]])).unwrap_or(0)) {
                         if matches!(field.as_str(), "field_70728_aV" | "xpReward" | "experienceReward") {
                             if let CompiledValue::Number(number) = value {
                                 metadata.xp = number as i32;
@@ -2292,7 +2292,7 @@ fn parse_entity_class_metadata_from_class(class: &ClassFile, class_name: &str, r
                     }
                 }
                 0xb6..=0xb9 => {
-                    let index = compiled_u16(&instruction.operands, 0).unwrap_or(0);
+                    let index = instruction.operands.get(0..2).map(|bytes| u16::from_be_bytes([bytes[0], bytes[1]])).unwrap_or(0);
                     let Some((owner, name, descriptor)) = class.member_reference(index) else { continue; };
                     let Ok(parsed) = parse_method_descriptor(&descriptor) else { continue; };
                     let arguments = compiled_pop_n(&mut stack, parsed.parameters.len());
@@ -2354,7 +2354,7 @@ fn parse_entity_class_metadata_from_class(class: &ClassFile, class_name: &str, r
                     }
                 }
                 0xba => {
-                    let index = compiled_u16(&instruction.operands, 0).unwrap_or(0);
+                    let index = instruction.operands.get(0..2).map(|bytes| u16::from_be_bytes([bytes[0], bytes[1]])).unwrap_or(0);
                     let count = class.invoke_dynamic(index)
                         .and_then(|(_, _, descriptor)| parse_method_descriptor(&descriptor).ok())
                         .map(|descriptor| descriptor.parameters.len())
@@ -3562,7 +3562,7 @@ fn compiled_taming_rules(class: &ClassFile) -> Vec<(String, u32)> {
         let Ok(instructions) = decode_instructions(&code.code) else { continue; };
         for (index, instruction) in instructions.iter().enumerate() {
             if !matches!(instruction.opcode, 0xb6..=0xb9) { continue; }
-            let cp_index = compiled_u16(&instruction.operands, 0).unwrap_or(0);
+            let cp_index = instruction.operands.get(0..2).map(|bytes| u16::from_be_bytes([bytes[0], bytes[1]])).unwrap_or(0);
             let Some((_, method_name, descriptor)) = class.member_reference(cp_index) else { continue; };
             if !matches!(method_name.as_str(), "func_70903_f" | "setTamed")
                 || descriptor != "(Z)V" {
@@ -3649,7 +3649,7 @@ fn compiled_breeding_items(class: &ClassFile) -> Vec<String> {
         let Ok(instructions) = decode_instructions(&code.code) else { continue };
         for instruction in &instructions {
             if instruction.opcode != 0xb2 { continue; }
-            let index = compiled_u16(&instruction.operands, 0).unwrap_or(0);
+            let index = instruction.operands.get(0..2).map(|bytes| u16::from_be_bytes([bytes[0], bytes[1]])).unwrap_or(0);
             let Some((owner, field, _)) = class.member_reference(index) else { continue };
             let owner = simple_name(&owner);
             if !matches!(owner, "Items" | "Blocks") { continue; }

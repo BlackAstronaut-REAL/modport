@@ -752,11 +752,11 @@ pub(super) fn generate_entity_java_with_mutation(
     };
     let physics_constructor = {
         let mut code = String::new();
-        if behavior.no_gravity && !entity.flying_mob {
-            code.push_str("        this.setNoGravity(true);\\n");
+        if entity.behavior.no_gravity && !entity.flying_mob {
+            code.push_str("        this.setNoGravity(true);\n");
         }
-        if behavior.no_clip {
-            code.push_str("        this.noPhysics = true;\\n");
+        if entity.behavior.no_clip {
+            code.push_str("        this.noPhysics = true;\n");
         }
         code
     };
@@ -811,17 +811,17 @@ pub(super) fn generate_entity_java_with_mutation(
     let mut physics_members = String::new();
     if behavior.disable_fall_damage && !entity.flying_mob {
         physics_members.push_str(
-            "\\n    @Override\\n    public boolean causeFallDamage(float distance, float multiplier, net.minecraft.world.damagesource.DamageSource source) {\\n        return false;\\n    }\\n"
+            "\n    @Override\n    public boolean causeFallDamage(float distance, float multiplier, net.minecraft.world.damagesource.DamageSource source) {\n        return false;\n    }\n"
         );
     }
     if behavior.non_collidable {
         physics_members.push_str(
-            "\\n    @Override\\n    public boolean canBeCollidedWith() {\\n        return false;\\n    }\\n"
+            "\n    @Override\n    public boolean canBeCollidedWith() {\n        return false;\n    }\n"
         );
     }
     if behavior.non_pushable {
         physics_members.push_str(
-            "\\n    @Override\\n    public boolean isPushable() {\\n        return false;\\n    }\\n"
+            "\n    @Override\n    public boolean isPushable() {\n        return false;\n    }\n"
         );
     }
     let ranged_delay = supermutation_ai.and_then(|ai| {
