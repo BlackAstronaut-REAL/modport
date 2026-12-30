@@ -27,6 +27,8 @@ pub struct LegacyStackCooldownMode {
     pub compare_value: i32,
     pub equals_millis: u32,
     pub otherwise_millis: u32,
+    pub offhand_item_classes: Vec<String>,
+    pub offhand_item_registry_names: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -128,6 +130,7 @@ pub struct LegacyHeldItemPlan {
     pub use_requires_sneaking: bool,
     /// The legacy use action is only active while the player is not sneaking.
     pub use_requires_not_sneaking: bool,
+    pub use_requires_main_hand: bool,
     pub effect_field: Option<String>,
     pub effect_duration_ticks: u32,
     pub effect_amplifier: u32,
@@ -379,6 +382,86 @@ fn source_constant_method_arguments(body: &str, method: &str) -> Option<Vec<u32>
     (!values.is_empty()).then_some(values)
 }
 
+fn source_stack_offhand_cooldown_mode(
+    source: &str, use_body: &str, requires_bar_hidden: bool,
+) -> Option<LegacyStackCooldownMode> {
+    let item_cooldown_base = Regex::new(
+        r"(?is)\bextends\s+(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)*ItemCooldown\b"
+    ).ok()?.is_match(source);
+    if !item_cooldown_base || !requires_bar_hidden { return None; }
+    let simple_body = declared_method_body(source, "hasSimpleCooldown")?;
+    if source_constant_bool_return(&simple_body) != Some(false) { return None; }
+    let writes_last_use = Regex::new(
+        r#"(?is)(?:func_74772_a|putLong|setLong)\s*\(\s*"lastUse"\s*,"#
+    ).ok()?.is_match(use_body);
+    if !writes_last_use { return None; }
+
+    let declaration = Regex::new(
+        r"(?is)\b(?:boolean|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*([^;]+);"
+    ).ok()?;
+    let (condition_variable, expression) = declaration.captures_iter(use_body).find_map(|capture| {
+        let expression = capture.get(2)?.as_str();
+        let uses_offhand = Regex::new(r"(?is)(?:func_184592_cb|getHeldItemOffhand|getOffhandItem|getOffhandStack)")
+            .ok()?.is_match(expression);
+        (uses_offhand && expression.contains("instanceof")).then(|| (
+            capture.get(1).unwrap().as_str().to_owned(), expression.to_owned()
+        ))
+    })?;
+
+    let class_pattern = Regex::new(r"(?is)\binstanceof\s+([A-Za-z_$][A-Za-z0-9_$.]*)").ok()?;
+    let mut offhand_item_classes = class_pattern.captures_iter(&expression)
+        .filter_map(|capture| capture.get(1).map(|value| {
+            value.as_str().rsplit('.').next().unwrap_or(value.as_str()).to_owned()
+        })).collect::<Vec<_>>();
+    offhand_item_classes.sort();
+    offhand_item_classes.dedup();
+    if offhand_item_classes.is_empty() { return None; }
+
+    let if_pattern = Regex::new(r"(?is)\bif\s*\(").ok()?;
+    for found in if_pattern.find_iter(use_body) {
+        let condition_open = found.end().checked_sub(1)?;
+        let (condition, condition_end) =
+            crate::source::java::extract_balanced(use_body, condition_open, '(', ')').ok()?;
+        if condition.trim() != condition_variable { continue; }
+        let then_open = condition_end + use_body[condition_end..].find('{')?;
+        let (then_body, then_end) =
+            crate::source::java::extract_balanced(use_body, then_open, '{', '}').ok()?;
+        let tail = use_body.get(then_end..)?;
+        let else_offset = tail.find("else")?;
+        let else_tail = tail.get(else_offset + 4..)?;
+        let else_open = then_end + else_offset + 4 + else_tail.find('{')?;
+        let (else_body, _) =
+            crate::source::java::extract_balanced(use_body, else_open, '{', '}').ok()?;
+        let writes = |body: &str| -> Option<(String, u32)> {
+            let pattern = Regex::new(
+                r#"(?is)(?:func_74768_a|putInt|setInteger)\s*\(\s*"([^"]+)"\s*,\s*(\d+)\s*\)"#
+            ).ok()?;
+            let values = pattern.captures_iter(body).map(|capture| Some((
+                capture.get(1)?.as_str().to_owned(),
+                capture.get(2)?.as_str().parse::<u32>().ok()?
+            ))).collect::<Option<Vec<_>>>()?;
+            if values.len() != 1 { return None; }
+            values.into_iter().next()
+        };
+        let (tag, offhand_millis) = writes(&then_body)?;
+        let (else_tag, otherwise_millis) = writes(&else_body)?;
+        if tag != else_tag || !(1..=3_600_000).contains(&offhand_millis)
+            || !(1..=3_600_000).contains(&otherwise_millis)
+            || offhand_millis == otherwise_millis { return None; }
+        return Some(LegacyStackCooldownMode {
+            tag, compare_value: -1, equals_millis: offhand_millis, otherwise_millis,
+            offhand_item_classes, offhand_item_registry_names: Vec::new(),
+        });
+    }
+    None
+}
+
+fn source_requires_main_hand(use_body: &str) -> bool {
+    Regex::new(
+        r"(?is)\bif\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*\s*==\s*(?:EnumHand|InteractionHand)\s*\.\s*MAIN_HAND\s*\)"
+    ).ok().is_some_and(|pattern| pattern.is_match(use_body))
+}
+
 fn source_stack_cooldown_mode(
     source: &str,
     use_body: &str,
@@ -457,6 +540,8 @@ fn source_stack_cooldown_mode(
             compare_value,
             equals_millis,
             otherwise_millis,
+            offhand_item_classes: Vec::new(),
+            offhand_item_registry_names: Vec::new(),
         });
     }
     None
@@ -2551,6 +2636,7 @@ fn source_held_plan_with_blocks(
     };
     let (use_requires_sneaking, use_requires_not_sneaking) =
         source_sneaking_requirements(&use_body);
+    let use_requires_main_hand = source_requires_main_hand(&use_body);
     let effect_field = Regex::new(r"(?is)\bPotionInit\s*\.\s*([A-Z0-9_]+)")
         .ok()?.captures(&use_body).and_then(|capture| {
             let field = capture.get(1)?.as_str().to_owned();
@@ -2719,6 +2805,7 @@ fn source_held_plan_with_blocks(
         use_requires_bar_hidden,
         use_requires_sneaking,
         use_requires_not_sneaking,
+        use_requires_main_hand,
         effect_field,
         effect_duration_ticks,
         effect_amplifier,
@@ -4252,6 +4339,7 @@ fn compiled_held_plan_with_blocks(
         use_requires_bar_hidden,
         use_requires_sneaking: mode_requires_sneaking,
         use_requires_not_sneaking: mode_requires_not_sneaking,
+        use_requires_main_hand: false,
         effect_field,
         effect_duration_ticks,
         effect_amplifier,
@@ -4301,6 +4389,25 @@ pub fn scan_legacy_held_items(
     scan_legacy_held_items_with_blocks(roots, equipment, effect_fields, &[])
 }
 
+fn resolve_offhand_item_registry_names(
+    classes: &[String], equipment: &[EquipmentSource],
+) -> Option<Vec<String>> {
+    let mut resolved = Vec::new();
+    for class_name in classes {
+        let candidate = equipment.iter().find(|item| {
+            item.element_type == "item"
+                && item.class_name.rsplit(['.', '$']).next().unwrap_or(&item.class_name) == class_name
+        })?;
+        let registry_name = candidate.registry_name.rsplit(':').next()
+            .unwrap_or(&candidate.registry_name).to_ascii_lowercase();
+        if registry_name.is_empty() { return None; }
+        resolved.push(registry_name);
+    }
+    resolved.sort();
+    resolved.dedup();
+    (resolved.len() == classes.len()).then_some(resolved)
+}
+
 pub fn scan_legacy_held_items_with_blocks(
     roots: &[PathBuf],
     equipment: &[EquipmentSource],
@@ -4322,6 +4429,13 @@ pub fn scan_legacy_held_items_with_blocks(
                             roots, &item.class_name, &item.source_text, &item.registry_name, limit_tag
                         )
                     });
+                }
+            }
+            if let Some(mode) = plan.stack_cooldown_mode.as_mut() {
+                if !mode.offhand_item_classes.is_empty() {
+                    let Some(names) = resolve_offhand_item_registry_names(&mode.offhand_item_classes, equipment)
+                    else { continue; };
+                    mode.offhand_item_registry_names = names;
                 }
             }
             found.entry(item.registry_name.clone()).or_insert(plan);
@@ -4966,7 +5080,7 @@ pub fn generate_held_item_java_with_projectile(
     let has_use = plan.use_sound_id.is_some() || plan.effect_field.is_some()
         || plan.use_starts_active_use || plan.cooldown_ticks > 0 || plan.stack_cooldown_millis.is_some()
         || plan.stack_cooldown_mode.is_some() || plan.use_requires_bar_hidden
-        || plan.use_requires_sneaking || plan.use_requires_not_sneaking
+        || plan.use_requires_sneaking || plan.use_requires_not_sneaking || plan.use_requires_main_hand
         || plan.use_toggle_boolean_tag.is_some() || plan.use_consumes_item
         || plan.use_damage_amount > 0 || plan.use_integer_mode_tag.is_some()
         || projectile_use.is_some();
@@ -4977,6 +5091,9 @@ pub fn generate_held_item_java_with_projectile(
         }
         if plan.use_requires_not_sneaking {
             activation_guard.push_str(" && !player.isShiftKeyDown()");
+        }
+        if plan.use_requires_main_hand {
+            activation_guard.push_str(" && hand == InteractionHand.MAIN_HAND");
         }
         if plan.use_requires_bar_hidden {
             activation_guard.push_str(" && !this.isBarVisible(stack)");
@@ -5064,10 +5181,20 @@ pub fn generate_held_item_java_with_projectile(
             ));
         }
         if let Some(mode) = plan.stack_cooldown_mode.as_ref() {
-            use_state_call.push_str(&format!(
-                "            customData.putInt(\"CooldownDuration\", customData.getInt({}) == {} ? {} : {});\n",
-                java_string(&mode.tag), mode.compare_value, mode.equals_millis, mode.otherwise_millis
-            ));
+            if !mode.offhand_item_registry_names.is_empty() {
+                let offhand_ids = mode.offhand_item_registry_names.iter()
+                    .map(|id| java_string(id))
+                    .collect::<Vec<_>>().join(", ");
+                use_state_call.push_str(&format!(
+                    "            customData.putInt(\"CooldownDuration\", java.util.Set.of({offhand_ids}).contains(net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(player.getOffhandItem().getItem()).getPath()) ? {} : {});\n",
+                    mode.equals_millis, mode.otherwise_millis
+                ));
+            } else {
+                use_state_call.push_str(&format!(
+                    "            customData.putInt(\"CooldownDuration\", customData.getInt({}) == {} ? {} : {});\n",
+                    java_string(&mode.tag), mode.compare_value, mode.equals_millis, mode.otherwise_millis
+                ));
+            }
         }
         if plan.stack_cooldown_millis.is_some() || plan.stack_cooldown_mode.is_some() {
             use_state_call.push_str(
@@ -5688,6 +5815,81 @@ mod tests {
         assert!(generated.contains("import com.example.registry.ModEntities;"));
         assert!(generated.contains("ModEntities.SND_MAGIC_WEAPON_20.get()"));
         assert!(generated.contains("ModEntities.SND_HEART_BEAT.get()"));
+    }
+
+    #[test]
+    fn discovers_main_hand_only_complex_cooldown_selected_by_registered_offhand_items() {
+        let source = r#"
+            public class ItemArcBlaster extends ItemCooldown {
+                protected boolean hasSimpleCooldown() { return false; }
+                public ActionResult<ItemStack> onItemRightClick(World world, EntityPlayer playerIn, EnumHand handIn) {
+                    if (handIn == EnumHand.MAIN_HAND) {
+                        ItemStack stack = playerIn.getHeldItem(handIn);
+                        if (!this.showDurabilityBar(stack)) {
+                            boolean hasOffhand =
+                                playerIn.getHeldItemOffhand().getItem() instanceof ItemArcBlaster
+                                || playerIn.getHeldItemOffhand().getItem() instanceof ItemArcOfTheForbidden;
+                            if (hasOffhand) {
+                                stack.getTagCompound().setInteger("ComplexCooldown", 100);
+                            } else {
+                                stack.getTagCompound().setInteger("ComplexCooldown", 500);
+                            }
+                            stack.getTagCompound().setLong("lastUse", System.currentTimeMillis());
+                        }
+                    }
+                    return super.onItemRightClick(world, playerIn, handIn);
+                }
+            }
+        "#;
+        let plan = source_held_plan("arc_blaster", "ItemArcBlaster", source, &BTreeSet::new())
+            .expect("Arc Blaster held-item behavior");
+        assert!(plan.use_requires_main_hand);
+        let mode = plan.stack_cooldown_mode.as_ref().expect("offhand cooldown mode");
+        assert_eq!(mode.tag, "ComplexCooldown");
+        assert_eq!(mode.equals_millis, 100);
+        assert_eq!(mode.otherwise_millis, 500);
+        assert_eq!(mode.offhand_item_classes, vec![
+            "ItemArcBlaster".to_owned(), "ItemArcOfTheForbidden".to_owned()
+        ]);
+        let mut plan = plan;
+        plan.stack_cooldown_mode.as_mut().unwrap().offhand_item_registry_names =
+            vec!["arc_blaster".to_owned(), "arc_of_the_forbidden".to_owned()];
+        let generated = generate_held_item_java("com.example", "HeldArcBlaster", &plan, &[]);
+        assert!(generated.contains("hand == InteractionHand.MAIN_HAND"));
+        assert!(generated.contains("java.util.Set.of(\"arc_blaster\", \"arc_of_the_forbidden\")"));
+        assert!(generated.contains("? 100 : 500"));
+        assert!(generated.contains("customData.putLong(\"lastUse\", System.currentTimeMillis())"));
+    }
+
+    #[test]
+    fn resolves_offhand_item_class_names_to_registry_paths() {
+        let equipment = vec![
+            EquipmentSource {
+                class_name: "ItemArcBlaster".to_owned(),
+                superclass: "ItemCooldown".to_owned(),
+                registry_name: "lostinfinity:arc_blaster".to_owned(),
+                element_type: "item".to_owned(),
+                tool_type: None,
+                source_path: String::new(),
+                source_text: String::new(),
+            },
+            EquipmentSource {
+                class_name: "xol.lostinfinity.item.weapon.ItemArcOfTheForbidden".to_owned(),
+                superclass: "ItemCooldown".to_owned(),
+                registry_name: "lostinfinity:arc_of_the_forbidden".to_owned(),
+                element_type: "item".to_owned(),
+                tool_type: None,
+                source_path: String::new(),
+                source_text: String::new(),
+            },
+        ];
+        assert_eq!(
+            resolve_offhand_item_registry_names(
+                &["ItemArcBlaster".to_owned(), "ItemArcOfTheForbidden".to_owned()],
+                &equipment
+            ),
+            Some(vec!["arc_blaster".to_owned(), "arc_of_the_forbidden".to_owned()])
+        );
     }
 
     #[test]
