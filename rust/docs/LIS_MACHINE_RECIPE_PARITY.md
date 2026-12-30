@@ -4,6 +4,9 @@ Last audited: 2026-12-13
 
 This inventory records source-backed machine recipes recovered from the read-only Lost Infinity 1.12.2 decompile. It describes generic extraction/runtime capabilities; it is not a list of item-name-specific parser rules and is not an in-game certification.
 
+## User-reported runtime regression — 2026-12-30
+
+The user reports that most custom machine recipes fail in both the generated machine registry/runtime and JEI/EMI. This overrides the source-level support/test status below: the 31 source-backed records are an extraction inventory, **not a functioning machine certification**. Treat the affected machine recipe system as broken until each recovered recipe can be inserted, matched, processed, and output in a generated world. Viewer registration alone is not sufficient.
 ## Recovered machine recipes
 
 | Machine | Recipe count | Input layout and matching | Runtime status |
