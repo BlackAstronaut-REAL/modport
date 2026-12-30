@@ -1225,26 +1225,6 @@ fn discover_enum_registered_guis(
     }
     output
 }
-))
-        {
-            continue;
-        }
-
-        // Constructor bytecode pushes the inventory owner immediately before
-        // the three literal values (slot index, x, y). Keep backing-inventory
-        // identity so equal indices in input/output inventories don't collide.
-        let (Some(slot), Some(x), Some(y)) = (
-            bc_int(class, &instructions[n - 3]),
-            bc_int(class, &instructions[n - 2]),
-            bc_int(class, &instructions[n - 1]),
-        ) else { continue };
-        if slot < 0 { continue; }
-        let inventory = compiled_slot_inventory_owner(class, &instructions[n - 4], &method.descriptor);
-        raw_slots.push((inventory, slot as usize, x, y));
-    }
-    flatten_inventory_slots(raw_slots)
-}
-
 fn compiled_screen_info(class: &ClassFile) -> (Option<String>, Option<u32>, Option<u32>) {
     let mut texture = None;
     let (mut width, mut height) = (None, None);
