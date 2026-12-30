@@ -3145,6 +3145,7 @@ fn compiled_projectile_area_effects(
                 effects.push(ProjectileAreaEffect {
                     effect_registry_name: registry_name, duration_ticks, amplifier,
                     on_successful_hit,
+                    direct_hit_only: false,
                 });
             }
         }
@@ -3546,6 +3547,7 @@ pub(crate) fn recover_projectile_records(
             let profile = impact.get_or_insert_with(|| ProjectileImpactProfile {
                 area_radius: None, area_effects: Vec::new(),
                 direct_hit_damage: None, kill_target_on_direct_hit: false,
+                thrower_heal_max_health_fraction: None,
                 child_spawns: Vec::new(), rules: Vec::new(),
                 boost_negative_effects_on_hit: false, return_behavior: None,
                 block_impact_only: false, accumulate_pierced_targets: false,
