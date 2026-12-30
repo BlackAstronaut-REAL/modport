@@ -423,10 +423,10 @@ public final class EquipmentDamageReduction {{
                     ? rule.aboveReduction()
                     : player.getHealth() > player.getMaxHealth() * rule.healthThreshold()
                         ? rule.aboveReduction() : rule.belowReduction();
-                if (rule.cooldownVisibleReduction() >= 0.0F) {
+                if (rule.cooldownVisibleReduction() >= 0.0F) {{
                     reduction = held.getItem().isBarVisible(held)
                         ? rule.cooldownVisibleReduction() : 0.0F;
-                }
+                }}
                 multiplier -= reduction;
                 if (rule.chargeTag() != null && player.getMaxHealth() > 0.0F) {{
                     CompoundTag customData = held.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
