@@ -5141,7 +5141,7 @@ mod legacy_mob_attack_event_regression_tests {
 
     #[test]
     fn deviant_mutation_advances_only_explicitly_and_selects_supermutant_loot_at_stage_three() {
-        use crate::conversion::entities::legacy_interactions::LegacyDeviantLootTables;
+        use crate::conversion::entities::legacy_interactions::LegacyEntityLootTables;
         use crate::discovery::mod_graph::{EntityBehavior, EntityMetadata};
 
         let entity = EntityMetadata {
@@ -5155,10 +5155,10 @@ mod legacy_mob_attack_event_regression_tests {
             water_mob: false, flying_mob: false, ai_classes: Vec::new(),
             warnings: Vec::new(), behavior: EntityBehavior::default(),
         };
-        let tables = LegacyDeviantLootTables {
+        let tables = LegacyEntityLootTables {
             entity_class: "EntityDeviantBear".into(),
-            deviant_table: "lostinfinity:deviantbear".into(),
-            supermutant_table: "lostinfinity:supermutantbear".into(),
+            default_table: "lostinfinity:deviantbear".into(),
+            max_mutation_table: Some("lostinfinity:supermutantbear".into()),
         };
         let java = generate_entity_java_with_mutation(
             "com.example", "ported", &entity, None, None, true, false, false,
