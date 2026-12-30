@@ -396,6 +396,7 @@ mod tests {
                 minion_summon_rules: Vec::new(),
                 hotbar_minion_target_reactions: Vec::new(),
                 damage_redirect_rules: Vec::new(),
+                temporal_rewind_items: Vec::new(),
 
             damage_types: vec![NativeDamageTypePlan {
                 registry_name: "elemental_burn".to_owned(),
