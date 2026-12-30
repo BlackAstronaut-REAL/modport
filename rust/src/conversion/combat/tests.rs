@@ -1129,6 +1129,14 @@ mod tests {
         assert_eq!(arc.above_threshold_reduction, 0.0);
         assert_eq!(arc.at_or_below_threshold_reduction, 0.0);
         assert!((arc.cooldown_visible_reduction.unwrap() - 0.25).abs() < 0.00001);
+        let arc_plan = merge_held_item_reductions(None, vec![arc.clone()]).unwrap();
+        let arc_java = generate_equipment_damage_reduction_java(
+            "com.example", "lostinfinity", Some(&arc_plan)
+        );
+        assert!(arc_java.contains("new HeldRule"));
+        assert!(arc_java.contains("0.25F"));
+        assert!(arc_java.contains("held.getItem().isBarVisible(held)"));
+        assert!(arc_java.contains("rule.cooldownVisibleReduction()"));
     }
 
     #[test]
