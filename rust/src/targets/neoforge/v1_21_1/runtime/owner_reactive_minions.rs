@@ -51,7 +51,7 @@ pub fn generate_owner_reactive_minion_hooks_java(
         )
     }).collect::<Vec<_>>().join(",\n");
     let summon_entries = summon_rules.iter().map(|rule| format!(
-        "        new SummonRule({}, {}, {}, {}, {}, {}L, {}, {}, {}, {}, {}, {}, {})",
+        "        new SummonRule({}, {}, {}, {}, {}, {}L, {}, {}, {}, {}, {}, {}, {}, {})",
         item_location(&rule.item_registry_name),
         entity_location(&rule.entity_registry_name),
         rule.maximum_lives,
@@ -59,6 +59,7 @@ pub fn generate_owner_reactive_minion_hooks_java(
         rule.added_lives,
         rule.cooldown_millis,
         rule.despawn_previous,
+        rule.preserve_existing,
         rule.despawn_on_cooldown,
         rule.spawn_count,
         rule.sets_pose,
@@ -124,8 +125,8 @@ public final class LegacyMinionHooks {{
         List<String> damageClasses) {{}}
     private record SummonRule(ResourceLocation item, ResourceLocation entityType,
         int maximumLives, int initialLives, int addedLives, long cooldownMillis, boolean despawnPrevious,
-        boolean despawnOnCooldown, int spawnCount, boolean setsPose, boolean tracksItemStack,
-        boolean setsHand, boolean setsLastSlot) {{}}
+        boolean preserveExisting, boolean despawnOnCooldown, int spawnCount, boolean setsPose,
+        boolean tracksItemStack, boolean setsHand, boolean setsLastSlot) {{}}
     private record HotbarTargetRule(ResourceLocation item, ResourceLocation minion,
         String modeTag, int reactiveMode, boolean unwrapProjectileOwner) {{}}
 
@@ -156,17 +157,18 @@ public final class LegacyMinionHooks {{
             }}
 
             List<Entity> owned = allOwnedMinions(player);
-            if (rule.despawnPrevious()) {{
-                for (Entity previous : owned) previous.discard();
-                owned.clear();
-            }}
             Entity existing = null;
-            if (rule.spawnCount() <= 1 && !rule.despawnPrevious()) {{
+            if (rule.spawnCount() <= 1 && (!rule.despawnPrevious() || rule.preserveExisting())) {{
                 for (Entity minion : owned) {{
                     if (minion.getType() == entityType) {{
                         existing = minion;
                         break;
                     }}
+                }}
+            }}
+            if (rule.despawnPrevious()) {{
+                for (Entity previous : owned) {{
+                    if (previous != existing) previous.discard();
                 }}
             }}
             if (existing != null) {{
