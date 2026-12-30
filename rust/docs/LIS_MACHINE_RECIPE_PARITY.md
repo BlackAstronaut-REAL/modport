@@ -21,6 +21,7 @@ This inventory records source-backed machine recipes recovered from the read-onl
 
 - Source and compiled discovery both link recipe declarations through the machine block entity, registered block, and GUI/menu association.
 - The generated `ModMachineRecipes` runtime handles ordered and unordered recipes, the Modulator hybrid layout, catalyst slots, fuel-driven processing, and Chemistry Table selection sequences.
+- JEI and EMI render Fossil Combiner's full 15-position layout (including blank positions), number Chemistry Table's nine ordered selections beside its three physical input slots, and show fuel burn ticks separately from cook ticks.
 - Compiled-only discovery recognizes the nine-entry sequence pattern, the six-entry hybrid Modulator pattern, and the fifteen-slot empty-aware Fossil Combiner pattern.
 - Armor outputs/inputs expressed as `ArmorInit.someSet.helmet` (or another armor piece) are recovered from the compiled `GETSTATIC` + `GETFIELD` chain and mapped to the corresponding piece registry identifier.
 - The compiled fuel adapter reads the machine's `getItemBurnTime` and `getCookTime` helpers and resolves the referenced registered fuel item. It does not assume every one-input/three-slot machine is a furnace.

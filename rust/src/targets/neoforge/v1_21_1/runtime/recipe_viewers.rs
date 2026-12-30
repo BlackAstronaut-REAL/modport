@@ -692,31 +692,56 @@ public final class ModportJeiPlugin implements IModPlugin {
 
         @Override
         public void setRecipe(IRecipeLayoutBuilder builder, MachineRecipe recipe, IFocusGroup focuses) {
+            boolean sequence = recipe.matching.equals("sequence");
             for (int index = 0; index < recipe.ingredients.length && index < 16; index++) {
+                int x = sequence ? 8 + (index % 3) * 27 : 8 + (index % 4) * 22;
+                int y = sequence ? 18 + (index / 3) * 24 : 8 + (index / 4) * 22;
+                var slot = builder.addSlot(RecipeIngredientRole.INPUT, x, y).setStandardSlotBackground();
                 String itemId = recipe.ingredients[index];
                 if (itemId == null || itemId.isBlank()) continue;
                 int count = index < recipe.counts.length ? recipe.counts[index] : 1;
                 ItemStack ingredient = stack(itemId, count);
-                if (!ingredient.isEmpty()) {
-                    builder.addSlot(RecipeIngredientRole.INPUT, 8 + (index % 4) * 22, 8 + (index / 4) * 22)
-                        .addItemStack(ingredient);
+                if (!ingredient.isEmpty()) slot.addItemStack(ingredient);
+            }
+            if (sequence) {
+                // These are the three physical inventory slots. Each numbered
+                // recipe step may select whichever physical slot holds its item.
+                for (int inputSlot = 0; inputSlot < 3; inputSlot++) {
+                    builder.addSlot(RecipeIngredientRole.INPUT, 104, 18 + inputSlot * 24)
+                        .setStandardSlotBackground();
+                }
+            } else {
+                if (!recipe.catalyst.isBlank()) {
+                    ItemStack catalyst = stack(recipe.catalyst, 1);
+                    if (!catalyst.isEmpty()) builder.addSlot(RecipeIngredientRole.CATALYST, 104, 8).addItemStack(catalyst);
+                }
+                if (!recipe.fuel.isBlank()) {
+                    ItemStack fuel = stack(recipe.fuel, 1);
+                    if (!fuel.isEmpty()) builder.addSlot(RecipeIngredientRole.INPUT, 104, 38).addItemStack(fuel);
                 }
             }
-            if (!recipe.catalyst.isBlank()) {
-                ItemStack catalyst = stack(recipe.catalyst, 1);
-                if (!catalyst.isEmpty()) builder.addSlot(RecipeIngredientRole.CATALYST, 104, 8).addItemStack(catalyst);
-            }
-            if (!recipe.fuel.isBlank()) {
-                ItemStack fuel = stack(recipe.fuel, 1);
-                if (!fuel.isEmpty()) builder.addSlot(RecipeIngredientRole.INPUT, 104, 38).addItemStack(fuel);
-            }
             ItemStack output = stack(recipe.result, recipe.resultCount);
-            if (!output.isEmpty()) builder.addSlot(RecipeIngredientRole.OUTPUT, 156, 30).addItemStack(output);
+            int outputY = sequence ? 42 : 30;
+            if (!output.isEmpty()) builder.addSlot(RecipeIngredientRole.OUTPUT, 156, outputY).addItemStack(output);
         }
 
         @Override
         public void draw(MachineRecipe recipe, mezz.jei.api.gui.ingredient.IRecipeSlotsView slots,
                          net.minecraft.client.gui.GuiGraphics graphics, double mouseX, double mouseY) {
+            if (recipe.matching.equals("sequence")) {
+                for (int index = 0; index < recipe.ingredients.length && index < 9; index++) {
+                    int x = 8 + (index % 3) * 27;
+                    int y = 8 + (index / 3) * 24;
+                    graphics.drawString(Minecraft.getInstance().font,
+                        Component.literal(Integer.toString(index + 1)), x + 5, y, 0x404040, false);
+                }
+                graphics.drawString(Minecraft.getInstance().font, Component.literal("3 physical input slots"), 104, 8, 0x404040, false);
+                graphics.drawString(Minecraft.getInstance().font, Component.literal("Output"), 156, 8, 0x404040, false);
+                graphics.drawString(Minecraft.getInstance().font, Component.literal("Select the matching input each step"), 8, 85, 0x404040, false);
+            } else if (recipe.fuelTicks > 0) {
+                graphics.drawString(Minecraft.getInstance().font,
+                    Component.literal("Fuel burn: " + recipe.fuelTicks + " ticks"), 8, 85, 0x404040, false);
+            }
             graphics.drawString(Minecraft.getInstance().font, Component.literal("Mode: " + recipe.matching), 8, 96, 0x404040, false);
             if (recipe.cookTicks > 0) {
                 graphics.drawString(Minecraft.getInstance().font, Component.literal("Time: " + recipe.cookTicks + " ticks"), 8, 107, 0x404040, false);
@@ -952,23 +977,47 @@ public final class ModportEmiPlugin implements EmiPlugin {
         @Override public int getDisplayWidth() { return 184; }
         @Override public int getDisplayHeight() { return 116; }
         @Override public void addWidgets(WidgetHolder widgets) {
+            boolean sequence = recipe.matching.equals("sequence");
             for (int index = 0; index < recipe.ingredients.length && index < 16; index++) {
                 String id = recipe.ingredients[index];
-                if (id == null || id.isBlank()) continue;
+                int x = sequence ? 8 + (index % 3) * 27 : 8 + (index % 4) * 22;
+                int y = sequence ? 18 + (index / 3) * 24 : 8 + (index / 4) * 22;
+                if (sequence && index < 9) {
+                    widgets.addText(Component.literal(Integer.toString(index + 1)), x + 5, y - 10, 0x404040, false);
+                }
+                if (id == null || id.isBlank()) {
+                    // Keep the positional slot visible without making it a recipe ingredient.
+                    widgets.addSlot(EmiStack.EMPTY, x, y).drawBack(true);
+                    continue;
+                }
                 int count = index < recipe.counts.length ? recipe.counts[index] : 1;
                 ItemStack ingredient = stack(id, count);
-                if (!ingredient.isEmpty()) widgets.addSlot(EmiStack.of(ingredient), 8 + (index % 4) * 22, 8 + (index / 4) * 22);
+                if (ingredient.isEmpty()) widgets.addSlot(EmiStack.EMPTY, x, y).drawBack(true);
+                else widgets.addSlot(EmiStack.of(ingredient), x, y).drawBack(true);
             }
-            if (!recipe.catalyst.isBlank()) {
-                ItemStack catalyst = stack(recipe.catalyst, 1);
-                if (!catalyst.isEmpty()) widgets.addSlot(EmiStack.of(catalyst), 104, 8);
-            }
-            if (!recipe.fuel.isBlank()) {
-                ItemStack fuel = stack(recipe.fuel, 1);
-                if (!fuel.isEmpty()) widgets.addSlot(EmiStack.of(fuel), 104, 38);
+            if (sequence) {
+                widgets.addText(Component.literal("3 physical input slots"), 104, 8, 0x404040, false);
+                for (int inputSlot = 0; inputSlot < 3; inputSlot++) {
+                    widgets.addSlot(EmiStack.EMPTY, 104, 18 + inputSlot * 24).drawBack(true);
+                }
+                widgets.addText(Component.literal("Output"), 156, 8, 0x404040, false);
+                widgets.addText(Component.literal("Select the matching input each step"), 8, 85, 0x404040, false);
+            } else {
+                if (!recipe.catalyst.isBlank()) {
+                    ItemStack catalyst = stack(recipe.catalyst, 1);
+                    if (!catalyst.isEmpty()) widgets.addSlot(EmiStack.of(catalyst), 104, 8).drawBack(true);
+                }
+                if (!recipe.fuel.isBlank()) {
+                    ItemStack fuel = stack(recipe.fuel, 1);
+                    if (!fuel.isEmpty()) widgets.addSlot(EmiStack.of(fuel), 104, 38).drawBack(true);
+                }
+                if (recipe.fuelTicks > 0) {
+                    widgets.addText(Component.literal("Fuel burn: " + recipe.fuelTicks + " ticks"), 8, 85, 0x404040, false);
+                }
             }
             ItemStack output = stack(recipe.result, recipe.resultCount);
-            if (!output.isEmpty()) widgets.addSlot(EmiStack.of(output), 156, 30).recipeContext(this);
+            int outputY = sequence ? 42 : 30;
+            if (!output.isEmpty()) widgets.addSlot(EmiStack.of(output), 156, outputY).drawBack(true).recipeContext(this);
             widgets.addText(Component.literal("Mode: " + recipe.matching), 8, 96, 0x404040, false);
             if (recipe.cookTicks > 0) widgets.addText(Component.literal("Time: " + recipe.cookTicks + " ticks"), 8, 107, 0x404040, false);
         }
@@ -1256,6 +1305,95 @@ mod tests {
         assert!(emi.contains("void_shard"));
         assert!(!jei.contains("UnsupportedRecipe"));
         assert!(catalog.contains("\"runtime_supported\": false"));
+    }
+
+    #[test]
+    fn machine_viewers_preserve_empty_slots_sequence_order_and_fuel_burn_duration() {
+        let fossil = NativeMachineRecipePlan {
+            machine_id: "fossil_combiner".into(),
+            source_recipe_class: "FossilCombinerRecipes".into(),
+            source_path: "FossilCombinerRecipes.class".into(),
+            recipe_id: "fossil_combiner_test".into(),
+            ingredients: (0..15).map(|index| NativeMachineIngredient {
+                item: if index == 2 || index == 9 {
+                    None
+                } else {
+                    Some(format!("newmod:fossil_input_{index}"))
+                },
+                count: if index == 2 || index == 9 { 0 } else { 1 },
+            }).collect(),
+            result_item: "newmod:fossil_output".into(),
+            result_count: 1,
+            matching_mode: "ordered".into(),
+            catalyst_item: None,
+            fuel_item: None,
+            fuel_burn_ticks: 0,
+            cook_ticks: 0,
+            associated_blocks: vec!["fossil_combiner".into()],
+            gui_slot_count: 16,
+            runtime_supported: true,
+            warnings: Vec::new(),
+        };
+        let chemistry = NativeMachineRecipePlan {
+            machine_id: "chemistry_table".into(),
+            source_recipe_class: "ChemistryTableRecipes".into(),
+            source_path: "ChemistryTableRecipes.class".into(),
+            recipe_id: "chemistry_sequence_test".into(),
+            ingredients: (0..9).map(|index| NativeMachineIngredient {
+                item: Some(format!("newmod:sequence_step_{index}")),
+                count: 1,
+            }).collect(),
+            result_item: "newmod:chemistry_output".into(),
+            result_count: 1,
+            matching_mode: "sequence".into(),
+            catalyst_item: None,
+            fuel_item: None,
+            fuel_burn_ticks: 0,
+            cook_ticks: 20,
+            associated_blocks: vec!["chemistry_table".into()],
+            gui_slot_count: 4,
+            runtime_supported: true,
+            warnings: Vec::new(),
+        };
+        let infuser = NativeMachineRecipePlan {
+            machine_id: "nicronium_infuser".into(),
+            source_recipe_class: "NicroniumInfuserRecipes".into(),
+            source_path: "NicroniumInfuserRecipes.class".into(),
+            recipe_id: "infuser_fuel_test".into(),
+            ingredients: vec![NativeMachineIngredient {
+                item: Some("newmod:nicronium".into()),
+                count: 1,
+            }],
+            result_item: "newmod:infused_nicronium".into(),
+            result_count: 1,
+            matching_mode: "fuel_smelting".into(),
+            catalyst_item: None,
+            fuel_item: Some("newmod:powerful_polarcronite".into()),
+            fuel_burn_ticks: 1000,
+            cook_ticks: 1500,
+            associated_blocks: vec!["nicronium_infuser".into()],
+            gui_slot_count: 3,
+            runtime_supported: true,
+            warnings: Vec::new(),
+        };
+        let recipes = vec![fossil, chemistry, infuser];
+        let jei = generate_jei_plugin("com.example", "newmod", &[], &recipes, &[]);
+        let emi = generate_emi_plugin("com.example", "newmod", &[], &recipes, &[]);
+        let machine_data = machine_recipes_java("newmod", &recipes);
+
+        // The fifteen-element data array retains blanks at their original positions.
+        assert!(machine_data.contains("\"newmod:fossil_input_1\", \"\", \"newmod:fossil_input_3\""));
+        for generated in [&jei, &emi] {
+            assert!(generated.contains("recipe.matching.equals(\"sequence\")"));
+            assert!(generated.contains("Integer.toString(index + 1)"));
+            assert!(generated.contains("3 physical input slots"));
+            assert!(generated.contains("Select the matching input each step"));
+            assert!(generated.contains("Fuel burn: \" + recipe.fuelTicks + \" ticks"));
+            assert!(generated.contains("sequence ? 8 + (index % 3) * 27"));
+        }
+        assert!(jei.contains("setStandardSlotBackground()"));
+        assert!(emi.contains("EmiStack.EMPTY"));
+        assert!(emi.contains(".drawBack(true)"));
     }
 
     #[test]
