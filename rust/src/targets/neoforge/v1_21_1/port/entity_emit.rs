@@ -803,10 +803,11 @@ pub(super) fn generate_entity_java_with_mutation(
 "#.replace("CLASS_NAME", &class_name)
     } else { String::new() };
     let mutation_loot_table_method = entity_loot_tables.map(|tables| {
-        let table_path = |id: &str| id.split_once(':').map(|(_, path)| path).unwrap_or(id);
-        let default_table = table_path(&tables.default_table);
+        let default_table = tables.default_table.split_once(':')
+            .map(|(_, path)| path).unwrap_or(tables.default_table.as_str());
         if let Some(max_mutation_table) = tables.max_mutation_table.as_deref() {
-            let max_mutation_table = table_path(max_mutation_table);
+            let max_mutation_table = max_mutation_table.split_once(':')
+                .map(|(_, path)| path).unwrap_or(max_mutation_table);
             format!(r#"
     @Override
     protected net.minecraft.resources.ResourceKey<net.minecraft.world.level.storage.loot.LootTable> getDefaultLootTable() {{
