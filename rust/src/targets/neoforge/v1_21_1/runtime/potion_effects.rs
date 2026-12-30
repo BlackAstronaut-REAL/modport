@@ -81,13 +81,13 @@ pub fn generate_legacy_potion_effect_registry_java(
         } else {
             registered.insert(effect.registry_name.clone(), field.clone());
             format!(
-                "    public static final Holder<MobEffect> {field} =\\n        EFFECTS.register(\\\"{}\\\", () -> new LegacyMobEffect({}, {}));",
+                "    public static final Holder<MobEffect> {field} =\n        EFFECTS.register(\"{}\", () -> new LegacyMobEffect({}, {}));",
                 effect.registry_name,
                 effect.negative_lost_effect,
                 effect.liquid_color
             )
         }
-    }).collect::<Vec<_>>().join("\\n");
+    }).collect::<Vec<_>>().join("\n");
     format!(r#"package {package}.registry;
 
 import {package}.effect.LegacyMobEffect;
@@ -396,7 +396,7 @@ mod tests {
             },
         ];
         let java = generate_legacy_potion_effect_registry_java("com.example", "example", &effects);
-        assert_eq!(java.matches("EFFECTS.register(\\\"nullified\\\"").count(), 1);
+        assert_eq!(java.matches("EFFECTS.register(\"nullified\"").count(), 1);
         assert!(java.contains("EFFECT_NULLIFIED = EFFECT_SOURCE_NULLIFIED;"));
     }
 
