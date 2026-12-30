@@ -588,10 +588,12 @@ pub(super) fn write_native_registries(
                     .iter().any(|class| class == &entity.class_name);
                 let mutation_attack = mob_interactions.mutation_attacks.iter()
                     .find(|attack| attack.entity_class == entity.class_name);
+                let mutation_loot_tables = mob_interactions.deviant_loot_tables.iter()
+                    .find(|tables| tables.entity_class == entity.class_name);
                 fs::write(
                     entity_root.join(format!("{class_name}.java")),
                     generate_entity_java_with_mutation(
-                        package, entity, raw_pickup,
+                        package, mod_id, entity, raw_pickup,
                         mob_interactions.deviant_entity_inputs.iter()
                             .find(|interaction| interaction.entity_class == entity.class_name),
                         has_mutation_state,
@@ -610,6 +612,7 @@ pub(super) fn write_native_registries(
                             .and_then(|class_name| projectiles.iter().find(|projectile| {
                                 compact(&projectile.class_name) == compact(class_name)
                             })),
+                        mutation_loot_tables,
                         entities,
                     )
                 )?;
