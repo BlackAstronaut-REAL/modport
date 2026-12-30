@@ -38,6 +38,8 @@ pub(super) struct ToolRecord {
     pub(super) attribute_damage: f32,
     pub(super) attribute_speed: f32,
     pub(super) durability: u32,
+    pub(super) unbreakable: bool,
+    pub(super) no_repair: bool,
     pub(super) lore: Vec<String>,
     pub(super) source_text: String,
     pub(super) warnings: Vec<String>,
@@ -78,6 +80,7 @@ pub(super) struct ArmorSetRecord {
     pub(super) defense: BTreeMap<String, u32>,
     pub(super) toughness: f32,
     pub(super) knockback_resistance: f32,
+    pub(super) unbreakable: bool,
     pub(super) pieces: Vec<ArmorPieceRecord>,
     pub(super) warnings: Vec<String>,
 }

@@ -212,9 +212,10 @@ public final class ModToolTiers {{
         {efficiency}F,
         {damage_bonus}F,
         {enchantability},
-        () -> Ingredient.of(Items.IRON_INGOT)
+        () -> {repair}
     );
 "#,
+            repair = if tool.no_repair { "Ingredient.EMPTY" } else { "Ingredient.of(Items.IRON_INGOT)" },
             field = tool.tier_field,
             uses = tool.uses,
             efficiency = tool.efficiency,
@@ -481,7 +482,24 @@ public class {class_name} extends {parent_class} {{
 "#)
 }
 
+const UNBREAKABLE_COMPONENT: &str = ".component(net.minecraft.core.component.DataComponents.UNBREAKABLE, new net.minecraft.world.item.component.Unbreakable(false))";
+
 pub(super) fn generate_tool_registration(
+    tool: &ToolRecord,
+    package: &str,
+    item_actions: &[LegacyItemActionPlan],
+    max_health_attack_items: &[crate::conversion::combat::plan::NativeMaxHealthAttackItemRule],
+    projectiles: &[ProjectileRecord],
+) -> String {
+    let registration = generate_tool_registration_inner(tool, package, item_actions, max_health_attack_items, projectiles);
+    if tool.unbreakable {
+        registration.replacen("new Item.Properties()", &format!("new Item.Properties(){UNBREAKABLE_COMPONENT}"), 1)
+    } else {
+        registration
+    }
+}
+
+fn generate_tool_registration_inner(
     tool: &ToolRecord,
     package: &str,
     item_actions: &[LegacyItemActionPlan],
@@ -760,7 +778,7 @@ public final class ModArmorMaterials {{
             ),
             {enchantability},
             SoundEvents.ARMOR_EQUIP_GENERIC,
-            () -> Ingredient.of(Items.IRON_INGOT),
+            () -> {repair},
             java.util.List.of(new ArmorMaterial.Layer(ResourceLocation.fromNamespaceAndPath(
                 NeoForgeMod.MOD_ID, "{texture_asset}"
             ))),
@@ -769,6 +787,7 @@ public final class ModArmorMaterials {{
         ));
 "#,
             id = armor.material_id,
+            repair = if armor.unbreakable { "Ingredient.EMPTY" } else { "Ingredient.of(Items.IRON_INGOT)" },
             enchantability = armor.enchantability,
             texture_asset = armor.texture_asset,
             toughness = armor.toughness,
@@ -961,8 +980,10 @@ public final class ModItems {
             id = block.id
         ));
     }
+    let unbreakable_armor_suffix = |armor: &ArmorSetRecord| if armor.unbreakable { UNBREAKABLE_COMPONENT } else { "" };
     for armor in armors {
         let material_field = java_field_name(&armor.material_id, "ARMOR_MATERIAL");
+        let unbreakable_component = unbreakable_armor_suffix(armor);
         for piece in &armor.pieces {
             let field = java_field_name(&piece.id, "ARMOR");
             let item_type = armor_item_type(&piece.part);
@@ -973,7 +994,7 @@ public final class ModItems {
                     lore_class_name(&piece.id)
                 };
                 body.push_str(&format!(
-                    "    public static final DeferredItem<{package}.item.{class_name}> {field} = ITEMS.register(\"{id}\", () -> new {package}.item.{class_name}(ModArmorMaterials.{material_field}, ArmorItem.Type.{item_type}, new Item.Properties().stacksTo(1).durability({durability})));\n",
+                    "    public static final DeferredItem<{package}.item.{class_name}> {field} = ITEMS.register(\"{id}\", () -> new {package}.item.{class_name}(ModArmorMaterials.{material_field}, ArmorItem.Type.{item_type}, new Item.Properties().stacksTo(1).durability({durability}){unbreakable_component}));\n",
                     id = piece.id, durability = piece.durability
                 ));
             } else {
@@ -981,7 +1002,7 @@ public final class ModItems {
                     r#"    public static final DeferredItem<ArmorItem> {field} = ITEMS.register("{id}", () -> new ArmorItem(
         ModArmorMaterials.{material_field},
         ArmorItem.Type.{item_type},
-        new Item.Properties().stacksTo(1).durability({durability})
+        new Item.Properties().stacksTo(1).durability({durability}){unbreakable_component}
     ));
 "#,
                     id = piece.id,

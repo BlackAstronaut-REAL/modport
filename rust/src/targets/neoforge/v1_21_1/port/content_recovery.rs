@@ -270,8 +270,10 @@ pub(super) fn collect_native_armors(
             .cloned()
             .unwrap_or_default();
 
+        let unbreakable = selected_stats.get("durability").is_some_and(|value| *value <= 0.0);
         let durability_multiplier = selected_stats.get("durability")
             .copied().unwrap_or(15.0).round().clamp(1.0, 1000.0) as u32;
+        let durability_multiplier = if unbreakable { 37 } else { durability_multiplier };
         let enchantability = selected_stats.get("enchantability")
             .copied().unwrap_or(10.0).round().clamp(1.0, 100.0) as u32;
 
@@ -450,6 +452,7 @@ pub(super) fn collect_native_armors(
             defense,
             toughness,
             knockback_resistance,
+            unbreakable,
             pieces,
             warnings,
         });
@@ -581,6 +584,8 @@ pub(super) fn collect_native_tools(
             attribute_damage: tool.attribute_damage,
             attribute_speed: tool.attribute_speed,
             durability: tool.durability,
+            unbreakable: tool.unbreakable,
+            no_repair: tool.no_repair,
             lore: tool.lore,
             source_text: tool.source_text,
             warnings: tool.warnings,

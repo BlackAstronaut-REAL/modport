@@ -89,6 +89,8 @@ mod tests {
             source_path: "AdaptiveSword.java".to_owned(),
             kind: "Sword".to_owned(),
             tier_field: "ADAPTIVE_SWORD".to_owned(),
+            unbreakable: false,
+            no_repair: false,
             harvest_level: 3,
             tag: "NEEDS_DIAMOND_TOOL".to_owned(),
             uses: 800,

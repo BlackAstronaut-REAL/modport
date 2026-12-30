@@ -1228,11 +1228,10 @@ fn equipment_kind(
 }
 
 fn parse_material_numbers(arguments: &[String]) -> Option<[f64; 5]> {
-    let numeric = crate::parsing::regex_cache::cached_regex(r"^\s*(?:\(\s*float\s*\)\s*)?(-?\d+(?:\.\d+)?)[fFdD]?\s*$").ok()?;
     let mut values = Vec::<f64>::new();
     for argument in arguments {
-        if let Some(capture) = numeric.captures(argument) {
-            let value = capture.get(1)?.as_str().parse::<f64>().ok()?;
+        if argument.trim_start().starts_with('"') { continue; }
+        if let Some(value) = eval_material_expression(argument) {
             if value.is_finite() {
                 values.push(value);
             }
@@ -1243,6 +1242,77 @@ fn parse_material_numbers(arguments: &[String]) -> Option<[f64; 5]> {
     }
     let tail = &values[values.len() - 5..];
     Some([tail[0], tail[1], tail[2], tail[3], tail[4]])
+}
+
+/// Vanilla legacy `ToolMaterial` constant stat: (harvest, uses, efficiency, damage, enchantability).
+fn vanilla_tool_material(name: &str) -> Option<[f64; 5]> {
+    Some(match name {
+        "WOOD" => [0.0, 59.0, 2.0, 0.0, 15.0],
+        "STONE" => [1.0, 131.0, 4.0, 1.0, 5.0],
+        "IRON" => [2.0, 250.0, 6.0, 2.0, 14.0],
+        "DIAMOND" => [3.0, 1561.0, 8.0, 3.0, 10.0],
+        "GOLD" => [0.0, 32.0, 12.0, 0.0, 22.0],
+        _ => return None,
+    })
+}
+
+fn vanilla_tool_material_getter(getter: &str) -> Option<usize> {
+    Some(match getter {
+        "func_77996_d" | "getHarvestLevel" => 0,
+        "func_77997_a" | "getMaxUses" => 1,
+        "func_77998_b" | "getEfficiencyOnProperMaterial" | "getEfficiency" | "getSpeed" => 2,
+        "func_78000_c" | "getDamageVsEntity" | "getAttackDamage" => 3,
+        "func_77995_e" | "getEnchantability" => 4,
+        _ => return None,
+    })
+}
+
+/// Evaluates a literal or simple arithmetic expression over numbers and vanilla
+/// `ToolMaterial.X.getter()` calls, e.g. `ToolMaterial.DIAMOND.func_77998_b() * 1.1F`.
+fn eval_material_expression(expression: &str) -> Option<f64> {
+    let reference = crate::parsing::regex_cache::cached_regex(
+        r"(?:net\.minecraft\.item\.)?(?:Item\s*\.\s*)?ToolMaterial\s*\.\s*([A-Z_]+)\s*\.\s*([A-Za-z0-9_]+)\s*\(\s*\)"
+    ).ok()?;
+    let mut text = expression.to_owned();
+    while let Some(found) = reference.captures(&text) {
+        let whole = found.get(0)?;
+        let value = vanilla_tool_material(found.get(1)?.as_str())?[vanilla_tool_material_getter(found.get(2)?.as_str())?];
+        text.replace_range(whole.range(), &format!(" {value} "));
+    }
+    let casts = crate::parsing::regex_cache::cached_regex(r"\(\s*(?:float|int|double|long)\s*\)").ok()?;
+    let text = casts.replace_all(&text, " ").replace(['(', ')'], " ");
+    // Tokenise into numbers and operators.
+    let number = crate::parsing::regex_cache::cached_regex(r"^\s*(-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)[fFdDlL]?\s*").ok()?;
+    let mut rest = text.as_str();
+    let mut terms = Vec::<f64>::new();
+    let mut ops = Vec::<char>::new();
+    loop {
+        let captured = number.captures(rest)?;
+        terms.push(captured.get(1)?.as_str().parse().ok()?);
+        rest = &rest[captured.get(0)?.end()..];
+        let trimmed = rest.trim_start();
+        if trimmed.is_empty() { break; }
+        let op = trimmed.chars().next()?;
+        if !matches!(op, '*' | '/' | '+' | '-') { return None; }
+        ops.push(op);
+        rest = &trimmed[1..];
+    }
+    // Apply * and / first, then + and -.
+    let mut sums = vec![terms[0]];
+    let mut sum_ops = Vec::new();
+    for (index, op) in ops.iter().enumerate() {
+        let next = terms[index + 1];
+        match op {
+            '*' => { let last = sums.last_mut()?; *last *= next; }
+            '/' => { let last = sums.last_mut()?; if next == 0.0 { return None; } *last /= next; }
+            _ => { sum_ops.push(*op); sums.push(next); }
+        }
+    }
+    let mut total = sums[0];
+    for (index, op) in sum_ops.iter().enumerate() {
+        if *op == '+' { total += sums[index + 1]; } else { total -= sums[index + 1]; }
+    }
+    Some(total)
 }
 
 fn material_stats_from_values(values: [f64; 5]) -> ToolMaterialStats {
@@ -1519,6 +1589,22 @@ pub fn source_tool_materials(
 
     let registered_fields = crate::targets::mcreator::recipes::source_field_registered_names(source_roots, source_modid);
     let mut results = BTreeMap::<String, ToolMaterialStats>::new();
+    // Materials created inline: `field = new Tool(EnumHelper.addToolMaterial(...), ...)`.
+    let inline_call = crate::parsing::regex_cache::cached_regex(
+        r"\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*new\s+[A-Za-z_$][A-Za-z0-9_$.]*\s*\(\s*(?:EnumHelper\s*\.\s*)?addToolMaterial\s*\("
+    ).expect("inline addToolMaterial");
+    for capture in inline_call.captures_iter(&combined) {
+        let (Some(whole), Some(field)) = (capture.get(0), capture.get(1)) else { continue };
+        let open = whole.end() - 1;
+        let Ok((raw, _)) = crate::source::java::extract_balanced(&combined, open, '(', ')') else { continue };
+        let Some(stats) = parse_material_numbers(&split_top_level(&raw, ',')).map(material_stats_from_values) else { continue };
+        results.entry(compact_name(field.as_str())).or_insert_with(|| stats.clone());
+        if let Some(registries) = registered_fields.get(field.as_str()) {
+            for registry in registries {
+                results.insert(compact_name(registry), stats.clone());
+            }
+        }
+    }
     let assignments = texts.iter().flat_map(|text| source_constructor_assignments(text)).collect::<Vec<_>>();
     for (field, _class, arguments) in &assignments {
         let tokens = crate::parsing::regex_cache::cached_regex(r"\b[A-Za-z_$][A-Za-z0-9_$]*\b")

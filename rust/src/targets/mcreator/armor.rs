@@ -1081,6 +1081,69 @@ pub fn source_armor_stats(source_roots: &[PathBuf]) -> BTreeMap<String, BTreeMap
             }
         }
     }
+    for (key, stats) in enum_helper_armor_materials(source_roots) {
+        result.entry(key).or_insert(stats);
+    }
+    result
+}
+
+/// Recovers `EnumHelper.addArmorMaterial(name, [texture,] durability, int[] reduction, enchantability[, sound, toughness])`
+/// calls. A durability of -1 (or less) is kept as-is so callers can emit unbreakable armor.
+fn enum_helper_armor_materials(source_roots: &[PathBuf]) -> BTreeMap<String, BTreeMap<String, f64>> {
+    use crate::source::java::{extract_balanced, split_top_level};
+    let call = crate::parsing::regex_cache::cached_regex(r"(?:EnumHelper\s*\.\s*)?addArmorMaterial\s*\(").unwrap();
+    let number = crate::parsing::regex_cache::cached_regex(r"^\s*(?:\(\s*float\s*\)\s*)?(-?\d+(?:\.\d+)?)[fFdD]?\s*$").unwrap();
+    let array = crate::parsing::regex_cache::cached_regex(r"\{([^}]*)\}").unwrap();
+    let mut result = BTreeMap::<String, BTreeMap<String, f64>>::new();
+    for path in java_files(source_roots) {
+        let Ok(bytes) = fs::read(&path) else { continue };
+        let source = strip_comments(&String::from_utf8_lossy(&bytes));
+        for matched in call.find_iter(&source) {
+            let open = matched.end() - 1;
+            let Ok((arguments, _)) = extract_balanced(&source, open, '(', ')') else { continue };
+            let arguments = split_top_level(&arguments, ',')
+                .into_iter().map(|value| value.trim().to_owned()).collect::<Vec<_>>();
+            let quoted = |value: &str| value.len() >= 2 && value.starts_with('"') && value.ends_with('"');
+            if arguments.len() < 4 || !quoted(&arguments[0]) { continue; }
+            let name = arguments[0][1..arguments[0].len() - 1].to_owned();
+            let has_texture = arguments.len() >= 5 && quoted(&arguments[1]);
+            let base = if has_texture { 2 } else { 1 };
+            let value_at = |index: usize| arguments.get(index)
+                .and_then(|text| number.captures(text))
+                .and_then(|capture| capture.get(1)?.as_str().parse::<f64>().ok());
+            let Some(durability) = value_at(base) else { continue };
+            let Some(reduction_source) = arguments.get(base + 1) else { continue };
+            let Some(reduction) = array.captures(reduction_source)
+                .and_then(|capture| capture.get(1).map(|value| value.as_str().to_owned())) else { continue };
+            let reduction = reduction.split(',')
+                .filter_map(|part| part.trim().parse::<f64>().ok()).collect::<Vec<_>>();
+            if reduction.len() != 4 { continue; }
+            let Some(enchantability) = value_at(base + 2) else { continue };
+            // 1.9+ materials index reductions by slot (feet first); 1.7/1.8 are helmet first.
+            let (helmet, body, leggings, boots) = if has_texture {
+                (reduction[3], reduction[2], reduction[1], reduction[0])
+            } else {
+                (reduction[0], reduction[1], reduction[2], reduction[3])
+            };
+            let mut stats = BTreeMap::from([
+                ("durability".to_owned(), durability),
+                ("helmet".to_owned(), helmet),
+                ("body".to_owned(), body),
+                ("leggings".to_owned(), leggings),
+                ("boots".to_owned(), boots),
+                ("enchantability".to_owned(), enchantability),
+            ]);
+            if let Some(toughness) = value_at(base + 4) {
+                stats.insert("toughness".to_owned(), toughness);
+            }
+            let compact_name = compact_id(&name);
+            for key in [compact_name.clone(), compact_name.trim_end_matches("armor").to_owned()] {
+                if !key.is_empty() {
+                    result.insert(key, stats.clone());
+                }
+            }
+        }
+    }
     result
 }
 

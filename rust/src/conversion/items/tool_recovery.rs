@@ -35,6 +35,8 @@ pub(crate) struct RecoveredToolRecord {
     pub(crate) attribute_damage: f32,
     pub(crate) attribute_speed: f32,
     pub(crate) durability: u32,
+    pub(crate) unbreakable: bool,
+    pub(crate) no_repair: bool,
     pub(crate) lore: Vec<String>,
     pub(crate) source_text: String,
     pub(crate) warnings: Vec<String>,
@@ -106,7 +108,13 @@ pub(crate) fn recover_tools(
             _ => 250,
         };
         let material_uses = stats.and_then(|value| value.uses).filter(|value| *value > 0).map(|value| value as u32);
-        let durability = source_durability.or(material_uses).unwrap_or(default_durability).clamp(1, 100_000);
+        let unbreakable = stats.and_then(|value| value.uses).is_some_and(|value| value <= 0)
+            || crate::parsing::regex_cache::cached_regex(r"(?:setMaxDamage|func_77656_e)\s*\(\s*-\s*1\s*\)")
+                .map(|regex| regex.is_match(&source.source_text)).unwrap_or(false);
+        let no_repair = unbreakable
+            || crate::parsing::regex_cache::cached_regex(r"\b(?:setNoRepair|func_77625_d)\s*\(")
+                .map(|regex| regex.is_match(&source.source_text)).unwrap_or(false);
+        let durability = source_durability.or(material_uses).unwrap_or(if unbreakable { 1561 } else { default_durability }).clamp(1, 100_000);
 
         if tiered && stats.is_none() {
             tool_warnings.push("No associated source/compiled tool material was recovered; used conservative iron-like Tier values.".to_owned());
@@ -124,7 +132,7 @@ pub(crate) fn recover_tools(
         let harvest_level = stats.and_then(|value| value.harvest_level).unwrap_or(2);
         let tag = if harvest_level >= 3 { "DIAMOND" }
             else if harvest_level == 2 { "IRON" } else { "STONE" };
-        let uses = source_durability.or(material_uses).unwrap_or(250).clamp(1, 100_000);
+        let uses = source_durability.or(material_uses).unwrap_or(if unbreakable { 1561 } else { 250 }).clamp(1, 100_000);
         let efficiency = stats.and_then(|value| value.efficiency).unwrap_or(4.0).clamp(0.0, 100.0) as f32;
         let damage_bonus = stats.and_then(|value| value.damage).unwrap_or(1.0).clamp(-20.0, 100.0) as f32;
         let enchantability = stats.and_then(|value| value.enchantability).unwrap_or(10).clamp(0, 100) as u32;
@@ -161,6 +169,8 @@ pub(crate) fn recover_tools(
             attribute_damage,
             attribute_speed,
             durability,
+            unbreakable,
+            no_repair,
             lore: collect_source_lore(&source.source_path, &source.source_text, language_lore, &source.registry_name),
             source_text: source.source_text.clone(),
             warnings: tool_warnings,
