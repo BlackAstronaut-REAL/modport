@@ -12,6 +12,29 @@ This checklist supersedes any assumption that a behavior is working merely becau
 - A passing Rust test or Java compile proves only that layer; it does not certify gameplay.
 - Do not mark an item functional until its complete behavior works in-game, including activation, state, visuals, effects, damage, cooldowns, and multiplayer behavior where applicable.
 
+## Newly confirmed user-reported regressions — 2026-12-30
+
+These reports override any earlier source-backed or compile-backed status below. Every item remains **[ ] reported broken / gameplay verification required** until reproduced and fixed in a generated NeoForge 1.21.1 world. Keep fixes generic and preserve unrelated weapon behavior.
+
+### Multiplayer control and returning projectiles
+
+- [ ] **Puppet Master (`puppet_master`):** the controller is frozen, the controller camera does not switch to the selected player's view, and target movement is not actually controlled. Implement a real client camera handoff plus reliable bidirectional session/input routing; restore the original camera and movement state on every cleanup path. Verify with two clients and a dedicated server.
+- [ ] **Infinity Trident MK1 (`infinity_trident`):** while the trident is away the held item does not show its locked/empty model state; the item can launch additional tridents and can be spammed after return. Enforce one outstanding projectile per exact stack and synchronize/reset the visual lock only when that projectile returns or is discarded.
+- [ ] **Infinity Trident MK2 (`infinity_trident_mk2`):** launch/return behavior is broken. Verify both full-essence chained launch and low-essence upgraded fallback, along with state, visuals, target chaining, and return.
+
+### Mob stages, drops, recipes, state, and visuals
+
+- [ ] **Super Mutated stages and mob drops:** stage progression and the associated mob drop behavior do not work. Audit source stage gates, entity stage state, drop tables/direct drop hooks, and generated registry/runtime links as one progression-to-loot path.
+- [ ] **Custom machine recipes:** most recovered custom machine recipes fail in both the generated machine registry/runtime and JEI/EMI. Audit the full path from recipe extraction and item ID resolution through generated runtime matching, machine inventory slot mapping, output, registry/callback wiring, and viewer registration. Do not treat viewer display as proof that the machine can craft.
+- [ ] **Dawn / Dusk of Eternity:** Dawn is missing its texture and the pair's mode/paired-state dynamic lore does not update correctly. Verify both item textures, mode persistence, paired/offhand checks, dynamic descriptions, and model swaps.
+- [ ] **Elementum Bow:** its stored element/mode data is missing. Recover the actual Elementum Bow source class separately from the Elementium Bow family; preserve per-stack data, cycling, launch selection, and visual state.
+- [ ] **ForgeFire Pickaxe (`forgefire_pickaxe`):** charge data is missing. Recover all valid crystal charge keys and their 250-charge behavior, persistence, mining consumption/recharge, and tooltip display.
+- [ ] **Sniper of Selection (`sniper_of_selection`):** the texture/model does not swap with the selected character group. Verify its four groups against the item model definitions and synchronize the selected data with the correct CustomModelData/model property.
+- [ ] **Sword of Selection (`sword_of_selection`):** automatic cycling does not stop at the intended four groups. Clamp/wrap the selected state to exactly groups 0–3, and verify toggling, pause/resume, relog, and held-stack changes.
+- [ ] **Head Hunter (`head_hunter`):** its shot applies no damage. Verify the source ray intersection, player-target filtering, damage event application, cooldown and target health changes in single-player and multiplayer.
+
+- [ ] **Inventory expansion:** re-audit every registered LIS item, mob/stage, recipe, and custom state path for additional regressions beyond this reported list. Do not consider this list exhaustive.
+
 ## Universal decompiled weapon reference — applies to every weapon
 
 **Reference-only source:** [Complete decompiled `item/weapon` package](https://github.com/BlackAstronaut-REAL/modport-examples/tree/main/1.12.2/Lost%20Infinity/Decompiled/lostinfinity-1.16.4.jar_Decompiler.com/xol/lostinfinity/item/weapon) in `modport-examples`. This is the shared source baseline for **every Lost Infinity weapon**, including classes not yet named in this checklist or the older parity inventory. It is not an optional example or a reference for only the already-audited items. Keep `modport-examples` read-only.
