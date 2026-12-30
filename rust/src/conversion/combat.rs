@@ -14,6 +14,8 @@ pub use self::recovery::*;
 pub mod hotbar_charge;
 pub mod hotbar_death_save;
 pub mod potion_damage;
+pub mod paired_weapons;
+pub mod temporal_rewind;
 pub use self::plan::*;
 
 #[cfg(test)]
