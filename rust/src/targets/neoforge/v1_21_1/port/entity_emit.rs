@@ -750,6 +750,16 @@ pub(super) fn generate_entity_java_with_mutation(
     } else {
         String::new()
     };
+    let physics_constructor = {
+        let mut code = String::new();
+        if behavior.no_gravity && !entity.flying_mob {
+            code.push_str("        this.setNoGravity(true);\\n");
+        }
+        if behavior.no_clip {
+            code.push_str("        this.noPhysics = true;\\n");
+        }
+        code
+    };
     let mutation_state = if has_mutation_state {
         r#"
     private static final net.minecraft.network.syncher.EntityDataAccessor<Integer> LEGACY_MUTATION =
@@ -798,6 +808,22 @@ pub(super) fn generate_entity_java_with_mutation(
 "#.replace("CLASS_NAME", &class_name)
     } else { String::new() };
     let behavior = &entity.behavior;
+    let mut physics_members = String::new();
+    if behavior.disable_fall_damage && !entity.flying_mob {
+        physics_members.push_str(
+            "\\n    @Override\\n    public boolean causeFallDamage(float distance, float multiplier, net.minecraft.world.damagesource.DamageSource source) {\\n        return false;\\n    }\\n"
+        );
+    }
+    if behavior.non_collidable {
+        physics_members.push_str(
+            "\\n    @Override\\n    public boolean canBeCollidedWith() {\\n        return false;\\n    }\\n"
+        );
+    }
+    if behavior.non_pushable {
+        physics_members.push_str(
+            "\\n    @Override\\n    public boolean isPushable() {\\n        return false;\\n    }\\n"
+        );
+    }
     let ranged_delay = supermutation_ai.and_then(|ai| {
         Some((
             ai.ranged_attack_delay_base?,
@@ -1297,8 +1323,8 @@ public final class {class_name} extends {base_class}{ghost_interface} {{
 {mutation_state}{multiversal_ghost_members}{ranged_attack_goal_members}
     public {class_name}(EntityType<? extends {base_class}> entityType, Level level) {{
         super(entityType, level);
-{movement_ctor}{ghost_constructor}{imax_attack_immune_constructor}{conditional_damage_immune_constructor}{max_attack_entity_hooks_constructor}{pathfinding_malus}    }}
-{movement_members}{breed_offspring}{taming_interaction}{sound_cue_code}
+{movement_ctor}{ghost_constructor}{physics_constructor}{imax_attack_immune_constructor}{conditional_damage_immune_constructor}{max_attack_entity_hooks_constructor}{pathfinding_malus}    }}
+{movement_members}{physics_members}{breed_offspring}{taming_interaction}{sound_cue_code}
 {deviant_interaction}{ranged_attack_projectile_method}{ranged_before_shoot_method}
     @Override
     protected void registerGoals() {{

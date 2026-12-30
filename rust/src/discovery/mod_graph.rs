@@ -161,6 +161,21 @@ pub struct EntityBehavior {
     /// Highest ancestor outside the mod (the vanilla class a chain of mod subclasses finally extends).
     #[serde(default)]
     pub vanilla_ancestor: Option<String>,
+    /// Entity has gravity disabled by its source class or an ancestor.
+    #[serde(default)]
+    pub no_gravity: bool,
+    /// Entity bypasses block/entity physics (legacy noClip / modern noPhysics).
+    #[serde(default)]
+    pub no_clip: bool,
+    /// Legacy fall callback is explicitly empty or returns no damage.
+    #[serde(default)]
+    pub disable_fall_damage: bool,
+    /// Source canBeCollidedWith override always returns false.
+    #[serde(default)]
+    pub non_collidable: bool,
+    /// Source isPushable override always returns false.
+    #[serde(default)]
+    pub non_pushable: bool,
 }
 fn default_width() -> f64 { 0.6 }
 fn default_height() -> f64 { 1.8 }
@@ -920,6 +935,99 @@ fn source_pathfinding_malus(text: &str) -> BTreeMap<String, f64> {
     }).collect()
 }
 
+fn source_entity_method_body<'a>(source: &'a str, names: &[&str]) -> Option<String> {
+    for name in names {
+        let pattern = Regex::new(&format!(
+            r"(?is)\b(?:public|protected)\s+(?:static\s+)?(?:boolean|void)\s+{}\s*\([^)]*\)\s*\{{",
+            regex::escape(name)
+        )).ok()?;
+        for found in pattern.find_iter(source) {
+            let open = found.end().checked_sub(1)?;
+            let (body, _) = crate::source::java::extract_balanced(source, open, '{', '}').ok()?;
+            return Some(body);
+        }
+    }
+    None
+}
+
+fn source_entity_method_returns_false(source: &str, names: &[&str]) -> bool {
+    source_entity_method_body(source, names).is_some_and(|body| {
+        Regex::new(r"(?is)\breturn\s+false\s*;").is_ok_and(|pattern| pattern.is_match(&body))
+    })
+}
+
+fn source_entity_method_is_empty(source: &str, names: &[&str]) -> bool {
+    source_entity_method_body(source, names).is_some_and(|body| {
+        crate::source::java::strip_java_comments(&body).trim().is_empty()
+    })
+}
+
+fn recover_source_entity_physics(source: &str, behavior: &mut EntityBehavior) {
+    let source = crate::source::java::strip_java_comments(source);
+    behavior.no_gravity |= Regex::new(
+        r"(?is)(?:func_189654_d|setNoGravity)\s*\(\s*true\s*\)"
+    ).is_ok_and(|pattern| pattern.is_match(&source));
+    behavior.no_clip |= Regex::new(
+        r"(?is)(?:field_70145_X|noClip|noPhysics)\s*=\s*true"
+    ).is_ok_and(|pattern| pattern.is_match(&source))
+        || Regex::new(r"(?is)setNoPhysics\s*\(\s*true\s*\)")
+            .is_ok_and(|pattern| pattern.is_match(&source));
+    behavior.disable_fall_damage |= source_entity_method_is_empty(
+        &source, &["func_180430_e", "causeFallDamage"]
+    );
+    behavior.non_collidable |= source_entity_method_returns_false(
+        &source, &["func_70067_L", "canBeCollidedWith"]
+    );
+    behavior.non_pushable |= source_entity_method_returns_false(
+        &source, &["func_70104_M", "isPushable"]
+    );
+}
+
+fn compiled_entity_previous_true_argument(instructions: &[Instruction], index: usize) -> bool {
+    index > 0 && instructions[index - 1].opcode == 0x04
+}
+
+fn recover_compiled_entity_physics(class: &ClassFile, behavior: &mut EntityBehavior) {
+    for method in &class.methods {
+        let Some(code) = method.code.as_ref() else { continue; };
+        let Ok(instructions) = decode_instructions(&code.code) else { continue; };
+        for (index, instruction) in instructions.iter().enumerate() {
+            if instruction.opcode == 0xb5 {
+                if let Some((_, field, descriptor)) = compiled_u16(&instruction.operands, 0)
+                    .and_then(|index| class.member_reference(index)) {
+                    if descriptor == "Z" && compiled_entity_previous_true_argument(&instructions, index) {
+                        if matches!(field.as_str(), "field_70145_X" | "noClip" | "noPhysics") {
+                            behavior.no_clip = true;
+                        }
+                    }
+                }
+            }
+            if matches!(instruction.opcode, 0xb6 | 0xb7 | 0xb8 | 0xb9) {
+                if let Some((_, name, descriptor)) = compiled_u16(&instruction.operands, 0)
+                    .and_then(|index| class.member_reference(index)) {
+                    if descriptor == "(Z)V"
+                        && matches!(name.as_str(), "func_189654_d" | "setNoGravity")
+                        && compiled_entity_previous_true_argument(&instructions, index) {
+                        behavior.no_gravity = true;
+                    }
+                }
+            }
+        }
+        if matches!(method.name.as_str(), "func_180430_e" | "causeFallDamage")
+            && instructions.iter().all(|instruction| instruction.opcode == 0x00 || instruction.opcode == 0xb1) {
+            behavior.disable_fall_damage = true;
+        }
+        if matches!(method.name.as_str(), "func_70067_L" | "canBeCollidedWith")
+            && instructions.windows(2).any(|pair| pair[0].opcode == 0x03 && pair[1].opcode == 0xac) {
+            behavior.non_collidable = true;
+        }
+        if matches!(method.name.as_str(), "func_70104_M" | "isPushable")
+            && instructions.windows(2).any(|pair| pair[0].opcode == 0x03 && pair[1].opcode == 0xac) {
+            behavior.non_pushable = true;
+        }
+    }
+}
+
 fn parse_entity_source_metadata_from_text(text: &str, path: &Path, registry: Option<&str>) -> Result<EntityMetadata> {
     let class_re = cached_regex(r"\bclass\s+([A-Za-z_$][\w$]*)(?:\s+extends\s+([A-Za-z_$][\w$.]*))?")
         .expect("fixed entity class regex");
@@ -949,6 +1057,7 @@ fn parse_entity_source_metadata_from_text(text: &str, path: &Path, registry: Opt
         ai_classes: Vec::new(),
         warnings: Vec::new(),
      behavior: Default::default(), };
+    recover_source_entity_physics(text, &mut metadata.behavior);
     metadata.behavior.taming = extract_taming_rules(text);
     metadata.behavior.breeding_items = source_breeding_items(text);
     metadata.behavior.sound_cues = extract_sound_cues(text);
@@ -1909,6 +2018,11 @@ fn inherit_entity_behaviors(
         let mut inherited_tameable = false;
         let mut inherited_animal = false;
         let mut inherited_spawn = SpawnBehavior::default();
+        let mut inherited_no_gravity = false;
+        let mut inherited_no_clip = false;
+        let mut inherited_disable_fall_damage = false;
+        let mut inherited_non_collidable = false;
+        let mut inherited_non_pushable = false;
         let child_declares_spawn = entity.behavior.spawn_rules.has_spawn_predicate;
 
         for _ in 0..10 {
@@ -1937,6 +2051,11 @@ fn inherit_entity_behaviors(
             inherited_tasks.extend(parent.behavior.tasks.iter().cloned());
             inherited_breeding_items.extend(parent.behavior.breeding_items.iter().cloned());
             inherited_taming.extend(parent.behavior.taming.iter().cloned());
+            inherited_no_gravity |= parent.behavior.no_gravity;
+            inherited_no_clip |= parent.behavior.no_clip;
+            inherited_disable_fall_damage |= parent.behavior.disable_fall_damage;
+            inherited_non_collidable |= parent.behavior.non_collidable;
+            inherited_non_pushable |= parent.behavior.non_pushable;
             for (kind, malus) in &parent.behavior.pathfinding_malus {
                 inherited_pathfinding.entry(kind.clone()).or_insert(*malus);
             }
@@ -1975,6 +2094,11 @@ fn inherit_entity_behaviors(
         entity.water_mob |= inherited_water;
         entity.behavior.tameable |= inherited_tameable;
         entity.behavior.breedable |= inherited_animal;
+        entity.behavior.no_gravity |= inherited_no_gravity;
+        entity.behavior.no_clip |= inherited_no_clip;
+        entity.behavior.disable_fall_damage |= inherited_disable_fall_damage;
+        entity.behavior.non_collidable |= inherited_non_collidable;
+        entity.behavior.non_pushable |= inherited_non_pushable;
         for (kind, malus) in inherited_pathfinding {
             entity.behavior.pathfinding_malus.entry(kind).or_insert(malus);
         }
@@ -2011,6 +2135,7 @@ fn parse_entity_class_metadata_from_class(class: &ClassFile, class_name: &str, r
     metadata.behavior.spawn_rules = compiled_entity_spawn_behavior(class);
     metadata.behavior.taming = compiled_taming_rules(class);
     metadata.behavior.pathfinding_malus = compiled_pathfinding_malus(class);
+    recover_compiled_entity_physics(class, &mut metadata.behavior);
     metadata.behavior.breeding_items = compiled_breeding_items(class);
     metadata.fire_immune = class.constant_pool.iter().filter_map(|entry| match entry.as_ref() {
         Some(crate::bytecode::ConstantPoolEntry::Utf8(value)) => Some(value.as_str()),
@@ -3638,4 +3763,65 @@ fn vanilla_entity_size(class: &str) -> Option<(f64, f64)> {
         "EntitySilverfish" => (0.3, 0.7),
         _ => return None,
     })
+    #[test]
+    fn inherits_immaterial_and_minion_physics_for_abyssal_crabulon() {
+        let temp = tempdir().unwrap();
+        let immaterial_path = temp.path().join("EntityImmaterial.java");
+        let minion_path = temp.path().join("EntityMinion.java");
+        let crabulon_path = temp.path().join("EntityAbyssalCrabulon.java");
+        let immaterial = r#"
+            public class EntityImmaterial extends EntityLiving {
+                public EntityImmaterial(World world) {
+                    super(world);
+                    this.func_189654_d(true);
+                }
+                public boolean func_70067_L() { return false; }
+                public boolean func_70104_M() { return false; }
+            }
+        "#;
+        let minion = r#"
+            public class EntityMinion extends EntityImmaterial {
+                public EntityMinion(World world) {
+                    super(world);
+                    this.field_70145_X = true;
+                }
+                public void func_180430_e(float distance, float multiplier) { }
+            }
+        "#;
+        let crabulon = r#"
+            public class EntityAbyssalCrabulon extends EntityMinion {
+                public EntityAbyssalCrabulon(World world) { super(world); }
+            }
+        "#;
+        fs::write(&immaterial_path, immaterial).unwrap();
+        fs::write(&minion_path, minion).unwrap();
+        fs::write(&crabulon_path, crabulon).unwrap();
+        let java_files = BTreeMap::from([
+            ("EntityImmaterial".to_owned(), immaterial_path.clone()),
+            ("EntityMinion".to_owned(), minion_path.clone()),
+            ("EntityAbyssalCrabulon".to_owned(), crabulon_path.clone()),
+        ]);
+        let java_texts = HashMap::from([
+            (immaterial_path, immaterial.to_owned()),
+            (minion_path, minion.to_owned()),
+            (crabulon_path.clone(), crabulon.to_owned()),
+        ]);
+        let mut entities = BTreeMap::new();
+        entities.insert(
+            "abyssal_crabulon".to_owned(),
+            parse_entity_source_metadata_from_text(
+                crabulon, &crabulon_path, Some("abyssal_crabulon")
+            ).unwrap()
+        );
+        inherit_entity_behaviors(
+            &mut entities, &java_files, &java_texts, &BTreeMap::new()
+        );
+        let behavior = &entities["abyssal_crabulon"].behavior;
+        assert!(behavior.no_gravity);
+        assert!(behavior.no_clip);
+        assert!(behavior.disable_fall_damage);
+        assert!(behavior.non_collidable);
+        assert!(behavior.non_pushable);
+    }
+
 }
