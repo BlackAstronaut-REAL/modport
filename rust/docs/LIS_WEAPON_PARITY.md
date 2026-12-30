@@ -13,12 +13,20 @@ This is a source-recovery inventory, not an in-game certification. A weapon is o
 - **Elementium Prime** uses the generic held-item launcher for its eight-shot Prime projectile spread. Its source cooldown is one second.
 - These changes have source-level regression coverage only. Projectile impact effects, model-state rendering, cooldown visuals, and generated-world single-/multiplayer behavior remain open; none of these items is marked gameplay-verified.
 
+## Arc Blaster / Arc of the Forbidden — partial source-backed recovery
+
+- **Arc Blaster** (`arc_blaster`) now uses the generic held-item launcher for one `EntityArcBlast` shot (speed 4, zero inaccuracy), with the legacy main-hand-only guard. Its non-simple `ItemCooldown` writes a per-stack 100 ms `ComplexCooldown` while either Arc item is in the offhand, otherwise 500 ms; the shared adapter resolves both offhand classes to registered item paths.
+- **Arc Blast** (`arc_blast`) retains its Shocked-dependent direct-hit rules: an already-Shocked target takes 125% max-health damage (divisor 4, multiplier 5) and loses Shocked only after a successful hit; an uncharged target takes 75% (divisor 4, multiplier 3) and receives Shocked for 100 ticks only after a successful hit. The projectile has zero gravity.
+- **Arc of the Forbidden** (`arc_of_the_forbidden`) already matches the generic `IMaxNullable` radial projectile adapter: its shield reaction emits the radius-five ArcBlast ring. Cooldown-sensitive damage mitigation and live single-/multiplayer behavior remain unverified.
+- These are source and generator regression targets, not in-game certification. Model/renderer, actual collision, effect timing, cooldown display, and reaction cadence still require generated-world testing.
+
 ## Implemented (source-backed)
 
 | Weapon / family | Recovered behavior | Status |
 |---|---|---|
 | Elementium Bow MK1 / MK2 / MK3 | Four, five, and seven per-stack selectable modes; Air, Water, Earth, Fire, Shadow, Blight, and Plague launch branches; Water retains its eight-shot volley | Shared N-state IModeSelect and source launch regressions added; impact behavior and generated-world checks remain open |
 | Elementium Prime | Eight Elementium Prime projectiles with the recovered speed and inaccuracy profile | Shared held-item launcher regression added; impact behavior and generated-world checks remain open |
+| Arc Blaster / Arc Blast | Main-hand-only ArcBlast shot, 100/500 ms offhand-selected cooldown, Shocked-gated 75%/125% max-health damage and success-only effect update | Shared held-item, impact-discovery, and generation regressions added; generated-world checks remain open |
 | Avenger | Max-health-scaled melee true damage, lifesteal, kill rewards/cleansing | Implemented; in-game verification pending |
 | Life Reaver | Percentage/max-health melee true damage and lifesteal | Implemented; in-game verification pending |
 | Abyssal Curse | Compiled-class max-health melee attack discovery | Implemented; compiled fixture test |
