@@ -1061,31 +1061,37 @@ mod held_projectile_use_tests {
     }
 
     #[test]
-    fn resolves_elementium_bow_integer_mode_projectiles_and_eight_shot_water_volley() {
-        let projectiles = vec![
-            projectile("elementium_air", "EntityElementiumAir", "elementium_bow"),
-            projectile("elementium_water", "EntityElementiumWater", "elementium_bow"),
-        ];
+    fn resolves_all_elementium_bow_modes_for_each_registered_tier() {
+        use crate::source::forge::common::items::held_items::LegacyHeldProjectileUse;
         let source = r#"
             public class ItemElementiumBow extends ItemCooldown implements IModeSelect {
                 public ActionResult<ItemStack> onItemRightClick(World world, EntityPlayer player, EnumHand hand) {
                     ItemStack stack = player.getHeldItem(hand);
                     if (!this.showDurabilityBar(stack)) {
                         switch (stack.getTagCompound().getInteger("elements_data")) {
-                            case 0:
-                                EntityElementiumAir air = new EntityElementiumAir(world, player);
-                                air.setThrower(player);
-                                air.func_184538_a(player, player.rotationPitch, player.rotationYaw, 0.0F, 4.0F, 0.0F);
-                                world.spawnEntity(air);
-                                break;
-                            case 1:
-                                for (int shot = 0; shot < 8; ++shot) {
-                                    EntityElementiumWater water = new EntityElementiumWater(world, player);
-                                    water.setThrower(player);
-                                    water.func_184538_a(player, player.rotationPitch, player.rotationYaw, 0.0F, 2.0F, 8.0F);
-                                    world.spawnEntity(water);
-                                }
-                                break;
+                            case 0: EntityElementiumAir air = new EntityElementiumAir(world, player);
+                                air.shoot(player, player.rotationPitch, player.rotationYaw, 0.0F, 4.0F, 0.0F);
+                                world.spawnEntity(air); break;
+                            case 1: for (int shot = 0; shot < 8; ++shot) {
+                                EntityElementiumWater water = new EntityElementiumWater(world, player);
+                                water.shoot(player, player.rotationPitch, player.rotationYaw, 0.0F, 2.0F, 8.0F);
+                                world.spawnEntity(water);
+                            } break;
+                            case 2: EntityElementiumEarth earth = new EntityElementiumEarth(world, player);
+                                earth.shoot(player, player.rotationPitch, player.rotationYaw, 0.0F, 2.5F, 0.0F);
+                                world.spawnEntity(earth); break;
+                            case 3: EntityElementiumFire fire = new EntityElementiumFire(world, player);
+                                fire.shoot(player, player.rotationPitch, player.rotationYaw, 0.0F, 2.5F, 0.0F);
+                                world.spawnEntity(fire); break;
+                            case 4: EntityElementiumShadow shadow = new EntityElementiumShadow(world, player);
+                                shadow.shoot(player, player.rotationPitch, player.rotationYaw, 0.0F, 2.5F, 0.0F);
+                                world.spawnEntity(shadow); break;
+                            case 5: EntityElementiumBlight blight = new EntityElementiumBlight(world, player);
+                                blight.shoot(player, player.rotationPitch, player.rotationYaw, 0.0F, 2.5F, 0.0F);
+                                world.spawnEntity(blight); break;
+                            case 6: EntityElementiumPlague plague = new EntityElementiumPlague(world, player);
+                                plague.shoot(player, player.rotationPitch, player.rotationYaw, 0.0F, 2.5F, 0.0F);
+                                world.spawnEntity(plague); break;
                         }
                         stack.getTagCompound().setLong("lastUse", System.currentTimeMillis());
                     }
@@ -1093,20 +1099,71 @@ mod held_projectile_use_tests {
                 }
             }
         "#;
+        let definitions = [
+            ("elementium_air", "EntityElementiumAir"),
+            ("elementium_water", "EntityElementiumWater"),
+            ("elementium_earth", "EntityElementiumEarth"),
+            ("elementium_fire", "EntityElementiumFire"),
+            ("elementium_shadow", "EntityElementiumShadow"),
+            ("elementium_blight", "EntityElementiumBlight"),
+            ("elementium_plague", "EntityElementiumPlague"),
+        ];
+        for (item_id, state_count) in [
+            ("elementium_bow_mk1", 4usize),
+            ("elementium_bow_mk2", 5usize),
+            ("elementium_bow_mk3", 7usize),
+        ] {
+            let all = definitions.iter().map(|(id, class)| projectile(id, class, item_id))
+                .collect::<Vec<_>>();
+            let linked = all.iter().take(state_count).cloned().collect::<Vec<_>>();
+            let resolved: LegacyHeldProjectileUse = held_projectile_use_for_item(
+                item_id, source, "ItemElementiumBow", Some("elementium_air"),
+                &linked, &BTreeMap::new()
+            ).expect("each tier should retain every projectile available to that item");
+            assert_eq!(resolved.mode_tag.as_deref(), Some("elements_data"));
+            assert_eq!(resolved.variants.len(), state_count);
+            assert_eq!(resolved.variants[0].projectile_registry_name, "elementium_air");
+            assert_eq!(resolved.variants[0].velocity, 4.0);
+            assert_eq!(resolved.variants[1].projectile_registry_name, "elementium_water");
+            assert_eq!(resolved.variants[1].shot_count, 8);
+            assert_eq!(resolved.variants[1].velocity, 2.0);
+            assert_eq!(resolved.variants[1].inaccuracy, 8.0);
+            for variant in resolved.variants.iter().skip(2) {
+                assert_eq!(variant.shot_count, 1);
+                assert_eq!(variant.velocity, 2.5);
+                assert_eq!(variant.inaccuracy, 0.0);
+            }
+        }
+    }
+
+    #[test]
+    fn resolves_the_prime_elementium_bow_eight_shot_volley() {
+        let source = r#"
+            public class ItemElementiumPrime extends ItemCooldown {
+                public ActionResult<ItemStack> onItemRightClick(World world, EntityPlayer player, EnumHand hand) {
+                    if (!this.showDurabilityBar(player.getHeldItem(hand))) {
+                        for (int shot = 0; shot < 8; ++shot) {
+                            EntityElementiumPrime shotEntity = new EntityElementiumPrime(world, player);
+                            shotEntity.shoot(player, player.rotationPitch, player.rotationYaw, 0.0F, 2.0F, 8.0F);
+                            world.spawnEntity(shotEntity);
+                        }
+                        player.getHeldItem(hand).getTagCompound().setLong("lastUse", System.currentTimeMillis());
+                    }
+                    return super.onItemRightClick(world, player, hand);
+                }
+                protected int getCooldown() { return 1000; }
+            }
+        "#;
+        let projectiles = vec![projectile(
+            "elementium_prime", "EntityElementiumPrime", "prime_elementium_bow"
+        )];
         let resolved = held_projectile_use_for_item(
-            "elementium_bow", source, "ItemElementiumBow", Some("elementium_air"),
-            &projectiles, &BTreeMap::new()
-        ).expect("integer-mode projectile switch should be preserved");
-        assert_eq!(resolved.mode_tag.as_deref(), Some("elements_data"));
-        assert_eq!(resolved.variants.len(), 2);
-        assert_eq!(resolved.variants[0].mode_value, 0);
-        assert_eq!(resolved.variants[0].projectile_registry_name, "elementium_air");
-        assert_eq!(resolved.variants[0].velocity, 4.0);
-        assert_eq!(resolved.variants[1].mode_value, 1);
-        assert_eq!(resolved.variants[1].projectile_registry_name, "elementium_water");
-        assert_eq!(resolved.variants[1].shot_count, 8);
-        assert_eq!(resolved.variants[1].velocity, 2.0);
-        assert_eq!(resolved.variants[1].inaccuracy, 8.0);
+            "prime_elementium_bow", source, "ItemElementiumPrime",
+            Some("elementium_prime"), &projectiles, &BTreeMap::new()
+        ).expect("Prime launch should be retained by the shared held-item adapter");
+        assert_eq!(resolved.shot_count, 8);
+        assert_eq!(resolved.velocity, 2.0);
+        assert_eq!(resolved.inaccuracy, 8.0);
     }
 
 }
