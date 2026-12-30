@@ -189,6 +189,16 @@ public final class LegacyArmorSets {
         return TRUE_DAMAGE.equals(id);
     }
 
+    /** Ordinary vanilla-style damage, as opposed to the mod's own damage channel or kill/void damage. */
+    private static boolean isNormalHit(net.minecraft.world.damagesource.DamageSource source, Player player) {
+        if (source.is(net.minecraft.tags.DamageTypeTags.BYPASSES_INVULNERABILITY)) return false;
+        if (player.getPersistentData().getBoolean("modport_armor_reduction_preapplied")) return false;
+        ResourceLocation id = source.typeHolder().unwrapKey().map(key -> key.location()).orElse(null);
+        if (id == null) return true;
+        // lostinfinity:* is the mod pipeline; minecraft:magic carries its internal direct true damage.
+        return !id.getNamespace().equals(MOD_ID) && !id.equals(ResourceLocation.withDefaultNamespace("magic"));
+    }
+
     /** Vitraliton Prime dodge and Blightcyst Prime storage react to incoming true / max-health damage. */
     @SubscribeEvent(priority = EventPriority.HIGH)
     public static void onIncomingDamage(LivingIncomingDamageEvent event) {
@@ -196,6 +206,12 @@ public final class LegacyArmorSets {
         // Owned spectres never hurt their owner.
         Entity source = event.getSource().getEntity();
         if (source != null && player.getUUID().equals(spectreOwner(source))) {
+            event.setCanceled(true);
+            return;
+        }
+        if (isNormalHit(event.getSource(), player) && wornSet(player) != null) {
+            // EventsPlayerAction.onPlayerHurt: a fully-armored player cancels every ordinary hit;
+            // only the mod's own max-health / true-damage channel gets through.
             event.setCanceled(true);
             return;
         }
