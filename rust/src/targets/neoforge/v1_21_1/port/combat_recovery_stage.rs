@@ -237,12 +237,18 @@ let name_selection_items =
     crate::conversion::combat::recovery::discover_name_selection_items_with_classes(
         &held_item_reduction_inputs, &graph.class_files
     );
+let paired_weapon_reactions =
+    crate::conversion::combat::paired_weapons::discover_paired_weapon_rules(&held_item_reduction_inputs);
+let temporal_rewind_items =
+    crate::conversion::combat::temporal_rewind::discover_temporal_rewind_items(&held_item_reduction_inputs);
 if native_combat.is_none()
     && (!melee_potion_effect_items.is_empty()
         || !hotbar_death_save_items.is_empty()
         || !forbidden_blade_area_items.is_empty()
         || !pickle_man_buff_items.is_empty()
         || !name_selection_items.is_empty()
+        || !paired_weapon_reactions.is_empty()
+        || !temporal_rewind_items.is_empty()
         || !projectile_ward_hit_reactions.is_empty()
         || !cooldown_acceleration_hit_reactions.is_empty()
         || !potion_add_reactions.is_empty()
@@ -348,6 +354,17 @@ if !pickle_man_buff_items.is_empty() {
         ));
     }
     combat.name_selection_items = name_selection_items;
+    combat.temporal_rewind_items = temporal_rewind_items;
+    combat.equipment_reduction = crate::conversion::combat::paired_weapons::merge_paired_weapon_reactions(
+        combat.equipment_reduction.take(), paired_weapon_reactions
+    );
+    if !combat.temporal_rewind_items.is_empty() {
+        warnings.push(format!("Recovered {} temporal rewind item(s).", combat.temporal_rewind_items.len()));
+    }
+    if combat.equipment_reduction.as_ref().is_some_and(|p| !p.paired_weapon_reactions.is_empty()) {
+        warnings.push(format!("Recovered {} paired-mode weapon rule(s).",
+            combat.equipment_reduction.as_ref().map(|p| p.paired_weapon_reactions.len()).unwrap_or(0)));
+    }
     if !combat.name_selection_items.is_empty() {
         warnings.push(format!(
             "Recovered {} source-driven item selection-mode cycling rule(s), including timed held-item group rotation.",
