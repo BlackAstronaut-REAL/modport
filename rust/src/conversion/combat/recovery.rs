@@ -5488,6 +5488,7 @@ pub fn discover_equipment_damage_reduction(
         held_item_reactions: Vec::new(),
         nullable_projectile_reactions: Vec::new(),
         bound_target_restrictions: Vec::new(),
+        paired_weapon_reactions: Vec::new(),
         armor_set_auras: Vec::new(),
     })
 }
