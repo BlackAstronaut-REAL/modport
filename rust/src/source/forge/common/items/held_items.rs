@@ -512,7 +512,7 @@ fn source_constructor_field_parameter_index(
                 .map(|capture| capture.as_str().to_owned()))
             .collect::<Option<Vec<_>>>()?
     };
-    let tail = source.get(parameter_end)?;
+    let tail = source.get(parameter_end..)?;
     let body_offset = tail.find('{')?;
     let body_open = parameter_end + body_offset;
     let (body, _) = crate::source::java::extract_balanced(&source, body_open, '{', '}').ok()?;

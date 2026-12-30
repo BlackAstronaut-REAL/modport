@@ -182,7 +182,7 @@ mod tests {
 
     #[test]
     fn generates_serverbound_main_hand_mode_key_runtime_for_boolean_and_integer_modes() {
-        let plans = vec![
+        let mut plans = vec![
             LegacyItemModeUpdatePlan {
                 registry_name: "comet_cannon".to_owned(),
                 tag: "firemode_data".to_owned(),
@@ -211,8 +211,8 @@ mod tests {
             .map(|(_, source)| source).expect("payload source");
         assert!(payload.contains("registrar.playToServer(TYPE, STREAM_CODEC, LegacyItemModePayload::handle)"));
         assert!(payload.contains("player.getMainHandItem()"));
-        assert!(payload.contains("new Rule(ResourceLocation.fromNamespaceAndPath(\"lostinfinity\", \"comet_cannon\"), \"firemode_data\", true)"));
-        assert!(payload.contains("new Rule(ResourceLocation.fromNamespaceAndPath(\"lostinfinity\", \"cane_of_venoms\"), \"bane_mode\", false)"));
+        assert!(payload.contains("new Rule(ResourceLocation.fromNamespaceAndPath(\"lostinfinity\", \"comet_cannon\"), \"firemode_data\", true, \"\", 0)"));
+        assert!(payload.contains("new Rule(ResourceLocation.fromNamespaceAndPath(\"lostinfinity\", \"cane_of_venoms\"), \"bane_mode\", false, \"\", 0)"));
         assert!(payload.contains("data.getInt(rule.tag()) == 0 ? 1 : 0"));
         assert!(payload.contains("elementium_bow_mk3"));
         assert!(payload.contains("\"elements_stored\", 7"));
