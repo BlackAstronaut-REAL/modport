@@ -4941,10 +4941,14 @@ pub fn discover_held_item_reductions(
         if body.contains("showDurabilityBar") && cooldown_visible_reduction.is_none() {
             continue;
         }
-        let amounts = reduction.captures_iter(body)
-            .filter_map(|capture| capture.get(1)?.as_str().parse::<f32>().ok())
-            .filter(|value| value.is_finite() && *value > 0.0 && *value < 1.0)
-            .collect::<Vec<_>>();
+        let amounts = if cooldown_visible_reduction.is_some() {
+            Vec::new()
+        } else {
+            reduction.captures_iter(body)
+                .filter_map(|capture| capture.get(1)?.as_str().parse::<f32>().ok())
+                .filter(|value| value.is_finite() && *value > 0.0 && *value < 1.0)
+                .collect::<Vec<_>>()
+        };
         if (amounts.is_empty() && cooldown_visible_reduction.is_none())
             || amounts.len() > 2 || !body.contains("return") {
             continue;
