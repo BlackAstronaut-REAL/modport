@@ -242,17 +242,44 @@ fn flatten_inventory_slots(raw_slots: Vec<(String, usize, i32, i32)>) -> Vec<Nat
     // each legacy backing inventory's own indices, then place the next backing
     // inventory after the previous one's highest slot instead of merging equal
     // indices from (for example) inputSlots[0] and outputSlot[0].
+    // Output inventories are always flattened after the machine's input
+    // inventories even if a menu constructor adds the result slot early.
+    inventory_order.sort_by_key(|owner| owner.contains("output") || owner.contains("result"));
+
+    let mut minimum_index = BTreeMap::<String, usize>::new();
+    for (owner, index, _, _) in &unique_slots {
+        minimum_index.entry(owner.clone())
+            .and_modify(|minimum| *minimum = (*minimum).min(*index))
+            .or_insert(*index);
+    }
+
     let mut offsets = BTreeMap::<String, usize>::new();
     let mut next_index = 0usize;
-    for owner in inventory_order {
+    for (group_index, owner) in inventory_order.into_iter().enumerate() {
+        let minimum = minimum_index[&owner];
+        let maximum = maximum_index[&owner];
         let offset = next_index;
         offsets.insert(owner.clone(), offset);
-        next_index = next_index.saturating_add(maximum_index[&owner].saturating_add(1));
+        let span = maximum.saturating_sub(minimum).saturating_add(1);
+        // Preserve leading empty slots in the primary machine inventory. Other
+        // backing inventories (usually InventoryCraftResult) are rebased because
+        // their source slot index is a menu-global/output marker, not an index
+        // into the synthetic flattened inventory.
+        next_index = next_index.saturating_add(if group_index == 0 {
+            maximum.saturating_add(1)
+        } else {
+            span
+        });
     }
 
     let mut result = unique_slots.into_iter().map(|(owner, index, x, y)| {
+        let relative_index = if offsets[&owner] == 0 {
+            index
+        } else {
+            index.saturating_sub(minimum_index[&owner])
+        };
         NativeGuiSlot {
-            index: offsets[&owner].saturating_add(index),
+            index: offsets[&owner].saturating_add(relative_index),
             x,
             y,
         }
@@ -264,7 +291,7 @@ fn flatten_inventory_slots(raw_slots: Vec<(String, usize, i32, i32)>) -> Vec<Nat
 fn slots(source: &str) -> Vec<NativeGuiSlot> {
     let source = crate::source::java::strip_java_comments(source);
     let pattern = crate::parsing::regex_cache::cached_regex(
-        r"new\\s+(?:[A-Za-z_$][A-Za-z0-9_$]*Slot|Slot)[A-Za-z0-9_$]*\\s*\\("
+        r"new\s+(?:[A-Za-z_$][A-Za-z0-9_$]*Slot|Slot)[A-Za-z0-9_$]*\s*\("
     ).expect("static GUI slot-constructor regex");
     let mut raw_slots = Vec::new();
     for matched in pattern.find_iter(&source) {
@@ -715,8 +742,8 @@ mod tests {
         "#;
         assert_eq!(slots(source), vec![
             NativeGuiSlot { index: 0, x: 17, y: 17 },
-            NativeGuiSlot { index: 4, x: 134, y: 35 },
-            NativeGuiSlot { index: 5, x: 142, y: 35 },
+            NativeGuiSlot { index: 1, x: 134, y: 35 },
+            NativeGuiSlot { index: 2, x: 142, y: 35 },
         ]);
     }
 
