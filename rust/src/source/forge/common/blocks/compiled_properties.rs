@@ -147,6 +147,19 @@ fn sound_type(value: &str) -> Option<&'static str> {
         "field_185857_j" => return Some("LADDER"),
         "field_185858_k" => return Some("ANVIL"),
         "field_185859_l" => return Some("SLIME"),
+        // 1.7.10 / 1.8 Block.soundType* constants.
+        "field_149769_e" => return Some("STONE"),
+        "field_149766_f" => return Some("WOOD"),
+        "field_149767_g" => return Some("GRAVEL"),
+        "field_149779_h" => return Some("GRASS"),
+        "field_149780_i" => return Some("PISTON"),
+        "field_149777_j" => return Some("METAL"),
+        "field_149778_k" => return Some("GLASS"),
+        "field_149775_l" => return Some("WOOL"),
+        "field_149776_m" => return Some("SAND"),
+        "field_149773_n" => return Some("SNOW"),
+        "field_149774_o" => return Some("LADDER"),
+        "field_149788_p" => return Some("ANVIL"),
         _ => {}
     }
     let lower = value.to_ascii_lowercase();

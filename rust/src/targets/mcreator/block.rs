@@ -562,6 +562,15 @@ fn block_sound_type(source_text: &str) -> Option<&'static str> {
         return Some("WOOD");
     }
 
+    // Obfuscated 1.7.10 constants and custom `new Block.SoundType("gravel", ..)` objects.
+    if let Some(found) = crate::parsing::regex_cache::cached_regex(r"\bfield_1497(69_e|66_f|67_g|79_h|80_i|77_j|78_k|75_l|76_m|73_n|74_o)\b")
+        .ok().and_then(|regex| regex.captures(source_text)).and_then(|capture| capture.get(1)) {
+        return Some(match found.as_str() {
+            "69_e" => "STONE", "66_f" => "WOOD", "67_g" => "GRAVEL", "79_h" => "GRASS",
+            "80_i" => "PISTON", "77_j" => "METAL", "78_k" => "GLASS", "75_l" => "WOOL",
+            "76_m" => "SAND", "73_n" => "SNOW", _ => "LADDER",
+        });
+    }
     // 1.7.10 and 1.8.9 use Block.soundTypeStone / soundTypeWood / etc.
     // 1.12.2 uses setSoundType(SoundType.*), which is matched below.
     let legacy_pattern = crate::parsing::regex_cache::cached_regex(
