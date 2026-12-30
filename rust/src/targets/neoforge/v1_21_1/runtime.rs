@@ -77,6 +77,14 @@ pub use self::damage_routing::generate_legacy_damage_routing_java;
 pub mod owner_reactive_minions;
 pub use self::owner_reactive_minions::generate_owner_reactive_minion_hooks_java;
 
+/// NeoForge 1.21.1 paired-mode weapon runtime.
+pub mod paired_weapons;
+pub use self::paired_weapons::generate_paired_weapon_hooks_java;
+
+/// NeoForge 1.21.1 temporal rewind runtime.
+pub mod temporal_rewind;
+pub use self::temporal_rewind::generate_temporal_rewind_java;
+
 /// NeoForge 1.21.1 melee weapon potion-effect runtime.
 pub mod melee_potion_effects;
 pub use self::melee_potion_effects::generate_melee_potion_effects_java;
