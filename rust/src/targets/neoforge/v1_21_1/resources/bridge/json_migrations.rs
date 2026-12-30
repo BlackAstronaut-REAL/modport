@@ -46,6 +46,76 @@ pub(super) fn namespace_bare_sounds(mut value: Value, target_modid: &str) -> Val
     value
 }
 
+fn add_minecraft_namespace(value: &mut Value) {
+    if let Value::String(text) = value {
+        if !text.contains(':') {
+            *text = format!("minecraft:{text}");
+        }
+    }
+}
+
+fn migrate_loot_number_provider(value: &mut Value) {
+    let Value::Object(object) = value else { return; };
+    if object.contains_key("type") { return; }
+    if object.contains_key("min") && object.contains_key("max") {
+        object.insert("type".to_owned(), Value::String("minecraft:uniform".to_owned()));
+    }
+}
+
+/// Convert the Forge 1.12 loot-table constructs still present in LIS resources
+/// into the 1.21.1 datapack format, without changing item identities/count ranges.
+pub(super) fn migrate_legacy_loot_table(
+    value: Value,
+    source_modid: &str,
+    target_modid: &str,
+) -> Value {
+    fn visit(value: &mut Value) {
+        let Value::Object(object) = value else {
+            if let Value::Array(values) = value {
+                for child in values { visit(child); }
+            }
+            return;
+        };
+
+        for key in ["type", "condition", "function"] {
+            if let Some(value) = object.get_mut(key) {
+                add_minecraft_namespace(value);
+            }
+        }
+
+        let legacy_function = object.get("function").and_then(Value::as_str).map(str::to_owned);
+        if let Some(function) = legacy_function {
+            if function == "minecraft:looting_enchant" {
+                object.insert(
+                    "function".to_owned(),
+                    Value::String("minecraft:enchanted_count_increase".to_owned()),
+                );
+                object.insert(
+                    "enchantment".to_owned(),
+                    Value::String("minecraft:looting".to_owned()),
+                );
+            }
+        }
+
+        if let Some(count) = object.get_mut("count") {
+            migrate_loot_number_provider(count);
+        }
+        if let Some(rolls) = object.get_mut("rolls") {
+            migrate_loot_number_provider(rolls);
+        }
+        for child in object.values_mut() {
+            visit(child);
+        }
+    }
+
+    let mut value = rewrite_namespace(value, source_modid, target_modid);
+    if let Value::Object(root) = &mut value {
+        root.entry("type".to_owned()).or_insert_with(|| Value::String("minecraft:entity".to_owned()));
+    }
+    visit(&mut value);
+    value
+}
+
 pub(super) fn migrate_legacy_recipe_result(value: Value) -> Value {
     match value {
         Value::Object(mut object) => {
