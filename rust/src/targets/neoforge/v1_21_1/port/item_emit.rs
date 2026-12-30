@@ -551,7 +551,7 @@ pub(super) fn generate_custom_armor_item_java(
     class_name: &str,
     model_class: &str,
     _material_id: &str,
-    _part: &str,
+    part: &str,
     _durability: u32,
     mod_id: &str,
     armor_texture_path: Option<&str>,
@@ -569,6 +569,44 @@ pub(super) fn generate_custom_armor_item_java(
         "\n    @Override\n    public ResourceLocation getArmorTexture(ItemStack stack, Entity entity, EquipmentSlot slot, ArmorMaterial.Layer layer, boolean innerModel) {{\n        return ResourceLocation.fromNamespaceAndPath({}, {});\n    }}\n",
         serde_json::to_string(mod_id).unwrap_or_else(|_| "\"\"".to_owned()), serde_json::to_string(path).unwrap_or_else(|_| "\"\"".to_owned())
     )).unwrap_or_default();
+    let is_helmet = part.eq_ignore_ascii_case("helmet");
+    let hat_import = if is_helmet {
+        "import net.neoforged.api.distmarker.Dist;\nimport net.neoforged.bus.api.SubscribeEvent;\nimport net.neoforged.fml.common.EventBusSubscriber;\nimport net.neoforged.neoforge.client.event.RenderLivingEvent;\n"
+    } else { "" };
+    let hat_annotation = if is_helmet {
+        format!("@EventBusSubscriber(modid = {}, value = Dist.CLIENT)\n", serde_json::to_string(mod_id).unwrap_or_else(|_| "\"\"".to_owned()))
+    } else { String::new() };
+    let hat_methods = if is_helmet { format!(r#"
+    private static Boolean coversPlayerHat;
+
+    /** True when the legacy head geometry has an 8x8x8 box inflated to the skin's hat layer. */
+    private static boolean coversPlayerHat() {{
+        if (coversPlayerHat == null) {{
+            boolean[] found = {{false}};
+            try {{
+                ModelPart root = Minecraft.getInstance().getEntityModels().bakeLayer({model_class}.LAYER_LOCATION);
+                root.getChild("head").visit(new com.mojang.blaze3d.vertex.PoseStack(), (pose, path, index, cube) -> {{
+                    if (cube.maxX - cube.minX >= 8.99F && cube.maxY - cube.minY >= 8.99F
+                        && cube.maxZ - cube.minZ >= 8.99F && cube.minY <= -8.49F) found[0] = true;
+                }});
+            }} catch (RuntimeException ignored) {{
+            }}
+            coversPlayerHat = found[0];
+        }}
+        return coversPlayerHat;
+    }}
+
+    // The player's own hat layer shares the 0.5-inflated head box with legacy helmets, so it
+    // z-fights through the armor; legacy rendering never relied on it being visible here.
+    @SubscribeEvent
+    public static void hidePlayerHatLayer(RenderLivingEvent.Pre<?, ?> event) {{
+        if (!(event.getEntity() instanceof Player player)
+            || !(player.getItemBySlot(EquipmentSlot.HEAD).getItem() instanceof {class_name})) return;
+        if (event.getRenderer().getModel() instanceof net.minecraft.client.model.PlayerModel<?> model && coversPlayerHat()) {{
+            model.hat.visible = false;
+        }}
+    }}
+"#) } else { String::new() };
     let mut source = format!(r#"package {package}.item;
 
 import java.util.List;
@@ -591,8 +629,8 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.TooltipFlag;
 import {package}.client.model.{model_class};
 import net.neoforged.neoforge.client.extensions.common.IClientItemExtensions;
-
-public final class {class_name} extends ArmorItem {{
+{hat_import}
+{hat_annotation}public final class {class_name} extends ArmorItem {{
     private static final List<Component> LEGACY_LORE = List.of(
 "#);
     for (index, component) in components.iter().enumerate() {
@@ -679,7 +717,7 @@ public final class {class_name} extends ArmorItem {{
         tooltipComponents.addAll(LEGACY_LORE);
     }}
 
-    {armor_texture_method}
+    {armor_texture_method}{hat_methods}
 }}
 "#));
     source
