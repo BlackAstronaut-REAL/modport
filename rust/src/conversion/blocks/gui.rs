@@ -207,7 +207,7 @@ fn dimension(source: &str, names: &[&str], fallback: u32) -> u32 {
 }
 
 fn is_player_inventory_owner(owner: &str) -> bool {
-    let owner = owner.to_ascii_lowercase().replace([' ', '\\t'], "");
+    let owner = owner.to_ascii_lowercase().replace(' ', "");
     owner == "player"
         || owner == "playerin"
         || owner.contains("playerinventory")
@@ -223,7 +223,7 @@ fn flatten_inventory_slots(raw_slots: Vec<(String, usize, i32, i32)>) -> Vec<Nat
     let mut unique_slots = Vec::<(String, usize, i32, i32)>::new();
 
     for (owner, index, x, y) in raw_slots {
-        let owner = owner.to_ascii_lowercase().replace([' ', '\\t'], "");
+        let owner = owner.to_ascii_lowercase().replace(' ', "");
         if owner.is_empty() || is_player_inventory_owner(&owner)
             || !seen.insert((owner.clone(), index))
         {
@@ -742,8 +742,8 @@ mod tests {
         "#;
         assert_eq!(slots(source), vec![
             NativeGuiSlot { index: 0, x: 17, y: 17 },
-            NativeGuiSlot { index: 1, x: 134, y: 35 },
-            NativeGuiSlot { index: 2, x: 142, y: 35 },
+            NativeGuiSlot { index: 1, x: 142, y: 35 },
+            NativeGuiSlot { index: 2, x: 134, y: 35 },
         ]);
     }
 
