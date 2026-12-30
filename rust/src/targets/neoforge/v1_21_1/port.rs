@@ -79,6 +79,7 @@ mod runtime_behavior_emit_stage;
 use runtime_behavior_emit_stage::*;
 
 mod legacy_spawn_eggs;
+mod biome_lang;
 mod compiled_worldgen_stage;
 use compiled_worldgen_stage::*;
 
@@ -531,6 +532,12 @@ pub fn port_to_neoforge(
         });
     crate::timing::lap("finalize_layout");
     finalize_target_resource_layout(output_root, &target_mod_id, &graph.java_files, &mut warnings);
+
+    match biome_lang::write(&resources_root) {
+        Ok(0) => {}
+        Ok(count) => warnings.push(format!("Added {count} biome display name(s) to the language file.")),
+        Err(error) => warnings.push(format!("Could not write biome names: {error:#}")),
+    }
 
     crate::timing::lap("recipe_viewers");
     let viewer_output = write_recipe_viewer_plugins(
