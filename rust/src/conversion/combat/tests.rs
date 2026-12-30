@@ -1110,7 +1110,7 @@ mod tests {
             },
         ];
         let rules = discover_held_item_reductions(&items);
-        assert_eq!(rules.len(), 4);
+        assert_eq!(rules.len(), 5);
         let quantum = rules.iter().find(|rule| rule.registry_name == "quantum_shield").unwrap();
         assert!((quantum.health_threshold_fraction.unwrap() - 0.5).abs() < 0.00001);
         assert!((quantum.above_threshold_reduction - 0.2).abs() < 0.00001);
@@ -1124,7 +1124,11 @@ mod tests {
         assert!(tower.health_threshold_fraction.is_none());
         assert!((tower.above_threshold_reduction - 0.3).abs() < 0.00001);
         assert!((tower.true_damage_reduction.unwrap() - 0.15).abs() < 0.00001);
-        assert!(!rules.iter().any(|rule| rule.registry_name == "arc_of_the_forbidden"));
+        let arc = rules.iter().find(|rule| rule.registry_name == "arc_of_the_forbidden").unwrap();
+        assert!(arc.health_threshold_fraction.is_none());
+        assert_eq!(arc.above_threshold_reduction, 0.0);
+        assert_eq!(arc.at_or_below_threshold_reduction, 0.0);
+        assert!((arc.cooldown_visible_reduction.unwrap() - 0.25).abs() < 0.00001);
     }
 
     #[test]
@@ -2618,6 +2622,7 @@ mod tests {
             health_threshold_fraction: Some(0.5),
             above_threshold_reduction: 0.2,
             at_or_below_threshold_reduction: 0.45,
+            cooldown_visible_reduction: None,
             charge_tag: None,
             charge_maximum: 0,
             charge_per_max_health_percent: 0.0,
@@ -2642,6 +2647,8 @@ mod tests {
         assert!(java.contains("player.getHealth() > player.getMaxHealth() * rule.healthThreshold()"));
         assert!(java.contains("applyTrueDamage"));
         assert!(java.contains("TRUE_HELD_ITEM_RULES"));
+        assert!(java.contains("cooldownVisibleReduction"));
+        assert!(java.contains("held.getItem().isBarVisible(held)"));
     }
 
 

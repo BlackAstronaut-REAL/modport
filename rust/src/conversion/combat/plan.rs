@@ -631,6 +631,9 @@ pub struct NativeHeldItemReductionRule {
     pub health_threshold_fraction: Option<f32>,
     pub above_threshold_reduction: f32,
     pub at_or_below_threshold_reduction: f32,
+    /// Additional reduction used only while the item's source cooldown bar is visible.
+    #[serde(default)]
+    pub cooldown_visible_reduction: Option<f32>,
     #[serde(default)]
     pub charge_tag: Option<String>,
     #[serde(default)]

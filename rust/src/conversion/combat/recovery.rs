@@ -4910,14 +4910,46 @@ pub fn discover_held_item_reductions(
         let Some((_, body)) = bodies.iter().find(|(name, _)| name == "reduceMaxDamage") else {
             continue;
         };
-        if body.contains("showDurabilityBar") || body.contains("getTagCompound") || body.contains("lastUse") {
+        if body.contains("getTagCompound") || body.contains("lastUse") {
+            continue;
+        }
+        let cooldown_visible_reduction = if body.contains("showDurabilityBar") {
+            let initialized = Regex::new(
+                r"(?is)(?:float|double)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*reductionMultiplier\s*;"
+            ).unwrap();
+            let gated = Regex::new(
+                r"(?is)if\s*\(\s*(?:this\s*\.\s*)?showDurabilityBar\s*\(\s*stack\s*\)\s*\)\s*(?:\{\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*reductionMultiplier\s*-\s*(\d+(?:\.\d+)?)[fFdD]?\s*;?"
+            ).unwrap();
+            let variable = initialized.captures(body)
+                .and_then(|capture| capture.get(1))
+                .map(|value| value.as_str());
+            let branch = gated.captures(body);
+            match (variable, branch) {
+                (Some(variable), Some(branch))
+                    if branch.get(1).is_some_and(|value| value.as_str() == variable)
+                        && body.matches("showDurabilityBar").count() == 1
+                        && body.contains(&format!("return {variable};")) =>
+                {
+                    branch.get(2).and_then(|value| value.as_str().parse::<f32>().ok())
+                        .filter(|value| value.is_finite() && *value > 0.0 && *value < 1.0)
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
+        if body.contains("showDurabilityBar") && cooldown_visible_reduction.is_none() {
             continue;
         }
         let amounts = reduction.captures_iter(body)
             .filter_map(|capture| capture.get(1)?.as_str().parse::<f32>().ok())
             .filter(|value| value.is_finite() && *value > 0.0 && *value < 1.0)
             .collect::<Vec<_>>();
-        if amounts.is_empty() || amounts.len() > 2 || !body.contains("return") {
+        if (amounts.is_empty() && cooldown_visible_reduction.is_none())
+            || amounts.len() > 2 || !body.contains("return") {
+            continue;
+        }
+        if cooldown_visible_reduction.is_some() && !amounts.is_empty() {
             continue;
         }
         let threshold = health_threshold.captures(body)
@@ -4930,14 +4962,18 @@ pub fn discover_held_item_reductions(
         if amounts.len() == 1 && threshold.is_some() {
             continue;
         }
+        if cooldown_visible_reduction.is_some() && threshold.is_some() {
+            continue;
+        }
 
         let charge = source_held_item_damage_charge_profile(&item.source_text);
         rules.push(NativeHeldItemReductionRule {
             registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
                 .trim().to_ascii_lowercase(),
             health_threshold_fraction: threshold.map(|divisor| 1.0 / divisor),
-            above_threshold_reduction: amounts[0],
-            at_or_below_threshold_reduction: amounts.get(1).copied().unwrap_or(amounts[0]),
+            above_threshold_reduction: amounts.first().copied().unwrap_or(0.0),
+            at_or_below_threshold_reduction: amounts.get(1).copied().or_else(|| amounts.first().copied()).unwrap_or(0.0),
+            cooldown_visible_reduction,
             charge_tag: charge.as_ref().map(|profile| profile.tag.clone()),
             charge_maximum: charge.as_ref().map(|profile| profile.maximum).unwrap_or(0),
             charge_per_max_health_percent: charge.as_ref()

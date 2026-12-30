@@ -63,14 +63,17 @@ pub fn generate_equipment_damage_reduction_java(
             .map(java_string_literal).unwrap_or_else(|| "null".to_owned());
         let true_damage_reduction = rule.true_damage_reduction
             .map(java_float_literal).unwrap_or_else(|| "-1.0F".to_owned());
+        let cooldown_visible_reduction = rule.cooldown_visible_reduction
+            .map(java_float_literal).unwrap_or_else(|| "-1.0F".to_owned());
         let immunities = rule.damage_type_immunities.iter()
             .map(|value| java_string_literal(value)).collect::<Vec<_>>().join(", ");
         format!(
-            "        new HeldRule({}, {}, {}, {}, {}, {}, {}F, {}, {}, {}, {}, {}, List.of({}))",
+            "        new HeldRule({}, {}, {}, {}, {}, {}, {}, {}F, {}, {}, {}, {}, {}, List.of({}))",
             item_location(&rule.registry_name),
             threshold,
             java_float_literal(rule.above_threshold_reduction),
             java_float_literal(rule.at_or_below_threshold_reduction),
+            cooldown_visible_reduction,
             charge_tag,
             rule.charge_maximum,
             rule.charge_per_max_health_percent,
@@ -202,7 +205,7 @@ public final class EquipmentDamageReduction {{
 
     private record SetRule(Set<ResourceLocation> pieces) {{}}
     private record HeldRule(ResourceLocation item, float healthThreshold, float aboveReduction, float belowReduction,
-        String chargeTag, int chargeMaximum, float chargePerMaxHealthPercent, int chargeAttackThreshold,
+        float cooldownVisibleReduction, String chargeTag, int chargeMaximum, float chargePerMaxHealthPercent, int chargeAttackThreshold,
         int chargePlayerTargetDivisor, int chargeOtherTargetDivisor, int chargeMultiplierDivisor,
         float trueDamageReduction, List<String> damageTypeImmunities) {{}}
     private record ReactionRule(ResourceLocation item, float radius, float trueDamageRadius) {{}}
@@ -420,6 +423,10 @@ public final class EquipmentDamageReduction {{
                     ? rule.aboveReduction()
                     : player.getHealth() > player.getMaxHealth() * rule.healthThreshold()
                         ? rule.aboveReduction() : rule.belowReduction();
+                if (rule.cooldownVisibleReduction() >= 0.0F) {
+                    reduction = held.getItem().isBarVisible(held)
+                        ? rule.cooldownVisibleReduction() : 0.0F;
+                }
                 multiplier -= reduction;
                 if (rule.chargeTag() != null && player.getMaxHealth() > 0.0F) {{
                     CompoundTag customData = held.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
