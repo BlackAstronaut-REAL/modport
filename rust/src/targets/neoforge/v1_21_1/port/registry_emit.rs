@@ -250,6 +250,7 @@ pub(super) fn write_native_registries(
     resources_root: &Path,
     package: &str,
     mod_id: &str,
+    source_mod_id: &str,
     items: &[ItemRecord],
     tools: &[ToolRecord],
     blocks: &[BlockRecord],
@@ -593,7 +594,7 @@ pub(super) fn write_native_registries(
                 fs::write(
                     entity_root.join(format!("{class_name}.java")),
                     generate_entity_java_with_mutation(
-                        package, mod_id, entity, raw_pickup,
+                        package, source_mod_id, mod_id, entity, raw_pickup,
                         mob_interactions.deviant_entity_inputs.iter()
                             .find(|interaction| interaction.entity_class == entity.class_name),
                         has_mutation_state,
