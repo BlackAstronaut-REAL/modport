@@ -62,6 +62,23 @@ pub fn write_native_combat_with_adapters(
         java_root.join("EquipmentDamageReduction.java"),
         crate::targets::neoforge::v1_21_1::runtime::equipment_reduction::generate_equipment_damage_reduction_java(package, mod_id, plan.equipment_reduction.as_ref()),
     )?;
+    if plan.equipment_reduction.as_ref().is_some_and(|equipment| !equipment.paired_weapon_reactions.is_empty()) {
+        let equipment = plan.equipment_reduction.as_ref().expect("paired rules require equipment plan");
+        fs::write(
+            java_root.join("PairedWeaponHooks.java"),
+            crate::targets::neoforge::v1_21_1::runtime::paired_weapons::generate_paired_weapon_hooks_java(
+                package, mod_id, &equipment.paired_weapon_reactions
+            ),
+        )?;
+    }
+    if !plan.temporal_rewind_items.is_empty() {
+        fs::write(
+            java_root.join("TemporalRewindHooks.java"),
+            crate::targets::neoforge::v1_21_1::runtime::temporal_rewind::generate_temporal_rewind_java(
+                package, mod_id, &plan.temporal_rewind_items
+            ),
+        )?;
+    }
     fs::write(
         java_root.join("HotbarDamageCharge.java"),
         crate::targets::neoforge::v1_21_1::runtime::hotbar_charge::generate_hotbar_damage_charge_java(package, mod_id, &plan.hotbar_damage_charge_items),
