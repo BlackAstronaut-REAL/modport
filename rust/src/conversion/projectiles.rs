@@ -4013,6 +4013,55 @@ mod sequential_projectile_chain_tests {
     }
 
     #[test]
+    fn recovers_arc_blast_shocked_damage_upgrade_and_success_only_effect_consumption() {
+        let source = r#"
+            public class EntityArcBlast extends EntityBaseThrowable {
+                protected void func_70184_a(RayTraceResult result) {
+                    if (!this.field_70170_p.field_72995_K) {
+                        if (result.field_72308_g != null
+                            && result.field_72308_g instanceof EntityLivingBase
+                            && this.func_85052_h() != null) {
+                            EntityLivingBase hit = (EntityLivingBase) result.field_72308_g;
+                            if (!hit.equals(this.func_85052_h())) {
+                                if (hit.func_70644_a(PotionInit.SHOCKED)) {
+                                    if (IMaxAttack.dealMaxHealth(this, hit, 4, 5.0F).didSuccessfulHit()) {
+                                        hit.func_184589_d(PotionInit.SHOCKED);
+                                    }
+                                } else if (IMaxAttack.dealMaxHealth(this, hit, 4, 3.0F).didSuccessfulHit()) {
+                                    hit.func_70690_d(new PotionEffect(PotionInit.SHOCKED, 100));
+                                }
+                            }
+                        }
+                        this.func_70106_y();
+                    }
+                }
+                protected float func_70185_h() { return 0.0F; }
+            }
+        "#;
+        let effects = BTreeMap::from([
+            ("SHOCKED".to_owned(), "shocked".to_owned()),
+        ]);
+        let profile = projectile_impact_profile_with_effects(source, &effects)
+            .expect("Arc Blast direct-hit profile");
+        assert_eq!(profile.rules.len(), 2);
+        let upgraded = profile.rules.iter().find(|rule| rule.target_effect_required == Some(true))
+            .expect("already-shocked branch");
+        assert_eq!(upgraded.divisor, 4);
+        assert_eq!(upgraded.multiplier, 5.0);
+        assert!(upgraded.consume_target_effect);
+        assert_eq!(upgraded.apply_target_effect_duration, None);
+
+        let base = profile.rules.iter().find(|rule| rule.target_effect_required == Some(false))
+            .expect("uncharged branch");
+        assert_eq!(base.divisor, 4);
+        assert_eq!(base.multiplier, 3.0);
+        assert!(!base.consume_target_effect);
+        assert_eq!(base.apply_target_effect_duration, Some(100));
+        assert_eq!(profile.gravity, Some(0.0));
+        assert!(profile.zero_gravity);
+    }
+
+    #[test]
     fn recovers_single_target_nearest_entity_homing_profile() {
         let source = r#"
             public class EntityAstralShot {
