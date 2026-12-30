@@ -426,6 +426,36 @@ pub(super) fn write_native_resources(
                     }
                 }
             }
+            "crop" if crop_stage_textures(&texture_index, mod_id, block).len() >= 2 => {
+                // Legacy crops registerIcon("mod:prefix_" + i) per growth stage; map ages onto them.
+                let stages = crop_stage_textures(&texture_index, mod_id, block);
+                let count = stages.len();
+                let mut variants = Map::new();
+                for age in 0..=7usize {
+                    let stage = if age == 7 { count - 1 } else { (age * count / 8).min(count - 2) };
+                    variants.insert(
+                        format!("age={age}"),
+                        json!({"model":format!("{mod_id}:block/{}_stage{stage}", block.id)}),
+                    );
+                }
+                write_json_file(&block_state, &json!({"variants":variants}))?;
+                written.push(relative_to(resources_root, &block_state));
+                for (index, stage_texture) in stages.iter().enumerate() {
+                    let path = namespace_root.join(format!("models/block/{}_stage{index}.json", block.id));
+                    write_json_file(&path, &json!({
+                        "parent":"minecraft:block/crop",
+                        "render_type":"minecraft:cutout",
+                        "textures":{"crop":stage_texture}
+                    }))?;
+                    written.push(relative_to(resources_root, &path));
+                }
+                write_json_file(&block_model, &json!({
+                    "parent":"minecraft:block/crop",
+                    "render_type":"minecraft:cutout",
+                    "textures":{"crop":stages[count - 1]}
+                }))?;
+                written.push(relative_to(resources_root, &block_model));
+            }
             "crop" => {
                 if !block_state.exists() {
                     let mut variants = Map::new();
@@ -854,4 +884,31 @@ pub(super) fn write_json_file(path: &Path, value: &Value) -> Result<()> {
     if let Some(parent) = path.parent() { fs::create_dir_all(parent)?; }
     fs::write(path, format!("{}\n", serde_json::to_string_pretty(value)?))
         .with_context(|| format!("writing resource JSON {}", path.display()))
+}
+
+
+/// Growth-stage textures `<prefix>_0..N` for a legacy crop, found from `"prefix_" + i`
+/// icon registration in its source, or from the block id (`orespawn_mothplant` -> `moth_N`).
+fn crop_stage_textures(textures: &TextureIndex, mod_id: &str, block: &BlockRecord) -> Vec<String> {
+    let mut prefixes = Vec::<String>::new();
+    if let Some(regex) = crate::parsing::regex_cache::cached_regex(r#""(?:[A-Za-z0-9_]+:)?([A-Za-z0-9_]+_)"\s*\+\s*[A-Za-z_]\w*"#).ok() {
+        for capture in regex.captures_iter(&block.source_text) {
+            if let Some(prefix) = capture.get(1) { prefixes.push(prefix.as_str().to_owned()); }
+        }
+    }
+    let id = block.id.strip_prefix(&format!("{mod_id}_")).unwrap_or(&block.id);
+    let base = id.trim_end_matches("plant").trim_end_matches("crop").trim_end_matches('_');
+    if !base.is_empty() { prefixes.push(format!("{base}_")); }
+    for prefix in prefixes {
+        let mut stages = Vec::new();
+        for index in 0..8 {
+            let stem = format!("{prefix}{index}");
+            let Some(paths) = textures.by_stem.get(&compact(&stem)) else { break };
+            let Some(path) = paths.iter().filter(|p| !is_non_sprite_texture_folder(&p.to_ascii_lowercase()))
+                .min_by_key(|p| p.len()) else { break };
+            stages.push(format!("{mod_id}:{}", path.strip_suffix(".png").unwrap_or(path)));
+        }
+        if stages.len() >= 2 { return stages; }
+    }
+    Vec::new()
 }
