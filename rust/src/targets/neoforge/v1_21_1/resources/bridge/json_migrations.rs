@@ -70,12 +70,11 @@ pub(super) fn migrate_legacy_loot_table(
     target_modid: &str,
 ) -> Value {
     fn visit(value: &mut Value) {
-        let Value::Object(object) = value else {
-            if let Value::Array(values) = value {
-                for child in values { visit(child); }
-            }
+        if let Value::Array(values) = value {
+            for child in values { visit(child); }
             return;
-        };
+        }
+        let Value::Object(object) = value else { return; };
 
         for key in ["type", "condition", "function"] {
             if let Some(value) = object.get_mut(key) {
