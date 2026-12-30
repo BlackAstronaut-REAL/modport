@@ -618,7 +618,7 @@ pub(super) fn generate_entity_java_with_mutation(
     mutation_attack: Option<&LegacyMutationAttackBehavior>,
     supermutation_ai: Option<&crate::conversion::entities::legacy_interactions::LegacySupermutationAiBehavior>,
     ranged_projectile: Option<&ProjectileRecord>,
-    mutation_loot_tables: Option<&crate::conversion::entities::legacy_interactions::LegacyDeviantLootTables>,
+    entity_loot_tables: Option<&crate::conversion::entities::legacy_interactions::LegacyEntityLootTables>,
     registered_entities: &[EntityMetadata],
 ) -> String {
     if let Some(pickup) = raw_cube_pickup {
@@ -802,20 +802,32 @@ pub(super) fn generate_entity_java_with_mutation(
     }
 "#.replace("CLASS_NAME", &class_name)
     } else { String::new() };
-    let mutation_loot_table_method = mutation_loot_tables.map(|tables| {
+    let mutation_loot_table_method = entity_loot_tables.map(|tables| {
         let table_path = |id: &str| id.split_once(':').map(|(_, path)| path).unwrap_or(id);
-        let deviant = table_path(&tables.deviant_table);
-        let supermutant = table_path(&tables.supermutant_table);
-        format!(r#"
+        let default_table = table_path(&tables.default_table);
+        if let Some(max_mutation_table) = tables.max_mutation_table.as_deref() {
+            let max_mutation_table = table_path(max_mutation_table);
+            format!(r#"
     @Override
     protected net.minecraft.resources.ResourceKey<net.minecraft.world.level.storage.loot.LootTable> getDefaultLootTable() {{
-        String table = this.getLegacyMutation() == 3 ? "{supermutant}" : "{deviant}";
+        String table = this.getLegacyMutation() == 3 ? "{max_mutation_table}" : "{default_table}";
         return net.minecraft.resources.ResourceKey.create(
             net.minecraft.core.registries.Registries.LOOT_TABLE,
             net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("{mod_id}", table)
         );
     }}
 "#)
+        } else {
+            format!(r#"
+    @Override
+    protected net.minecraft.resources.ResourceKey<net.minecraft.world.level.storage.loot.LootTable> getDefaultLootTable() {{
+        return net.minecraft.resources.ResourceKey.create(
+            net.minecraft.core.registries.Registries.LOOT_TABLE,
+            net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("{mod_id}", "{default_table}")
+        );
+    }}
+"#)
+        }
     }).unwrap_or_default();
     let behavior = &entity.behavior;
     let mut physics_members = String::new();
