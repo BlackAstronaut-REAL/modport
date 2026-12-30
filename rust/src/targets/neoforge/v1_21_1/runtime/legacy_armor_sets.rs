@@ -34,7 +34,8 @@ pub fn with_required_runtime_effects(
                 negative_lost_effect,
                 liquid_color,
                 icon_x: 0,
-                icon_y: 0,
+                // Force the atlas lookup out of range so the effect gets a distinct generated fallback icon.
+                icon_y: 1_000,
             });
         }
     }
@@ -81,6 +82,7 @@ mod tests {
             ))
             .collect::<std::collections::BTreeSet<_>>();
         assert_eq!(effects.len(), 5);
+        assert!(effects.iter().all(|effect| effect.icon_y == 1_000));
         for field in [
             "EFFECT_NULLIFIED", "EFFECT_ARMORED", "EFFECT_SHATTERED",
             "EFFECT_BLIGHTED", "EFFECT_VULNERABILITY",
