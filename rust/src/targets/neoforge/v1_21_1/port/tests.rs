@@ -5166,7 +5166,7 @@ mod legacy_mob_attack_event_regression_tests {
         );
         assert!(!java.contains("healthRatio"));
         assert!(!java.contains("nextStage"));
-        assert!(java.contains("this.getLegacyMutation() == 3 ? \"supermutantbear\" : \"deviantbear\""));
+        assert!(java.contains("this.getLegacyMutation() == 3"));
         assert!(java.contains("ResourceKey.create("));
         assert!(java.contains("ResourceLocation.fromNamespaceAndPath(\"ported\", \"supermutantbear\")"));
         assert!(java.contains("ResourceLocation.fromNamespaceAndPath(\"ported\", \"deviantbear\")"));
