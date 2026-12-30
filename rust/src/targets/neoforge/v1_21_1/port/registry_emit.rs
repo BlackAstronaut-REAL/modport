@@ -1070,27 +1070,27 @@ mod held_projectile_use_tests {
                     if (!this.showDurabilityBar(stack)) {
                         switch (stack.getTagCompound().getInteger("elements_data")) {
                             case 0: EntityElementiumAir air = new EntityElementiumAir(world, player);
-                                air.shoot(player, player.rotationPitch, player.rotationYaw, 0.0F, 4.0F, 0.0F);
+                                air.func_184538_a(player, player.rotationPitch, player.rotationYaw, 0.0F, 4.0F, 0.0F);
                                 world.spawnEntity(air); break;
                             case 1: for (int shot = 0; shot < 8; ++shot) {
                                 EntityElementiumWater water = new EntityElementiumWater(world, player);
-                                water.shoot(player, player.rotationPitch, player.rotationYaw, 0.0F, 2.0F, 8.0F);
+                                water.func_184538_a(player, player.rotationPitch, player.rotationYaw, 0.0F, 2.0F, 8.0F);
                                 world.spawnEntity(water);
                             } break;
                             case 2: EntityElementiumEarth earth = new EntityElementiumEarth(world, player);
-                                earth.shoot(player, player.rotationPitch, player.rotationYaw, 0.0F, 2.5F, 0.0F);
+                                earth.func_184538_a(player, player.rotationPitch, player.rotationYaw, 0.0F, 2.5F, 0.0F);
                                 world.spawnEntity(earth); break;
                             case 3: EntityElementiumFire fire = new EntityElementiumFire(world, player);
-                                fire.shoot(player, player.rotationPitch, player.rotationYaw, 0.0F, 2.5F, 0.0F);
+                                fire.func_184538_a(player, player.rotationPitch, player.rotationYaw, 0.0F, 2.5F, 0.0F);
                                 world.spawnEntity(fire); break;
                             case 4: EntityElementiumShadow shadow = new EntityElementiumShadow(world, player);
-                                shadow.shoot(player, player.rotationPitch, player.rotationYaw, 0.0F, 2.5F, 0.0F);
+                                shadow.func_184538_a(player, player.rotationPitch, player.rotationYaw, 0.0F, 2.5F, 0.0F);
                                 world.spawnEntity(shadow); break;
                             case 5: EntityElementiumBlight blight = new EntityElementiumBlight(world, player);
-                                blight.shoot(player, player.rotationPitch, player.rotationYaw, 0.0F, 2.5F, 0.0F);
+                                blight.func_184538_a(player, player.rotationPitch, player.rotationYaw, 0.0F, 2.5F, 0.0F);
                                 world.spawnEntity(blight); break;
                             case 6: EntityElementiumPlague plague = new EntityElementiumPlague(world, player);
-                                plague.shoot(player, player.rotationPitch, player.rotationYaw, 0.0F, 2.5F, 0.0F);
+                                plague.func_184538_a(player, player.rotationPitch, player.rotationYaw, 0.0F, 2.5F, 0.0F);
                                 world.spawnEntity(plague); break;
                         }
                         stack.getTagCompound().setLong("lastUse", System.currentTimeMillis());
@@ -1144,7 +1144,7 @@ mod held_projectile_use_tests {
                     if (!this.showDurabilityBar(player.getHeldItem(hand))) {
                         for (int shot = 0; shot < 8; ++shot) {
                             EntityElementiumPrime shotEntity = new EntityElementiumPrime(world, player);
-                            shotEntity.shoot(player, player.rotationPitch, player.rotationYaw, 0.0F, 2.0F, 8.0F);
+                            shotEntity.func_184538_a(player, player.rotationPitch, player.rotationYaw, 0.0F, 2.0F, 8.0F);
                             world.spawnEntity(shotEntity);
                         }
                         player.getHeldItem(hand).getTagCompound().setLong("lastUse", System.currentTimeMillis());
