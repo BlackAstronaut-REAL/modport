@@ -55,6 +55,17 @@ let armor_aura_inputs = native_armors.iter().map(|armor| {
         .filter(|source| classes.contains(source.class_name.as_str()))
         .map(|source| source.source_text.clone())
         .collect::<Vec<_>>();
+    // Sets built reflectively (`ArmorSet(name, Class)`) never reach the equipment scan, so
+    // read their piece classes straight from the decompiled source tree.
+    for class in &classes {
+        let simple = class.rsplit(['.', '/', '$']).next().unwrap_or(class);
+        if let Some(text) = graph.java_files.iter()
+            .find(|(name, _)| name.rsplit(['.', '/', '$']).next().unwrap_or(name) == simple)
+            .and_then(|(_, path)| std::fs::read_to_string(path).ok())
+        {
+            source_texts.push(text);
+        }
+    }
 
     // Armor bases can own the active-set gate shared by all four pieces.
     // Walk source superclasses so effects such as Nullified suppress inherited auras.
@@ -90,6 +101,7 @@ let armor_aura_inputs = native_armors.iter().map(|armor| {
 
     source_texts.sort();
     source_texts.dedup();
+    if std::env::var_os("MODPORT_AURA_DEBUG").is_some() { eprintln!("sample-eq {:?}", equipment.iter().filter(|e| e.class_name.contains("Vampyreon")).map(|e| e.class_name.clone()).collect::<Vec<_>>()); eprintln!("aura-input {:?} texts={} dmh={} equipment={}", armor.pieces.iter().map(|p| p.class_name.clone()).collect::<Vec<_>>(), source_texts.len(), source_texts.iter().filter(|t| t.contains("dealMaxHealth")).count(), equipment.len()); }
     crate::conversion::combat::plan::NativeArmorSetAuraInput {
         registry_names: armor.pieces.iter().map(|piece| piece.id.clone()).collect(),
         source_texts,
