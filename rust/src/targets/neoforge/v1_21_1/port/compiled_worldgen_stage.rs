@@ -257,7 +257,7 @@ crate::timing::lap("y_after_trees");
                 }).collect();
                 let has_duplicator = crate::mods::orespawn::worldgen::code_structures::has_duplicator_block(output_root, &target_package);
 crate::timing::lap("w_veggies");
-                match crate::mods::orespawn::worldgen::veggies::write(&resources_root, &target_mod_id, &veggie_biomes, has_duplicator) {
+                match crate::mods::orespawn::worldgen::veggies::write(&resources_root, &target_mod_id, &veggie_biomes, has_duplicator, &std::fs::read_to_string(output_root.join("src/main/java").join(target_package.replace('.', "/")).join("registry/ModBlocks.java")).unwrap_or_default()) {
                     Ok(files) => generated_resource_files.extend(files),
                     Err(error) => warnings.push(format!("Could not emit veggie decoration: {error:#}")),
                 }

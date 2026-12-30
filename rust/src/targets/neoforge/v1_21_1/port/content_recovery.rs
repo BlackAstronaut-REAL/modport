@@ -652,6 +652,9 @@ pub(super) fn collect_blocks(
     let mut blocks = Vec::new();
     for source in sources {
         let mut properties = source_block_properties_with_registry_map(source, registry_fields);
+        if matches!(source.superclass.rsplit(['.', '/']).next().unwrap_or(""), "BlockReed" | "SugarCaneBlock") {
+            properties.insert("reed_like".to_owned(), json!(true));
+        }
         if let Some(drop) = properties.get("custom_drop").and_then(Value::as_str) {
             if drop.is_empty() || properties.get("drop_amount").and_then(Value::as_f64).unwrap_or(1.0) <= 0.0 {
                 properties.insert("custom_drop_empty".to_owned(), json!(true));

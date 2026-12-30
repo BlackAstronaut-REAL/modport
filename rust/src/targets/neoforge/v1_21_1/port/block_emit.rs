@@ -367,6 +367,44 @@ public final class ModBlocks {{
                 }
             }
         }
+        if block.shape == "crop" {
+            // Legacy crops are also scattered on grass by world generation and pass the plant check there.
+            anonymous_methods.push_str(r#"
+        @Override
+        protected boolean mayPlaceOn(BlockState state, BlockGetter level, BlockPos pos) {
+            return state.is(net.minecraft.tags.BlockTags.DIRT) || state.is(Blocks.FARMLAND);
+        }
+"#);
+        }
+        if block.properties.get("reed_like").and_then(Value::as_bool).unwrap_or(false) {
+            // BlockReed: stays upright on soil or on its own stalk, and the whole column drops when the base goes.
+            let siblings = blocks.iter()
+                .filter(|other| other.class_name == block.class_name)
+                .map(|other| format!("\"{}\"", other.id))
+                .collect::<Vec<_>>()
+                .join(", ");
+            anonymous_methods.push_str(&format!(r#"
+        private static final java.util.Set<String> STALK_IDS = java.util.Set.of({siblings});
+
+        @Override
+        protected boolean canSurvive(BlockState state, net.minecraft.world.level.LevelReader level, BlockPos pos) {{
+            BlockState below = level.getBlockState(pos.below());
+            if (STALK_IDS.contains(net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(below.getBlock()).getPath())) return true;
+            return below.is(net.minecraft.tags.BlockTags.DIRT) || below.is(net.minecraft.tags.BlockTags.SAND) || below.is(Blocks.FARMLAND);
+        }}
+
+        @Override
+        protected BlockState updateShape(BlockState state, net.minecraft.core.Direction direction, BlockState neighborState, net.minecraft.world.level.LevelAccessor level, BlockPos pos, BlockPos neighborPos) {{
+            if (!state.canSurvive(level, pos)) level.scheduleTick(pos, this, 1);
+            return super.updateShape(state, direction, neighborState, level, pos, neighborPos);
+        }}
+
+        @Override
+        protected void tick(BlockState state, net.minecraft.server.level.ServerLevel level, BlockPos pos, net.minecraft.util.RandomSource random) {{
+            if (!state.canSurvive(level, pos)) level.destroyBlock(pos, true);
+        }}
+"#));
+        }
         let light_opacity_override = if anonymous_methods.is_empty() { String::new() } else { format!(" {{{anonymous_methods}    }}") };
         let mut properties = if block.shape == "torch" {
             "BlockBehaviour.Properties.of().instabreak().sound(SoundType.WOOD).pushReaction(net.minecraft.world.level.material.PushReaction.DESTROY)".to_owned()

@@ -400,6 +400,24 @@ fn execute_constructor(
 
         match instruction.opcode {
             0x00 | 0x84 | 0xc0 | 0xc1 | 0xc2 | 0xc3 => {}
+            // Numeric widening/narrowing keeps the value; arithmetic folds constants.
+            0x85..=0x93 => {}
+            0x60..=0x6f => {
+                let right = pop(&mut stack);
+                let left = pop(&mut stack);
+                stack.push(match (as_number(Some(&left)), as_number(Some(&right))) {
+                    (Some(a), Some(b)) => {
+                        let value = match (instruction.opcode - 0x60) / 4 {
+                            0 => a + b,
+                            1 => a - b,
+                            2 => a * b,
+                            _ => if b != 0.0 { a / b } else { f64::NAN },
+                        };
+                        if value.is_finite() { ValueOnStack::Number(value) } else { ValueOnStack::Unknown }
+                    }
+                    _ => ValueOnStack::Unknown,
+                });
+            }
             0x01 => stack.push(ValueOnStack::Unknown),
             0x57 => { let _ = pop(&mut stack); }
             0x58 => { let _ = pop(&mut stack); let _ = pop(&mut stack); }
