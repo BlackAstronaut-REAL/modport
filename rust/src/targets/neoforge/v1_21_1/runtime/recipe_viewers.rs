@@ -1162,6 +1162,7 @@ pub fn write_recipe_viewer_plugins(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::conversion::recipes::machine_recipes::NativeMachineIngredient;
     use tempfile::tempdir;
 
     #[test]
