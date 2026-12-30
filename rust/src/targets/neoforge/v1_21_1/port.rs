@@ -387,6 +387,7 @@ pub fn port_to_neoforge(
         &resources_root,
         &target_package,
         &target_mod_id,
+        &source_mod_id,
         &item_records,
         &tool_records,
         &block_records,
