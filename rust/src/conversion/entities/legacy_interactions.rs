@@ -80,10 +80,11 @@ pub struct LegacyMutationAttackBehavior {
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-pub struct LegacyDeviantLootTables {
+pub struct LegacyEntityLootTables {
     pub entity_class: String,
-    pub deviant_table: String,
-    pub supermutant_table: String,
+    pub default_table: String,
+    #[serde(default)]
+    pub max_mutation_table: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -227,7 +228,7 @@ pub struct LegacyMobInteractionReport {
     pub supermutation_ai: Vec<LegacySupermutationAiBehavior>,
     pub mutation_attacks: Vec<LegacyMutationAttackBehavior>,
     #[serde(default)]
-    pub deviant_loot_tables: Vec<LegacyDeviantLootTables>,
+    pub entity_loot_tables: Vec<LegacyEntityLootTables>,
     pub warnings: Vec<String>,
 }
 
@@ -245,7 +246,7 @@ impl LegacyMobInteractionReport {
             && self.max_attack_entity_hooks.is_empty()
             && self.supermutation_ai.is_empty()
             && self.mutation_attacks.is_empty()
-            && self.deviant_loot_tables.is_empty()
+            && self.entity_loot_tables.is_empty()
     }
 
     pub fn needs_mob_event_handlers(&self) -> bool {
@@ -433,41 +434,79 @@ fn simple_class_name(name: &str) -> &str {
     name.rsplit(['/', '.', '$']).next().unwrap_or(name)
 }
 
-fn discover_deviant_loot_tables(
-    deviant_classes: &[String],
+fn source_loot_table_registry_fields(
     classes: &BTreeMap<String, JavaClassSource>,
-) -> Vec<LegacyDeviantLootTables> {
+) -> BTreeMap<String, String> {
     let mut registry_fields = BTreeMap::<String, String>::new();
-    if let Some(registry) = classes.get("LootTableRegistry") {
-        let field = Regex::new(
-            r#"(?is)\bResourceLocation\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*[^;]*?new\s+ResourceLocation\s*\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*\)"#
-        ).unwrap();
-        for capture in field.captures_iter(&registry.source) {
-            let (Some(name), Some(namespace), Some(path)) =
-                (capture.get(1), capture.get(2), capture.get(3)) else { continue };
-            registry_fields.insert(
-                name.as_str().to_owned(),
-                format!("{}:{}", namespace.as_str(), path.as_str()),
-            );
-        }
+    let Some(registry) = classes.get("LootTableRegistry") else { return registry_fields; };
+    let field = Regex::new(
+        r#"(?is)\bResourceLocation\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*[^;]*?new\s+ResourceLocation\s*\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*\)"#
+    ).unwrap();
+    for capture in field.captures_iter(&registry.source) {
+        let (Some(name), Some(namespace), Some(path)) =
+            (capture.get(1), capture.get(2), capture.get(3)) else { continue };
+        registry_fields.insert(
+            name.as_str().to_owned(),
+            format!("{}:{}", namespace.as_str(), path.as_str()),
+        );
     }
+    registry_fields
+}
+
+fn loot_table_from_method(
+    class_name: &str,
+    method_names: &[&str],
+    classes: &BTreeMap<String, JavaClassSource>,
+    parents: &BTreeMap<String, String>,
+    registry_fields: &BTreeMap<String, String>,
+) -> Option<String> {
+    let class = source_class_with_method(class_name, method_names, classes, parents)?;
+    let body = first_method_body(&class.source, method_names)?;
     let returned_field = Regex::new(
         r#"(?is)\breturn\s+(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)*([A-Za-z_$][A-Za-z0-9_$]*)\s*;"#
     ).unwrap();
+    let field = returned_field.captures(&body)?.get(1)?.as_str();
+    registry_fields.get(field).cloned()
+}
+
+fn discover_entity_loot_tables(
+    entities: &[EntityMetadata],
+    classes: &BTreeMap<String, JavaClassSource>,
+    parents: &BTreeMap<String, String>,
+    deviant_classes: &[String],
+) -> Vec<LegacyEntityLootTables> {
+    let registry_fields = source_loot_table_registry_fields(classes);
+    let deviant_set = deviant_classes.iter().map(|name| simple_class_name(name).to_owned())
+        .collect::<BTreeSet<_>>();
     let mut output = Vec::new();
-    for class_name in deviant_classes {
-        let Some(class) = classes.get(simple_class_name(class_name)) else { continue; };
-        let resolve = |method_name: &str| -> Option<String> {
-            let body = first_method_body(&class.source, &[method_name])?;
-            let field = returned_field.captures(&body)?.get(1)?.as_str();
-            registry_fields.get(field).cloned()
+    for entity in entities {
+        let simple = simple_class_name(&entity.class_name);
+        let is_deviant = deviant_set.contains(simple);
+        let (default_table, max_mutation_table) = if is_deviant {
+            let normal = loot_table_from_method(
+                &entity.class_name, &["deviantDrop"], classes, parents, &registry_fields
+            );
+            let supermutant = loot_table_from_method(
+                &entity.class_name, &["superMutatedDrop"], classes, parents, &registry_fields
+            );
+            (normal, supermutant)
+        } else {
+            let explicit = loot_table_from_method(
+                &entity.class_name,
+                &["func_184647_J", "getDefaultLootTable", "getLootTable"],
+                classes, parents, &registry_fields
+            );
+            let registry_id = entity.registry_name.rsplit(':').next().unwrap_or(&entity.registry_name);
+            let registry_match = registry_fields.values()
+                .filter(|id| id.rsplit(':').next().is_some_and(|path| path.eq_ignore_ascii_case(registry_id)))
+                .cloned().collect::<BTreeSet<_>>();
+            (explicit.or_else(|| (registry_match.len() == 1).then(|| registry_match.iter().next().cloned()).flatten()), None)
         };
-        let (Some(deviant_table), Some(supermutant_table)) =
-            (resolve("deviantDrop"), resolve("superMutatedDrop")) else { continue; };
-        output.push(LegacyDeviantLootTables {
-            entity_class: class_name.clone(),
-            deviant_table,
-            supermutant_table,
+        let Some(default_table) = default_table else { continue; };
+        output.push(LegacyEntityLootTables {
+            entity_class: entity.class_name.clone(),
+            default_table,
+            max_mutation_table,
         });
     }
     output.sort_by(|a, b| a.entity_class.cmp(&b.entity_class));
@@ -952,7 +991,9 @@ pub fn scan_legacy_mob_interactions_with_compiled(
     }
     report.deviant_entity_classes.sort();
     report.prime_entity_classes.sort();
-    report.deviant_loot_tables = discover_deviant_loot_tables(&report.deviant_entity_classes, &classes);
+    report.entity_loot_tables = discover_entity_loot_tables(
+        entities, &classes, &parents, &report.deviant_entity_classes
+    );
     report.projectile_block_drops.sort_by(|left, right| {
         (
             &left.projectile_registry_name,
