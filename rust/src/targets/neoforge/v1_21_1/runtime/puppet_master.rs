@@ -68,6 +68,7 @@ public final class PuppetMasterEvents {{
     private static volatile int clientState = NONE;
     private static volatile long clientSessionId;
     private static volatile long clientLatestSessionId;
+    private static volatile UUID clientCounterpartId;
     private static volatile float clientForward;
     private static volatile float clientSide;
     private static volatile boolean clientJump;
@@ -75,6 +76,7 @@ public final class PuppetMasterEvents {{
 
     public static int clientState() {{ return clientState; }}
     public static long clientSessionId() {{ return clientSessionId; }}
+    public static UUID clientCounterpartId() {{ return clientCounterpartId; }}
     public static float clientForward() {{ return clientForward; }}
     public static float clientSide() {{ return clientSide; }}
     public static boolean clientJump() {{ return clientJump; }}
@@ -91,6 +93,7 @@ public final class PuppetMasterEvents {{
         clientState = NONE;
         clientSessionId = 0L;
         clientLatestSessionId = 0L;
+        clientCounterpartId = null;
         clearClientInput();
     }}
 
@@ -103,6 +106,7 @@ public final class PuppetMasterEvents {{
             if (sessionId == 0L || clientSessionId != sessionId) return;
             clientState = NONE;
             clientSessionId = 0L;
+            clientCounterpartId = null;
             clearClientInput();
             return;
         }}
@@ -111,6 +115,8 @@ public final class PuppetMasterEvents {{
         clientLatestSessionId = sessionId;
         clientSessionId = sessionId;
         clientState = state;
+        clientCounterpartId = payload.pairedPlayerId().isBlank()
+            ? null : UUID.fromString(payload.pairedPlayerId());
         if (state == CONTROLLED) clearClientInput();
     }}
 
@@ -124,12 +130,13 @@ public final class PuppetMasterEvents {{
 
     private PuppetMasterEvents() {{}}
 
-    public record StatePayload(int state, long sessionId) implements CustomPacketPayload {{
+    public record StatePayload(int state, long sessionId, String pairedPlayerId) implements CustomPacketPayload {{
         public static final Type<StatePayload> TYPE = new Type<>(
             ResourceLocation.fromNamespaceAndPath("{mod_id}", "puppet_state"));
         public static final StreamCodec<ByteBuf, StatePayload> STREAM_CODEC = StreamCodec.composite(
             ByteBufCodecs.VAR_INT, StatePayload::state,
             ByteBufCodecs.VAR_LONG, StatePayload::sessionId,
+            ByteBufCodecs.STRING_UTF8, StatePayload::pairedPlayerId,
             StatePayload::new
         );
         @Override public Type<? extends CustomPacketPayload> type() {{ return TYPE; }}
@@ -229,8 +236,9 @@ public final class PuppetMasterEvents {{
         return isItem(stack);
     }}
 
-    private static void sendState(ServerPlayer player, int state, long sessionId) {{
-        PacketDistributor.sendToPlayer(player, new StatePayload(state, sessionId));
+    private static void sendState(ServerPlayer player, int state, long sessionId, UUID pairedPlayerId) {{
+        PacketDistributor.sendToPlayer(player, new StatePayload(
+            state, sessionId, pairedPlayerId == null ? "" : pairedPlayerId.toString()));
     }}
 
     private static void sound(ServerPlayer player, String id, float volume) {{
@@ -256,18 +264,18 @@ public final class PuppetMasterEvents {{
             Long targetSession = SESSIONS_BY_PLAYER.remove(targetId);
             if (sessionId == 0L && targetSession != null) sessionId = targetSession;
             ServerPlayer target = online(targetId);
-            if (target != null && sessionId != 0L) sendState(target, NONE, sessionId);
+            if (target != null && sessionId != 0L) sendState(target, NONE, sessionId, null);
         }}
         if (controllerId != null) {{
             TARGETS_BY_CONTROLLER.remove(controllerId, id);
             Long controllerSession = SESSIONS_BY_PLAYER.remove(controllerId);
             if (sessionId == 0L && controllerSession != null) sessionId = controllerSession;
             ServerPlayer controller = online(controllerId);
-            if (controller != null && sessionId != 0L) sendState(controller, NONE, sessionId);
+            if (controller != null && sessionId != 0L) sendState(controller, NONE, sessionId, null);
         }}
         if ((targetId != null || controllerId != null) && sessionId != 0L) {{
             ServerPlayer player = online(id);
-            if (player != null) sendState(player, NONE, sessionId);
+            if (player != null) sendState(player, NONE, sessionId, null);
         }}
     }}
 
@@ -329,8 +337,8 @@ public final class PuppetMasterEvents {{
         SESSIONS_BY_PLAYER.put(target.getUUID(), sessionId);
         TARGETS_BY_CONTROLLER.put(controller.getUUID(), target.getUUID());
         CONTROLLERS_BY_TARGET.put(target.getUUID(), controller.getUUID());
-        sendState(target, CONTROLLED, sessionId);
-        sendState(controller, CONTROLLING, sessionId);
+        sendState(target, CONTROLLED, sessionId, controller.getUUID());
+        sendState(controller, CONTROLLING, sessionId, target.getUUID());
         sound(controller, "mind_control", 0.7F);
         sound(target, "entity_possess", 1.5F);
         if (controller.level() instanceof net.minecraft.server.level.ServerLevel level) {{
@@ -413,8 +421,10 @@ pub fn generate_puppet_master_client_java(package: &str) -> String {
     format!(r#"package {package}.client;
 
 import net.minecraft.ChatFormatting;
+import java.util.UUID;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.Input;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.network.chat.Component;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -438,8 +448,43 @@ public final class PuppetMasterClient {{
     private static float previousSide;
     private static boolean previousJump;
     private static boolean previousSneak;
+    private static long cameraSessionId;
+    private static Entity previousCameraEntity;
 
     private PuppetMasterClient() {{}}
+
+    private static void updateControllerCamera() {{
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.player == null || minecraft.level == null) {{
+            cameraSessionId = 0L;
+            previousCameraEntity = null;
+            return;
+        }}
+
+        int state = PuppetMasterEvents.clientState();
+        long sessionId = PuppetMasterEvents.clientSessionId();
+        if (state != PuppetMasterEvents.CONTROLLING || sessionId <= 0L) {{
+            if (cameraSessionId != 0L) {{
+                Entity restore = previousCameraEntity;
+                if (restore == null || restore.level() != minecraft.level) restore = minecraft.player;
+                minecraft.setCameraEntity(restore);
+                previousCameraEntity = null;
+                cameraSessionId = 0L;
+            }}
+            return;
+        }}
+
+        if (cameraSessionId != sessionId) {{
+            previousCameraEntity = minecraft.getCameraEntity();
+            cameraSessionId = sessionId;
+        }}
+        UUID targetId = PuppetMasterEvents.clientCounterpartId();
+        if (targetId == null) return;
+        Entity target = minecraft.level.getPlayerByUUID(targetId);
+        if (target != null && target != minecraft.getCameraEntity()) {{
+            minecraft.setCameraEntity(target);
+        }}
+    }}
 
     @SubscribeEvent
     public static void onClientTick(ClientTickEvent.Post event) {{
@@ -451,6 +496,7 @@ public final class PuppetMasterClient {{
             previousState = PuppetMasterEvents.NONE;
             previousSessionId = 0L;
         }}
+        updateControllerCamera();
     }}
 
     @SubscribeEvent
@@ -668,7 +714,11 @@ public final class ModItems {
         assert!(server.contains("TARGETS_BY_CONTROLLER"));
         assert!(server.contains("CONTROLLERS_BY_TARGET"));
         assert!(server.contains("SESSIONS_BY_PLAYER"));
-        assert!(server.contains("new StatePayload(state, sessionId)"));
+        assert!(server.contains("new StatePayload("));
+        assert!(server.contains("StatePayload(int state, long sessionId, String pairedPlayerId)"));
+        assert!(server.contains("ByteBufCodecs.STRING_UTF8, StatePayload::pairedPlayerId"));
+        assert!(server.contains("controller.getUUID()"));
+        assert!(server.contains("target.getUUID()"));
         assert!(server.contains("payload.sessionId() != clientSessionId"));
         assert!(server.contains("session.longValue() != payload.sessionId()"));
         assert!(server.contains("!controllerId.equals(CONTROLLERS_BY_TARGET.get(targetId))"));
@@ -686,6 +736,11 @@ public final class ModItems {
         assert!(server.contains("ParticleTypes.WITCH"));
         assert!(client.contains("ClientTickEvent.Post"));
         assert!(client.contains("MovementInputUpdateEvent"));
+        assert!(client.contains("minecraft.getCameraEntity()"));
+        assert!(client.contains("minecraft.setCameraEntity(target)"));
+        assert!(client.contains("minecraft.setCameraEntity(restore)"));
+        assert!(client.contains("minecraft.level.getPlayerByUUID(targetId)"));
+        assert!(client.contains("PuppetMasterEvents.clientCounterpartId()"));
         assert!(client.contains("PacketDistributor.sendToServer"));
         assert!(client.contains("clientSessionId()"));
         assert!(client.contains("previousSessionId"));
