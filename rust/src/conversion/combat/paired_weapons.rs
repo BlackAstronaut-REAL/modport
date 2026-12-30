@@ -1,0 +1,114 @@
+//! Generic source-driven recovery for paired two-mode weapons.
+
+use regex::Regex;
+use crate::conversion::combat::java_source::source_method_bodies;
+use crate::conversion::combat::plan::{NativeEquipmentReductionPlan,NativeHeldItemReductionInput,NativePairedWeaponRule};
+
+fn simple_class_name(value:&str)->&str{value.rsplit(['.','/','$']).next().unwrap_or(value)}
+fn method<'a>(methods:&'a[(String,String)],name:&str)->Option<&'a str>{methods.iter().find(|(n,_)|n==name).map(|(_,b)|b.as_str())}
+pub fn is_paired_mode_weapon_source(source:&str)->bool{
+ let source=crate::source::java::strip_java_comments(source);
+ source.contains("IMaxAttack")&&source.contains("IMaxNullable")&&source.contains("IModeSelect")&&source.contains("isPaired")&&source.contains("mode_data")
+}
+fn mode_tag(body:&str)->Option<String>{Regex::new(r#"(?is)(?:getInteger|func_74762_e|getInt)\s*\(\s*"([^"]+)"\s*\)"#).ok()?.captures(body)?.get(1).map(|v|v.as_str().to_owned())}
+fn mode_value(body:&str)->Option<i32>{Regex::new(r"(?is)\bgetMode\s*\(\s*stack\s*\)\s*==\s*(-?\d+)").ok()?.captures(body)?.get(1)?.as_str().parse().ok()}
+fn paired_id<'a>(class_name:&str,items:&'a[NativeHeldItemReductionInput])->Option<&'a str>{
+ items.iter().find(|i|simple_class_name(&i.class_name)==class_name).map(|i|i.registry_name.rsplit(':').next().unwrap_or(&i.registry_name))
+}
+fn max_health_call(body:&str)->Option<(u32,f32)>{
+ let calls=Regex::new(r"(?is)\bdealMaxHealth\s*\(").ok()?;
+ for call in calls.find_iter(body){
+  let open=call.end().checked_sub(1)?;
+  let(args,_)=crate::source::java::extract_balanced(body,open,'(',')').ok()?;
+  let args=crate::source::java::split_top_level(&args,',');
+  let divisor=args.get(2)?.trim().parse::<u32>().ok()?;
+  let multiplier=args.get(3)?.trim().trim_end_matches(['f','F','d','D']).parse::<f32>().ok()?;
+  if divisor>0&&multiplier.is_finite()&&multiplier>0.0{return Some((divisor,multiplier));}
+ }
+ None
+}
+fn true_damage_multipliers(body:&str)->Vec<f32>{
+ let regex=Regex::new(r"(?is)(?:getMaxHealth|func_110138_aP)\s*\(\s*\)\s*\*\s*(?:\(\s*(?:float|double)\s*\)\s*)?([0-9]+(?:\.[0-9]+)?)\s*[fFdD]?").unwrap();
+ regex.captures_iter(body).filter_map(|c|c.get(1)?.as_str().parse::<f32>().ok()).filter(|v|v.is_finite()&&*v>0.0&&*v<=16.0).collect()
+}
+fn guard_chance(body:&str)->Option<f32>{
+ let threshold=Regex::new(r"(?is)nextFloat\s*\(\s*\)\s*>\s*([0-9]+(?:\.[0-9]+)?)").ok()?.captures(body)?.get(1)?.as_str().parse::<f32>().ok()?;
+ let chance=1.0-threshold;(chance>0.0&&chance<=1.0).then_some(chance)
+}
+pub fn discover_paired_weapon_rules(items:&[NativeHeldItemReductionInput])->Vec<NativePairedWeaponRule>{
+ let implements=Regex::new(r"(?is)\bimplements\b[^;{]*\bIMaxAttack\b[^;{]*\bIMaxNullable\b[^;{]*\bIModeSelect\b").unwrap();
+ let instance=Regex::new(r"(?is)\binstanceof\s+([A-Za-z_$][A-Za-z0-9_$.]*)").unwrap();
+ let mut rules=Vec::new();
+ for item in items{
+  let source=crate::source::java::strip_java_comments(&crate::conversion::items::lore::filter_legacy_registry_variant(&item.source_text,&item.registry_name).unwrap_or_else(||item.source_text.clone()));
+  if source.is_empty()||!implements.is_match(&source){continue;}
+  let methods=source_method_bodies(&source);
+  let Some(hit)=["func_77644_a","hitEntity","hurtEnemy"].iter().find_map(|n|method(&methods,n))else{continue;};
+  if !hit.contains("isPaired")||!hit.contains("OFF_HAND"){continue;}
+  let Some(pair_body)=method(&methods,"isPaired")else{continue;};
+  let Some(pair_class)=instance.captures(pair_body).and_then(|c|c.get(1)).map(|v|simple_class_name(v.as_str()).to_owned())else{continue;};
+  let Some(paired_item_registry_name)=paired_id(&pair_class,items).map(str::to_ascii_lowercase)else{continue;};
+  let Some(tag)=method(&methods,"getMode").and_then(mode_tag)else{continue;};
+  if !["toggleMode","modeUpdate"].iter().filter_map(|n|method(&methods,n)).any(|b|b.contains(&tag)&&b.contains("% 2")){continue;}
+  if !hit.contains("onGround")&&!hit.contains("field_70122_E"){continue;}
+  let Some((divisor,multiplier))=max_health_call(hit)else{continue;};
+  let damage_modes=true_damage_multipliers(hit);if damage_modes.len()<2{continue;}
+  let Some(normal)=method(&methods,"nullableReaction")else{continue;};
+  let Some(true_guard)=method(&methods,"trueNullableReaction")else{continue;};
+  if !normal.contains("!isMainHand")||!normal.contains("isPaired")||!true_guard.contains("!isMainHand")||!true_guard.contains("isPaired")||!true_guard.contains("setHitMissed"){continue;}
+  let Some(normal_mode)=mode_value(normal)else{continue;};let Some(true_mode)=mode_value(true_guard)else{continue;};
+  let Some(normal_chance)=guard_chance(normal)else{continue;};
+  let true_chance=if true_guard.contains("nextBoolean"){0.5}else if let Some(c)=guard_chance(true_guard){c}else{continue;};
+  let normal_heals=Regex::new(r"(?is)(?:heal|func_70691_i)\s*\([^;]*(?:getMaxHealth|func_110138_aP)\s*\(").unwrap().is_match(normal);
+  let true_airborne=Regex::new(r"(?is)!\s*result\s*\.\s*getAttacker\s*\(\s*\)\s*\.\s*(?:onGround|field_70122_E)").unwrap().is_match(true_guard);
+  if !normal_heals||!true_airborne{continue;}
+  rules.push(NativePairedWeaponRule{
+   registry_name:item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name).trim().to_ascii_lowercase(),
+   paired_item_registry_name,mode_tag:tag,grounded_mode:0,restoring_mode:1,grounded_target_divisor:divisor,
+   grounded_target_multiplier:multiplier,airborne_target_multiplier:damage_modes[0],restoring_target_multiplier:damage_modes[1],
+   normal_guard_mode:normal_mode,normal_guard_chance:normal_chance,normal_guard_heals_full:normal_heals,
+   true_guard_mode:true_mode,true_guard_chance:true_chance,true_guard_requires_airborne_attacker:true_airborne
+  });
+ }
+ rules.sort_by(|a,b|a.registry_name.cmp(&b.registry_name));rules.dedup_by(|a,b|a.registry_name==b.registry_name);rules
+}
+pub fn merge_paired_weapon_reactions(plan:Option<NativeEquipmentReductionPlan>,mut rules:Vec<NativePairedWeaponRule>)->Option<NativeEquipmentReductionPlan>{
+ if rules.is_empty(){return plan;}let mut plan=plan.unwrap_or_default();plan.paired_weapon_reactions.append(&mut rules);
+ plan.paired_weapon_reactions.sort_by(|a,b|a.registry_name.cmp(&b.registry_name));plan.paired_weapon_reactions.dedup_by(|a,b|a.registry_name==b.registry_name);Some(plan)
+}
+#[cfg(test)]
+mod tests{
+ use super::*;
+ #[test]
+ fn recovers_dawn_modes_and_dusk_offhand_guards(){
+  let dawn=r#"
+  class ItemDawnOfEternity extends ItemSword implements IMaxAttack, IMaxNullable, ISwitchModels, IModeSelect {
+   public boolean func_77644_a(ItemStack stack,EntityLivingBase target,EntityLivingBase attacker){
+    if(!this.isPaired(attacker,EnumHand.OFF_HAND))return true;
+    switch(this.getMode(stack)){
+     case 0: if(target.field_70122_E)IMaxAttack.dealMaxHealth(attacker,target,2,3.0F);
+      else IMaxAttack.dealTrueDamage(attacker,target,target.func_110138_aP()*(double)1.5F);break;
+     case 1: IMaxAttack.dealTrueDamage(attacker,target,target.func_110138_aP()*0.5F);attacker.func_70691_i(attacker.func_110138_aP());
+    }return true;
+   }
+   public float nullableReaction(Player player,boolean isMainHand,float old,float next,ItemStack stack){
+    if(!isMainHand&&this.isPaired(player,EnumHand.MAIN_HAND)&&this.getMode(stack)==1&&player.world.rand.nextFloat()>0.5F){player.func_70691_i(player.func_110138_aP());return 0.0F;}return next;
+   }
+   public float trueNullableReaction(Player player,boolean isMainHand,float old,float next,ItemStack stack,CustomDamageResult result){
+    if(!isMainHand&&this.isPaired(player,EnumHand.MAIN_HAND)&&this.getMode(stack)==0&&!result.getAttacker().field_70122_E&&player.world.rand.nextBoolean()){result.setHitMissed();return 0.0F;}return next;
+   }
+   private boolean isPaired(EntityLivingBase player,EnumHand hand){return player.getHeldItem(hand).getItem() instanceof ItemDuskOfEternity;}
+   private int getMode(ItemStack stack){return stack.getTagCompound().getInteger("mode_data");}
+   private void toggleMode(ItemStack stack){stack.getTagCompound().setInteger("mode_data",(getMode(stack)+1)%2);}
+   public void modeUpdate(ItemStack stack,Player player){toggleMode(stack);}
+  }"#;
+  let inputs=vec![
+   NativeHeldItemReductionInput{registry_name:"lostinfinity:dawn_of_eternity".into(),class_name:"ItemDawnOfEternity".into(),source_text:dawn.into()},
+   NativeHeldItemReductionInput{registry_name:"lostinfinity:dusk_of_eternity".into(),class_name:"ItemDuskOfEternity".into(),source_text:"class ItemDuskOfEternity {}".into()}
+  ];
+  let rules=discover_paired_weapon_rules(&inputs);assert_eq!(rules.len(),1);assert_eq!(rules[0].paired_item_registry_name,"dusk_of_eternity");
+  assert_eq!(rules[0].grounded_target_divisor,2);assert_eq!(rules[0].grounded_target_multiplier,3.0);
+  assert_eq!(rules[0].airborne_target_multiplier,1.5);assert_eq!(rules[0].restoring_target_multiplier,0.5);
+  assert_eq!(rules[0].normal_guard_mode,1);assert_eq!(rules[0].true_guard_mode,0);
+ }
+}
