@@ -3171,6 +3171,7 @@ mod tests {
         let entity_java = generate_raw_cube_entity_java("com.example", &entity, &pickup);
         assert!(entity_java.contains("mobInteract(Player player, InteractionHand hand)"));
         assert!(entity_java.contains("this.setNoAi(true)"));
+        assert!(entity_java.contains("this.setNoGravity(false)"));
         assert!(!entity_java.contains("setNoGravity(true)"));
         assert!(entity_java.contains("player.getInventory().add(stack)"));
         assert!(entity_java.contains("case \"cube_duality\""));
