@@ -602,11 +602,12 @@ pub(super) fn generate_entity_java(
     deviant_input: Option<&LegacyDeviantEntityInput>,
 ) -> String {
     let mod_id = entity.registry_name.split_once(':').map(|(namespace, _)| namespace).unwrap_or("modport");
-    generate_entity_java_with_mutation(package, mod_id, entity, raw_cube_pickup, deviant_input, false, false, false, None, None, None, None, None, &[])
+    generate_entity_java_with_mutation(package, mod_id, mod_id, entity, raw_cube_pickup, deviant_input, false, false, false, None, None, None, None, None, &[])
 }
 
 pub(super) fn generate_entity_java_with_mutation(
     package: &str,
+    source_mod_id: &str,
     mod_id: &str,
     entity: &EntityMetadata,
     raw_cube_pickup: Option<&NativeRawCubePickupPlan>,
@@ -803,11 +804,9 @@ pub(super) fn generate_entity_java_with_mutation(
 "#.replace("CLASS_NAME", &class_name)
     } else { String::new() };
     let mutation_loot_table_method = entity_loot_tables.map(|tables| {
-        let source_namespace = entity.registry_name.split_once(':')
-            .map(|(namespace, _)| namespace).unwrap_or(mod_id);
         let table_location = |id: &str| {
-            let (namespace, path) = id.split_once(':').unwrap_or((source_namespace, id));
-            let namespace = if namespace.eq_ignore_ascii_case(source_namespace) {
+            let (namespace, path) = id.split_once(':').unwrap_or((source_mod_id, id));
+            let namespace = if namespace.eq_ignore_ascii_case(source_mod_id) {
                 mod_id
             } else {
                 namespace
