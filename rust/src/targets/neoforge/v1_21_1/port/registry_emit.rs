@@ -1061,6 +1061,41 @@ mod held_projectile_use_tests {
     }
 
     #[test]
+    fn recovers_arc_blaster_main_hand_projectile_launch() {
+        use crate::source::forge::common::items::held_items::LegacyHeldProjectileUse;
+        let source = r#"
+            public class ItemArcBlaster extends ItemCooldown implements IMaxAttack {
+                public ActionResult<ItemStack> func_77659_a(World worldIn, EntityPlayer playerIn, EnumHand handIn) {
+                    if (handIn == EnumHand.MAIN_HAND) {
+                        ItemStack stack = playerIn.func_184586_b(handIn);
+                        if (!this.showDurabilityBar(stack)) {
+                            if (!worldIn.field_72995_K) {
+                                EntityArcBlast shot = new EntityArcBlast(worldIn, playerIn);
+                                shot.setThrower(playerIn);
+                                shot.func_184538_a(playerIn, playerIn.field_70125_A,
+                                    playerIn.field_70177_z, 0.0F, 4.0F, 0.0F);
+                                worldIn.func_72838_d(shot);
+                            }
+                            stack.func_77978_p().func_74768_a("ComplexCooldown", 500);
+                            stack.func_77978_p().func_74772_a("lastUse", System.currentTimeMillis());
+                        }
+                    }
+                    return super.func_77659_a(worldIn, playerIn, handIn);
+                }
+            }
+        "#;
+        let linked = vec![projectile("arc_blast", "EntityArcBlast", "arc_blaster")];
+        let resolved: LegacyHeldProjectileUse = held_projectile_use_for_item(
+            "arc_blaster", source, "ItemArcBlaster", Some("arc_blast"),
+            &linked, &BTreeMap::new()
+        ).expect("Arc Blaster's direct projectile launch");
+        assert_eq!(resolved.projectile_registry_name, "arc_blast");
+        assert_eq!(resolved.shot_count, 1);
+        assert_eq!(resolved.velocity, 4.0);
+        assert_eq!(resolved.inaccuracy, 0.0);
+    }
+
+    #[test]
     fn resolves_all_elementium_bow_modes_for_each_registered_tier() {
         use crate::source::forge::common::items::held_items::LegacyHeldProjectileUse;
         let source = r#"
