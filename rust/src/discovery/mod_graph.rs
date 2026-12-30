@@ -3547,6 +3547,67 @@ mod tests {
     }
 
 
+    #[test]
+    fn inherits_immaterial_and_minion_physics_for_abyssal_crabulon() {
+        let temp = tempdir().unwrap();
+        let immaterial_path = temp.path().join("EntityImmaterial.java");
+        let minion_path = temp.path().join("EntityMinion.java");
+        let crabulon_path = temp.path().join("EntityAbyssalCrabulon.java");
+        let immaterial = r#"
+            public class EntityImmaterial extends EntityLiving {
+                public EntityImmaterial(World world) {
+                    super(world);
+                    this.func_189654_d(true);
+                }
+                public boolean func_70067_L() { return false; }
+                public boolean func_70104_M() { return false; }
+            }
+        "#;
+        let minion = r#"
+            public class EntityMinion extends EntityImmaterial {
+                public EntityMinion(World world) {
+                    super(world);
+                    this.field_70145_X = true;
+                }
+                public void func_180430_e(float distance, float multiplier) { }
+            }
+        "#;
+        let crabulon = r#"
+            public class EntityAbyssalCrabulon extends EntityMinion {
+                public EntityAbyssalCrabulon(World world) { super(world); }
+            }
+        "#;
+        fs::write(&immaterial_path, immaterial).unwrap();
+        fs::write(&minion_path, minion).unwrap();
+        fs::write(&crabulon_path, crabulon).unwrap();
+        let java_files = BTreeMap::from([
+            ("EntityImmaterial".to_owned(), immaterial_path.clone()),
+            ("EntityMinion".to_owned(), minion_path.clone()),
+            ("EntityAbyssalCrabulon".to_owned(), crabulon_path.clone()),
+        ]);
+        let java_texts = HashMap::from([
+            (immaterial_path, immaterial.to_owned()),
+            (minion_path, minion.to_owned()),
+            (crabulon_path.clone(), crabulon.to_owned()),
+        ]);
+        let mut entities = BTreeMap::new();
+        entities.insert(
+            "abyssal_crabulon".to_owned(),
+            parse_entity_source_metadata_from_text(
+                crabulon, &crabulon_path, Some("abyssal_crabulon")
+            ).unwrap()
+        );
+        inherit_entity_behaviors(
+            &mut entities, &java_files, &java_texts, &BTreeMap::new()
+        );
+        let behavior = &entities["abyssal_crabulon"].behavior;
+        assert!(behavior.no_gravity);
+        assert!(behavior.no_clip);
+        assert!(behavior.disable_fall_damage);
+        assert!(behavior.non_collidable);
+        assert!(behavior.non_pushable);
+    }
+
 }
 
 
@@ -3763,65 +3824,5 @@ fn vanilla_entity_size(class: &str) -> Option<(f64, f64)> {
         "EntitySilverfish" => (0.3, 0.7),
         _ => return None,
     })
-    #[test]
-    fn inherits_immaterial_and_minion_physics_for_abyssal_crabulon() {
-        let temp = tempdir().unwrap();
-        let immaterial_path = temp.path().join("EntityImmaterial.java");
-        let minion_path = temp.path().join("EntityMinion.java");
-        let crabulon_path = temp.path().join("EntityAbyssalCrabulon.java");
-        let immaterial = r#"
-            public class EntityImmaterial extends EntityLiving {
-                public EntityImmaterial(World world) {
-                    super(world);
-                    this.func_189654_d(true);
-                }
-                public boolean func_70067_L() { return false; }
-                public boolean func_70104_M() { return false; }
-            }
-        "#;
-        let minion = r#"
-            public class EntityMinion extends EntityImmaterial {
-                public EntityMinion(World world) {
-                    super(world);
-                    this.field_70145_X = true;
-                }
-                public void func_180430_e(float distance, float multiplier) { }
-            }
-        "#;
-        let crabulon = r#"
-            public class EntityAbyssalCrabulon extends EntityMinion {
-                public EntityAbyssalCrabulon(World world) { super(world); }
-            }
-        "#;
-        fs::write(&immaterial_path, immaterial).unwrap();
-        fs::write(&minion_path, minion).unwrap();
-        fs::write(&crabulon_path, crabulon).unwrap();
-        let java_files = BTreeMap::from([
-            ("EntityImmaterial".to_owned(), immaterial_path.clone()),
-            ("EntityMinion".to_owned(), minion_path.clone()),
-            ("EntityAbyssalCrabulon".to_owned(), crabulon_path.clone()),
-        ]);
-        let java_texts = HashMap::from([
-            (immaterial_path, immaterial.to_owned()),
-            (minion_path, minion.to_owned()),
-            (crabulon_path.clone(), crabulon.to_owned()),
-        ]);
-        let mut entities = BTreeMap::new();
-        entities.insert(
-            "abyssal_crabulon".to_owned(),
-            parse_entity_source_metadata_from_text(
-                crabulon, &crabulon_path, Some("abyssal_crabulon")
-            ).unwrap()
-        );
-        inherit_entity_behaviors(
-            &mut entities, &java_files, &java_texts, &BTreeMap::new()
-        );
-        let behavior = &entities["abyssal_crabulon"].behavior;
-        assert!(behavior.no_gravity);
-        assert!(behavior.no_clip);
-        assert!(behavior.disable_fall_damage);
-        assert!(behavior.non_collidable);
-        assert!(behavior.non_pushable);
-    }
 
 }
