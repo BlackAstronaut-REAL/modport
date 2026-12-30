@@ -586,14 +586,14 @@ fn source_item_mode_update_plan(
     // N-state cycle: local = getInt(stateTag) + 1; if
     // local >= getInt(limitTag), local = 0; setInt(stateTag, local).
     let increment = Regex::new(
-        r#"(?is)\b(?:int|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)*(?:func_74762_e|getInteger|getInt)\s*\(\s*"([^"]+)"\s*\)\s*\+\s*1\s*;"#
+        r#"(?is)\b(?:int|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*(?:\([^()]*\))?\s*\.\s*)*(?:func_74762_e|getInteger|getInt)\s*\(\s*"([^"]+)"\s*\)\s*\+\s*1\s*;"#
     ).ok()?;
     let mut cycles = Vec::<(String, String)>::new();
     for capture in increment.captures_iter(&joined_bodies) {
         let variable = capture.get(1)?.as_str();
         let state_tag = capture.get(2)?.as_str();
         let wrap = Regex::new(&format!(
-            r#"(?is)\bif\s*\(\s*{}\s*>=\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)*(?:func_74762_e|getInteger|getInt)\s*\(\s*"([^"]+)"\s*\)\s*\)\s*(?:\{{\s*)?{}\s*=\s*0\s*;"#,
+            r#"(?is)\bif\s*\(\s*{}\s*>=\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*(?:\([^()]*\))?\s*\.\s*)*(?:func_74762_e|getInteger|getInt)\s*\(\s*"([^"]+)"\s*\)\s*\)\s*(?:\{{\s*)?{}\s*=\s*0\s*;"#,
             regex::escape(variable), regex::escape(variable)
         )).ok()?;
         let setter = Regex::new(&format!(

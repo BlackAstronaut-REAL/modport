@@ -3533,6 +3533,7 @@ pub(crate) fn recover_projectile_records(
             let profile = impact.get_or_insert_with(|| ProjectileImpactProfile {
                 area_radius: None, area_effects: Vec::new(),
                 direct_hit_damage: None, kill_target_on_direct_hit: false,
+                thrower_heal_max_health_fraction: None,
                 child_spawns: Vec::new(), rules: Vec::new(),
                 boost_negative_effects_on_hit: false, return_behavior: None,
                 block_impact_only: false, accumulate_pierced_targets: false,
@@ -3947,6 +3948,66 @@ mod sequential_projectile_chain_tests {
         assert!((impact.rules[0].additional_target_multiplier - 3.0).abs() < 0.001);
         assert!(!impact.zero_gravity, "legacy 0.02 gravity must not be replaced with zero gravity");
         assert!((impact.gravity.expect("literal legacy gravity") - 0.02).abs() < 0.0001);
+    }
+
+    #[test]
+    fn recovers_elementium_projectile_direct_effect_scope_and_thrower_healing() {
+        let prime_source = r#"
+            public class EntityElementiumPrime {
+                protected void func_70184_a(RayTraceResult result) {
+                    if (!this.world.isRemote) {
+                        if (result.field_72308_g != null && this.func_85052_h() != null
+                            && result.field_72308_g != this.func_85052_h()
+                            && result.field_72308_g instanceof EntityLivingBase) {
+                            EntityLivingBase hit = (EntityLivingBase) result.field_72308_g;
+                            hit.addPotionEffect(new PotionEffect(PotionInit.BLIGHTED, 300, 1));
+                            hit.addPotionEffect(new PotionEffect(PotionInit.PLAGUE, 300, 1));
+                            hit.addPotionEffect(new PotionEffect(PotionInit.VULNERABILITY, 300, 2));
+                            this.func_85052_h().func_70691_i(
+                                this.func_85052_h().func_110138_aP() / 5.0F);
+                        }
+                        for (EntityLivingBase target : this.world.func_72872_a(
+                            EntityLivingBase.class,
+                            this.func_174813_aQ().func_72314_b(5.0F, 5.0F, 5.0F))) {
+                            IMaxAttack.dealMaxHealth(this, target, 3);
+                        }
+                    }
+                }
+            }
+        "#;
+        let effects = BTreeMap::from([
+            ("BLIGHTED".to_owned(), "blighted".to_owned()),
+            ("PLAGUE".to_owned(), "plague".to_owned()),
+            ("VULNERABILITY".to_owned(), "vulnerability".to_owned()),
+        ]);
+        let prime = projectile_impact_profile_with_effects(prime_source, &effects)
+            .expect("Prime impact profile");
+        assert_eq!(prime.area_radius, Some(5.0));
+        assert_eq!(prime.rules.len(), 1);
+        assert_eq!(prime.rules[0].divisor, 3);
+        assert_eq!(prime.thrower_heal_max_health_fraction, Some(0.2));
+        assert_eq!(prime.area_effects.len(), 3);
+        assert!(prime.area_effects.iter().all(|effect| effect.direct_hit_only));
+        assert!(prime.area_effects.iter().all(|effect| !effect.on_successful_hit));
+
+        let earth_source = r#"
+            public class EntityElementiumEarth {
+                protected void func_70184_a(RayTraceResult result) {
+                    if (!this.world.isRemote) {
+                        if (result.field_72308_g != null && this.func_85052_h() != null
+                            && result.field_72308_g != this.func_85052_h()
+                            && result.field_72308_g instanceof EntityLivingBase) {
+                            IMaxAttack.dealMaxHealth(this, (EntityLivingBase) result.field_72308_g, 2);
+                            this.func_85052_h().func_70691_i(
+                                this.func_85052_h().func_110138_aP() / 5.0F);
+                        }
+                    }
+                }
+            }
+        "#;
+        let earth = projectile_impact_profile(earth_source).expect("Earth impact profile");
+        assert_eq!(earth.rules[0].divisor, 2);
+        assert_eq!(earth.thrower_heal_max_health_fraction, Some(0.2));
     }
 
     #[test]
