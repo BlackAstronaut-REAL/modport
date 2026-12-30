@@ -601,11 +601,13 @@ pub(super) fn generate_entity_java(
     raw_cube_pickup: Option<&NativeRawCubePickupPlan>,
     deviant_input: Option<&LegacyDeviantEntityInput>,
 ) -> String {
-    generate_entity_java_with_mutation(package, entity, raw_cube_pickup, deviant_input, false, false, false, None, None, None, None, &[])
+    let mod_id = entity.registry_name.split_once(':').map(|(namespace, _)| namespace).unwrap_or("modport");
+    generate_entity_java_with_mutation(package, mod_id, entity, raw_cube_pickup, deviant_input, false, false, false, None, None, None, None, None, &[])
 }
 
 pub(super) fn generate_entity_java_with_mutation(
     package: &str,
+    mod_id: &str,
     entity: &EntityMetadata,
     raw_cube_pickup: Option<&NativeRawCubePickupPlan>,
     deviant_input: Option<&LegacyDeviantEntityInput>,
@@ -616,6 +618,7 @@ pub(super) fn generate_entity_java_with_mutation(
     mutation_attack: Option<&LegacyMutationAttackBehavior>,
     supermutation_ai: Option<&crate::conversion::entities::legacy_interactions::LegacySupermutationAiBehavior>,
     ranged_projectile: Option<&ProjectileRecord>,
+    mutation_loot_tables: Option<&crate::conversion::entities::legacy_interactions::LegacyDeviantLootTables>,
     registered_entities: &[EntityMetadata],
 ) -> String {
     if let Some(pickup) = raw_cube_pickup {
@@ -786,16 +789,6 @@ pub(super) fn generate_entity_java_with_mutation(
     }
 
     @Override
-    public void tick() {
-        super.tick();
-        if (this.level().isClientSide() || this.getLegacyMutation() <= 0
-                || this.getLegacyMutation() >= 3 || this.getMaxHealth() <= 0.0F) return;
-        double healthRatio = this.getHealth() / this.getMaxHealth();
-        int nextStage = healthRatio <= 0.33D ? 3 : healthRatio <= 0.66D ? 2 : 1;
-        if (nextStage > this.getLegacyMutation()) this.setLegacyMutation(nextStage);
-    }
-
-    @Override
     public void addAdditionalSaveData(net.minecraft.nbt.CompoundTag tag) {
         super.addAdditionalSaveData(tag);
         tag.putInt("LegacyMutation", this.getLegacyMutation());
@@ -809,6 +802,21 @@ pub(super) fn generate_entity_java_with_mutation(
     }
 "#.replace("CLASS_NAME", &class_name)
     } else { String::new() };
+    let mutation_loot_table_method = mutation_loot_tables.map(|tables| {
+        let table_path = |id: &str| id.split_once(':').map(|(_, path)| path).unwrap_or(id);
+        let deviant = table_path(&tables.deviant_table);
+        let supermutant = table_path(&tables.supermutant_table);
+        format!(r#"
+    @Override
+    protected net.minecraft.resources.ResourceKey<net.minecraft.world.level.storage.loot.LootTable> getDefaultLootTable() {{
+        String table = this.getLegacyMutation() == 3 ? "{supermutant}" : "{deviant}";
+        return net.minecraft.resources.ResourceKey.create(
+            net.minecraft.core.registries.Registries.LOOT_TABLE,
+            net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("{mod_id}", table)
+        );
+    }}
+"#)
+    }).unwrap_or_default();
     let behavior = &entity.behavior;
     let mut physics_members = String::new();
     if behavior.disable_fall_damage && !entity.flying_mob {
@@ -1327,7 +1335,7 @@ public final class {class_name} extends {base_class}{ghost_interface} {{
         super(entityType, level);
 {movement_ctor}{ghost_constructor}{physics_constructor}{imax_attack_immune_constructor}{conditional_damage_immune_constructor}{max_attack_entity_hooks_constructor}{pathfinding_malus}    }}
 {movement_members}{physics_members}{breed_offspring}{taming_interaction}{sound_cue_code}
-{deviant_interaction}{ranged_attack_projectile_method}{ranged_before_shoot_method}
+{deviant_interaction}{mutation_loot_table_method}{ranged_attack_projectile_method}{ranged_before_shoot_method}
     @Override
     protected void registerGoals() {{
         super.registerGoals();
@@ -1339,6 +1347,7 @@ public final class {class_name} extends {base_class}{ghost_interface} {{
         ranged_before_shoot_method = ranged_before_shoot_method,
         max_attack_entity_hooks_constructor = max_attack_entity_hooks_constructor,
         conditional_damage_immune_constructor = conditional_damage_immune_constructor,
+        mutation_loot_table_method = mutation_loot_table_method,
     )
 }
 
