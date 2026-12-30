@@ -2067,7 +2067,7 @@ mod tests {
         assert!(heal_call > direct_hit);
         assert_eq!(generated.matches("target.addEffect(").count(), 1,
             "direct-hit potion effects must not be applied to every nearby entity");
-        assert!(generated.contains("this.getBoundingBox().inflate(5.0D)"));
+        assert!(generated.contains("this.getBoundingBox().inflate(5D)"));
     }
 
     #[test]
