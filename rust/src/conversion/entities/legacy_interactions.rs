@@ -1418,6 +1418,44 @@ mod tests {
     }
 
     #[test]
+    fn recovers_deviant_normal_and_supermutant_loot_table_fields() {
+        let classes = BTreeMap::from([
+            ("LootTableRegistry".to_owned(), JavaClassSource {
+                path: "LootTableRegistry.java".to_owned(),
+                source: r#"
+                    class LootTableRegistry {
+                        static ResourceLocation ENTITIES_DEVIANTBEAR =
+                            LootTableList.register(new ResourceLocation("lostinfinity", "deviantbear"));
+                        static ResourceLocation ENTITIES_SUPERMUTANT_BEAR =
+                            LootTableList.register(new ResourceLocation("lostinfinity", "supermutantbear"));
+                    }
+                "#.to_owned(),
+            }),
+            ("EntityDeviantBear".to_owned(), JavaClassSource {
+                path: "EntityDeviantBear.java".to_owned(),
+                source: r#"
+                    class EntityDeviantBear extends EntityDeviantMob {
+                        protected ResourceLocation deviantDrop() {
+                            return LootTableRegistry.ENTITIES_DEVIANTBEAR;
+                        }
+                        protected ResourceLocation superMutatedDrop() {
+                            return LootTableRegistry.ENTITIES_SUPERMUTANT_BEAR;
+                        }
+                    }
+                "#.to_owned(),
+            }),
+        ]);
+        let rules = discover_deviant_loot_tables(
+            &["xol.lostinfinity.mob.entity.deviant.EntityDeviantBear".to_owned()],
+            &classes,
+        );
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].entity_class, "xol.lostinfinity.mob.entity.deviant.EntityDeviantBear");
+        assert_eq!(rules[0].deviant_table, "lostinfinity:deviantbear");
+        assert_eq!(rules[0].supermutant_table, "lostinfinity:supermutantbear");
+    }
+
+    #[test]
     fn recovers_compiled_droid_boss_fixed_max_health_attack_outside_supermutation() {
         let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/lost-infinity-1.12.2/xol/lostinfinity/mob/entity/boss/EntityDroidBoss.class");
