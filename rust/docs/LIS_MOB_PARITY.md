@@ -65,11 +65,32 @@ custom entity target, and the unregistered-custom fallback.
 | Ozor boss | 150-life lifecycle and arena bounds are recovered; bytecode confirms three laser modes, a timed illusion phase, 12 arena decoys, and decoy fade cleanup | Implement and verify laser cadence/projectiles, phase transition, decoy spawn/fade, and protection timing |
 | Droid Boss | Compiled 1/20 max-health melee hit; form-0 death creates twelve form-1 copies at recovered arena positions; final form-1 death spawns registered Urogo | In-game lifecycle and multiplayer checks; Urogo's internal form setter remains a separate recovery item |
 | Vycellia | Easy-mode default, 350-tick no-gravity hover stage, 500/250-tick deviant-spider waves, 30-tick Spider Blast and 4-tick Gloom Spell cadence; hard-mode 400/150-tick minion waves, 150-tick stage swaps, 15-tick/3-tick attacks, 15-spider cap and initial spider cleanup | Hard-mode visual size growth and live attack/projectile impact checks |
-| Deviants | Mutation attack scaling, supermutation movement/ranged behavior, projectile factory and impact baseline | Verify each mutation stage's model, attacks, sounds, and particles |
-| Drops | Source-driven and compiled fixed drops, inherited drop behavior, drop-item-only mobs, spider string, king drop blacklist | Random/branching/dynamic drop expressions and loot-table edge cases |
+| Deviants | Synced/persisted mutation stage 0–3; explicit Supermutation Rod stage-0 to stage-1 action; no health-threshold auto-promotion; source-backed stage-3 loot-table selection; mutation attack scaling and supermutation movement/ranged behavior | Verify each stage's actual source transitions, model, attributes, attacks, sounds and particles in-world |
+| Drops | Generic entity loot-table field recovery; separate deviant/supermutant table IDs; 1.12 asset loot tables migrated into 1.21.1 datapack paths and JSON functions/number providers translated | Audit every LIS entity table and compare random counts, looting, conditional drops and live death drops |
 | Special interactions | Deviation/analyzer items, entity inputs, Pickle Man buff, World Splitter summon/aura, special harvesting and block interactions | Live cooldown, range, ownership, and multiplayer checks |
 | Spawn rules | Explicit dimension, peaceful-mode, and one-in-N predicates | Biome placement and spawn-rate comparison |
 
+
+## Supermutation stages and mob loot tables (2026-12-30)
+
+Deviant mutation state is a synchronized integer in the range 0–3 and is persisted
+with the entity. The source Supermutation Rod only promotes an eligible stage-0
+deviant to stage 1; prime deviants reject that operation. Mutation is **not**
+advanced automatically when health crosses a threshold. The generated entity no
+longer contains the incorrect health-ratio promotion tick.
+
+The entity's source-backed default loot table is recovered from its loot-table
+registry field. Deviants use the normal table for stages 0–2 and select their
+separate supermutant table only at stage 3. Other mobs retain their recovered
+fixed default table when an explicit registry-backed override is found.
+
+Legacy Forge resources under `assets/<namespace>/loot_tables/` are moved to
+`data/<namespace>/loot_table/`. Migration rewrites item and function IDs,
+adds the entity loot-table type, converts min/max number providers to
+`minecraft:uniform`, and translates `looting_enchant` to
+`enchanted_count_increase` with the Looting enchantment. Source recovery,
+generated-code tests and resource migration have regression coverage; in-game
+stage-by-stage and drop/looting comparison remains outstanding.
 
 ## Arena-backed boss protection
 
