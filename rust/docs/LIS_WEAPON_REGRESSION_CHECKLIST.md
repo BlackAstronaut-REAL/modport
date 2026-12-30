@@ -1,6 +1,6 @@
 # LIS weapon and item regression checklist
 
-Last reopened: 2026-12-24
+Last reopened: 2026-12-30
 
 This checklist supersedes any assumption that a behavior is working merely because it appears in the older source-recovery inventory. The user reports a broad gameplay regression: weapons and abilities that previously worked now do not. Treat every listed behavior as **unverified / suspected broken** until it has been exercised in a generated NeoForge 1.21.1 world.
 
@@ -60,6 +60,7 @@ The existing candidate table is only a progress index, **not the complete weapon
 ### 2. Projectile launch, simulation, and visuals
 
 - [~] Preserve source-linked launches when an item also needs the shared held-item/cooldown wrapper. Single-projectile launches (including Astral Bow) and literal integer-mode projectile switches with per-case shot counts (including Elementium Bow's eight-shot Water volley) are recovered. Ordinary item launchers preserve source-backed and compiled integer-threshold branches with distinct projectile classes, including Infinity Trident MK2's full-essence chain projectile versus upgraded base-trident fallback. Compiled/source sequential-homing chains now collect filtered living targets and steer to one target at a time instead of applying the recovered damage to the entire radius immediately. Return timeout guards are emitted only when an explicit legacy age cutoff is recovered, so chain projectiles without one can finish naturally; return/chain movement, visuals, and in-game launch verification remain open.
+- [~] Elementium Bow MK1/MK2/MK3 now retain their full four/five/seven-state source mode ranges through the shared Z-key handler. Each item gets its own constructor-defined `elements_stored` limit; the shared launcher covers all seven linked element branches and preserves Water's eight-shot spread. Elementium Prime's eight-shot spread uses the same generic launcher. Projectile impact rules, model-state appearance, cooldown presentation, and generated-world behavior remain open.
 - [~] Source/compiled projectile profiles now preserve a direct literal gravity return instead of substituting the NeoForge default; The Apex's EntityPiercingShot keeps its source 0.02F gravity. Full orientation, shooter-relative offsets, inherited velocity, and server/client synchronization still need family-wide verification.
 - [ ] Bind each projectile to the correct recovered entity type, model, texture, renderer, and animation. Do not substitute a generic or unrelated projectile appearance.
 - [~] Source-backed projectile impact recovery now distinguishes block-only piercing from entity-hit impact; The Apex collects nearby living targets and resolves its 60% max-health base plus 30% per additional target only on block impact. Source/compiled homing profiles preserve target acquisition and steering, and didSuccessfulHit() gates projectile-applied potion effects. General return, stack-lock and impact-family runtime coverage remains open.
@@ -220,6 +221,8 @@ The older `rust/docs/LIS_WEAPON_PARITY.md` inventory names the following source-
 
 | 2026-12-24 | Require every return path to agree before recovering constant use animation or duration | Source and compiled held-use getter methods with conditional branches | Source and bytecode fixtures reject mixed BOW/BLOCK and 72,000/32 returns; dynamic getters remain unported; CI and gameplay verification pending |
 
+
+| 2026-12-30 | Recover N-state `IModeSelect` cycling from a shared stack counter and constructor-defined per-item limits; preserve every literal mode-selected projectile branch and volley count | Elementium Bow MK1/MK2/MK3 and the shared source-mode launcher family | Source fixtures verify 4/5/7 states, all seven Elementium branches, the eight-shot Water volley, and Elementium Prime's eight-shot volley. Projectile impacts, visuals, cooldown presentation, compiled-only limit discovery, and generated-world verification remain open |
 
 ## 8. Full-set armor life-drain effects — Vampyreon and Vampyreon Prime
 

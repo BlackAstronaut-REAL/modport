@@ -1,6 +1,6 @@
 # Lost Infinity decompiled weapon source index
 
-Last refreshed: 2026-12-29
+Last refreshed: 2026-12-30
 
 This is the per-file coverage tracker for the complete decompiled Lost Infinity `item/weapon` source package. It complements [the weapon regression checklist](LIS_WEAPON_REGRESSION_CHECKLIST.md) and [the source-backed parity inventory](LIS_WEAPON_PARITY.md).
 
@@ -63,8 +63,8 @@ For every class, complete all three columns. A source-backed adapter does not co
 | [`ItemDuskOfEternity.java`](https://github.com/BlackAstronaut-REAL/modport-examples/blob/main/1.12.2/Lost%20Infinity/Decompiled/lostinfinity-1.16.4.jar_Decompiler.com/xol/lostinfinity/item/weapon/ItemDuskOfEternity.java) | [x] — `dusk_of_eternity` | [~] — paired offhand modes apply 50% or 75% max-health true damage; mode 1 also scans a forward area, deals 33% max-health true damage, and knocks targets back, while mode 0 copies harmful effects. Current straight-line melee recovery does not represent this switch/area behavior; keep runtime parity open. | [ ] |
 | [`ItemEMP.java`](https://github.com/BlackAstronaut-REAL/modport-examples/blob/main/1.12.2/Lost%20Infinity/Decompiled/lostinfinity-1.16.4.jar_Decompiler.com/xol/lostinfinity/item/weapon/ItemEMP.java) | [x] — `emp` | [ ] | [ ] |
 | [`ItemEidolon.java`](https://github.com/BlackAstronaut-REAL/modport-examples/blob/main/1.12.2/Lost%20Infinity/Decompiled/lostinfinity-1.16.4.jar_Decompiler.com/xol/lostinfinity/item/weapon/ItemEidolon.java) | [x] — `eidolon` | [ ] | [ ] |
-| [`ItemElementiumBow.java`](https://github.com/BlackAstronaut-REAL/modport-examples/blob/main/1.12.2/Lost%20Infinity/Decompiled/lostinfinity-1.16.4.jar_Decompiler.com/xol/lostinfinity/item/weapon/ItemElementiumBow.java) | [x] — `elementium_bow_mk1`, `elementium_bow_mk2`, `elementium_bow_mk3` | [ ] | [ ] |
-| [`ItemElementiumPrime.java`](https://github.com/BlackAstronaut-REAL/modport-examples/blob/main/1.12.2/Lost%20Infinity/Decompiled/lostinfinity-1.16.4.jar_Decompiler.com/xol/lostinfinity/item/weapon/ItemElementiumPrime.java) | [x] — `prime_elementium_bow` | [ ] | [ ] |
+| [`ItemElementiumBow.java`](https://github.com/BlackAstronaut-REAL/modport-examples/blob/main/1.12.2/Lost%20Infinity/Decompiled/lostinfinity-1.16.4.jar_Decompiler.com/xol/lostinfinity/item/weapon/ItemElementiumBow.java) | [x] — `elementium_bow_mk1`, `elementium_bow_mk2`, `elementium_bow_mk3` | [~] — per-tier N-state Z cycling and all seven source launch branches recovered; generated-world behavior pending | [ ] |
+| [`ItemElementiumPrime.java`](https://github.com/BlackAstronaut-REAL/modport-examples/blob/main/1.12.2/Lost%20Infinity/Decompiled/lostinfinity-1.16.4.jar_Decompiler.com/xol/lostinfinity/item/weapon/ItemElementiumPrime.java) | [x] — `prime_elementium_bow` | [~] — eight-shot Prime projectile launch recovered; impact and generated-world behavior pending | [ ] |
 | [`ItemEmberstorm.java`](https://github.com/BlackAstronaut-REAL/modport-examples/blob/main/1.12.2/Lost%20Infinity/Decompiled/lostinfinity-1.16.4.jar_Decompiler.com/xol/lostinfinity/item/weapon/ItemEmberstorm.java) | [x] — `emberstorm` | [ ] | [ ] |
 | [`ItemEnderJumper.java`](https://github.com/BlackAstronaut-REAL/modport-examples/blob/main/1.12.2/Lost%20Infinity/Decompiled/lostinfinity-1.16.4.jar_Decompiler.com/xol/lostinfinity/item/weapon/ItemEnderJumper.java) | [x] — `ender_jumper` | [ ] | [ ] |
 | [`ItemEndlessArmy.java`](https://github.com/BlackAstronaut-REAL/modport-examples/blob/main/1.12.2/Lost%20Infinity/Decompiled/lostinfinity-1.16.4.jar_Decompiler.com/xol/lostinfinity/item/weapon/ItemEndlessArmy.java) | [x] — `endless_army` | [ ] | [ ] |

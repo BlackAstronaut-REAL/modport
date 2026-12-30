@@ -1,16 +1,24 @@
 # Lost Infinity weapon parity inventory
 
-Last audited: 2026-12-29
+Last audited: 2026-12-30
 
 This is a source-recovery inventory, not an in-game certification. A weapon is only marked **implemented (source-backed)** when the Rust discovery/generation path and a focused regression test or committed fixture exist. All recovered abilities still require comparison in a generated NeoForge world.
 
 **Universal source reference for every weapon:** [Complete decompiled `item/weapon` package](https://github.com/BlackAstronaut-REAL/modport-examples/tree/main/1.12.2/Lost%20Infinity/Decompiled/lostinfinity-1.16.4.jar_Decompiler.com/xol/lostinfinity/item/weapon) (`modport-examples`, reference-only). This applies to every LIS weapon class, including classes not yet listed in this inventory. The package contains 156 top-level Java files plus 7 nested `data/` and `droid/` files; map support classes separately from registered items.
 
 
+## Elementium Bow family — partial source-backed recovery
+
+- **Elementium Bow MK1/MK2/MK3** share `ItemElementiumBow` but carry distinct constructor-defined element limits: four, five, and seven states. The shared Z-key mode handler now advances `elements_data` modulo the stack's `elements_stored` value, initializing that value from the matching `ItemInit` registration when the stack has no limit tag. The launcher preserves the source projectile selection for Air, Water, Earth, Fire, Shadow, Blight, and Plague; Water remains an eight-shot spread volley.
+- **Elementium Prime** uses the generic held-item launcher for its eight-shot Prime projectile spread. Its source cooldown is one second.
+- These changes have source-level regression coverage only. Projectile impact effects, model-state rendering, cooldown visuals, and generated-world single-/multiplayer behavior remain open; none of these items is marked gameplay-verified.
+
 ## Implemented (source-backed)
 
 | Weapon / family | Recovered behavior | Status |
 |---|---|---|
+| Elementium Bow MK1 / MK2 / MK3 | Four, five, and seven per-stack selectable modes; Air, Water, Earth, Fire, Shadow, Blight, and Plague launch branches; Water retains its eight-shot volley | Shared N-state IModeSelect and source launch regressions added; impact behavior and generated-world checks remain open |
+| Elementium Prime | Eight Elementium Prime projectiles with the recovered speed and inaccuracy profile | Shared held-item launcher regression added; impact behavior and generated-world checks remain open |
 | Avenger | Max-health-scaled melee true damage, lifesteal, kill rewards/cleansing | Implemented; in-game verification pending |
 | Life Reaver | Percentage/max-health melee true damage and lifesteal | Implemented; in-game verification pending |
 | Abyssal Curse | Compiled-class max-health melee attack discovery | Implemented; compiled fixture test |
