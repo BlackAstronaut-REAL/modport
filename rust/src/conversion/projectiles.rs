@@ -81,6 +81,8 @@ pub(crate) struct ProjectileAreaEffect {
     pub(crate) amplifier: u32,
     /// This effect is inside a branch gated by a successful damage result.
     pub(crate) on_successful_hit: bool,
+    /// This effect is inside the entity-hit branch, not the projectile's area loop.
+    pub(crate) direct_hit_only: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -105,6 +107,8 @@ pub(crate) struct ProjectileImpactProfile {
     pub(crate) direct_hit_damage: Option<f32>,
     /// Legacy collision code explicitly kills the entity returned by the hit result.
     pub(crate) kill_target_on_direct_hit: bool,
+    /// Fraction of the thrower's max health restored on a direct entity hit.
+    pub(crate) thrower_heal_max_health_fraction: Option<f32>,
     /// Different registered projectiles created by this entity during its tick.
     pub(crate) child_spawns: Vec<ProjectileChildSpawnProfile>,
     pub(crate) rules: Vec<ProjectileImpactRule>,
@@ -597,6 +601,40 @@ pub(crate) fn expand_projectile_impact_helpers(source: &str, initial_body: &str)
     expanded
 }
 
+fn projectile_direct_hit_effect_ranges(body: &str) -> Vec<(usize, usize)> {
+    let Ok(if_pattern) = Regex::new(r"(?is)\bif\s*\(") else { return Vec::new(); };
+    let mut ranges = Vec::new();
+    for matched in if_pattern.find_iter(body) {
+        let Some(condition_open) = matched.end().checked_sub(1) else { continue; };
+        let Ok((condition, condition_end)) =
+            crate::source::java::extract_balanced(body, condition_open, '(', ')') else { continue; };
+        let checks_entity_hit = Regex::new(
+            r"(?is)(?:field_72308_g|entityHit|getEntity\s*\(\s*\))"
+        ).ok().is_some_and(|pattern| pattern.is_match(&condition));
+        let requires_hit_entity = Regex::new(
+            r"(?is)(?:field_72308_g|entityHit|getEntity\s*\(\s*\))\s*!=\s*null"
+        ).ok().is_some_and(|pattern| pattern.is_match(&condition));
+        if !checks_entity_hit || !requires_hit_entity {
+            continue;
+        }
+        let Some(relative_body_open) = body[condition_end..].find('{') else { continue; };
+        let body_open = condition_end + relative_body_open;
+        let Ok((_, branch_end)) =
+            crate::source::java::extract_balanced(body, body_open, '{', '}') else { continue; };
+        ranges.push((body_open + 1, branch_end));
+    }
+    ranges
+}
+
+fn recover_projectile_thrower_heal_max_health_fraction(body: &str) -> Option<f32> {
+    let pattern = Regex::new(
+        r"(?is)(?:this\s*\.\s*)?(?:func_85052_h|getOwner)\s*\(\s*\)\s*\.\s*(?:func_70691_i|heal)\s*\(\s*(?:this\s*\.\s*)?(?:func_85052_h|getOwner)\s*\(\s*\)\s*\.\s*(?:func_110138_aP|getMaxHealth)\s*\(\s*\)\s*/\s*(\d+(?:\.\d+)?)"
+    ).ok()?;
+    let denominator = pattern.captures(body)?.get(1)?.as_str().parse::<f32>().ok()?;
+    let fraction = 1.0 / denominator;
+    (fraction.is_finite() && (0.0..=1.0).contains(&fraction)).then_some(fraction)
+}
+
 fn projectile_successful_hit_effect_ranges(body: &str) -> Vec<(usize, usize)> {
     let Ok(if_pattern) = Regex::new(r"(?is)\bif\s*\(") else { return Vec::new(); };
     let mut ranges = Vec::new();
@@ -624,6 +662,7 @@ fn recover_projectile_area_effects(body: &str, effect_registry_names: &BTreeMap<
     let Ok(constructor) = Regex::new(r"(?is)new\s+(?:PotionEffect|MobEffectInstance)\s*\(") else { return Vec::new(); };
     let Ok(field_pattern) = Regex::new(r"(?is)(?:PotionInit|MobEffects|Potion|Effects)\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)") else { return Vec::new(); };
     let successful_hit_ranges = projectile_successful_hit_effect_ranges(body);
+    let direct_hit_ranges = projectile_direct_hit_effect_ranges(body);
     let mut effects = Vec::new();
     for matched in constructor.find_iter(body) {
         let Some(open) = matched.end().checked_sub(1) else { continue; };
@@ -641,11 +680,16 @@ fn recover_projectile_area_effects(body: &str, effect_registry_names: &BTreeMap<
         let on_successful_hit = successful_hit_ranges.iter().any(|(start, end)| {
             matched.start() >= *start && matched.start() < *end
         });
+        let direct_hit_only = direct_hit_ranges.iter().any(|(start, end)| {
+            matched.start() >= *start && matched.start() < *end
+        });
         if !effects.iter().any(|effect: &ProjectileAreaEffect| effect.effect_registry_name == registry_name
             && effect.duration_ticks == duration_ticks && effect.amplifier == amplifier
-            && effect.on_successful_hit == on_successful_hit) {
+            && effect.on_successful_hit == on_successful_hit
+            && effect.direct_hit_only == direct_hit_only) {
             effects.push(ProjectileAreaEffect {
-                effect_registry_name: registry_name, duration_ticks, amplifier, on_successful_hit
+                effect_registry_name: registry_name, duration_ticks, amplifier,
+                on_successful_hit, direct_hit_only
             });
         }
     }
@@ -1135,6 +1179,8 @@ pub(crate) fn projectile_impact_profile_with_effects(
             .filter(|radius| radius.is_finite() && *radius > 0.0 && *radius <= 128.0)
     } else { None };
     let area_effects = recover_projectile_area_effects(&body, effect_registry_names);
+    let thrower_heal_max_health_fraction =
+        recover_projectile_thrower_heal_max_health_fraction(&body);
     let (direct_hit_damage, kill_target_on_direct_hit) =
         recover_direct_projectile_hit_behavior(&body);
 
@@ -1510,6 +1556,7 @@ pub(crate) fn projectile_impact_profile_with_effects(
         area_effects,
         direct_hit_damage,
         kill_target_on_direct_hit,
+        thrower_heal_max_health_fraction,
         child_spawns: Vec::new(),
         rules,
         boost_negative_effects_on_hit,
@@ -3233,6 +3280,7 @@ pub(crate) fn compiled_projectile_impact_profile_with_effects(
         area_effects,
         direct_hit_damage,
         kill_target_on_direct_hit,
+        thrower_heal_max_health_fraction: None,
         child_spawns: Vec::new(),
         rules,
         boost_negative_effects_on_hit: false,
@@ -3447,6 +3495,7 @@ pub(crate) fn recover_projectile_records(
                 area_effects: Vec::new(),
                 direct_hit_damage: None,
                 kill_target_on_direct_hit: false,
+                thrower_heal_max_health_fraction: None,
                 child_spawns: Vec::new(),
                 rules: vec![
                     ProjectileImpactRule {

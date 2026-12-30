@@ -1113,7 +1113,11 @@ pub(super) fn generate_projectile_impact_methods(projectile: &ProjectileRecord) 
         effect.amplifier,
     );
     let area_effect_calls = profile.area_effects.iter()
-        .filter(|effect| !effect.on_successful_hit)
+        .filter(|effect| !effect.on_successful_hit && !effect.direct_hit_only)
+        .map(|effect| generate_area_effect_call(effect, "            "))
+        .collect::<String>();
+    let direct_hit_area_effect_calls = profile.area_effects.iter()
+        .filter(|effect| effect.direct_hit_only)
         .map(|effect| generate_area_effect_call(effect, "            "))
         .collect::<String>();
     let successful_hit_area_effect_calls = profile.area_effects.iter()
@@ -1128,6 +1132,13 @@ pub(super) fn generate_projectile_impact_methods(projectile: &ProjectileRecord) 
     }
     if profile.kill_target_on_direct_hit {
         direct_hit_actions.push_str("            target.kill();\n");
+    }
+    direct_hit_actions.push_str(&direct_hit_area_effect_calls);
+    if let Some(fraction) = profile.thrower_heal_max_health_fraction
+        .filter(|value| value.is_finite() && *value > 0.0 && *value <= 1.0) {
+        direct_hit_actions.push_str(&format!(
+            "            attacker.heal(attacker.getMaxHealth() * {fraction:?}F);\n"
+        ));
     }
     let rules = profile.rules.iter().map(|rule| {
         let nullable = |value: Option<f32>| value.map(|number| format!("{number}F"))
@@ -1798,6 +1809,7 @@ mod tests {
                 area_effects: Vec::new(),
                 direct_hit_damage: None,
                 kill_target_on_direct_hit: false,
+                thrower_heal_max_health_fraction: None,
                 child_spawns: Vec::new(),
                 rules: vec![ProjectileImpactRule {
                     form: 0,
@@ -1859,6 +1871,7 @@ mod tests {
                 area_effects: Vec::new(),
                 direct_hit_damage: None,
                 kill_target_on_direct_hit: false,
+                thrower_heal_max_health_fraction: None,
                 child_spawns: Vec::new(),
                 rules: Vec::new(),
                 boost_negative_effects_on_hit: false,
@@ -1909,6 +1922,7 @@ mod tests {
                 area_effects: Vec::new(),
                 direct_hit_damage: None,
                 kill_target_on_direct_hit: false,
+                thrower_heal_max_health_fraction: None,
                 child_spawns: Vec::new(),
                 rules: Vec::new(),
                 boost_negative_effects_on_hit: false,
@@ -1958,9 +1972,11 @@ mod tests {
                     duration_ticks: 300,
                     amplifier: 0,
                     on_successful_hit: true,
+                    direct_hit_only: false,
                 }],
                 direct_hit_damage: None,
                 kill_target_on_direct_hit: false,
+                thrower_heal_max_health_fraction: None,
                 child_spawns: Vec::new(),
                 rules: vec![ProjectileImpactRule {
                     form: 0,
@@ -1999,6 +2015,59 @@ mod tests {
         assert!(effect_call > success_gate, "effect must be emitted after successful-hit gate");
         assert!(generated.contains("ResourceLocation.parse(\"distortion\")"));
         assert!(!generated[..success_gate].contains("target.addEffect("));
+    }
+
+    #[test]
+    fn direct_hit_projectile_effects_and_thrower_healing_stay_out_of_area_targets() {
+        let projectile = ProjectileRecord {
+            id: "elementium_prime".to_owned(),
+            class_name: "EntityElementiumPrime".to_owned(),
+            source_path: "EntityElementiumPrime.java".to_owned(),
+            bound_item: Some("prime_elementium_bow".to_owned()),
+            bound_items: vec!["prime_elementium_bow".to_owned()],
+            primary_bound_items: vec!["prime_elementium_bow".to_owned()],
+            is_arrow: false,
+            is_fireball: false,
+            impact: Some(ProjectileImpactProfile {
+                area_radius: Some(5.0),
+                area_effects: vec![ProjectileAreaEffect {
+                    effect_registry_name: "blighted".to_owned(),
+                    duration_ticks: 300,
+                    amplifier: 1,
+                    on_successful_hit: false,
+                    direct_hit_only: true,
+                }],
+                direct_hit_damage: None,
+                kill_target_on_direct_hit: false,
+                thrower_heal_max_health_fraction: Some(0.2),
+                child_spawns: Vec::new(),
+                rules: Vec::new(),
+                boost_negative_effects_on_hit: false,
+                return_behavior: None,
+                block_impact_only: false,
+                accumulate_pierced_targets: false,
+                excluded_entity_class: None,
+                selection_patterns: Vec::new(),
+                zero_gravity: false,
+                gravity: Some(0.02),
+                homing_behavior: None,
+                split_behavior: None,
+            }),
+        };
+        let generated = generate_projectile_java("com.example", &projectile);
+        let area_loop = generated.find("for (LivingEntity target : targets)")
+            .expect("area damage loop");
+        let direct_hit = generated.find("if (result instanceof EntityHitResult entityHit")
+            .expect("direct entity-hit branch");
+        let effect_call = generated.find("target.addEffect(").expect("direct hit effect");
+        let heal_call = generated.find("attacker.heal(attacker.getMaxHealth() * 0.2F)")
+            .expect("thrower heal");
+        assert!(effect_call > direct_hit);
+        assert!(effect_call > area_loop);
+        assert!(heal_call > direct_hit);
+        assert_eq!(generated.matches("target.addEffect(").count(), 1,
+            "direct-hit potion effects must not be applied to every nearby entity");
+        assert!(generated.contains("this.getBoundingBox().inflate(5.0D)"));
     }
 
     #[test]
