@@ -20,6 +20,11 @@ This is a source-recovery inventory, not an in-game certification. A weapon is o
 - **Arc of the Forbidden** (`arc_of_the_forbidden`) matches the generic `IMaxNullable` radial projectile adapter: its shield reaction emits the radius-five ArcBlast ring. Its `IMaxReducible` hook is also recovered generically: max-health damage mitigation is reduced by 0.25 only while `Item#isBarVisible(stack)` is true (the cooldown window); otherwise this hook adds no reduction. Generated-world timing, reaction cadence, and single-/multiplayer behavior remain unverified.
 - These are source and generator regression targets, not in-game certification. Model/renderer, actual collision, effect timing, cooldown display, and reaction cadence still require generated-world testing.
 
+## Arc Zapper — partial source-backed recovery
+
+- **Arc Zapper** (`arc_zapper`) is covered by the shared right-click max-health ray adapter: it traces entities out to 45 blocks, deals max-health damage with divisor 10 and a multiplier of one plus the target's existing Shocked amplifier (base one when absent), and applies Shocked for 80 ticks at the matching level only after a successful hit.
+- The recovered item cooldown is 100 ms (two 50 ms game ticks). This is source/generator coverage, not generated-world certification; entity-ray targeting, effect stacking, multiplayer attribution, and cooldown timing still need live verification.
+
 ## Implemented (source-backed)
 
 | Weapon / family | Recovered behavior | Status |
@@ -27,6 +32,7 @@ This is a source-recovery inventory, not an in-game certification. A weapon is o
 | Elementium Bow MK1 / MK2 / MK3 | Four, five, and seven per-stack selectable modes; Air, Water, Earth, Fire, Shadow, Blight, and Plague launch branches; Water retains its eight-shot volley | Shared N-state IModeSelect and source launch regressions added; impact behavior and generated-world checks remain open |
 | Elementium Prime | Eight Elementium Prime projectiles with the recovered speed and inaccuracy profile | Shared held-item launcher regression added; impact behavior and generated-world checks remain open |
 | Arc Blaster / Arc Blast | Main-hand-only ArcBlast shot, 100/500 ms offhand-selected cooldown, Shocked-gated 75%/125% max-health damage and success-only effect update | Shared held-item, impact-discovery, and generation regressions added; generated-world checks remain open |
+| Arc Zapper | 45-block entity ray, Shocked-amplifier-scaled max-health damage, success-only 80-tick Shocked application, 100 ms cooldown | Shared right-click max-health runtime and source/generator regression already cover the recovered behavior; generated-world checks remain open |
 | Avenger | Max-health-scaled melee true damage, lifesteal, kill rewards/cleansing | Implemented; in-game verification pending |
 | Life Reaver | Percentage/max-health melee true damage and lifesteal | Implemented; in-game verification pending |
 | Abyssal Curse | Compiled-class max-health melee attack discovery | Implemented; compiled fixture test |
