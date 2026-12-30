@@ -75,6 +75,7 @@ pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeComb
                 minion_summon_rules: Vec::new(),
                 hotbar_minion_target_reactions: Vec::new(),
                 damage_redirect_rules: Vec::new(),
+                temporal_rewind_items: Vec::new(),
             };
             let score = (max_fraction as usize) * 4
                 + (fixed_true as usize) * 4
@@ -121,6 +122,7 @@ pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeComb
                 minion_summon_rules: Vec::new(),
                 hotbar_minion_target_reactions: Vec::new(),
                 damage_redirect_rules: Vec::new(),
+                temporal_rewind_items: Vec::new(),
 
         })
     }
@@ -362,6 +364,7 @@ pub fn discover_compiled_combat_system(class_files: &BTreeMap<String, PathBuf>) 
                 minion_summon_rules: Vec::new(),
                 hotbar_minion_target_reactions: Vec::new(),
                 damage_redirect_rules: Vec::new(),
+                temporal_rewind_items: Vec::new(),
 
         }));
     }
@@ -402,6 +405,7 @@ pub fn discover_compiled_combat_system(class_files: &BTreeMap<String, PathBuf>) 
                 minion_summon_rules: Vec::new(),
                 hotbar_minion_target_reactions: Vec::new(),
                 damage_redirect_rules: Vec::new(),
+                temporal_rewind_items: Vec::new(),
 
         })
     } else {
@@ -1160,6 +1164,12 @@ pub(crate) fn discover_owner_reactive_minions(
         let Some(minion_index) = minion_rules.iter().position(|rule| rule.entity_class == entity_class) else {
             continue;
         };
+        let promises_combined_protection = Regex::new(
+            r"(?is)no\s+max(?:imum)?\s+health\s+and\s+true\s+damage"
+        ).unwrap().is_match(&source);
+        if promises_combined_protection {
+            minion_rules[minion_index].max_health_reactive = true;
+        }
         let spawn_count = spawn_count_pattern.captures(body)
             .and_then(|capture| capture.get(1))
             .and_then(|value| value.as_str().parse::<u32>().ok())
@@ -1179,6 +1189,8 @@ pub(crate) fn discover_owner_reactive_minions(
             .and_then(|value| value.as_str().parse::<u32>().ok())
             .unwrap_or(0)
             .min(minion_rules[minion_index].maximum_lives);
+        let preserve_existing = added_lives > 0
+            && body.contains(&format!("instanceof {entity_class}"));
         let cooldown_millis = methods.iter().find(|(name, _)| name == "getCooldown")
             .and_then(|(_, method)| cooldown_pattern.captures(method))
             .and_then(|capture| capture.get(1))
@@ -1214,6 +1226,7 @@ pub(crate) fn discover_owner_reactive_minions(
             added_lives,
             cooldown_millis,
             despawn_previous: body.contains("despawnPrevious"),
+            preserve_existing,
             despawn_on_cooldown,
             spawn_count,
             sets_pose,
@@ -1560,6 +1573,7 @@ pub fn discover_owner_reactive_minions_with_classes(
             added_lives,
             cooldown_millis,
             despawn_previous: calls.iter().any(|(_, name, _)| name == "despawnPrevious"),
+            preserve_existing: false,
             despawn_on_cooldown: false,
             spawn_count,
             sets_pose: calls.iter().any(|(_, name, _)| name == "setPose"),
@@ -4592,6 +4606,9 @@ pub fn discover_max_health_attack_items(
             &item.source_text, &item.registry_name
         ).unwrap_or_else(|| item.source_text.clone());
         let source = crate::source::java::strip_java_comments(&variant_source);
+        if crate::conversion::combat::paired_weapons::is_paired_mode_weapon_source(&source) {
+            continue;
+        }
         let source_methods = source_method_bodies(&source);
         let hit_hooks = source_methods.iter()
             .filter(|(name, _)| is_legacy_hit_hook(name))
