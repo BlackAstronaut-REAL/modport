@@ -5126,7 +5126,7 @@ mod legacy_mob_attack_event_regression_tests {
             conditional_damage_owner_only: None,
         };
         let java = generate_entity_java_with_mutation(
-            "com.example", "ported", &entity, None, None, true, false, true,
+            "com.example", "lostinfinity", "ported", &entity, None, None, true, false, true,
             Some(&hooks), Some(&attack), None, None, None, &[]
         );
         assert!(java.contains(
@@ -5161,7 +5161,7 @@ mod legacy_mob_attack_event_regression_tests {
             max_mutation_table: Some("lostinfinity:supermutantbear".into()),
         };
         let java = generate_entity_java_with_mutation(
-            "com.example", "ported", &entity, None, None, true, false, false,
+            "com.example", "lostinfinity", "ported", &entity, None, None, true, false, false,
             None, None, None, None, Some(&tables), &[],
         );
         assert!(!java.contains("healthRatio"));
@@ -5196,7 +5196,7 @@ mod legacy_mob_attack_event_regression_tests {
             deals_true_damage: false,
         };
         let java = generate_entity_java_with_mutation(
-            "com.example", "ported", &entity, None, None, false, false, false,
+            "com.example", "lostinfinity", "ported", &entity, None, None, false, false, false,
             None, Some(&attack), None, None, None, &[],
         );
         assert!(java.contains("doHurtTarget"), "generated entity omitted attack override:\\n{java}");
@@ -5256,7 +5256,7 @@ mod legacy_mob_attack_event_regression_tests {
             impact: None,
         };
         let java = generate_entity_java_with_mutation(
-            "com.example", "ported", &entity, None, None, true, false, false,
+            "com.example", "lostinfinity", "ported", &entity, None, None, true, false, false,
             None, None, Some(&ranged), Some(&projectile), None, &[]
         );
         let projectile_java = generate_projectile_java("com.example", &projectile);
