@@ -406,6 +406,48 @@ mod tests {
     }
 
     #[test]
+    fn migrates_legacy_lis_mob_loot_tables_into_modern_datapack_resources() {
+        let temp = tempdir().unwrap();
+        let source = temp.path().join("source");
+        let output = temp.path().join("out");
+        let loot = source.join("assets/lostinfinity/loot_tables/deviantbear.json");
+        fs::create_dir_all(loot.parent().unwrap()).unwrap();
+        fs::write(&loot, serde_json::to_vec(&json!({
+            "pools": [{
+                "name": "lostinfinity:deviantbear",
+                "rolls": 1,
+                "entries": [{
+                    "type": "item",
+                    "name": "lostinfinity:deviantbearhide",
+                    "weight": 1,
+                    "functions": [
+                        {"function": "set_count", "count": {"min": 1, "max": 2}},
+                        {"function": "looting_enchant", "count": {"min": 0, "max": 1}}
+                    ]
+                }]
+            }]
+        })).unwrap()).unwrap();
+
+        copy_source_resources(&source, &output, Some("lostinfinity"), Some("ported")).unwrap();
+        let migrated_path = output.join("data/ported/loot_table/deviantbear.json");
+        assert!(migrated_path.is_file(), "legacy loot table was not moved to the 1.21 datapack path");
+        assert!(!output.join("assets/ported/loot_tables/deviantbear.json").exists());
+        let table: Value = serde_json::from_slice(&fs::read(migrated_path).unwrap()).unwrap();
+        assert_eq!(table["type"], "minecraft:entity");
+        assert_eq!(table["pools"][0]["name"], "ported:deviantbear");
+        let entry = &table["pools"][0]["entries"][0];
+        assert_eq!(entry["type"], "minecraft:item");
+        assert_eq!(entry["name"], "ported:deviantbearhide");
+        assert_eq!(entry["functions"][0]["function"], "minecraft:set_count");
+        assert_eq!(entry["functions"][0]["count"]["type"], "minecraft:uniform");
+        assert_eq!(entry["functions"][0]["count"]["min"], 1);
+        assert_eq!(entry["functions"][0]["count"]["max"], 2);
+        assert_eq!(entry["functions"][1]["function"], "minecraft:enchanted_count_increase");
+        assert_eq!(entry["functions"][1]["enchantment"], "minecraft:looting");
+        assert_eq!(entry["functions"][1]["count"]["type"], "minecraft:uniform");
+    }
+
+    #[test]
     fn migrates_legacy_lang_names_to_target_namespace_json() {
         let temp = tempdir().unwrap();
         let source = temp.path().join("source");
