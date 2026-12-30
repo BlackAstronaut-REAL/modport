@@ -2628,7 +2628,8 @@ fn source_held_plan_with_blocks(
         r"(?is)!\s*(?:this\s*\.\s*)?showDurabilityBar\s*\("
     ).ok()?.is_match(&use_body);
     let stack_cooldown_mode =
-        source_stack_cooldown_mode(&source, &mode_use_body, use_requires_bar_hidden);
+        source_stack_offhand_cooldown_mode(&source, &mode_use_body, use_requires_bar_hidden)
+            .or_else(|| source_stack_cooldown_mode(&source, &mode_use_body, use_requires_bar_hidden));
     let stack_cooldown_millis = if stack_cooldown_mode.is_some() {
         None
     } else {
