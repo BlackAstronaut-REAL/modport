@@ -46,6 +46,18 @@ pub fn generate_equipment_damage_reduction_java(
         java_string_literal(&rule.cooldown_tag),
         rule.cooldown_millis
     )).collect::<Vec<_>>().join(",\n");
+    let paired_weapon_rules = plan.paired_weapon_reactions.iter().map(|rule| format!(
+        "        new PairedRule({}, {}, {}, {}, {}F, {}, {}, {}F, {})",
+        item_location(&rule.registry_name),
+        item_location(&rule.paired_item_registry_name),
+        java_string_literal(&rule.mode_tag),
+        rule.normal_guard_mode,
+        java_float_literal(rule.normal_guard_chance),
+        rule.normal_guard_heals_full,
+        rule.true_guard_mode,
+        java_float_literal(rule.true_guard_chance),
+        rule.true_guard_requires_airborne_attacker
+    )).collect::<Vec<_>>().join(",\n");
     let bound_target_rules = plan.bound_target_restrictions.iter().map(|rule| {
         let id_tags = rule.entity_id_tags.iter().map(|tag| java_string_literal(tag))
             .collect::<Vec<_>>().join(", ");
@@ -199,6 +211,9 @@ public final class EquipmentDamageReduction {{
     private static final List<BoundTargetRule> BOUND_TARGET_RESTRICTIONS = List.of(
 {bound_target_rules}
     );
+    private static final List<PairedRule> PAIRED_WEAPON_REACTIONS = List.of(
+{paired_weapon_rules}
+    );
     private static final List<AuraRule> ARMOR_AURAS = List.of(
 {aura_rules}
     );
@@ -209,6 +224,9 @@ public final class EquipmentDamageReduction {{
         int chargePlayerTargetDivisor, int chargeOtherTargetDivisor, int chargeMultiplierDivisor,
         float trueDamageReduction, List<String> damageTypeImmunities) {{}}
     private record ReactionRule(ResourceLocation item, float radius, float trueDamageRadius) {{}}
+    private record PairedRule(ResourceLocation item, ResourceLocation pairedItem, String modeTag,
+        int normalGuardMode, float normalGuardChance, boolean normalGuardHealsFull,
+        int trueGuardMode, float trueGuardChance, boolean trueGuardRequiresAirborneAttacker) {{}}
     private record NullableProjectileRule(ResourceLocation item, ResourceLocation projectile,
         double radius, double velocityScale, double verticalVelocity, double angleStep,
         double maximumAngle, double spawnYOffset, String cooldownTag, long cooldownMillis) {{}}
@@ -390,9 +408,10 @@ public final class EquipmentDamageReduction {{
         if (!(target instanceof Player player) || damage <= 0.0F ||
             (ARMOR_PIECES.isEmpty() && HELD_ITEM_RULES.isEmpty()
                 && HELD_ITEM_REACTIONS.isEmpty() && NULLABLE_PROJECTILE_REACTIONS.isEmpty()
-                && BOUND_TARGET_RESTRICTIONS.isEmpty())) {{
+                && BOUND_TARGET_RESTRICTIONS.isEmpty() && PAIRED_WEAPON_REACTIONS.isEmpty())) {{
             return damage;
         }}
+        if (applyPairedNormalGuard(player, result)) return 0.0F;
         if (attacker != null && !BOUND_TARGET_RESTRICTIONS.isEmpty()) {{
             long now = System.currentTimeMillis();
             for (BoundTargetRule rule : BOUND_TARGET_RESTRICTIONS) {{
@@ -450,7 +469,8 @@ public final class EquipmentDamageReduction {{
     public static float applyTrueDamage(LivingEntity target, float damage, DamageResult result) {{
         if (!(target instanceof Player player) || damage <= 0.0F ||
             (TRUE_HELD_ITEM_RULES.isEmpty() && HELD_ITEM_REACTIONS.isEmpty()
-                && NULLABLE_PROJECTILE_REACTIONS.isEmpty())) return damage;
+                && NULLABLE_PROJECTILE_REACTIONS.isEmpty() && PAIRED_WEAPON_REACTIONS.isEmpty())) return damage;
+        if (applyPairedNormalGuard(player, result) || applyPairedTrueGuard(player, result)) return 0.0F;
         float multiplier = 1.0F;
         for (ItemStack held : List.of(player.getMainHandItem(), player.getOffhandItem())) {{
             if (held.isEmpty()) continue;
@@ -464,6 +484,41 @@ public final class EquipmentDamageReduction {{
         if (damage > adjusted) result.addReduction(damage - adjusted);
         applyHeldItemReactions(player, damage, adjusted, true);
         return applyNullableProjectileReactions(player, adjusted, result);
+    }}
+
+    private static int pairedOffhandMode(Player player, PairedRule rule) {{
+        ItemStack offhand = player.getOffhandItem();
+        ItemStack mainhand = player.getMainHandItem();
+        if (offhand.isEmpty() || mainhand.isEmpty()) return Integer.MIN_VALUE;
+        if (!rule.item().equals(BuiltInRegistries.ITEM.getKey(offhand.getItem()))
+            || !rule.pairedItem().equals(BuiltInRegistries.ITEM.getKey(mainhand.getItem()))) return Integer.MIN_VALUE;
+        CompoundTag tag = offhand.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+        return tag.getInt(rule.modeTag());
+    }}
+
+    private static boolean applyPairedNormalGuard(Player player, DamageResult result) {{
+        if (PAIRED_WEAPON_REACTIONS.isEmpty() || player.level().isClientSide) return false;
+        for (PairedRule rule : PAIRED_WEAPON_REACTIONS) {{
+            if (pairedOffhandMode(player, rule) != rule.normalGuardMode()) continue;
+            if (player.getRandom().nextFloat() >= rule.normalGuardChance()) continue;
+            if (rule.normalGuardHealsFull()) player.setHealth(player.getMaxHealth());
+            result.markMissed();
+            return true;
+        }}
+        return false;
+    }}
+
+    private static boolean applyPairedTrueGuard(Player player, DamageResult result) {{
+        if (PAIRED_WEAPON_REACTIONS.isEmpty() || player.level().isClientSide) return false;
+        Entity attacker = result.getAttacker();
+        for (PairedRule rule : PAIRED_WEAPON_REACTIONS) {{
+            if (pairedOffhandMode(player, rule) != rule.trueGuardMode()) continue;
+            if (rule.trueGuardRequiresAirborneAttacker() && (attacker == null || attacker.onGround())) continue;
+            if (player.getRandom().nextFloat() >= rule.trueGuardChance()) continue;
+            result.markMissed();
+            return true;
+        }}
+        return false;
     }}
 
     private static void applyHeldItemReactions(
@@ -553,6 +608,9 @@ public final class EquipmentDamageReduction {{
         nullable_projectile_rules=if nullable_projectile_rules.is_empty() {
             "        // No source-backed radial IMaxNullable projectile callbacks were identified.".to_owned()
         } else { nullable_projectile_rules },
+        paired_weapon_rules=if paired_weapon_rules.is_empty() {
+            "        // No source-backed paired offhand damage guards were identified.".to_owned()
+        } else { paired_weapon_rules },
         bound_target_rules=if bound_target_rules.is_empty() { "        // No expiring held-item entity bindings were identified.".to_owned() } else { bound_target_rules },
         aura_rules=if aura_rules.is_empty() { "        // No generic armor-set aura hooks were recovered.".to_owned() } else { aura_rules },
     )
