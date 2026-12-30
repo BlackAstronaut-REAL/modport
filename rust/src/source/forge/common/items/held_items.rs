@@ -13,8 +13,12 @@ use crate::bytecode::{decode_instructions, ClassFile, ConstantValue, Instruction
 pub struct LegacyItemModeUpdatePlan {
     pub registry_name: String,
     pub tag: String,
-    /// True for a two-state integer mode (0 <-> 1); false for a boolean toggle.
+    /// True for an integer mode; false for a boolean toggle.
     pub integer_mode: bool,
+    /// Optional second NBT integer containing the number of available states.
+    pub cycle_limit_tag: Option<String>,
+    /// Recovered constructor registration value used to initialize the per-stack limit.
+    pub cycle_limit: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -488,15 +492,133 @@ fn source_mode_update_helper_bodies(source: &str, root_body: &str) -> Vec<String
     bodies
 }
 
-fn source_item_mode_update_plan(
-    registry_name: &str,
-    source: &str,
-) -> Option<LegacyItemModeUpdatePlan> {
-    if !source.contains("IModeSelect") {
-        return None;
+/// Recover a constructor parameter index from a field copied into an instance field.
+fn source_constructor_field_parameter_index(
+    source: &str, class_name: &str, field_name: &str,
+) -> Option<usize> {
+    let source = crate::source::java::strip_java_comments(source);
+    let constructor = Regex::new(&format!(r"(?is)\b{}\s*\(", regex::escape(class_name))).ok()?;
+    let matches = constructor.find_iter(&source).collect::<Vec<_>>();
+    if matches.len() != 1 { return None; }
+    let found = matches[0];
+    let open = found.end().checked_sub(1)?;
+    let (parameters, parameter_end) =
+        crate::source::java::extract_balanced(&source, open, '(', ')').ok()?;
+    let parameter_name = Regex::new(r"(?is)([A-Za-z_$][A-Za-z0-9_$]*)\s*$").ok()?;
+    let names = if parameters.trim().is_empty() { Vec::new() } else {
+        crate::source::java::split_top_level(&parameters, ',').into_iter()
+            .map(|parameter| parameter_name.captures(&parameter)
+                .and_then(|capture| capture.get(1))
+                .map(|capture| capture.as_str().to_owned()))
+            .collect::<Option<Vec<_>>>()?
+    };
+    let tail = source.get(parameter_end)?;
+    let body_offset = tail.find('{')?;
+    let body_open = parameter_end + body_offset;
+    let (body, _) = crate::source::java::extract_balanced(&source, body_open, '{', '}').ok()?;
+    let assignment = Regex::new(&format!(
+        r"(?is)\bthis\s*\.\s*{}\s*=\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*;",
+        regex::escape(field_name)
+    )).ok()?;
+    let parameter = assignment.captures(&body)?.get(1)?.as_str();
+    names.iter().position(|name| name == parameter)
+}
+
+/// Resolve the constructor argument from the source registration naming this item.
+fn source_registered_integer_constructor_argument(
+    roots: &[PathBuf], class_name: &str, registry_name: &str, argument_index: usize,
+) -> Option<u32> {
+    let constructor = Regex::new(&format!(r"(?is)\bnew\s+{}\s*\(", regex::escape(class_name))).ok()?;
+    let integer = Regex::new(r"(?is)^\s*([+-]?\d+)\s*$").ok()?;
+    let mut selected = None::<u32>;
+    let mut found = false;
+    for root in roots {
+        for entry in WalkDir::new(root).follow_links(false).into_iter().filter_map(|entry| entry.ok()) {
+            if !entry.file_type().is_file()
+                || !entry.path().extension().is_some_and(|ext| ext.eq_ignore_ascii_case("java")) {
+                continue;
+            }
+            let Ok(source) = fs::read_to_string(entry.path()) else { continue; };
+            let source = crate::source::java::strip_java_comments(&source);
+            for call in constructor.find_iter(&source) {
+                let Some(open) = call.end().checked_sub(1) else { continue; };
+                let Ok((arguments, _)) = crate::source::java::extract_balanced(&source, open, '(', ')') else {
+                    continue;
+                };
+                let arguments = crate::source::java::split_top_level(&arguments, ',');
+                let item_id = arguments.first().map(|arg| {
+                    arg.trim().trim_matches('"').rsplit(':').next().unwrap_or("").to_owned()
+                });
+                if item_id.as_deref() != Some(registry_name) { continue; }
+                let value = arguments.get(argument_index)
+                    .and_then(|arg| integer.captures(arg))
+                    .and_then(|capture| capture.get(1))
+                    .and_then(|capture| capture.as_str().parse::<u32>().ok())?;
+                if selected.is_some_and(|previous| previous != value) { return None; }
+                selected = Some(value);
+                found = true;
+            }
+        }
     }
+    found.then_some(selected?).filter(|value| (1..=256).contains(value))
+}
+
+fn source_mode_cycle_limit(
+    roots: &[PathBuf], class_name: &str, source: &str, registry_name: &str, limit_tag: &str,
+) -> Option<u32> {
+    let setter = Regex::new(&format!(
+        r#"(?is)(?:func_74768_a|putInt|setInteger)\s*\(\s*"{}"\s*,\s*this\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\)"#,
+        regex::escape(limit_tag)
+    )).ok()?;
+    let field = setter.captures(source)?.get(1)?.as_str();
+    let index = source_constructor_field_parameter_index(source, class_name, field)?;
+    source_registered_integer_constructor_argument(roots, class_name, registry_name, index)
+}
+
+fn source_item_mode_update_plan(
+    registry_name: &str, source: &str,
+) -> Option<LegacyItemModeUpdatePlan> {
+    if !source.contains("IModeSelect") { return None; }
     let root_body = declared_method_body(source, "modeUpdate")?;
     let bodies = source_mode_update_helper_bodies(source, &root_body);
+    let joined_bodies = bodies.join("\n");
+
+    // N-state cycle: local = getInt(stateTag) + 1; if
+    // local >= getInt(limitTag), local = 0; setInt(stateTag, local).
+    let increment = Regex::new(
+        r#"(?is)\b(?:int|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)*(?:func_74762_e|getInteger|getInt)\s*\(\s*"([^"]+)"\s*\)\s*\+\s*1\s*;"#
+    ).ok()?;
+    let mut cycles = Vec::<(String, String)>::new();
+    for capture in increment.captures_iter(&joined_bodies) {
+        let variable = capture.get(1)?.as_str();
+        let state_tag = capture.get(2)?.as_str();
+        let wrap = Regex::new(&format!(
+            r#"(?is)\bif\s*\(\s*{}\s*>=\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)*(?:func_74762_e|getInteger|getInt)\s*\(\s*"([^"]+)"\s*\)\s*\)\s*(?:\{{\s*)?{}\s*=\s*0\s*;"#,
+            regex::escape(variable), regex::escape(variable)
+        )).ok()?;
+        let setter = Regex::new(&format!(
+            r#"(?is)(?:func_74768_a|putInt|setInteger)\s*\(\s*"{}"\s*,\s*{}\s*\)"#,
+            regex::escape(state_tag), regex::escape(variable)
+        )).ok()?;
+        if let Some(limit) = wrap.captures(&joined_bodies)
+            .filter(|_| setter.is_match(&joined_bodies))
+            .and_then(|capture| capture.get(1))
+            .map(|capture| capture.as_str().to_owned()) {
+            cycles.push((state_tag.to_owned(), limit));
+        }
+    }
+    cycles.sort();
+    cycles.dedup();
+    if cycles.len() == 1 {
+        let (state_tag, limit_tag) = &cycles[0];
+        return Some(LegacyItemModeUpdatePlan {
+            registry_name: registry_name.rsplit(':').next().unwrap_or(registry_name).to_owned(),
+            tag: state_tag.clone(),
+            integer_mode: true,
+            cycle_limit_tag: Some(limit_tag.clone()),
+            cycle_limit: None,
+        });
+    }
 
     let boolean_getter = Regex::new(
         r#"(?is)(?:func_74767_n|getBoolean)\s*\(\s*"([^"]+)"\s*\)"#
@@ -506,8 +628,7 @@ fn source_item_mode_update_plan(
     ).ok()?;
     let negated_call = Regex::new(
         r"(?is)!\s*(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*\s*\("
-    ).ok()?.is_match(&bodies.join("\n"));
-
+    ).ok()?.is_match(&joined_bodies);
     let mut boolean_reads = BTreeSet::<String>::new();
     let mut boolean_writes = BTreeSet::<String>::new();
     for body in &bodies {
@@ -518,9 +639,7 @@ fn source_item_mode_update_plan(
     }
     let boolean_candidates = if negated_call {
         boolean_reads.intersection(&boolean_writes).cloned().collect::<Vec<_>>()
-    } else {
-        Vec::new()
-    };
+    } else { Vec::new() };
 
     let integer_getter = Regex::new(
         r#"(?is)(?:func_74762_e|getInteger|getInt)\s*\(\s*"([^"]+)"\s*\)"#
@@ -534,34 +653,26 @@ fn source_item_mode_update_plan(
         integer_reads.extend(integer_getter.captures_iter(body)
             .filter_map(|capture| capture.get(1).map(|value| value.as_str().to_owned())));
         for capture in integer_setter.captures_iter(body) {
-            let Some(tag) = capture.get(1).map(|value| value.as_str().to_owned()) else {
-                continue;
-            };
-            let Some(value) = capture.get(2).and_then(|value| value.as_str().parse::<i32>().ok()) else {
-                continue;
-            };
+            let Some(tag) = capture.get(1).map(|value| value.as_str().to_owned()) else { continue; };
+            let Some(value) = capture.get(2).and_then(|value| value.as_str().parse::<i32>().ok()) else { continue; };
             integer_writes.entry(tag).or_default().insert(value);
         }
     }
     let integer_candidates = integer_writes.into_iter().filter_map(|(tag, values)| {
         (integer_reads.contains(&tag) && values == BTreeSet::from([0, 1])).then_some(tag)
     }).collect::<Vec<_>>();
-
     match (boolean_candidates.as_slice(), integer_candidates.as_slice()) {
         ([tag], []) => Some(LegacyItemModeUpdatePlan {
             registry_name: registry_name.rsplit(':').next().unwrap_or(registry_name).to_owned(),
-            tag: tag.clone(),
-            integer_mode: false,
+            tag: tag.clone(), integer_mode: false, cycle_limit_tag: None, cycle_limit: None,
         }),
         ([], [tag]) => Some(LegacyItemModeUpdatePlan {
             registry_name: registry_name.rsplit(':').next().unwrap_or(registry_name).to_owned(),
-            tag: tag.clone(),
-            integer_mode: true,
+            tag: tag.clone(), integer_mode: true, cycle_limit_tag: None, cycle_limit: None,
         }),
         _ => None,
     }
 }
-
 fn source_constant_bool_return(source: &str) -> Option<bool> {
     let returns = Regex::new(r"(?is)\breturn\s+([^;]+)\s*;").ok()?;
     let mut selected = None::<bool>;
@@ -4201,9 +4312,18 @@ pub fn scan_legacy_held_items_with_blocks(
     let mut found = BTreeMap::<String, LegacyHeldItemPlan>::new();
 
     for item in equipment.iter().filter(|source| source.element_type == "item") {
-        if let Some(plan) = source_held_plan_with_blocks(
+        if let Some(mut plan) = source_held_plan_with_blocks(
             &item.registry_name, &item.class_name, &item.source_text, effect_fields, blocks
         ) {
+            if let Some(mode) = plan.mode_update.as_mut() {
+                if mode.cycle_limit.is_none() {
+                    mode.cycle_limit = mode.cycle_limit_tag.as_deref().and_then(|limit_tag| {
+                        source_mode_cycle_limit(
+                            roots, &item.class_name, &item.source_text, &item.registry_name, limit_tag
+                        )
+                    });
+                }
+            }
             found.entry(item.registry_name.clone()).or_insert(plan);
             continue;
         }
@@ -9488,5 +9608,62 @@ mod tests {
         assert!(generated.contains("stack.shrink(2)"));
     }
 
+
+    #[test]
+    fn recovers_n_state_mode_cycles_and_resolves_each_registered_elementium_bow_limit() {
+        let temp = tempdir().unwrap();
+        let source_root = temp.path();
+        let item_source = r#"
+            public class ItemElementiumBow extends ItemCooldown implements IModeSelect {
+                private int elements_stored;
+                public ItemElementiumBow(String regName, int numElements) {
+                    this.elements_stored = numElements;
+                }
+                public void modeUpdate(ItemStack stack, EntityPlayer player) {
+                    if (!stack.hasTagCompound()) {
+                        stack.setTagCompound(new NBTTagCompound());
+                        stack.getTagCompound().setInteger("elements_data", 0);
+                        stack.getTagCompound().setInteger("elements_stored", this.elements_stored);
+                    }
+                    if (!stack.getTagCompound().hasKey("elements_stored")) {
+                        stack.getTagCompound().setInteger("elements_stored", this.elements_stored);
+                    }
+                    int new_element = stack.getTagCompound().getInteger("elements_data") + 1;
+                    if (new_element >= stack.getTagCompound().getInteger("elements_stored")) {
+                        new_element = 0;
+                    }
+                    stack.getTagCompound().setInteger("elements_data", new_element);
+                }
+            }
+        "#;
+        fs::write(source_root.join("ItemElementiumBow.java"), item_source).unwrap();
+        fs::write(source_root.join("ItemInit.java"), r#"
+            class ItemInit {
+                Item elementiumBowMK1 = new ItemElementiumBow("elementium_bow_mk1", 4);
+                Item elementiumBowMK2 = new ItemElementiumBow("elementium_bow_mk2", 5);
+                Item elementiumBowMK3 = new ItemElementiumBow("elementium_bow_mk3", 7);
+            }
+        "#).unwrap();
+
+        let plan = source_item_mode_update_plan("elementium_bow_mk3", item_source)
+            .expect("N-state IModeSelect plan");
+        assert_eq!(plan.tag, "elements_data");
+        assert!(plan.integer_mode);
+        assert_eq!(plan.cycle_limit_tag.as_deref(), Some("elements_stored"));
+        for (id, expected) in [
+            ("elementium_bow_mk1", 4),
+            ("elementium_bow_mk2", 5),
+            ("elementium_bow_mk3", 7),
+        ] {
+            assert_eq!(
+                source_mode_cycle_limit(
+                    &[source_root.to_path_buf()], "ItemElementiumBow", item_source, id,
+                    plan.cycle_limit_tag.as_deref().unwrap()
+                ),
+                Some(expected),
+                "{id} must retain its own constructor-defined element count"
+            );
+        }
+    }
 
 }
