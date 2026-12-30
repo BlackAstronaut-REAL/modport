@@ -971,7 +971,7 @@ fn compiled_slot_inventory_owner(
                 || name == "field_71071_by"
                 || name.to_ascii_lowercase().contains("playerinventory")
             {
-                "player_inventory".to_owned()
+                "inventoryplayer".to_owned()
             } else {
                 format!("field:{owner}#{name}")
             }
@@ -982,11 +982,9 @@ fn compiled_slot_inventory_owner(
             } else {
                 instruction.opcode - 0x2a
             };
-            // In the 1.12 menu constructors, InventoryPlayer is normally the
-            // first reference parameter (local 1). Exclude its 36 slots; those
-            // are appended by the generated menu separately.
+            // InventoryPlayer is normally the first reference parameter.
             if local == 1 && constructor_descriptor.contains("InventoryPlayer") {
-                "player_inventory".to_owned()
+                "inventoryplayer".to_owned()
             } else {
                 format!("local:{local}")
             }
@@ -1014,7 +1012,25 @@ fn compiled_container_slots(class: &ClassFile) -> Vec<NativeGuiSlot> {
         let Some((owner, name, _)) = class.member_reference(index) else { continue };
         let owner_simple = bc_simple(&owner);
         if name != "<init>"
-            || !(owner_simple.starts_with("Slot") || owner_simple.contains("Slot") || owner_simple.contains('
+            || !(owner_simple.starts_with("Slot") || owner_simple.contains("Slot"))
+        {
+            continue;
+        }
+
+        // For new Slot(inventory, index, x, y), the inventory load precedes
+        // the three trailing integer constants. The same holds for custom
+        // result/fuel subclasses with a leading player parameter.
+        let (Some(slot), Some(x), Some(y)) = (
+            bc_int(class, &instructions[n - 3]),
+            bc_int(class, &instructions[n - 2]),
+            bc_int(class, &instructions[n - 1]),
+        ) else { continue };
+        if slot < 0 { continue; }
+        let inventory = compiled_slot_inventory_owner(class, &instructions[n - 4], &method.descriptor);
+        raw_slots.push((inventory, slot as usize, x, y));
+    }
+    flatten_inventory_slots(raw_slots)
+}
 
 fn compiled_screen_info(class: &ClassFile) -> (Option<String>, Option<u32>, Option<u32>) {
     let mut texture = None;
