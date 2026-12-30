@@ -1459,7 +1459,7 @@ mod tests {
     }
 
     #[test]
-    fn recovers_deviant_normal_and_supermutant_loot_table_fields() {
+    fn recovers_deviant_stage_and_ordinary_entity_loot_table_fields() {
         let classes = BTreeMap::from([
             ("LootTableRegistry".to_owned(), JavaClassSource {
                 path: "LootTableRegistry.java".to_owned(),
@@ -1469,6 +1469,8 @@ mod tests {
                             LootTableList.register(new ResourceLocation("lostinfinity", "deviantbear"));
                         static ResourceLocation ENTITIES_SUPERMUTANT_BEAR =
                             LootTableList.register(new ResourceLocation("lostinfinity", "supermutantbear"));
+                        static ResourceLocation ENTITIES_STARFIEND =
+                            LootTableList.register(new ResourceLocation("lostinfinity", "starfiend"));
                     }
                 "#.to_owned(),
             }),
@@ -1485,15 +1487,35 @@ mod tests {
                     }
                 "#.to_owned(),
             }),
+            ("EntityStarfiend".to_owned(), JavaClassSource {
+                path: "EntityStarfiend.java".to_owned(),
+                source: r#"
+                    class EntityStarfiend extends EntityMob {
+                        protected ResourceLocation func_184647_J() {
+                            return LootTableRegistry.ENTITIES_STARFIEND;
+                        }
+                    }
+                "#.to_owned(),
+            }),
         ]);
-        let rules = discover_deviant_loot_tables(
-            &["xol.lostinfinity.mob.entity.deviant.EntityDeviantBear".to_owned()],
-            &classes,
+        let entities = vec![
+            entity("EntityDeviantBear", "lostinfinity:deviant_bear", "EntityDeviantMob"),
+            entity("EntityStarfiend", "lostinfinity:starfiend", "EntityMob"),
+        ];
+        let parents = BTreeMap::from([
+            ("EntityDeviantBear".to_owned(), "EntityDeviantMob".to_owned()),
+            ("EntityStarfiend".to_owned(), "EntityMob".to_owned()),
+        ]);
+        let rules = discover_entity_loot_tables(
+            &entities, &classes, &parents, &["EntityDeviantBear".to_owned()],
         );
-        assert_eq!(rules.len(), 1);
-        assert_eq!(rules[0].entity_class, "xol.lostinfinity.mob.entity.deviant.EntityDeviantBear");
-        assert_eq!(rules[0].deviant_table, "lostinfinity:deviantbear");
-        assert_eq!(rules[0].supermutant_table, "lostinfinity:supermutantbear");
+        assert_eq!(rules.len(), 2);
+        let bear = rules.iter().find(|rule| rule.entity_class == "EntityDeviantBear").unwrap();
+        assert_eq!(bear.default_table, "lostinfinity:deviantbear");
+        assert_eq!(bear.max_mutation_table.as_deref(), Some("lostinfinity:supermutantbear"));
+        let starfiend = rules.iter().find(|rule| rule.entity_class == "EntityStarfiend").unwrap();
+        assert_eq!(starfiend.default_table, "lostinfinity:starfiend");
+        assert!(starfiend.max_mutation_table.is_none());
     }
 
     #[test]
