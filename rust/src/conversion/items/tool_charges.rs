@@ -147,9 +147,10 @@ pub fn discover_native_tool_charge_systems(
 
     materials.sort_by(|left, right| left.material.cmp(&right.material));
     materials.dedup_by(|left, right| left.material == right.material);
-    if materials.is_empty() || !materials.iter().any(|material| {
-        material.ore_registry_name.is_some() && material.ore_chunk_registry_name.is_some()
-    }) {
+    // Crystal charging is independent of the optional ore-drop/replenishment
+    // integration. A renamed or absent ore/chunk must not disable per-material
+    // charge storage at the charging table.
+    if materials.is_empty() {
         return Vec::new();
     }
 
@@ -231,6 +232,34 @@ mod tests {
         let xerovium = plan.materials.iter().find(|material| material.material == "xerovium").unwrap();
         assert!(xerovium.ore_registry_name.is_none());
         assert!(xerovium.ore_chunk_registry_name.is_none());
+    }
+
+    #[test]
+    fn charge_storage_is_discovered_even_when_no_matching_ore_chunk_is_registered() {
+        let items = vec![
+            NativeToolChargeItemInput {
+                registry_name: "lostinfinity:forgefirepickaxe".into(),
+                class_name: "ItemForgefirePickaxe".into(),
+            },
+            NativeToolChargeItemInput {
+                registry_name: "lostinfinity:reactive_crystal_emberium".into(),
+                class_name: "ItemReactiveCrystal".into(),
+            },
+        ];
+        let blocks = vec![NativeToolChargeBlockInput {
+            registry_name: "lostinfinity:pickchargingtable".into(),
+            class_name: "BlockPickaxeChargingTable".into(),
+            source_text: "new ItemStack(ItemInit.forgeFirePickaxe);".into(),
+        }];
+        let plans = discover_native_tool_charge_systems(&items, &blocks);
+        assert_eq!(plans.len(), 1);
+        assert_eq!(plans[0].tool_registry_name, "forgefirepickaxe");
+        assert_eq!(plans[0].materials.len(), 1);
+        assert_eq!(plans[0].materials[0].material, "emberium");
+        assert!(plans[0].materials[0].ore_registry_name.is_none());
+        assert!(plans[0].materials[0].ore_chunk_registry_name.is_none());
+        assert!(plans[0].replenishment_ore_registry_names.is_empty());
+        assert!(plans[0].depleted_ore_registry_name.is_none());
     }
 
     #[test]
