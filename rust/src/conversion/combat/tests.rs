@@ -1780,7 +1780,7 @@ mod tests {
         assert!(java.contains("Entity minion = entityType.create(player.level());"));
         assert!(java.contains(r#"new SummonRule(ResourceLocation.fromNamespaceAndPath("ported", "lost_blades_of_infinity"), ResourceLocation.fromNamespaceAndPath("ported", "lost_blade"),"#));
         assert!(!java.contains("ModEntities."));
-        assert!(java.contains(", true, false, 6, true, true, true, true)"));
+        assert!(java.contains(", true, false, false, 6, true, true, true, true)"));
         assert!(java.contains("minionData.putInt(POSE_TAG, spawnIndex)"));
         assert!(java.contains("tickCommandMinion(player, minion, rule)"));
         assert!(java.contains("projectile.getOwner()"));
