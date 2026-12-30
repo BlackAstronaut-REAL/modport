@@ -79,6 +79,13 @@ pub struct LegacyMutationAttackBehavior {
     pub deals_true_damage: bool,
 }
 
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct LegacyDeviantLootTables {
+    pub entity_class: String,
+    pub deviant_table: String,
+    pub supermutant_table: String,
+}
+
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct LegacySupermutationAiBehavior {
     pub entity_class: String,
@@ -219,6 +226,8 @@ pub struct LegacyMobInteractionReport {
     pub prime_entity_classes: Vec<String>,
     pub supermutation_ai: Vec<LegacySupermutationAiBehavior>,
     pub mutation_attacks: Vec<LegacyMutationAttackBehavior>,
+    #[serde(default)]
+    pub deviant_loot_tables: Vec<LegacyDeviantLootTables>,
     pub warnings: Vec<String>,
 }
 
@@ -236,6 +245,7 @@ impl LegacyMobInteractionReport {
             && self.max_attack_entity_hooks.is_empty()
             && self.supermutation_ai.is_empty()
             && self.mutation_attacks.is_empty()
+            && self.deviant_loot_tables.is_empty()
     }
 
     pub fn needs_mob_event_handlers(&self) -> bool {
@@ -421,6 +431,48 @@ struct LegacyRangedProjectileFactory {
 
 fn simple_class_name(name: &str) -> &str {
     name.rsplit(['/', '.', '$']).next().unwrap_or(name)
+}
+
+fn discover_deviant_loot_tables(
+    deviant_classes: &[String],
+    classes: &BTreeMap<String, JavaClassSource>,
+) -> Vec<LegacyDeviantLootTables> {
+    let mut registry_fields = BTreeMap::<String, String>::new();
+    if let Some(registry) = classes.get("LootTableRegistry") {
+        let field = Regex::new(
+            r#"(?is)\\bResourceLocation\\s+([A-Za-z_$][A-Za-z0-9_$]*)\\s*=\\s*[^;]*?new\\s+ResourceLocation\\s*\\(\\s*"([^"]+)"\\s*,\\s*"([^"]+)"\\s*\\)"#
+        ).unwrap();
+        for capture in field.captures_iter(&registry.source) {
+            let (Some(name), Some(namespace), Some(path)) =
+                (capture.get(1), capture.get(2), capture.get(3)) else { continue };
+            registry_fields.insert(
+                name.as_str().to_owned(),
+                format!("{}:{}", namespace.as_str(), path.as_str()),
+            );
+        }
+    }
+    let returned_field = Regex::new(
+        r#"(?is)\\breturn\\s+(?:[A-Za-z_$][A-Za-z0-9_$]*\\s*\\.\\s*)*([A-Za-z_$][A-Za-z0-9_$]*)\\s*;"#
+    ).unwrap();
+    let mut output = Vec::new();
+    for class_name in deviant_classes {
+        let Some(class) = classes.get(simple_class_name(class_name)) else { continue; };
+        let resolve = |method_name: &str| -> Option<String> {
+            let body = first_method_body(&class.source, &[method_name])?;
+            let field = returned_field.captures(&body)?.get(1)?.as_str();
+            registry_fields.get(field).cloned()
+        };
+        let (Some(deviant_table), Some(supermutant_table)) =
+            (resolve("deviantDrop"), resolve("superMutatedDrop")) else { continue; };
+        output.push(LegacyDeviantLootTables {
+            entity_class: class_name.clone(),
+            deviant_table,
+            supermutant_table,
+        });
+    }
+    output.sort_by(|a, b| a.entity_class.cmp(&b.entity_class));
+    output.dedup_by(|a, b| a.entity_class == b.entity_class);
+    output
 }
 
 /// Recover deviator rods, multi-mob analyzers, and input/output trades on
@@ -900,6 +952,7 @@ pub fn scan_legacy_mob_interactions_with_compiled(
     }
     report.deviant_entity_classes.sort();
     report.prime_entity_classes.sort();
+    report.deviant_loot_tables = discover_deviant_loot_tables(&report.deviant_entity_classes, &classes);
     report.projectile_block_drops.sort_by(|left, right| {
         (
             &left.projectile_registry_name,
