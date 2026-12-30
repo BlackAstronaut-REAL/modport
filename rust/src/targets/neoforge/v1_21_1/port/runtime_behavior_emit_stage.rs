@@ -173,15 +173,25 @@ if lost_infinity_adapter_active {
 }
 
 
-if !legacy_potion_effects.is_empty() {
+if !legacy_potion_effects.is_empty() || lost_infinity_adapter_active {
+    // LegacyArmorSets always references the five shared status effects below.
+    // Emit their registry even when source recovery found no legacy Potion class,
+    // so the generated combat adapter never imports a missing ModEffects class.
+    let effects_to_register = if lost_infinity_adapter_active {
+        crate::targets::neoforge::v1_21_1::runtime::legacy_armor_sets::with_required_runtime_effects(
+            legacy_potion_effects
+        )
+    } else {
+        legacy_potion_effects.to_vec()
+    };
     let (java_files, resource_files) = crate::targets::neoforge::v1_21_1::runtime::potion_effects::write_legacy_potion_effects(
-        output_root, &resources_root, &target_package, &target_mod_id, &legacy_potion_effects
+        output_root, &resources_root, &target_package, &target_mod_id, &effects_to_register
     )?;
     generated_java_files.extend(java_files);
     generated_resource_files.extend(resource_files);
     warnings.push(format!(
-        "Registered {} custom legacy potion effect(s) with recovered color, category, and icon metadata.",
-        legacy_potion_effects.len()
+        "Registered {} custom legacy potion effect(s), including required armor-runtime effects, with recovered or fallback icons.",
+        effects_to_register.len()
     ));
 }
 

@@ -71,15 +71,23 @@ pub fn generate_legacy_potion_effect_registry_java(
     mod_id: &str,
     effects: &[NativeLegacyPotionEffect],
 ) -> String {
+    // Multiple source fields may alias the same registry entry. Register each
+    // ID once, then expose the additional Java fields as Holder aliases.
+    let mut registered = BTreeMap::<String, String>::new();
     let registrations = effects.iter().map(|effect| {
-        format!(
-            "    public static final Holder<MobEffect> {} =\n        EFFECTS.register(\"{}\", () -> new LegacyMobEffect({}, {}));",
-            legacy_effect_java_field_name(&effect.field_name, &effect.registry_name),
-            effect.registry_name,
-            effect.negative_lost_effect,
-            effect.liquid_color
-        )
-    }).collect::<Vec<_>>().join("\n");
+        let field = legacy_effect_java_field_name(&effect.field_name, &effect.registry_name);
+        if let Some(existing_field) = registered.get(&effect.registry_name) {
+            format!("    public static final Holder<MobEffect> {field} = {existing_field};")
+        } else {
+            registered.insert(effect.registry_name.clone(), field.clone());
+            format!(
+                "    public static final Holder<MobEffect> {field} =\\n        EFFECTS.register(\\\"{}\\\", () -> new LegacyMobEffect({}, {}));",
+                effect.registry_name,
+                effect.negative_lost_effect,
+                effect.liquid_color
+            )
+        }
+    }).collect::<Vec<_>>().join("\\n");
     format!(r#"package {package}.registry;
 
 import {package}.effect.LegacyMobEffect;
@@ -366,6 +374,31 @@ mod tests {
         writer.write_image_data(&pixels).unwrap();
     }
 
+
+    #[test]
+    fn registry_generation_aliases_duplicate_ids_instead_of_registering_them_twice() {
+        let effects = vec![
+            NativeLegacyPotionEffect {
+                field_name: "SOURCE_NULLIFIED".to_owned(),
+                registry_name: "nullified".to_owned(),
+                negative_lost_effect: true,
+                liquid_color: 0x76528a,
+                icon_x: 0,
+                icon_y: 0,
+            },
+            NativeLegacyPotionEffect {
+                field_name: "NULLIFIED".to_owned(),
+                registry_name: "nullified".to_owned(),
+                negative_lost_effect: true,
+                liquid_color: 0x76528a,
+                icon_x: 0,
+                icon_y: 0,
+            },
+        ];
+        let java = generate_legacy_potion_effect_registry_java("com.example", "example", &effects);
+        assert_eq!(java.matches("EFFECTS.register(\\\"nullified\\\"").count(), 1);
+        assert!(java.contains("EFFECT_NULLIFIED = EFFECT_SOURCE_NULLIFIED;"));
+    }
 
     #[test]
     fn creates_effect_icons_when_the_legacy_atlas_is_missing_or_misplaced() {
