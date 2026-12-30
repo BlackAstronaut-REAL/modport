@@ -101,7 +101,6 @@ let armor_aura_inputs = native_armors.iter().map(|armor| {
 
     source_texts.sort();
     source_texts.dedup();
-    if std::env::var_os("MODPORT_AURA_DEBUG").is_some() { eprintln!("sample-eq {:?}", equipment.iter().filter(|e| e.class_name.contains("Vampyreon")).map(|e| e.class_name.clone()).collect::<Vec<_>>()); eprintln!("aura-input {:?} texts={} dmh={} equipment={}", armor.pieces.iter().map(|p| p.class_name.clone()).collect::<Vec<_>>(), source_texts.len(), source_texts.iter().filter(|t| t.contains("dealMaxHealth")).count(), equipment.len()); }
     crate::conversion::combat::plan::NativeArmorSetAuraInput {
         registry_names: armor.pieces.iter().map(|piece| piece.id.clone()).collect(),
         source_texts,

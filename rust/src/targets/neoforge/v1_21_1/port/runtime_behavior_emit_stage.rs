@@ -71,6 +71,13 @@ if let Some(combat) = native_combat.as_ref() {
     ));
 }
 
+if lost_infinity_adapter_active {
+    generated_java_files.extend(
+        crate::targets::neoforge::v1_21_1::runtime::legacy_armor_sets::write_legacy_armor_sets_java(
+            output_root, &target_package, &target_mod_id
+        )?
+    );
+}
 if !pickle_man_buff_items.is_empty() {
     generated_java_files.extend(
         crate::targets::neoforge::v1_21_1::runtime::pickle_man_buff::write_pickle_man_buff_java(

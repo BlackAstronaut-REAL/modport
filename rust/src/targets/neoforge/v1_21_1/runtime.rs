@@ -168,6 +168,7 @@ pub mod item_mode_key;
 
 /// NeoForge 1.21.1 runtime writer for pickle-man stack buff behavior.
 pub mod pickle_man_buff;
+pub mod legacy_armor_sets;
 pub use self::pickle_man_buff::{generate_pickle_man_buff_java, write_pickle_man_buff_java};
 
 

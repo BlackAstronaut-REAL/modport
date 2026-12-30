@@ -31,6 +31,7 @@ pub fn generate_combat_damage_java_with_player_life(
     let player_life_post_damage_hooks = if include_player_life_hooks {
         r#"            PlayerLifeEvents.onMaxHealthDamage(target, applied.getDamageDealt());
             PlayerLifeEvents.onSuccessfulMaxHealthAttack(attacker, blightcystStoredBonus);
+            LegacyArmorSets.onMaxHealthAttack(attacker, target);
 "#
     } else {
         ""
