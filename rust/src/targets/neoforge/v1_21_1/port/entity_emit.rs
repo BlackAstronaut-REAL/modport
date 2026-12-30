@@ -457,7 +457,9 @@ public final class {class_name} extends PathfinderMob {{
     public {class_name}(EntityType<? extends PathfinderMob> entityType, Level level) {{
         super(entityType, level);
         this.setNoAi(true);
-        // Keep vanilla gravity so dropped raw cubes fall and settle naturally.
+        // EntityInfinityStone inherits EntityImmaterial, which disables gravity.
+        // Restore vanilla falling; RawCubeItem.createEntity continues to copy drop momentum.
+        this.setNoGravity(false);
         this.setInvulnerable(true);
     }}
 
