@@ -390,7 +390,7 @@ mod tests {
         let java = generate_machine_recipe_runtime_java("com.example", &recipes);
         assert!(java.contains("\"hybrid\""));
         assert!(java.contains("\"unordered_catalyst\""));
-        assert!(java.contains("ingredientCount + 1 == outputIndex"));
+        assert!(java.contains("expected.length + 1 != inputCount"));
         assert!(java.contains("consumed[inputCount - 1] = 1"));
         assert!(java.contains("!key(catalyst).equals(recipe.catalyst())"));
         assert!(java.contains("private static boolean tickFuel"));
@@ -400,7 +400,7 @@ mod tests {
         let tick_end = tick_start + java[tick_start..]
             .find("private static boolean tickFuel").unwrap();
         let tick_body = &java[tick_start..tick_end];
-        assert!(tick_body.contains("return tickFuel(activeFuelRecipe == null ? fallbackFuelRecipe : activeFuelRecipe"));
+        assert!(tick_body.contains("return tickFuel(selected, inventory, machineState, selectedIndex + 1)"));
         assert!(tick_body.contains("return false;"));
         assert!(!tick_body.contains("for (Entry recipe : RECIPES)"),
             "ordinary GUI recipes must not auto-consume from the block-entity ticker");
@@ -498,7 +498,7 @@ mod tests {
         assert!(java.contains("if (state[3] != recipeIdentity)"));
         assert!(java.contains("state[2] = 0;"));
         assert!(java.contains("key(input).equals(expected)"));
-        assert!(java.contains("return tickFuel(activeFuelRecipe == null ? fallbackFuelRecipe : activeFuelRecipe"));
+        assert!(java.contains("return tickFuel(selected, inventory, machineState, selectedIndex + 1)"));
     }
 
     #[test]
