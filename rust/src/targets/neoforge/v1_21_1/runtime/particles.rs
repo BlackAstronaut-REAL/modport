@@ -293,8 +293,7 @@ public final class LegacyMiasmaParticle implements ParticleProvider<SimplePartic
                 this.xd *= 0.1D;
                 this.zd *= 0.1D;
             }}
-            this.oRoll = random.nextFloat();
-            this.roll = this.oRoll;
+            this.roll = random.nextFloat() * ((float)Math.PI * 2.0F);
             this.quadSize = random.nextFloat() * 0.5F;
             this.lifetime = (int)(5.0D / (random.nextFloat() * 0.8D + 0.2D)) + 2;
             this.gravity = 0.0F;
