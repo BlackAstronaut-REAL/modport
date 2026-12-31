@@ -200,7 +200,7 @@ public final class LegacyItemModeClient {{
             java_string(mod_id), item, java_string(&plan.tag), mode_lines,
             paired_item, unpaired, paired
         )
-    }).collect::<Vec<_>>().join(",\\n");
+    }).collect::<Vec<_>>().join(",\n");
     if !tooltip_entries.is_empty() {
         let tooltip = format!(r#"package {package}.client;
 
