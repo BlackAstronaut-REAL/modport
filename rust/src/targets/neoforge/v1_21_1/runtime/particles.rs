@@ -20,6 +20,13 @@ pub fn generate_legacy_particle_registry_java_with_laser_fizzle(
     } else {
         ""
     };
+    let miasma = if mod_id == "lostinfinity" {
+        r#"    public static final DeferredHolder<ParticleType<?>, SimpleParticleType> MIASMA =
+        PARTICLES.register("miasma", () -> new SimpleParticleType(true));
+"#
+    } else {
+        ""
+    };
     format!(r#"package {package}.combat;
 
 import net.minecraft.core.particles.ParticleType;
@@ -39,14 +46,14 @@ public final class LegacyParticleRegistry {{
         PARTICLES.register("blood_drop", () -> new SimpleParticleType(true));
     public static final DeferredHolder<ParticleType<?>, SimpleParticleType> QUANTUM_MARK =
         PARTICLES.register("quantum_mark", () -> new SimpleParticleType(true));
-{gravity_ring}{laser_fizzle}
+{gravity_ring}{laser_fizzle}{miasma}
     private LegacyParticleRegistry() {{}}
 
     public static void register(IEventBus modEventBus) {{
         PARTICLES.register(modEventBus);
     }}
 }}
-"#, gravity_ring = gravity_ring, laser_fizzle = laser_fizzle)
+"#, gravity_ring = gravity_ring, laser_fizzle = laser_fizzle, miasma = miasma)
 }
 
 pub fn generate_legacy_claw_marks_particle_java(package: &str) -> String {
@@ -230,6 +237,109 @@ pub fn generate_legacy_quantum_mark_particle_java(package: &str) -> String {
         .replace("LegacyClawMarksParticle", "LegacyQuantumMarkParticle")
         .replace("CLAW_MARKS", "QUANTUM_MARK")
         .replace("ClawMarks", "QuantumMark")
+}
+
+
+pub fn generate_legacy_miasma_particle_java(package: &str) -> String {
+    format!(r#"package {package}.combat;
+
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.particle.Particle;
+import net.minecraft.client.particle.ParticleProvider;
+import net.minecraft.client.particle.ParticleRenderType;
+import net.minecraft.client.particle.SpriteSet;
+import net.minecraft.client.particle.TextureSheetParticle;
+import net.minecraft.core.particles.SimpleParticleType;
+import net.minecraft.util.RandomSource;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.RegisterParticleProvidersEvent;
+import net.neoforged.bus.api.SubscribeEvent;
+import {package}.NeoForgeMod;
+
+/** Client recreation of the Lost Infinity MIASMA sprite: drifting, expanding and fading. */
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID,
+    bus = EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
+public final class LegacyMiasmaParticle implements ParticleProvider<SimpleParticleType> {{
+    private final SpriteSet sprites;
+
+    public LegacyMiasmaParticle(SpriteSet sprites) {{
+        this.sprites = sprites;
+    }}
+
+    @SubscribeEvent
+    public static void registerProviders(RegisterParticleProvidersEvent event) {{
+        event.registerSpriteSet(LegacyParticleRegistry.MIASMA.get(), LegacyMiasmaParticle::new);
+    }}
+
+    @Override
+    public Particle createParticle(SimpleParticleType type, ClientLevel level,
+        double x, double y, double z, double xSpeed, double ySpeed, double zSpeed) {{
+        return new Miasma(level, x, y, z, xSpeed, ySpeed, zSpeed, this.sprites);
+    }}
+
+    private static final class Miasma extends TextureSheetParticle {{
+        private final SpriteSet sprites;
+
+        private Miasma(ClientLevel level, double x, double y, double z,
+            double xSpeed, double ySpeed, double zSpeed, SpriteSet sprites) {{
+            super(level, x, y, z);
+            this.sprites = sprites;
+            RandomSource random = RandomSource.create();
+            this.xd = 0.5D - random.nextDouble();
+            this.yd = ySpeed + random.nextDouble() * 0.3D - 0.15D;
+            this.zd = 0.5D - random.nextDouble();
+            if (xSpeed == 0.0D && zSpeed == 0.0D) {{
+                this.xd *= 0.1D;
+                this.zd *= 0.1D;
+            }}
+            this.oRoll = random.nextFloat();
+            this.roll = this.oRoll;
+            this.quadSize = random.nextFloat() * 0.5F;
+            this.lifetime = (int)(5.0D / (random.nextFloat() * 0.8D + 0.2D)) + 2;
+            this.gravity = 0.0F;
+            this.hasPhysics = true;
+            this.setSpriteFromAge(sprites);
+        }}
+
+        @Override
+        public void tick() {{
+            this.xo = this.x;
+            this.yo = this.y;
+            this.zo = this.z;
+            if (this.quadSize < 25.0F) {{
+                this.quadSize = Math.min(25.0F, this.quadSize + 0.1F);
+            }}
+            if (this.age++ >= this.lifetime) {{
+                this.alpha -= 0.05F;
+                if (this.alpha <= 0.0F) {{
+                    this.remove();
+                    return;
+                }}
+            }}
+            this.yd += 0.002D;
+            this.move(this.xd, this.yd, this.zd);
+            if (this.y == this.yo) {{
+                this.xd *= 1.1D;
+                this.zd *= 1.1D;
+            }}
+            this.xd *= 0.96D;
+            this.yd *= 0.96D;
+            this.zd *= 0.96D;
+            if (this.onGround) {{
+                this.xd *= 0.7D;
+                this.zd *= 0.7D;
+            }}
+            this.setSpriteFromAge(this.sprites);
+        }}
+
+        @Override
+        public ParticleRenderType getRenderType() {{
+            return ParticleRenderType.PARTICLE_SHEET_TRANSLUCENT;
+        }}
+    }}
+}}
+"#)
 }
 
 pub fn generate_legacy_laser_fizzle_particle_java(package: &str) -> String {
@@ -497,6 +607,23 @@ public final class LegacyGravityRingParticle implements ParticleProvider<SimpleP
 #[cfg(test)]
 mod gravity_ring_particle_tests {
     use super::*;
+
+    #[test]
+    fn registers_and_generates_lost_infinity_miasma_particle() {
+        let registry = generate_legacy_particle_registry_java("xol.lostinfinity", "lostinfinity");
+        assert!(registry.contains("MIASMA"));
+        assert!(registry.contains("PARTICLES.register(\"miasma\""));
+
+        let other = generate_legacy_particle_registry_java("com.example", "example");
+        assert!(!other.contains("MIASMA"));
+
+        let provider = generate_legacy_miasma_particle_java("xol.lostinfinity");
+        assert!(provider.contains("LegacyParticleRegistry.MIASMA.get()"));
+        assert!(provider.contains("this.quadSize + 0.1F"));
+        assert!(provider.contains("this.alpha -= 0.05F"));
+        assert!(provider.contains("this.yd += 0.002D"));
+        assert!(provider.contains("ParticleRenderType.PARTICLE_SHEET_TRANSLUCENT"));
+    }
 
     #[test]
     fn registers_gravity_ring_and_generates_legacy_particle_motion() {
