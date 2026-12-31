@@ -530,12 +530,6 @@ public final class PuppetMasterClient {{
         Entity target = minecraft.level.getPlayerByUUID(targetId);
         if (target != null) {{
             if (target != minecraft.getCameraEntity()) minecraft.setCameraEntity(target);
-            // Mouse look still updates the local controller player. Mirror that
-            // rotation onto the remote camera entity so the POV follows the mouse.
-            target.setYRot(minecraft.player.getYRot());
-            target.setXRot(minecraft.player.getXRot());
-            target.setYHeadRot(minecraft.player.getYRot());
-            target.setYBodyRot(minecraft.player.getYRot());
         }}
     }}
 
@@ -582,18 +576,20 @@ public final class PuppetMasterClient {{
             input.right = side < 0.0F;
         }} else if (state == PuppetMasterEvents.CONTROLLING) {{
             Minecraft minecraft = Minecraft.getInstance();
-            if (minecraft.player != null && (!havePrevious
+            Entity cameraEntity = minecraft.getCameraEntity();
+            if (cameraEntity == null) cameraEntity = minecraft.player;
+            if (minecraft.player != null && cameraEntity != null && (!havePrevious
                 || input.forwardImpulse != previousForward || input.leftImpulse != previousSide
                 || input.jumping != previousJump || input.shiftKeyDown != previousSneak
-                || minecraft.player.getYRot() != previousYaw || minecraft.player.getXRot() != previousPitch)) {{
+                || cameraEntity.getYRot() != previousYaw || cameraEntity.getXRot() != previousPitch)) {{
                 previousForward = input.forwardImpulse;
                 previousSide = input.leftImpulse;
                 previousJump = input.jumping;
                 previousSneak = input.shiftKeyDown;
-                // Mouse-look updates the local player even while the camera is
-                // temporarily redirected to the target entity.
-                previousYaw = minecraft.player.getYRot();
-                previousPitch = minecraft.player.getXRot();
+                // setCameraEntity(target) makes the remote player the camera;
+                // capture its live mouse-look rotation instead of the controller body's rotation.
+                previousYaw = cameraEntity.getYRot();
+                previousPitch = cameraEntity.getXRot();
                 havePrevious = true;
                 PacketDistributor.sendToServer(new ControllerInputPayload(
                     sessionId, previousForward, previousSide, previousYaw, previousPitch,
@@ -804,7 +800,7 @@ public final class ModItems {
         assert!(server.contains("Float.isFinite(payload.yaw())"));
         assert!(server.contains("target.setYRot(yaw)"));
         assert!(client.contains("PuppetMasterEvents.clientYaw()"));
-        assert!(client.contains("previousYaw = minecraft.player.getYRot()"));
+        assert!(client.contains("previousYaw = cameraEntity.getYRot()"));
         assert!(server.contains("!controlled.isAlive()"));
         assert!(server.contains("CONTROLLERS_BY_TARGET.remove(id)"));
         assert!(server.contains("endPair(controller.getUUID())"));
@@ -813,12 +809,12 @@ public final class ModItems {
         assert!(client.contains("ClientTickEvent.Post"));
         assert!(client.contains("MovementInputUpdateEvent"));
         assert!(client.contains("minecraft.getCameraEntity()"));
-        assert!(client.contains("minecraft.player.getYRot() != previousYaw"));
-        assert!(client.contains("previousPitch = minecraft.player.getXRot()"));
+        assert!(client.contains("cameraEntity.getYRot() != previousYaw"));
+        assert!(client.contains("previousPitch = cameraEntity.getXRot()"));
         assert!(client.contains("minecraft.setCameraEntity(target)"));
-        assert!(client.contains("target.setYRot(minecraft.player.getYRot())"));
-        assert!(client.contains("target.setXRot(minecraft.player.getXRot())"));
-        assert!(client.contains("previousYaw = minecraft.player.getYRot()"));
+        assert!(client.contains("Entity cameraEntity = minecraft.getCameraEntity()"));
+        assert!(client.contains("cameraEntity.getXRot() != previousPitch"));
+        assert!(client.contains("previousYaw = cameraEntity.getYRot()"));
         assert!(client.contains("PacketDistributor.sendToServer"));
         assert!(client.contains("minecraft.setCameraEntity(restore)"));
         assert!(client.contains("minecraft.level.getPlayerByUUID(targetId)"));
