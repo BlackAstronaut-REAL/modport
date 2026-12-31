@@ -84,7 +84,7 @@ public final class NameSelectionAbility {{
         data.putBoolean("cycling_style", cycling);
         if (!data.contains(rule.groupTag())) data.putInt(rule.groupTag(), 0);
         stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
-        stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(data.getInt(rule.groupTag())));
+        stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(data.getInt(rule.groupTag()) + 1));
         event.setCanceled(true);
     }}
 
@@ -101,7 +101,7 @@ public final class NameSelectionAbility {{
             int selected = Math.floorMod(data.getInt(rule.groupTag()) + 1, rule.patterns().size());
             data.putInt(rule.groupTag(), selected);
             stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
-            stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(selected));
+            stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(selected + 1));
             if (rule.cycleSound() != null) {{
                 SoundCue cue = rule.cycleSound();
                 BuiltInRegistries.SOUND_EVENT.getOptional(cue.id()).ifPresent(sound ->
