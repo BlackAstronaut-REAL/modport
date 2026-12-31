@@ -57,7 +57,7 @@ fn item_field(registry_name: &str) -> String {
 
 pub fn generate_multi_life_events_java(package: &str, plan: &NativeMultiLifePlan) -> String {
     let mutation_import = if plan.entities.iter().any(|entry| entry.mutation_progression.is_some()) {
-        format!("import {package}.entity.*;\\n")
+        format!("import {package}.entity.*;\n")
     } else {
         String::new()
     };
