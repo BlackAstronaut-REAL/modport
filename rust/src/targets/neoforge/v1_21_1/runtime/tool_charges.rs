@@ -326,6 +326,49 @@ mod tests {
         ]
     }
 
+
+    #[test]
+    fn generated_runtime_accepts_every_registered_lis_crystal_material() {
+        let materials = [
+            "emberium", "hextorium", "crystonium", "astrallium",
+            "kylaxium", "vellorium", "incadium", "noxerium",
+            "olysium", "detherium", "xerovium", "phytrosium",
+        ];
+        let mut items = vec![NativeToolChargeItemInput {
+            registry_name: "lostinfinity:forgefirepickaxe".into(),
+            class_name: "ItemForgefirePickaxe".into(),
+        }];
+        items.extend(materials.iter().map(|material| NativeToolChargeItemInput {
+            registry_name: format!("lostinfinity:reactive_crystal_{material}"),
+            class_name: "ItemBasic".into(),
+        }));
+        let blocks = vec![NativeToolChargeBlockInput {
+            registry_name: "lostinfinity:pickchargingtable".into(),
+            class_name: "BlockPickaxeChargingTable".into(),
+            source_text: "ItemInit.forgeFirePickaxe".into(),
+        }];
+        let plan = discover_native_tool_charge_systems(&items, &blocks).remove(0);
+        let temp = tempdir().unwrap();
+        let files = write_native_tool_charge_events_java(temp.path(), "com.example", "lostinfinity", &plan).unwrap();
+        let java = fs::read_to_string(temp.path().join(&files[0])).unwrap();
+
+        for material in materials {
+            assert!(java.contains(&format!(
+                "\"lostinfinity:reactive_crystal_{material}\".equals(itemId) return \"{material}\""
+            )), "missing crystal input mapping for {material}");
+            let display = {
+                let mut chars = material.chars();
+                chars.next().map(|first| first.to_uppercase().collect::<String>() + chars.as_str()).unwrap()
+            };
+            assert!(java.contains(&format!("{display}: \" + {material} + \"/250 charges")) == false
+                || java.contains(&format!("\"{display}: \" + {material} + \"/250 charges")));
+        }
+        assert!(java.contains("CHARGES_PER_CRYSTAL = 25"));
+        assert!(java.contains("MAX_CHARGES = 250"));
+        assert!(java.contains("charges.putInt(material, Math.max(0, Math.min(MAX_CHARGES, amount)))"));
+        assert!(java.contains("getCharge(player.getMainHandItem()"));
+    }
+
     #[test]
     fn generated_runtime_charges_at_the_table_gates_ore_and_applies_fortune() {
         let items = lis_items();
