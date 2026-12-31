@@ -25,9 +25,6 @@ const ENTITY_CODE: &str = r#"
     public boolean causeFallDamage(float distance, float multiplier, net.minecraft.world.damagesource.DamageSource source) { return false; }
 
     @Override
-    public boolean isPushable() { return false; }
-
-    @Override
     public boolean hurt(net.minecraft.world.damagesource.DamageSource source, float amount) {
         if (source.is(net.minecraft.tags.DamageTypeTags.IS_FIRE) || source.is(net.minecraft.world.damagesource.DamageTypes.IN_WALL)
             || source.is(net.minecraft.world.damagesource.DamageTypes.CACTUS) || source.is(net.minecraft.world.damagesource.DamageTypes.MAGIC)
@@ -178,4 +175,17 @@ pub fn write(output_root: &Path, package: &str, mod_id: &str) -> Result<usize> {
         }
     }
     Ok(1)
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pushability_is_emitted_by_the_shared_entity_generator() {
+        // Discovery recovers SpiderRobot.isPushable() == false and entity_emit.rs emits it.
+        // Keeping a second hand-written override here makes ConvertedSpiderRobot fail javac.
+        assert!(!ENTITY_CODE.contains("isPushable"));
+    }
 }
