@@ -1500,7 +1500,9 @@ pub(super) fn generate_projectile_split_methods(
         && profile.return_behavior.is_none();
     let homing_tick = profile.homing_behavior.is_some()
         && profile.return_behavior.is_none();
-    if split.is_none() && child_spawns.is_empty() && !sequential_chain_tick && !homing_tick {
+    let tick_field = profile.tick_field_behavior.as_ref();
+    if split.is_none() && child_spawns.is_empty() && !sequential_chain_tick
+        && !homing_tick && tick_field.is_none() {
         return String::new();
     }
 
@@ -1555,6 +1557,36 @@ pub(super) fn generate_projectile_split_methods(
     let split_setter = split.map(|_| String::from(
         "    public void setSplitting() {\n        this.getPersistentData().putBoolean(\"modport_splitting\", true);\n    }\n\n"
     )).unwrap_or_default();
+    let tick_field_call = tick_field.map(|field| format!(r#"
+        if (this.getOwner() instanceof net.minecraft.world.entity.LivingEntity fieldOwner) {{
+            var fieldBounds = this.getBoundingBox().inflate({radius_x}D, {radius_y}D, {radius_z}D);
+            for (net.minecraft.world.entity.LivingEntity fieldTarget : this.level().getEntitiesOfClass(
+                net.minecraft.world.entity.LivingEntity.class, fieldBounds,
+                candidate -> candidate != fieldOwner
+            )) {{
+                var fieldMotion = fieldTarget.getDeltaMovement();
+                fieldTarget.setDeltaMovement(fieldMotion.add(
+                    Math.signum(this.getX() - fieldTarget.getX()) * {pull_x}D,
+                    Math.signum(this.getY() - fieldTarget.getY()) * {pull_y}D,
+                    Math.signum(this.getZ() - fieldTarget.getZ()) * {pull_z}D
+                ));
+                fieldTarget.hasImpulse = true;
+                if (this.tickCount % {interval} == 0 && this.distanceTo(fieldTarget) < {distance}D) {{
+                    CombatDamage.dealMaxHealthDamage(fieldOwner, fieldTarget, {divisor});
+                }}
+            }}
+        }}
+"#,
+        radius_x=field.radius_x,
+        radius_y=field.radius_y,
+        radius_z=field.radius_z,
+        pull_x=field.pull_x,
+        pull_y=field.pull_y,
+        pull_z=field.pull_z,
+        interval=field.damage_interval_ticks.max(1),
+        distance=field.damage_distance,
+        divisor=field.damage_divisor
+    )).unwrap_or_default();
     let split_body = split.map(|split| {
         let sound = split.sound_id.as_deref().map(|id| format!(
             "            this.level().playSound(null, this.blockPosition(), {package}.registry.ModEntities.{}.get(), net.minecraft.sounds.SoundSource.NEUTRAL, {:?}F, {:?}F);\n",
@@ -1573,12 +1605,13 @@ pub(super) fn generate_projectile_split_methods(
     }).unwrap_or_default();
 
     format!(
-        "{split_setter}    @Override\n    public void tick() {{\n        super.tick();\n        if (this.level().isClientSide() || this.isRemoved()) return;\n{homing_tick_call}{chain_tick_call}{child_spawn_calls}{split_body}    }}\n\n",
+        "{split_setter}    @Override\n    public void tick() {{\n        super.tick();\n        if (this.level().isClientSide() || this.isRemoved()) return;\n{homing_tick_call}{chain_tick_call}{tick_field_call}{child_spawn_calls}{split_body}    }}\n\n",
         split_setter=split_setter,
         homing_tick_call=if homing_tick {
             "        this.tickHoming();\n        if (this.isRemoved()) return;\n"
         } else { "" },
         chain_tick_call=if sequential_chain_tick { "        this.tickSequentialChain();\n" } else { "" },
+        tick_field_call=tick_field_call,
         child_spawn_calls=child_spawn_calls,
         split_body=split_body
     )
@@ -1610,6 +1643,7 @@ pub(super) fn generate_projectile_java(package: &str, projectile: &ProjectileRec
     let item_import = String::new();
     let has_projectile_tick_behavior = projectile.impact.as_ref().is_some_and(|impact| {
         impact.split_behavior.is_some() || !impact.child_spawns.is_empty()
+            || impact.tick_field_behavior.is_some()
     });
     let has_split_sound = projectile.impact.as_ref()
         .and_then(|impact| impact.split_behavior.as_ref())
@@ -1924,6 +1958,56 @@ mod tests {
         assert!(generated.contains("if (this.tickCount > 100) this.discard();"));
         assert!(generated.contains("this.tickHoming();"));
         assert!(generated.contains("protected double getDefaultGravity() { return 0.0D; }"));
+    }
+
+
+    #[test]
+    fn generates_gravity_warper_inflight_pull_and_periodic_damage() {
+        let projectile = ProjectileRecord {
+            id: "gravity_warper".into(),
+            class_name: "EntityGravityWarper".into(),
+            source_path: "EntityGravityWarper.java".into(),
+            bound_item: Some("gravitator".into()),
+            bound_items: vec!["gravitator".into()],
+            primary_bound_items: vec!["gravitator".into()],
+            is_arrow: false,
+            is_fireball: false,
+            impact: Some(ProjectileImpactProfile {
+                area_radius: None,
+                area_effects: Vec::new(),
+                direct_hit_damage: None,
+                kill_target_on_direct_hit: false,
+                thrower_heal_max_health_fraction: None,
+                child_spawns: Vec::new(),
+                rules: Vec::new(),
+                boost_negative_effects_on_hit: false,
+                return_behavior: None,
+                block_impact_only: false,
+                accumulate_pierced_targets: false,
+                excluded_entity_class: None,
+                selection_patterns: Vec::new(),
+                zero_gravity: true,
+                gravity: Some(0.0),
+                homing_behavior: None,
+                tick_field_behavior: Some(crate::conversion::projectiles::ProjectileTickFieldProfile {
+                    radius_x: 15.0, radius_y: 15.0, radius_z: 15.0,
+                    pull_x: 0.5, pull_y: 0.6, pull_z: 0.5,
+                    damage_interval_ticks: 5,
+                    damage_distance: 3.0,
+                    damage_divisor: 6,
+                }),
+                split_behavior: None,
+            }),
+        };
+        let java = generate_projectile_java("com.example", &projectile);
+        assert!(java.contains("this.getBoundingBox().inflate(15D, 15D, 15D)"));
+        assert!(java.contains("candidate -> candidate != fieldOwner"));
+        assert!(java.contains("Math.signum(this.getX() - fieldTarget.getX()) * 0.5D"));
+        assert!(java.contains("Math.signum(this.getY() - fieldTarget.getY()) * 0.6D"));
+        assert!(java.contains("Math.signum(this.getZ() - fieldTarget.getZ()) * 0.5D"));
+        assert!(java.contains("this.tickCount % 5 == 0 && this.distanceTo(fieldTarget) < 3D"));
+        assert!(java.contains("CombatDamage.dealMaxHealthDamage(fieldOwner, fieldTarget, 6)"));
+        assert!(java.contains("protected double getDefaultGravity() { return 0.0D; }"));
     }
 
     #[test]
