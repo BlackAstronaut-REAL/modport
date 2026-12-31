@@ -289,6 +289,11 @@ public final class ModMenus {{
                 ));
             }
         }
+        let charging_on_take = if charging_plan.is_some() {
+            "            if (index == 2) slot.onTake(player, original);\\n"
+        } else {
+            ""
+        };
         let player_inventory_slots = r#"            for (int row = 0; row < 3; row++) {
                 for (int column = 0; column < 9; column++) {
                     this.addSlot(new Slot(playerInventory, column + row * 9 + 9, 8 + column * 18, 84 + row * 18));
@@ -319,10 +324,11 @@ public final class ModMenus {{
             }
             if (stack.isEmpty()) slot.set(ItemStack.EMPTY);
             else slot.setChanged();
-            if ( && index == 2) slot.onTake(player, original);
+CHARGING_ON_TAKE_REPLACE
             return original;
         }
-"#.replace("STILL_VALID_REPLACE", &still_valid);
+"#.replace("STILL_VALID_REPLACE", &still_valid)
+            .replace("CHARGING_ON_TAKE_REPLACE", &charging_on_take);
         body.push_str(&player_inventory_slots);
         if crate::conversion::blocks::gui::has_selection_sequence_buttons(gui) {
             body.push_str(r#"
