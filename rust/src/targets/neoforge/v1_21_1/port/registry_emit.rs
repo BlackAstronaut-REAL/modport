@@ -1320,6 +1320,101 @@ mod held_projectile_use_tests {
     }
 
     #[test]
+    fn recovers_infinity_trident_mk2_essence_threshold_branches() {
+        use crate::conversion::projectiles::{ProjectileImpactProfile, ProjectileReturnProfile};
+        let impact = |essence_tag: Option<&str>| ProjectileImpactProfile {
+            area_radius: None,
+            area_effects: Vec::new(),
+            direct_hit_damage: None,
+            kill_target_on_direct_hit: false,
+            thrower_heal_max_health_fraction: None,
+            child_spawns: Vec::new(),
+            rules: Vec::new(),
+            boost_negative_effects_on_hit: false,
+            return_behavior: Some(ProjectileReturnProfile {
+                item_lock_tag: "empty_data".to_owned(),
+                return_distance: 1.5,
+                initial_speed: 0.8,
+                maximum_speed: 1.8,
+                speed_increment: 0.05,
+                flight_timeout_ticks: Some(1200),
+                essence_tag: essence_tag.map(str::to_owned),
+            }),
+            block_impact_only: false,
+            accumulate_pierced_targets: false,
+            excluded_entity_class: None,
+            selection_patterns: Vec::new(),
+            zero_gravity: false,
+            gravity: None,
+            homing_behavior: None,
+            split_behavior: None,
+        };
+        let mut base = projectile(
+            "infinity_trident", "EntityInfinityTrident", "infinity_trident_mk2"
+        );
+        base.impact = Some(impact(Some("essence")));
+        let mut chain = projectile(
+            "infinity_trident_mk2", "EntityInfinityTridentMK2", "infinity_trident_mk2"
+        );
+        chain.impact = Some(impact(None));
+        let source = r#"
+            public class ItemInfinityTridentMK2 {
+                public ActionResult<ItemStack> func_77659_a(World worldIn, EntityPlayer playerIn, EnumHand handIn) {
+                    ItemStack stack = playerIn.func_184586_b(handIn);
+                    int mode = stack.func_77978_p().func_74762_e("empty_data");
+                    int essence = stack.func_77978_p().func_74762_e("essence");
+                    if (mode == 0) {
+                        if (essence >= 10) {
+                            stack.func_77978_p().func_74768_a("essence", 0);
+                            if (!worldIn.field_72995_K) {
+                                EntityInfinityTridentMK2 shot = new EntityInfinityTridentMK2(worldIn, playerIn);
+                                shot.setThrower(playerIn);
+                                shot.func_184538_a(playerIn, playerIn.field_70125_A, playerIn.field_70177_z, 0.0F, 2.0F, 0.0F);
+                                worldIn.func_72838_d(shot);
+                            }
+                        } else if (!worldIn.field_72995_K) {
+                            EntityInfinityTrident shot = new EntityInfinityTrident(worldIn, playerIn);
+                            shot.setThrower(playerIn);
+                            shot.setUpgraded();
+                            shot.setEssence(essence);
+                            shot.func_184538_a(playerIn, playerIn.field_70125_A, playerIn.field_70177_z, 0.0F, 2.0F, 0.0F);
+                            worldIn.func_72838_d(shot);
+                        }
+                        stack.func_77978_p().func_74768_a("empty_data", 1);
+                    }
+                    return new ActionResult<>(EnumActionResult.SUCCESS, stack);
+                }
+            }
+        "#;
+        let resolved = held_projectile_use_for_item(
+            "infinity_trident_mk2",
+            source,
+            "ItemInfinityTridentMK2",
+            Some("infinity_trident"),
+            &[base, chain],
+            &BTreeMap::new()
+        ).expect("MK2 threshold branches must recover rather than dropping the launcher");
+        assert_eq!(resolved.mode_tag.as_deref(), Some("essence"));
+        assert_eq!(resolved.variants.len(), 2);
+        let chain_variant = resolved.variants.iter()
+            .find(|variant| variant.projectile_registry_name == "infinity_trident_mk2")
+            .expect("10+ essence must launch the chain projectile");
+        assert_eq!(chain_variant.mode_operator, ">=");
+        assert_eq!(chain_variant.mode_value, 10);
+        assert!(!chain_variant.upgraded);
+        let fallback = resolved.variants.iter()
+            .find(|variant| variant.projectile_registry_name == "infinity_trident")
+            .expect("low essence must launch the upgraded base projectile");
+        assert_eq!(fallback.mode_operator, "<");
+        assert_eq!(fallback.mode_value, 10);
+        assert!(fallback.upgraded);
+        assert_eq!(
+            fallback.return_behavior.as_ref().and_then(|returning| returning.essence_tag.as_deref()),
+            Some("essence")
+        );
+    }
+
+    #[test]
     fn recovers_arc_blaster_main_hand_projectile_launch() {
         use crate::source::forge::common::items::held_items::LegacyHeldProjectileUse;
         let source = r#"
