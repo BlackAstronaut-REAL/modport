@@ -11,18 +11,31 @@ pub fn generate_paired_weapon_hooks_java(
         let dusk = rule.dusk_behavior.as_ref();
         let (hex_mode, sentinum_mode, hex_damage, sentinum_damage, sweep_damage,
             sweep_range, sweep_vertical, sweep_angle, sweep_knockback,
-            copies_effects, projectile_ward_mode, swap_hands) = match dusk {
+            copies_effects, projectile_ward_mode, swap_hands,
+            sweep_particle, ward_particle, spread_x, spread_y, spread_z,
+            sweep_particle_ignore_range, ward_particle_ignore_range) = match dusk {
             Some(value) => (
                 value.hex_mode, value.sentinum_mode, value.hex_damage_multiplier,
                 value.sentinum_damage_multiplier, value.sweep_damage_multiplier,
                 value.sweep_range, value.sweep_vertical_range, value.sweep_half_angle_degrees,
                 value.sweep_knockback, value.copies_negative_effects,
                 value.destroys_projectiles_mode.unwrap_or(-1), value.swaps_hands_after_hit,
+                value.sweep_particle_registry_name.as_ref().map(|particle| format!(
+                    "ResourceLocation.fromNamespaceAndPath({}, {})",
+                    java_string_literal(mod_id), java_string_literal(particle)
+                )).unwrap_or_else(|| "null".to_owned()),
+                value.ward_particle_registry_name.as_ref().map(|particle| format!(
+                    "ResourceLocation.fromNamespaceAndPath({}, {})",
+                    java_string_literal(mod_id), java_string_literal(particle)
+                )).unwrap_or_else(|| "null".to_owned()),
+                value.sweep_particle_spread[0], value.sweep_particle_spread[1], value.sweep_particle_spread[2],
+                value.sweep_particle_ignore_range, value.ward_particle_ignore_range,
             ),
-            None => (-1, -1, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, false, -1, false),
+            None => (-1, -1, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, false, -1, false,
+                "null".to_owned(), "null".to_owned(), 0.0, 0.0, 0.0, false, false),
         };
         format!(
-            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), ResourceLocation.fromNamespaceAndPath({}, {}), {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})",
+            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), ResourceLocation.fromNamespaceAndPath({}, {}), {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})",
             java_string_literal(mod_id), java_string_literal(&rule.registry_name),
             java_string_literal(mod_id), java_string_literal(&rule.paired_item_registry_name),
             java_string_literal(&rule.mode_tag),
@@ -33,7 +46,9 @@ pub fn generate_paired_weapon_hooks_java(
             hex_mode, sentinum_mode,
             java_float_literal(hex_damage), java_float_literal(sentinum_damage),
             java_float_literal(sweep_damage), sweep_range, sweep_vertical, sweep_angle,
-            sweep_knockback, copies_effects, projectile_ward_mode, swap_hands
+            sweep_knockback, copies_effects, projectile_ward_mode, swap_hands,
+            sweep_particle, ward_particle, spread_x, spread_y, spread_z,
+            sweep_particle_ignore_range, ward_particle_ignore_range
         )
     }).collect::<Vec<_>>().join(",\n");
     let entries = if entries.is_empty() {
@@ -60,6 +75,9 @@ import net.minecraft.world.entity.projectile.AbstractArrow;
 import net.minecraft.world.entity.projectile.ThrowableItemProjectile;
 import net.minecraft.world.entity.projectile.Fireball;
 import net.minecraft.world.entity.projectile.ShulkerBullet;
+import net.minecraft.core.particles.SimpleParticleType;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.CustomData;
@@ -86,7 +104,10 @@ public final class PairedWeaponHooks {{
         float duskSentinumMultiplier, float duskSweepMultiplier,
         double sweepRange, double sweepVerticalRange, double sweepHalfAngle,
         double sweepKnockback, boolean copiesNegativeEffects,
-        int destroysProjectilesMode, boolean swapsHandsAfterHit
+        int destroysProjectilesMode, boolean swapsHandsAfterHit,
+        ResourceLocation sweepParticle, ResourceLocation wardParticle,
+        double sweepParticleSpreadX, double sweepParticleSpreadY, double sweepParticleSpreadZ,
+        boolean sweepParticleIgnoreRange, boolean wardParticleIgnoreRange
     ) {{}}
 
     private PairedWeaponHooks() {{}}
@@ -172,6 +193,21 @@ public final class PairedWeaponHooks {{
         return false;
     }}
 
+    private static void emitDuskParticle(
+        Entity entity, ResourceLocation particleId,
+        double spreadX, double spreadY, double spreadZ, boolean ignoreRange
+    ) {{
+        if (particleId == null || !(entity.level() instanceof ServerLevel level)) return;
+        var particleType = BuiltInRegistries.PARTICLE_TYPE.get(particleId);
+        if (!(particleType instanceof SimpleParticleType particle)) return;
+        double x = entity.getX(), y = entity.getY() + entity.getBbHeight() * 0.5D, z = entity.getZ();
+        for (ServerPlayer recipient : level.players()) {{
+            if (recipient.distanceToSqr(x, y, z) > 8100.0D) continue;
+            level.sendParticles(recipient, particle, ignoreRange, x, y, z, 1,
+                spreadX, spreadY, spreadZ, 0.0D);
+        }}
+    }}
+
     private static void applySentinumSweep(Player attacker, LivingEntity primaryTarget, Rule rule) {{
         if (rule.sweepRange() <= 0.0D || rule.sweepHalfAngle() < 0.0D) return;
         AABB bounds = attacker.getBoundingBox().inflate(
@@ -185,6 +221,9 @@ public final class PairedWeaponHooks {{
             float targetYaw = (float)Math.toDegrees(Math.atan2(-direction.x, direction.z));
             if (Math.abs(Mth.wrapDegrees(attacker.getYRot() - targetYaw)) > rule.sweepHalfAngle()) continue;
 
+            emitDuskParticle(entity, rule.sweepParticle(),
+                rule.sweepParticleSpreadX(), rule.sweepParticleSpreadY(), rule.sweepParticleSpreadZ(),
+                rule.sweepParticleIgnoreRange());
             CombatDamage.dealTrueDamage(attacker, entity, entity.getMaxHealth() * rule.duskSweepMultiplier());
             Vec3 knockback = direction.normalize().scale(rule.sweepKnockback());
             entity.push(knockback.x, knockback.y, knockback.z);
@@ -221,6 +260,8 @@ public final class PairedWeaponHooks {{
             for (Projectile projectile : player.level().getEntitiesOfClass(
                 Projectile.class, bounds, candidate -> candidate != incoming && isLegacyWardProjectile(candidate))) {{
                 projectile.discard();
+                emitDuskParticle(projectile, rule.wardParticle(), 0.0D, 0.0D, 0.0D,
+                    rule.wardParticleIgnoreRange());
             }}
             return;
         }}
@@ -248,6 +289,11 @@ mod tests {
             copies_negative_effects: true,
             destroys_projectiles_mode: Some(1),
             swaps_hands_after_hit: true,
+            sweep_particle_registry_name: Some("gravity_ring".into()),
+            sweep_particle_spread: [1.5, 1.5, 1.5],
+            sweep_particle_ignore_range: true,
+            ward_particle_registry_name: Some("gravity_ring".into()),
+            ward_particle_ignore_range: true,
         };
         let rule = NativePairedWeaponRule {
             registry_name: "dawn_of_eternity".into(),
@@ -285,6 +331,9 @@ mod tests {
         assert!(java.contains("projectile instanceof AbstractArrow"));
         assert!(java.contains("projectile instanceof Fireball"));
         assert!(java.contains("projectile instanceof ShulkerBullet"));
+        assert!(java.contains("emitDuskParticle(entity, rule.sweepParticle()"));
+        assert!(java.contains("emitDuskParticle(projectile, rule.wardParticle()"));
+        assert!(java.contains("BuiltInRegistries.PARTICLE_TYPE.get(particleId)"));
         assert!(java.contains("rule.destroysProjectilesMode()"));
     }
 }
