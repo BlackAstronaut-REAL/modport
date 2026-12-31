@@ -1335,6 +1335,8 @@ mod held_projectile_use_tests {
             zero_gravity: false,
             gravity: None,
             homing_behavior: None,
+            tick_field_behavior: None,
+
             split_behavior: None,
         });
         let source = r#"
@@ -1384,6 +1386,8 @@ mod held_projectile_use_tests {
             zero_gravity: false,
             gravity: None,
             homing_behavior: None,
+            tick_field_behavior: None,
+
             split_behavior: None,
         };
         let mut base = projectile(
