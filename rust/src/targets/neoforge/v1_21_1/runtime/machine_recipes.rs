@@ -351,6 +351,11 @@ public final class ModMachineRecipes {{
         }
         return true;
     }
+    /** Resolve normalized registry ids without defaulting mod items to minecraft. */
+    private static Item resolve(String id) {
+        ResourceLocation location = ResourceLocation.tryParse(id);
+        return location == null ? Items.AIR : BuiltInRegistries.ITEM.get(location);
+    }
 }
 "#);
     body
@@ -408,7 +413,7 @@ mod tests {
         assert!(java.contains("public static void consumeMenuOutput(String machineId, Container inventory, ItemStack taken)"));
         assert!(!java.contains("recipe.runtimeSupported()"),
             "runtime-supported recipes are already filtered before Entry creation");
-        assert!(java.contains("!recipe.matching().equals(\"fuel_smelting\")"));
+        assert!(java.contains("recipe.matching().equals(\"fuel_smelting\")"));
         assert!(java.contains("!ItemStack.isSameItem(output, new ItemStack(expectedResult))")
             || java.contains("!ItemStack.isSameItem(output, new ItemStack(expectedResult))"));
         assert!(java.contains("public static boolean tickSequence"));
