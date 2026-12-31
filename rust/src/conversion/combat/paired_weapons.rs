@@ -50,7 +50,7 @@ fn discover_dusk_behavior(source: &str) -> Option<crate::conversion::combat::pla
     let multipliers = true_damage_multipliers(hit);
     if multipliers.len() < 3 { return None; }
     let sweep_box = Regex::new(
-        r"(?is)func_72314_b\\s*\\(\\s*(?:\\(double\\)\\s*)?([0-9]+(?:\\.[0-9]+)?)F?\\s*,\\s*(?:\\(double\\)\\s*)?([0-9]+(?:\\.[0-9]+)?)F?\\s*,\\s*(?:\\(double\\)\\s*)?([0-9]+(?:\\.[0-9]+)?)F?"
+        r"(?is)func_72314_b\s*\(\s*(?:\(double\)\s*)?([0-9]+(?:\\.[0-9]+)?)F?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\\.[0-9]+)?)F?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\\.[0-9]+)?)F?"
     ).ok()?.captures(hit)?;
     let range = sweep_box.get(1)?.as_str().parse::<f32>().ok()?;
     let vertical = sweep_box.get(2)?.as_str().parse::<f32>().ok()?;
@@ -58,9 +58,9 @@ fn discover_dusk_behavior(source: &str) -> Option<crate::conversion::combat::pla
     if (range - range_z).abs() > f32::EPSILON || range <= 0.0 || vertical <= 0.0 {
         return None;
     }
-    let half_angle = Regex::new(r"(?is)degreeDifference\\s*\\([^;]*?\\)\\s*;?[^;]*?dif\\s*>\\s*([0-9]+(?:\\.[0-9]+)?)")
+    let half_angle = Regex::new(r"(?is)degreeDifference\s*\([^;]*?\)\s*;?[^;]*?dif\s*>\s*([0-9]+(?:\\.[0-9]+)?)")
         .ok()?.captures(hit)?.get(1)?.as_str().parse::<f32>().ok()?;
-    let knockback = Regex::new(r"(?is)func_186678_a\\s*\\(\\s*\\(double\\)\\s*([0-9]+(?:\\.[0-9]+)?)F?")
+    let knockback = Regex::new(r"(?is)func_186678_a\s*\(\s*\(double\)\s*([0-9]+(?:\\.[0-9]+)?)F?")
         .ok()?.captures(hit)?.get(1)?.as_str().parse::<f32>().ok()?;
     let hit_reaction = method(&methods, "hitReaction").unwrap_or("");
     let destroys_projectiles_mode = if hit_reaction.contains("isProjectile")
