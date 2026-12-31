@@ -228,6 +228,12 @@ pub fn write_native_combat_with_adapters(
         java_root.join("RightClickMaxHealth.java"),
         crate::targets::neoforge::v1_21_1::runtime::right_click_max_health::generate_right_click_max_health_java(package, mod_id, &plan.right_click_max_health_items),
     )?;
+    fs::write(
+        java_root.join("RightClickTargetEffects.java"),
+        crate::targets::neoforge::v1_21_1::runtime::right_click_target_effects::generate_right_click_target_effects_java(
+            package, mod_id, &plan.right_click_target_effect_items
+        ),
+    )?;
 
     fs::write(
         java_root.join("ModeSwitchMelee.java"),
@@ -295,6 +301,7 @@ pub fn write_native_combat_with_adapters(
         format!("src/main/java/{}/combat/HotbarDamageCharge.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/RightClickTrueDamage.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/RightClickMaxHealth.java", package.replace('.', "/")),
+        format!("src/main/java/{}/combat/RightClickTargetEffects.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/HyperKnuckleExecuteAbility.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/HotbarDeathSave.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/LegacyMaxAttackCallbacks.java", package.replace('.', "/")),
