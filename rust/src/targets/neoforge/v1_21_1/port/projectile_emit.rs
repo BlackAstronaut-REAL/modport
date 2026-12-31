@@ -1557,6 +1557,19 @@ pub(super) fn generate_projectile_split_methods(
     let split_setter = split.map(|_| String::from(
         "    public void setSplitting() {\n        this.getPersistentData().putBoolean(\"modport_splitting\", true);\n    }\n\n"
     )).unwrap_or_default();
+    let tick_field_particle_call = tick_field
+        .filter(|field| field.particle_count_per_tick > 0
+            && field.particle_registry_name.as_deref() == Some("gravity_ring"))
+        .map(|field| format!(r#"
+        for (int particleIndex = 0; particleIndex < {count}; particleIndex++) {{
+            this.level().addParticle(LegacyParticleRegistry.GRAVITY_RING.get(),
+                this.getX() + (this.getRandom().nextDouble() - 0.5D) * {offset}D,
+                this.getY() + (this.getRandom().nextDouble() - 0.5D) * {offset}D,
+                this.getZ() + (this.getRandom().nextDouble() - 0.5D) * {offset}D,
+                0.0D, 0.0D, 0.0D);
+        }}
+"#, count=field.particle_count_per_tick, offset=field.particle_offset_scale))
+        .unwrap_or_default();
     let tick_field_call = tick_field.map(|field| format!(r#"
         if (this.getOwner() instanceof net.minecraft.world.entity.LivingEntity fieldOwner) {{
             var fieldBounds = this.getBoundingBox().inflate({radius_x}D, {radius_y}D, {radius_z}D);
@@ -1605,12 +1618,13 @@ pub(super) fn generate_projectile_split_methods(
     }).unwrap_or_default();
 
     format!(
-        "{split_setter}    @Override\n    public void tick() {{\n        super.tick();\n        if (this.level().isClientSide() || this.isRemoved()) return;\n{homing_tick_call}{chain_tick_call}{tick_field_call}{child_spawn_calls}{split_body}    }}\n\n",
+        "{split_setter}    @Override\n    public void tick() {{\n        super.tick();\n        if (this.isRemoved()) return;\n        if (this.level().isClientSide()) {{\n{tick_field_particle_call}            return;\n        }}\n{homing_tick_call}{chain_tick_call}{tick_field_call}{child_spawn_calls}{split_body}    }}\n\n",
         split_setter=split_setter,
         homing_tick_call=if homing_tick {
             "        this.tickHoming();\n        if (this.isRemoved()) return;\n"
         } else { "" },
         chain_tick_call=if sequential_chain_tick { "        this.tickSequentialChain();\n" } else { "" },
+        tick_field_particle_call=tick_field_particle_call,
         tick_field_call=tick_field_call,
         child_spawn_calls=child_spawn_calls,
         split_body=split_body
@@ -1650,6 +1664,10 @@ pub(super) fn generate_projectile_java(package: &str, projectile: &ProjectileRec
         .is_some_and(|split| split.sound_id.is_some());
     let split_imports = if has_projectile_tick_behavior {
         let mut imports = format!("import {package}.registry.ModEntities;\n");
+        if projectile.impact.as_ref().and_then(|impact| impact.tick_field_behavior.as_ref())
+            .is_some_and(|field| field.particle_registry_name.as_deref() == Some("gravity_ring")) {
+            imports.push_str(&format!("import {package}.combat.LegacyParticleRegistry;\n"));
+        }
         if has_split_sound {
             imports.push_str("import net.minecraft.sounds.SoundSource;\n");
         }
