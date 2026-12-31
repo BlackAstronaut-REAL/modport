@@ -5329,14 +5329,14 @@ pub fn generate_held_item_java_with_projectile(
                     ));
                 }
                 if !stack_integer_updates.is_empty() {
-                    code.push_str("                    CompoundTag launchData = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();\\n");
+                    code.push_str("                    CompoundTag launchData = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();\n");
                     for (tag, value) in stack_integer_updates {
                         code.push_str(&format!(
-                            "                    launchData.putInt({}, {});\\n",
+                            "                    launchData.putInt({}, {});\n",
                             java_string(tag), value
                         ));
                     }
-                    code.push_str("                    stack.set(DataComponents.CUSTOM_DATA, CustomData.of(launchData));\\n");
+                    code.push_str("                    stack.set(DataComponents.CUSTOM_DATA, CustomData.of(launchData));\n");
                 }
                 let upgrade_setup = if upgraded { "                        projectile.setUpgraded();\n" } else { "" };
                 code.push_str(&format!(
@@ -6537,6 +6537,8 @@ mod tests {
                 LegacyHeldProjectileVariant {
                     mode_value: 1,
                     mode_operator: "==".to_owned(),
+                    upgraded: false,
+                    stack_integer_updates: Vec::new(),
                     projectile_registry_name: "elementium_water".to_owned(),
                     generated_projectile_class: "ConvertedProjectileEntityElementiumWater".to_owned(),
                     shot_count: 8,
