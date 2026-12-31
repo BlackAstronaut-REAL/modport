@@ -262,6 +262,44 @@ mod tests {
         assert!(plans[0].depleted_ore_registry_name.is_none());
     }
 
+
+    #[test]
+    fn discovers_all_twelve_registered_forgefire_reactive_crystals() {
+        let materials = [
+            "emberium", "hextorium", "crystonium", "astrallium",
+            "kylaxium", "vellorium", "incadium", "noxerium",
+            "olysium", "detherium", "xerovium", "phytrosium",
+        ];
+        let mut items = vec![NativeToolChargeItemInput {
+            registry_name: "lostinfinity:forgefirepickaxe".into(),
+            class_name: "ItemForgefirePickaxe".into(),
+        }];
+        items.extend(materials.iter().map(|material| NativeToolChargeItemInput {
+            registry_name: format!("lostinfinity:reactive_crystal_{material}"),
+            class_name: "ItemBasic".into(),
+        }));
+        let blocks = vec![NativeToolChargeBlockInput {
+            registry_name: "lostinfinity:pickchargingtable".into(),
+            class_name: "BlockPickaxeChargingTable".into(),
+            source_text: "new ItemStack(ItemInit.forgeFirePickaxe); ItemInit.getValidPickChargingCrystals();".into(),
+        }];
+
+        let plans = discover_native_tool_charge_systems(&items, &blocks);
+        assert_eq!(plans.len(), 1);
+        let plan = &plans[0];
+        assert_eq!(plan.tool_registry_name, "forgefirepickaxe");
+        assert_eq!(plan.materials.len(), 12);
+        assert_eq!(plan.charges_per_crystal, 25);
+        assert_eq!(plan.maximum_charges_per_material, 250);
+        assert_eq!(
+            plan.materials.iter().map(|material| material.material.as_str()).collect::<BTreeSet<_>>(),
+            materials.into_iter().collect::<BTreeSet<_>>()
+        );
+        assert!(plan.materials.iter().all(|material|
+            material.ore_registry_name.is_none() && material.ore_chunk_registry_name.is_none()
+        ));
+    }
+
     #[test]
     fn charging_table_reference_wins_over_other_pickaxe_candidates() {
         let mut items = lis_items();
