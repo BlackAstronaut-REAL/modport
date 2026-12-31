@@ -5325,9 +5325,9 @@ pub fn generate_held_item_java_with_projectile(
                         tag=java_string(&returning.item_lock_tag)
                     ));
                 }
-                let upgrade_setup = if upgraded { "                        projectile.setUpgraded();\\n" } else { "" };
+                let upgrade_setup = if upgraded { "                        projectile.setUpgraded();\n" } else { "" };
                 code.push_str(&format!(
-                    "                    for (int shotIndex = 0; shotIndex < {shot_count}; shotIndex++) {{\n                        {projectile_class} projectile = new {projectile_class}(\n                            ModEntities.{projectile_field}.get(), player, level\n                        );\n{return_setup}                        projectile.shootFromRotation(\n                            player, player.getXRot(), player.getYRot(), {pitch_offset}F, {velocity}F, {inaccuracy}F\n                        );\n                        projectile.setDeltaMovement(projectile.getDeltaMovement().add(player.getDeltaMovement()));\n                        projectile.hasImpulse = true;\n                        level.addFreshEntity(projectile);\n                    }}\n",
+                    "                    for (int shotIndex = 0; shotIndex < {shot_count}; shotIndex++) {{\n                        {projectile_class} projectile = new {projectile_class}(\n                            ModEntities.{projectile_field}.get(), player, level\n                        );\n{upgrade_setup}{return_setup}                        projectile.shootFromRotation(\n                            player, player.getXRot(), player.getYRot(), {pitch_offset}F, {velocity}F, {inaccuracy}F\n                        );\n                        projectile.setDeltaMovement(projectile.getDeltaMovement().add(player.getDeltaMovement()));\n                        projectile.hasImpulse = true;\n                        level.addFreshEntity(projectile);\n                    }}\n",
                     shot_count=shot_count.max(1),
                     projectile_class=projectile_class,
                     projectile_field=projectile_field,
