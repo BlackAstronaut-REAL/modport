@@ -99,12 +99,16 @@ public interface ModSequenceMenuTarget {{
 "#)
 }
 
-pub(super) fn generate_menu_registry_java(package: &str, guis: &[NativeGuiPlan]) -> String {
+pub(super) fn generate_menu_registry_java(package: &str, mod_id: &str, guis: &[NativeGuiPlan], tool_charge_systems: &[crate::conversion::items::tool_charges::NativeToolChargePlan]) -> String {
     let mut body = format!(r#"package {package}.registry;
 
 import {package}.NeoForgeMod;
 import {package}.blockentity.ModSequenceMenuTarget;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.Container;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.entity.player.Inventory;
@@ -126,6 +130,18 @@ public final class ModMenus {{
         let menu_class = generated_gui_menu_class(gui);
         let field = generated_gui_menu_field(gui);
         let slot_count = generated_gui_slot_count(gui);
+        let compact_id = |value: &str| -> String {
+            value.rsplit_once(':').map(|(_, path)| path).unwrap_or(value)
+                .chars().filter(|character| character.is_ascii_alphanumeric())
+                .map(|character| character.to_ascii_lowercase()).collect()
+        };
+        let charging_plan = tool_charge_systems.iter().find(|plan| {
+            let stations = plan.station_registry_names.iter().map(|value| compact_id(value))
+                .collect::<BTreeSet<_>>();
+            let gui_key = compact_id(&gui.key);
+            gui.associated_blocks.iter().any(|block| stations.contains(&compact_id(block)))
+                || stations.iter().any(|station| gui_key == *station || gui_key.contains(station) || station.contains(&gui_key))
+        });
         // GUIs no block opens (recovered from the handler alone) stay open for
         // anyone who reaches them through the generated recovery command.
         let still_valid = match gui.associated_blocks.first() {
