@@ -174,13 +174,59 @@ public final class LegacyArmorSets {
                 if (player.tickCount % 5 != 0) return;
                 float percent = player.getHealth() / player.getMaxHealth() * 100.0F;
                 int steps = (int) Math.round(Math.floor((100.0F - percent) / (set.prime() ? 14.0F : 20.0F)));
+                float healthBefore = player.getHealth();
                 player.heal(steps * player.getMaxHealth() / 100.0F);
+                if (set.prime() && healthBefore != player.getHealth() && player.getHealth() < player.getMaxHealth() / 2.0F) {
+                    if (player instanceof net.minecraft.server.level.ServerPlayer serverPlayer) shortenHotbarCooldown(serverPlayer);
+                }
                 if (steps > 0) {
                     level.sendParticles(ParticleTypes.HEART, player.getX(), player.getY(), player.getZ(), steps,
                         -0.5D + level.random.nextDouble(), 1.0D, -0.5D + level.random.nextDouble(), 0.15D);
                 }
             }
             default -> {}
+        }
+    }
+
+    /**
+     * Vitraliton Prime: while below half health and healing, the first mod item on the hotbar that is on cooldown
+     * gets 10% of its full cooldown shaved off. Vanilla keeps the timers private, so they are adjusted by reflection.
+     */
+    private static void shortenHotbarCooldown(net.minecraft.server.level.ServerPlayer player) {
+        try {
+            net.minecraft.world.item.ItemCooldowns cooldowns = player.getCooldowns();
+            java.lang.reflect.Field mapField = net.minecraft.world.item.ItemCooldowns.class.getDeclaredField("cooldowns");
+            java.lang.reflect.Field tickField = net.minecraft.world.item.ItemCooldowns.class.getDeclaredField("tickCount");
+            mapField.setAccessible(true);
+            tickField.setAccessible(true);
+            @SuppressWarnings("unchecked")
+            java.util.Map<net.minecraft.world.item.Item, Object> map = (java.util.Map<net.minecraft.world.item.Item, Object>) mapField.get(cooldowns);
+            int now = tickField.getInt(cooldowns);
+            for (int slot = 0; slot < 9; slot++) {
+                net.minecraft.world.item.Item item = player.getInventory().getItem(slot).getItem();
+                if (!MOD_ID.equals(net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(item).getNamespace())) continue;
+                Object instance = map.get(item);
+                if (instance == null) continue;
+                java.lang.reflect.Field startField = instance.getClass().getDeclaredField("startTime");
+                java.lang.reflect.Field endField = instance.getClass().getDeclaredField("endTime");
+                startField.setAccessible(true);
+                endField.setAccessible(true);
+                int start = startField.getInt(instance);
+                int end = endField.getInt(instance);
+                if (end <= now) continue;
+                int newEnd = end - Math.max(1, (end - start) / 10);
+                if (newEnd <= now) {
+                    cooldowns.removeCooldown(item);
+                } else {
+                    java.lang.reflect.Constructor<?> constructor = instance.getClass().getDeclaredConstructors()[0];
+                    constructor.setAccessible(true);
+                    map.put(item, constructor.newInstance(start, newEnd));
+                    player.connection.send(new net.minecraft.network.protocol.game.ClientboundCooldownPacket(item, newEnd - now));
+                }
+                return;
+            }
+        } catch (ReflectiveOperationException | RuntimeException ignored) {
+            // Cooldown internals changed; the ability simply does nothing.
         }
     }
 
