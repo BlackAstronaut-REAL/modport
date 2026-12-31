@@ -5203,7 +5203,7 @@ mod legacy_mob_attack_event_regression_tests {
                 final_death_item_drops: Vec::new(),
                 mutation_progression: Some(crate::conversion::entities::multilife::NativeMutationProgression {
                     entity_class: "EntityDeviantBear".into(),
-                    maximum_stage: 3,
+                    maximum_stage: 5,
                     increment: 1,
                 }),
                 minion_protection: None,
@@ -5219,9 +5219,10 @@ mod legacy_mob_attack_event_regression_tests {
         assert!(java.contains("import com.example.entity.*;"));
         assert!(java.contains("entity instanceof ConvertedEntityDeviantBear deviant"));
         assert!(java.contains(r#"int currentMutation = Math.max(0, target.getPersistentData().getInt("modport_legacy_mutation"))"#));
-        assert!(java.contains("if (currentMutation < 3)"));
-        assert!(java.contains("int nextMutation = Math.min(3, currentMutation + 1)"));
+        assert!(java.contains("if (currentMutation < 5)"));
+        assert!(java.contains("int nextMutation = Math.min(5, currentMutation + 1)"));
         assert!(java.contains("setLegacyMutation(target, nextMutation);"));
+        assert!(java.contains("value = Math.min(value, 5);"), "the shared event setter must honor the recovered species cap");
         assert!(java.contains("The deviant has reached its maximum mutation."));
         assert!(!java.contains(r#"getInt("modport_legacy_mutation") == 0"#));
         assert!(java.contains(r#"entity.getPersistentData().putInt("modport_legacy_mutation", value)"#));
