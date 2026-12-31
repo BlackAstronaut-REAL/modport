@@ -1100,6 +1100,58 @@ mod held_projectile_use_tests {
     }
 
     #[test]
+    fn preserves_return_contract_for_held_trident_launchers() {
+        use crate::conversion::projectiles::{ProjectileImpactProfile, ProjectileReturnProfile};
+        let mut trident = projectile(
+            "infinity_trident", "EntityInfinityTrident", "infinity_trident_mk1"
+        );
+        trident.impact = Some(ProjectileImpactProfile {
+            area_radius: None,
+            area_effects: Vec::new(),
+            direct_hit_damage: None,
+            kill_target_on_direct_hit: false,
+            thrower_heal_max_health_fraction: None,
+            child_spawns: Vec::new(),
+            rules: Vec::new(),
+            boost_negative_effects_on_hit: false,
+            return_behavior: Some(ProjectileReturnProfile {
+                item_lock_tag: "empty_data".to_owned(),
+                return_distance: 1.5,
+                initial_speed: 0.8,
+                maximum_speed: 1.8,
+                speed_increment: 0.05,
+                flight_timeout_ticks: Some(1200),
+                essence_tag: Some("essence".to_owned()),
+            }),
+            block_impact_only: false,
+            accumulate_pierced_targets: false,
+            excluded_entity_class: None,
+            selection_patterns: Vec::new(),
+            zero_gravity: false,
+            gravity: None,
+            homing_behavior: None,
+            split_behavior: None,
+        });
+        let source = r#"
+            class ItemInfinityTridentMK1 {
+                public void onItemRightClick() {
+                    EntityInfinityTrident trident = new EntityInfinityTrident(world, player);
+                    trident.func_184538_a(player, 0.0F, 0.0F, 0.0F, 2.5F, 0.0F);
+                }
+            }
+        "#;
+        let resolved = held_projectile_use_for_item(
+            "infinity_trident_mk1", source, "ItemInfinityTridentMK1",
+            Some("infinity_trident"), &[trident], &BTreeMap::new()
+        ).expect("held trident must retain its return behavior");
+        let returning = resolved.return_behavior.expect("return metadata must be retained");
+        assert_eq!(returning.item_lock_tag, "empty_data");
+        assert_eq!(returning.return_item_field, "INFINITY_TRIDENT_MK1");
+        assert_eq!(returning.essence_tag.as_deref(), Some("essence"));
+        assert_eq!(returning.flight_timeout_ticks, Some(1200));
+    }
+
+    #[test]
     fn recovers_arc_blaster_main_hand_projectile_launch() {
         use crate::source::forge::common::items::held_items::LegacyHeldProjectileUse;
         let source = r#"
