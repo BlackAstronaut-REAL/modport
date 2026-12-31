@@ -20,6 +20,12 @@ This is a source-recovery inventory, not an in-game certification. A weapon is o
 - **Arc of the Forbidden** (`arc_of_the_forbidden`) matches the generic `IMaxNullable` radial projectile adapter: its shield reaction emits the radius-five ArcBlast ring. Its `IMaxReducible` hook is also recovered generically: max-health damage mitigation is reduced by 0.25 only while `Item#isBarVisible(stack)` is true (the cooldown window); otherwise this hook adds no reduction. Generated-world timing, reaction cadence, and single-/multiplayer behavior remain unverified.
 - These are source and generator regression targets, not in-game certification. Model/renderer, actual collision, effect timing, cooldown display, and reaction cadence still require generated-world testing.
 
+## Ethereal Grasp — source audit; channeling runtime still open
+
+- **Ethereal Grasp** (`ethereal_grasp`) extends `ItemChanneling`, which in turn extends `ItemCooldown` and implements `IHeldTick`. The inherited item starts a BOW-style active-use session with a 72,000-tick maximum; on stop it forwards elapsed charge time to `chargeStop`. Its inherited held callback invokes `chargeTick` only while the exact stack is actively held.
+- The weapon's `chargeTick` traces `Entity.class` out to 75 blocks with a 1.5-block ray size and processes every returned entity. It applies divisor-6 max-health damage to Aquatic-class living targets every 10 charge ticks; pulls targets toward the player's eye at 0.5 strength until they are within the source width-squared × 2.25 hold distance; emits GRASP at each target's midpoint every five ticks; and plays `GENERIC_WEAPON_12` every 30 ticks (PLAYERS, volume 0.7, pitch 0.5).
+- The source computes `denom = max(1, 8 - floor(chargeTime / 60))` but never uses it in the subsequent damage call. The tooltip claims a 12.5%-to-100% ramp, but the visible source call is divisor 6 with an Aquatic filter and no multiplier. Preserve the call rather than guessing an intended ramp. The inherited active-use lifecycle and the custom multi-entity pull/damage/particle runtime are not yet emitted; source audit only, not implemented.
+
 ## Arc Zapper — partial source-backed recovery
 
 - **Arc Zapper** (`arc_zapper`) is covered by the shared right-click max-health ray adapter: it traces entities out to 45 blocks, deals max-health damage with divisor 10 and a multiplier of one plus the target's existing Shocked amplifier (base one when absent), and applies Shocked for 80 ticks at the matching level only after a successful hit.
