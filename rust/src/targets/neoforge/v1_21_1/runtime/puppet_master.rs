@@ -71,6 +71,8 @@ public final class PuppetMasterEvents {{
     private static volatile UUID clientCounterpartId;
     private static volatile float clientForward;
     private static volatile float clientSide;
+    private static volatile float clientYaw;
+    private static volatile float clientPitch;
     private static volatile boolean clientJump;
     private static volatile boolean clientSneak;
 
@@ -79,12 +81,16 @@ public final class PuppetMasterEvents {{
     public static UUID clientCounterpartId() {{ return clientCounterpartId; }}
     public static float clientForward() {{ return clientForward; }}
     public static float clientSide() {{ return clientSide; }}
+    public static float clientYaw() {{ return clientYaw; }}
+    public static float clientPitch() {{ return clientPitch; }}
     public static boolean clientJump() {{ return clientJump; }}
     public static boolean clientSneak() {{ return clientSneak; }}
 
     private static void clearClientInput() {{
         clientForward = 0.0F;
         clientSide = 0.0F;
+        clientYaw = 0.0F;
+        clientPitch = 0.0F;
         clientJump = false;
         clientSneak = false;
     }}
@@ -124,6 +130,8 @@ public final class PuppetMasterEvents {{
         if (clientState != CONTROLLED || payload.sessionId() != clientSessionId) return;
         clientForward = Math.max(-1.0F, Math.min(1.0F, payload.forward()));
         clientSide = Math.max(-1.0F, Math.min(1.0F, payload.side()));
+        clientYaw = payload.yaw();
+        clientPitch = Math.max(-90.0F, Math.min(90.0F, payload.pitch()));
         clientJump = payload.jump();
         clientSneak = payload.sneak();
     }}
@@ -142,7 +150,8 @@ public final class PuppetMasterEvents {{
         @Override public Type<? extends CustomPacketPayload> type() {{ return TYPE; }}
     }}
 
-    public record ControllerInputPayload(long sessionId, float forward, float side, boolean jump, boolean sneak)
+    public record ControllerInputPayload(long sessionId, float forward, float side,
+        float yaw, float pitch, boolean jump, boolean sneak)
         implements CustomPacketPayload {{
         public static final Type<ControllerInputPayload> TYPE = new Type<>(
             ResourceLocation.fromNamespaceAndPath("{mod_id}", "puppet_controller_input"));
@@ -150,6 +159,8 @@ public final class PuppetMasterEvents {{
             ByteBufCodecs.VAR_LONG, ControllerInputPayload::sessionId,
             ByteBufCodecs.FLOAT, ControllerInputPayload::forward,
             ByteBufCodecs.FLOAT, ControllerInputPayload::side,
+            ByteBufCodecs.FLOAT, ControllerInputPayload::yaw,
+            ByteBufCodecs.FLOAT, ControllerInputPayload::pitch,
             ByteBufCodecs.BOOL, ControllerInputPayload::jump,
             ByteBufCodecs.BOOL, ControllerInputPayload::sneak,
             ControllerInputPayload::new
@@ -157,7 +168,8 @@ public final class PuppetMasterEvents {{
         @Override public Type<? extends CustomPacketPayload> type() {{ return TYPE; }}
     }}
 
-    public record TargetInputPayload(long sessionId, float forward, float side, boolean jump, boolean sneak)
+    public record TargetInputPayload(long sessionId, float forward, float side,
+        float yaw, float pitch, boolean jump, boolean sneak)
         implements CustomPacketPayload {{
         public static final Type<TargetInputPayload> TYPE = new Type<>(
             ResourceLocation.fromNamespaceAndPath("{mod_id}", "puppet_target_input"));
@@ -165,6 +177,8 @@ public final class PuppetMasterEvents {{
             ByteBufCodecs.VAR_LONG, TargetInputPayload::sessionId,
             ByteBufCodecs.FLOAT, TargetInputPayload::forward,
             ByteBufCodecs.FLOAT, TargetInputPayload::side,
+            ByteBufCodecs.FLOAT, TargetInputPayload::yaw,
+            ByteBufCodecs.FLOAT, TargetInputPayload::pitch,
             ByteBufCodecs.BOOL, TargetInputPayload::jump,
             ByteBufCodecs.BOOL, TargetInputPayload::sneak,
             TargetInputPayload::new
@@ -202,7 +216,8 @@ public final class PuppetMasterEvents {{
                 endPair(controllerId);
                 return;
             }}
-            if (!Float.isFinite(payload.forward()) || !Float.isFinite(payload.side())) return;
+            if (!Float.isFinite(payload.forward()) || !Float.isFinite(payload.side())
+                || !Float.isFinite(payload.yaw()) || !Float.isFinite(payload.pitch())) return;
 
             UUID targetId = TARGETS_BY_CONTROLLER.get(controllerId);
             if (targetId == null || controller.getServer() == null) return;
@@ -219,8 +234,14 @@ public final class PuppetMasterEvents {{
             }}
             float forward = Math.max(-1.0F, Math.min(1.0F, payload.forward()));
             float side = Math.max(-1.0F, Math.min(1.0F, payload.side()));
+            float yaw = payload.yaw();
+            float pitch = Math.max(-90.0F, Math.min(90.0F, payload.pitch()));
+            target.setYRot(yaw);
+            target.setXRot(pitch);
+            target.setYHeadRot(yaw);
+            target.setYBodyRot(yaw);
             PacketDistributor.sendToPlayer(target, new TargetInputPayload(
-                session, forward, side, payload.jump(), payload.sneak()));
+                session, forward, side, yaw, pitch, payload.jump(), payload.sneak()));
         }});
     }}
 
@@ -448,6 +469,8 @@ public final class PuppetMasterClient {{
     private static float previousSide;
     private static boolean previousJump;
     private static boolean previousSneak;
+    private static float previousYaw;
+    private static float previousPitch;
     private static long cameraSessionId;
     private static Entity previousCameraEntity;
 
@@ -516,20 +539,33 @@ public final class PuppetMasterClient {{
             input.leftImpulse = side;
             input.jumping = PuppetMasterEvents.clientJump();
             input.shiftKeyDown = PuppetMasterEvents.clientSneak();
+            Minecraft controlledMinecraft = Minecraft.getInstance();
+            if (controlledMinecraft.player != null) {{
+                controlledMinecraft.player.setYRot(PuppetMasterEvents.clientYaw());
+                controlledMinecraft.player.setXRot(PuppetMasterEvents.clientPitch());
+                controlledMinecraft.player.setYHeadRot(PuppetMasterEvents.clientYaw());
+                controlledMinecraft.player.setYBodyRot(PuppetMasterEvents.clientYaw());
+            }}
             input.up = forward > 0.0F;
             input.down = forward < 0.0F;
             input.left = side > 0.0F;
             input.right = side < 0.0F;
         }} else if (state == PuppetMasterEvents.CONTROLLING) {{
-            if (!havePrevious || input.forwardImpulse != previousForward || input.leftImpulse != previousSide
-                || input.jumping != previousJump || input.shiftKeyDown != previousSneak) {{
+            Minecraft minecraft = Minecraft.getInstance();
+            if (minecraft.player != null && (!havePrevious
+                || input.forwardImpulse != previousForward || input.leftImpulse != previousSide
+                || input.jumping != previousJump || input.shiftKeyDown != previousSneak
+                || minecraft.player.getYRot() != previousYaw || minecraft.player.getXRot() != previousPitch)) {{
                 previousForward = input.forwardImpulse;
                 previousSide = input.leftImpulse;
                 previousJump = input.jumping;
                 previousSneak = input.shiftKeyDown;
+                previousYaw = minecraft.player.getYRot();
+                previousPitch = minecraft.player.getXRot();
                 havePrevious = true;
                 PacketDistributor.sendToServer(new ControllerInputPayload(
-                    sessionId, previousForward, previousSide, previousJump, previousSneak));
+                    sessionId, previousForward, previousSide, previousYaw, previousPitch,
+                    previousJump, previousSneak));
             }}
             input.forwardImpulse = 0.0F;
             input.leftImpulse = 0.0F;
@@ -729,6 +765,10 @@ public final class ModItems {
         assert!(server.contains("LivingDeathEvent event"));
         assert!(server.contains("holdingItem(player)"));
         assert!(server.contains("Float.isFinite(payload.forward())"));
+        assert!(server.contains("Float.isFinite(payload.yaw())"));
+        assert!(server.contains("target.setYRot(yaw)"));
+        assert!(client.contains("PuppetMasterEvents.clientYaw()"));
+        assert!(client.contains("previousYaw = minecraft.player.getYRot()"));
         assert!(server.contains("!controlled.isAlive()"));
         assert!(server.contains("CONTROLLERS_BY_TARGET.remove(id)"));
         assert!(server.contains("endPair(controller.getUUID())"));
