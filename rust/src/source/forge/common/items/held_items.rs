@@ -5318,6 +5318,7 @@ pub fn generate_held_item_java_with_projectile(
             let launch_body = |projectile_class: &str, projectile_id: &str,
                                shot_count: u32, pitch_offset: f32,
                                velocity: f32, inaccuracy: f32, upgraded: bool,
+                               stack_integer_updates: &[(String, i32)],
                                returning: Option<&LegacyHeldProjectileReturn>| {
                 let projectile_field = projectile_field_name(projectile_id);
                 let mut code = String::new();
@@ -5326,6 +5327,16 @@ pub fn generate_held_item_java_with_projectile(
                         "                    CompoundTag returnData = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();\n                    if (!returnData.contains({tag})) returnData.putInt({tag}, 0);\n                    if (returnData.getInt({tag}) != 0) return InteractionResultHolder.fail(stack);\n                    returnData.putInt({tag}, 1);\n                    returnData.putString(\"modport_return_id\", java.util.UUID.randomUUID().toString());\n                    stack.set(DataComponents.CUSTOM_DATA, CustomData.of(returnData));\n                    stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(1));\n",
                         tag=java_string(&returning.item_lock_tag)
                     ));
+                }
+                if !stack_integer_updates.is_empty() {
+                    code.push_str("                    CompoundTag launchData = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();\\n");
+                    for (tag, value) in stack_integer_updates {
+                        code.push_str(&format!(
+                            "                    launchData.putInt({}, {});\\n",
+                            java_string(tag), value
+                        ));
+                    }
+                    code.push_str("                    stack.set(DataComponents.CUSTOM_DATA, CustomData.of(launchData));\\n");
                 }
                 let upgrade_setup = if upgraded { "                        projectile.setUpgraded();\n" } else { "" };
                 code.push_str(&format!(
@@ -5369,6 +5380,7 @@ pub fn generate_held_item_java_with_projectile(
                             variant.velocity,
                             variant.inaccuracy,
                             variant.upgraded,
+                            &variant.stack_integer_updates,
                             variant.return_behavior.as_ref()
                         );
                         format!(
@@ -5393,6 +5405,7 @@ pub fn generate_held_item_java_with_projectile(
                                 variant.velocity,
                                 variant.inaccuracy,
                                 variant.upgraded,
+                                &variant.stack_integer_updates,
                                 variant.return_behavior.as_ref()
                             )
                         )
@@ -5411,6 +5424,7 @@ pub fn generate_held_item_java_with_projectile(
                     projectile.velocity,
                     projectile.inaccuracy,
                     false,
+                    &[],
                     projectile.return_behavior.as_ref()
                 ).replace("                    for (", "            for (")
                     .replace("                        ", "                ")
