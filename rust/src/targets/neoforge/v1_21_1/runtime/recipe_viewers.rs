@@ -693,11 +693,11 @@ fn resolve_jei_description_items(
     if category == "minigames.map" {
         return candidate_with_path(candidates, namespace, &format!("map_{hint}")).into_iter().collect();
     }
-    if category == "misc.claysupports" {
+    if category == "misc" && hint == "claysupports" {
         return ["clay_support_base", "clay_support_cap", "clay_reinforcement"]
             .iter().filter_map(|path| candidate_with_path(candidates, namespace, path)).collect();
     }
-    if category == "misc.essence" {
+    if category == "misc" && hint == "essence" {
         return ["luminescent_cubes", "gloominessence_cubes"]
             .iter().filter_map(|path| candidate_with_path(candidates, namespace, path)).collect();
     }
