@@ -66,8 +66,10 @@ fn discover_dusk_behavior(source: &str) -> Option<crate::conversion::combat::pla
     let reads_dusk_offhand = hit_reaction.contains("OFF_HAND")
         || hit_reaction.contains("getHeldItemOffhand")
         || hit_reaction.contains("func_184591_c");
+    let removes_projectiles = hit_reaction.contains("func_70106_y")
+        || hit_reaction.contains("setDead");
     let destroys_projectiles_mode = if hit_reaction.contains("isProjectile")
-        && hit_reaction.contains("func_70106_y")
+        && removes_projectiles
         && reads_dusk_offhand
         && hit_reaction.contains("MAIN_HAND")
     {
