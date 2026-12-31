@@ -81,7 +81,7 @@ public final class MultiLifeEvents {{
     public static void onLivingDeath(LivingDeathEvent event) {{
         LivingEntity entity = event.getEntity();
         if (entity.level().isClientSide) return;
-"#, mutation_import=mutation_import, supported_entities=if plan.entities.is_empty() {
+"#, supported_entities=if plan.entities.is_empty() {
     "false".to_owned()
 } else {
     plan.entities.iter().map(|entry| format!(
