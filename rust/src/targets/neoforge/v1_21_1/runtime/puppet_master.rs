@@ -816,6 +816,10 @@ public final class ModItems {
         assert!(client.contains("minecraft.player.getYRot() != previousYaw"));
         assert!(client.contains("previousPitch = minecraft.player.getXRot()"));
         assert!(client.contains("minecraft.setCameraEntity(target)"));
+        assert!(client.contains("target.setYRot(minecraft.player.getYRot())"));
+        assert!(client.contains("target.setXRot(minecraft.player.getXRot())"));
+        assert!(client.contains("previousYaw = minecraft.player.getYRot()"));
+        assert!(client.contains("PacketDistributor.sendToServer"));
         assert!(client.contains("minecraft.setCameraEntity(restore)"));
         assert!(client.contains("minecraft.level.getPlayerByUUID(targetId)"));
         assert!(client.contains("PuppetMasterEvents.clientCounterpartId()"));
