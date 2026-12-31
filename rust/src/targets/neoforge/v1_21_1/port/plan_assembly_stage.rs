@@ -298,6 +298,8 @@ if block_records.iter().any(|block| block.properties.contains_key("custom_drop")
             source_class: projectile.class_name.clone(),
             bound_item: projectile.bound_item.clone(),
             bound_items: projectile.bound_items.clone(),
+            return_behavior_recovered: projectile.impact.as_ref()
+                .is_some_and(|profile| profile.return_behavior.is_some()),
             impact_effects_recovered: projectile.impact.is_some(),
             impact_behavior: projectile.impact.as_ref().map(|profile| {
                 if profile.area_radius.is_some() { "form-gated max-health area impact".to_owned() }
