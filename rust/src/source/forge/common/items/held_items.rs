@@ -781,7 +781,7 @@ fn source_paired_tooltip_state(source: &str) -> (Option<String>, Vec<String>, Ve
 
 fn source_modulo_mode_cycle(bodies: &[String]) -> Option<(String, u32)> {
     let setters = Regex::new(
-        r"(?is)\\b(?:func_74768_a|putInt|setInteger)\\s*\\("
+        r"(?is)\b(?:func_74768_a|putInt|setInteger)\s*\("
     ).ok()?;
     let mut recovered = BTreeSet::<(String, u32)>::new();
     for body in bodies {
@@ -792,18 +792,18 @@ fn source_modulo_mode_cycle(bodies: &[String]) -> Option<(String, u32)> {
             };
             let arguments = crate::source::java::split_top_level(&arguments, ',');
             if arguments.len() < 2 { continue; }
-            let Some(tag) = Regex::new(r#"(?is)^\\s*"([^"]+)"\\s*$"#).ok()?
+            let Some(tag) = Regex::new(r#"(?is)^\s*"([^"]+)"\s*$"#).ok()?
                 .captures(arguments[0].trim()).and_then(|capture| capture.get(1))
                 .map(|value| value.as_str().to_owned()) else { continue; };
             let expression = arguments[1].trim();
             if !expression.contains("+ 1") && !expression.contains("+1") { continue; }
-            let modulus = Regex::new(r"(?is)%\\s*(\\d+)\\s*$").ok()?
+            let modulus = Regex::new(r"(?is)%\s*(\d+)\s*$").ok()?
                 .captures(expression).and_then(|capture| capture.get(1))
                 .and_then(|value| value.as_str().parse::<u32>().ok())
                 .filter(|value| (2..=64).contains(value));
             let Some(modulus) = modulus else { continue; };
             let getter = Regex::new(&format!(
-                r#"(?is)(?:func_74762_e|getInt|getInteger)\\s*\\(\\s*"{}"\\s*\\)"#,
+                r#"(?is)(?:func_74762_e|getInt|getInteger)\s*\(\s*"{}"\s*\)"#,
                 regex::escape(&tag)
             )).ok()?;
             if getter.is_match(expression) {
