@@ -74,10 +74,12 @@ custom entity target, and the unregistered-custom fallback.
 ## Supermutation stages and mob loot tables (2026-12-30)
 
 Deviant mutation state is a synchronized integer in the range 0–3 and is persisted
-with the entity. The source Supermutation Rod only promotes an eligible stage-0
-deviant to stage 1; prime deviants reject that operation. Mutation is **not**
-advanced automatically when health crosses a threshold. The generated entity no
-longer contains the incorrect health-ratio promotion tick.
+with the entity. The source Supermutation Rod promotes an eligible stage-0 deviant
+to stage 1; prime deviants reject that operation. After a stage-1 or stage-2 deviant
+uses its final life, the shared multi-life death hook advances it by one mutation
+stage, restores its health, and resets its used-life counter. Stage 3 is therefore
+reachable through the original lifecycle and selects the separate supermutant
+loot table. This is a final-life transition, not a health-ratio promotion tick.
 
 The entity's source-backed default loot table is recovered from its loot-table
 registry field. Deviants use the normal table for stages 0–2 and select their
