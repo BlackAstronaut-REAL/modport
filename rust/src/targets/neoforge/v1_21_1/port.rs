@@ -439,6 +439,7 @@ pub fn port_to_neoforge(
         native_guis: &native_guis,
         legacy_potion_effects: &legacy_potion_effects,
         legacy_held_items: &legacy_held_items,
+        native_projectiles: &native_projectiles,
         native_combat: &native_combat,
         item_records: &item_records,
         tool_records: &tool_records,
