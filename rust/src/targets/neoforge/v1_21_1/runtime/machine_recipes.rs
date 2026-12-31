@@ -215,7 +215,7 @@ public final class ModMachineRecipes {{
         int outputIndex = inventory.getContainerSize() - 1;
         Entry selected = null;
         for (Entry recipe : RECIPES) {
-            if (!recipe.runtimeSupported() || !recipe.machine().equals(machineId)) continue;
+            if (!recipe.machine().equals(machineId) || recipe.matching().equals("fuel_smelting") || recipe.matching().equals("sequence")) continue;
             if (match(recipe, inventory, outputIndex) != null) {
                 selected = recipe;
                 break;
@@ -235,8 +235,16 @@ public final class ModMachineRecipes {{
     public static void consumeMenuOutput(String machineId, Container inventory) {
         if (inventory == null || inventory.getContainerSize() < 2) return;
         int outputIndex = inventory.getContainerSize() - 1;
+        ItemStack output = inventory.getItem(outputIndex);
+        if (output.isEmpty()) return;
         for (Entry recipe : RECIPES) {
-            if (!recipe.runtimeSupported() || !recipe.machine().equals(machineId)) continue;
+            if (!recipe.machine().equals(machineId)
+                    || recipe.matching().equals("fuel_smelting")
+                    || recipe.matching().equals("sequence")) continue;
+            Item expectedResult = resolve(recipe.result());
+            if (expectedResult == Items.AIR
+                    || !ItemStack.isSameItem(output, new ItemStack(expectedResult))
+                    || output.getCount() < recipe.resultCount()) continue;
             int[] consumed = match(recipe, inventory, outputIndex);
             if (consumed == null) continue;
             for (int slot = 0; slot < consumed.length && slot < outputIndex; slot++) {
@@ -379,6 +387,11 @@ mod tests {
             "ordinary GUI recipes must not auto-consume from the block-entity ticker");
         assert!(java.contains("public static void refreshMenu(String machineId, Container inventory)"));
         assert!(java.contains("public static void consumeMenuOutput(String machineId, Container inventory)"));
+        assert!(!java.contains("recipe.runtimeSupported()"),
+            "runtime-supported recipes are already filtered before Entry creation");
+        assert!(java.contains("!recipe.matching().equals(\"fuel_smelting\")"));
+        assert!(java.contains("!ItemStack.isSameItem(output, new ItemStack(expectedResult))")
+            || java.contains("!ItemStack.isSameItem(output, new ItemStack(expectedResult))"));
         assert!(java.contains("public static boolean tickSequence"));
         assert!(java.contains("public static void refreshMenu(String machineId, Container inventory)"));
         assert!(java.contains("public static void consumeMenuOutput(String machineId, Container inventory)"));
