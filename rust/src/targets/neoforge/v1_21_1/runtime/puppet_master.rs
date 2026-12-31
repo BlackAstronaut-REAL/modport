@@ -798,7 +798,7 @@ public final class ModItems {
         assert!(server.contains("Float.isFinite(payload.yaw())"));
         assert!(server.contains("target.setYRot(yaw)"));
         assert!(client.contains("PuppetMasterEvents.clientYaw()"));
-        assert!(client.contains("previousYaw = minecraft.player.getYRot()"));
+        assert!(client.contains("previousYaw = viewEntity.getYRot()"));
         assert!(server.contains("!controlled.isAlive()"));
         assert!(server.contains("CONTROLLERS_BY_TARGET.remove(id)"));
         assert!(server.contains("endPair(controller.getUUID())"));
