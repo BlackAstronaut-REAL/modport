@@ -103,10 +103,19 @@ public final class ModMachineRecipes {{
 
     private static boolean tickFuel(Entry recipe, Container inventory, int[] state) {
         if (inventory.getContainerSize() != 3 || state == null || state.length < 4) return false;
+        int recipeIdentity = recipe.result().hashCode();
+        boolean changed = false;
+        if (state[3] != recipeIdentity) {
+            // A shared machine has one progress counter. Reset it when a
+            // different recipe becomes active so progress cannot leak between
+            // two inputs/results in the same machine.
+            state[2] = 0;
+            state[3] = recipeIdentity;
+            changed = true;
+        }
         ItemStack input = inventory.getItem(0);
         ItemStack fuel = inventory.getItem(1);
         ItemStack output = inventory.getItem(2);
-        boolean changed = false;
         if (state[0] > 0) {
             state[0]--;
             changed = true;
@@ -472,6 +481,9 @@ mod tests {
         let java = generate_machine_recipe_runtime_java("com.example", &recipes);
         assert!(java.contains("Entry fallbackFuelRecipe = null"));
         assert!(java.contains("Entry activeFuelRecipe = null"));
+        assert!(java.contains("int recipeIdentity = recipe.result().hashCode()"));
+        assert!(java.contains("if (state[3] != recipeIdentity)"));
+        assert!(java.contains("state[2] = 0;"));
         assert!(java.contains("key(input).equals(expected)"));
         assert!(java.contains("return tickFuel(activeFuelRecipe == null ? fallbackFuelRecipe : activeFuelRecipe"));
     }
