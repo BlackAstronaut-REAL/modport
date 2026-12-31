@@ -138,6 +138,20 @@ fn registration_expression_map(roots: &[PathBuf], source_modid: &str) -> BTreeMa
     map
 }
 
+fn source_armor_set_piece_item(expression: &str, target_modid: &str) -> Option<String> {
+    let pattern = Regex::new(
+        r"(?is)^\\s*(?:ArmorInit\\s*\\.\\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\\s*\\.\\s*(helmet|chestplate|leggings|boots)\\s*$"
+    ).ok()?;
+    let capture = pattern.captures(expression.trim())?;
+    let set_field = capture.get(1)?.as_str();
+    let part = capture.get(2)?.as_str().to_ascii_lowercase();
+    let base = set_field
+        .strip_suffix("ArmorSet")
+        .or_else(|| set_field.strip_suffix("Set"))?;
+    let base = snake_id(base);
+    (!base.is_empty()).then(|| format!("{target_modid}:{base}_{part}"))
+}
+
 fn resolve_item_expression(
     expression: &str,
     fields: &BTreeMap<String, BTreeSet<String>>,
@@ -146,6 +160,9 @@ fn resolve_item_expression(
     target_modid: &str,
 ) -> Option<String> {
     let expression = expression.trim();
+    if let Some(armor_piece) = source_armor_set_piece_item(expression, target_modid) {
+        return Some(armor_piece);
+    }
     if expression.contains("field_190927_a") || expression == "ItemStack.EMPTY" { return None; }
     if let Some(path) = exact.get(expression) { return Some(format!("{target_modid}:{path}")); }
     let empty = BTreeMap::new();
@@ -1736,6 +1753,20 @@ mod tests {
         assert_eq!(
             compiled_recipe_stack_count(&class, &zero_amount, 1, "(Lnet/minecraft/item/Item;I)V"),
             None
+        );
+    }
+
+    #[test]
+    fn source_machine_recipe_resolves_reflective_armor_set_pieces() {
+        let fields = BTreeMap::new();
+        let exact = BTreeMap::new();
+        assert_eq!(
+            resolve_item_expression("ArmorInit.vampyreonPrimeSet.helmet", &fields, &exact, "lostinfinity", "ported"),
+            Some("ported:vampyreon_prime_helmet".to_owned())
+        );
+        assert_eq!(
+            resolve_item_expression("ArmorInit.blightcystSet.chestplate", &fields, &exact, "lostinfinity", "ported"),
+            Some("ported:blightcyst_chestplate".to_owned())
         );
     }
 
