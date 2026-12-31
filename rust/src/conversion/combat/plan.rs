@@ -652,6 +652,16 @@ pub struct NativePairedDuskBehavior {
     pub copies_negative_effects: bool,
     pub destroys_projectiles_mode: Option<i32>,
     pub swaps_hands_after_hit: bool,
+    #[serde(default)]
+    pub sweep_particle_registry_name: Option<String>,
+    #[serde(default)]
+    pub sweep_particle_spread: [f64; 3],
+    #[serde(default)]
+    pub sweep_particle_ignore_range: bool,
+    #[serde(default)]
+    pub ward_particle_registry_name: Option<String>,
+    #[serde(default)]
+    pub ward_particle_ignore_range: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
