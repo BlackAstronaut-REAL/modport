@@ -127,6 +127,12 @@ pub fn write_native_combat_with_adapters(
         java_root.join("LegacyGravityRingParticle.java"),
         crate::targets::neoforge::v1_21_1::runtime::particles::generate_legacy_gravity_ring_particle_java(package),
     )?;
+    if mod_id == "lostinfinity" {
+        fs::write(
+            java_root.join("LegacyMiasmaParticle.java"),
+            crate::targets::neoforge::v1_21_1::runtime::particles::generate_legacy_miasma_particle_java(package),
+        )?;
+    }
     if !plan.projectile_trails.is_empty() {
         fs::write(
             java_root.join("LegacyLaserFizzleParticle.java"),
@@ -159,7 +165,8 @@ pub fn write_native_combat_with_adapters(
         .any(|rule| rule.particle_registry_name.as_deref() == Some("claw_marks"))
         || aura_uses_particle("claw_marks");
     let needs_blood_drop = aura_uses_particle("blood_drop");
-    if needs_claw_marks || needs_blood_drop {
+    let needs_miasma = mod_id == "lostinfinity";
+    if needs_claw_marks || needs_blood_drop || needs_miasma {
         let particle_dir = output_root.join("src/main/resources/assets")
             .join(mod_id).join("particles");
         fs::create_dir_all(&particle_dir)?;
@@ -173,6 +180,12 @@ pub fn write_native_combat_with_adapters(
             fs::write(
                 particle_dir.join("blood_drop.json"),
                 format!(r#"{{"textures":["{mod_id}:blood_drop"]}}"#),
+            )?;
+        }
+        if needs_miasma {
+            fs::write(
+                particle_dir.join("miasma.json"),
+                format!(r#"{{"textures":["{mod_id}:miasma"]}}"#),
             )?;
         }
     }
@@ -292,6 +305,9 @@ pub fn write_native_combat_with_adapters(
         format!("src/main/java/{}/combat/PhantomBladeAbility.java", package.replace('.', "/")),
         format!("src/main/java/{}/combat/LegacyBloodDropParticle.java", package.replace('.', "/")),
     ];
+    if mod_id == "lostinfinity" {
+        generated_java.push(format!("src/main/java/{}/combat/LegacyMiasmaParticle.java", package.replace('.', "/")));
+    }
     if !plan.potion_add_reactions.is_empty() {
         generated_java.push(format!("src/main/java/{}/combat/LegacyPotionItemReactions.java", package.replace('.', "/")));
     }
@@ -339,6 +355,9 @@ pub fn write_native_combat_with_adapters(
     }
     if needs_blood_drop {
         generated_resources.push(format!("assets/{mod_id}/particles/blood_drop.json"));
+    }
+    if needs_miasma {
+        generated_resources.push(format!("assets/{mod_id}/particles/miasma.json"));
     }
     if plan.projectile_trails.iter().any(|rule| rule.particle_registry_name == "laser_fizzle") {
         let particle_dir = resources_root.join("assets").join(mod_id).join("particles");
