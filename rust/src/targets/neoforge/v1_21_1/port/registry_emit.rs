@@ -386,7 +386,7 @@ pub(super) fn write_native_registries(
             crate::targets::neoforge::v1_21_1::runtime::machine_recipes::generate_machine_recipe_runtime_java(package, machine_recipes),
         )?;
         generated.push(format!("src/main/java/{}/registry/ModMachineRecipes.java", package.replace('.', "/")));
-        fs::write(registry_root.join("ModMenus.java"), generate_menu_registry_java(package, guis))?;
+        fs::write(registry_root.join("ModMenus.java"), generate_menu_registry_java(package, mod_id, guis, tool_charge_systems))?;
         generated.push(format!("src/main/java/{}/registry/ModMenus.java", package.replace('.', "/")));
         let client_root = java_base.join("client");
         fs::create_dir_all(&client_root)?;
