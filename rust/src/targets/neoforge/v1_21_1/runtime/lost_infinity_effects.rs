@@ -50,7 +50,8 @@ mod tests {
         let unleashing_start = java.find("private static void unleashing").unwrap();
         let unleashing_end = java[unleashing_start..].find("\n    }").unwrap() + unleashing_start;
         let unleashing = &java[unleashing_start..unleashing_end];
-        assert!(unleashing.contains("EntityEnergyBurst"));
+        assert!(unleashing.contains("energyburst"));
+        assert!(unleashing.contains("shootFromRotation"));
         assert!(!unleashing.contains("LegacyParticleRegistry.MIASMA"));
     }
 }
