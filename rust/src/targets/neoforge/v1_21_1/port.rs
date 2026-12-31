@@ -430,6 +430,14 @@ pub fn port_to_neoforge(
     crate::timing::lap("armor_names");
     apply_recovered_armor_display_names(roots, &source_mod_id, &resources_root, &target_mod_id, &native_armors);
     crate::timing::lap("localization");
+    let returning_projectile_model_items = native_projectile_records.iter()
+        .filter(|projectile| projectile.impact.as_ref()
+            .is_some_and(|impact| impact.return_behavior.is_some()))
+        .flat_map(|projectile| projectile.bound_item.iter().chain(projectile.bound_items.iter()))
+        .map(normalized_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
     complete_content_localization(ContentLocalizationContext {
         roots,
         source_mod_id: &source_mod_id,
@@ -439,7 +447,7 @@ pub fn port_to_neoforge(
         native_guis: &native_guis,
         legacy_potion_effects: &legacy_potion_effects,
         legacy_held_items: &legacy_held_items,
-        native_projectiles: &native_projectiles,
+        returning_projectile_model_items: &returning_projectile_model_items,
         native_combat: &native_combat,
         item_records: &item_records,
         tool_records: &tool_records,
