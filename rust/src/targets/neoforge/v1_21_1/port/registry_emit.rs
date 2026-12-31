@@ -920,7 +920,10 @@ pub(super) fn write_native_registries(
             multi_life.is_some(),
             native_combat.as_ref().is_some_and(|combat| !combat.biome_damage_classes.is_empty()),
             !held_items.is_empty() || !effect_ticks.is_empty(),
-            native_combat.is_some(),
+            native_combat.is_some()
+                || projectiles.iter().any(|projectile| projectile.impact.as_ref()
+                    .and_then(|impact| impact.tick_field_behavior.as_ref())
+                    .is_some_and(|field| field.particle_registry_name.is_some())),
             !creative_tabs.is_empty() || !custom_creative_tabs.is_empty() || !fluids.is_empty(),
             flammability_java.is_some(),
         ))?;
