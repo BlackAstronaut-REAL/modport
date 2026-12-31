@@ -63,9 +63,12 @@ fn discover_dusk_behavior(source: &str) -> Option<crate::conversion::combat::pla
     let knockback = Regex::new(r"(?is)func_186678_a\s*\(\s*\(double\)\s*([0-9]+(?:\.[0-9]+)?)F?")
         .ok()?.captures(hit)?.get(1)?.as_str().parse::<f32>().ok()?;
     let hit_reaction = method(&methods, "hitReaction").unwrap_or("");
+    let reads_dusk_offhand = hit_reaction.contains("OFF_HAND")
+        || hit_reaction.contains("getHeldItemOffhand")
+        || hit_reaction.contains("func_184591_c");
     let destroys_projectiles_mode = if hit_reaction.contains("isProjectile")
         && hit_reaction.contains("func_70106_y")
-        && hit_reaction.contains("OFF_HAND")
+        && reads_dusk_offhand
         && hit_reaction.contains("MAIN_HAND")
     {
         mode_value(hit_reaction)
