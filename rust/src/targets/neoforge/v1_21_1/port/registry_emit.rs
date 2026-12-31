@@ -235,19 +235,21 @@ fn source_projectile_variant(
     )).ok()?;
     let constructor_matches = constructor.find_iter(source).collect::<Vec<_>>();
     if constructor_matches.len() != 1 { return None; }
-    // Each source branch can reuse a local name such as shot. Scope launch parsing
-    // to the current constructor through its corresponding world/entity spawn call.
-    let launch_tail = &source[constructor_matches[0].start()..];
+    // Each source branch can reuse a local name such as shot. Start the launch
+    // slice at the assignment so the local variable remains inside the segment.
+    let assignment_pattern = regex::Regex::new(&format!(
+        r"(?is)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*new\s+{}\s*\(",
+        regex::escape(simple)
+    )).ok()?;
+    let assignment_matches = assignment_pattern.captures_iter(source).collect::<Vec<_>>();
+    if assignment_matches.len() != 1 { return None; }
+    let assignment = assignment_matches[0].get(0)?;
+    let variable = assignment_matches[0].get(1)?.as_str().to_owned();
+    let launch_tail = &source[assignment.start()..];
     let launch_end = ["func_72838_d", "spawnEntity", "addFreshEntity"]
         .iter().filter_map(|marker| launch_tail.find(marker)).min()
         .unwrap_or(launch_tail.len());
     let launch_source = &launch_tail[..launch_end];
-    let variable = regex::Regex::new(&format!(
-        r"(?is)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*new\s+{}\s*\(",
-        regex::escape(simple)
-    )).ok()?.captures(launch_source)
-        .and_then(|capture| capture.get(1))
-        .map(|capture| capture.as_str().to_owned())?;
     let shoot_pattern = regex::Regex::new(&format!(
         r"(?is)\b{}\s*\.\s*(?:func_184538_a|shootFromRotation)\s*\(",
         regex::escape(&variable)
@@ -282,7 +284,7 @@ fn source_projectile_variant(
         loops[0].get(1)?.as_str().parse::<u32>().ok()
             .filter(|count| (1..=128).contains(count))?
     } else if loops.is_empty() {
-        u32::try_from(constructor_matches.len()).ok().filter(|count| (1..=128).contains(count))?
+        u32::try_from(assignment_matches.len()).ok().filter(|count| (1..=128).contains(count))?
     } else {
         return None;
     };
