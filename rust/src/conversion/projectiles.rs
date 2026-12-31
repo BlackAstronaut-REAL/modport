@@ -1267,7 +1267,7 @@ pub(crate) fn source_projectile_tick_field_profile(
         let count_pattern = Regex::new(
             r"(?is)\b[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*0\s*;\s*[A-Za-z_$][A-Za-z0-9_$]*\s*<\s*(\d+)"
         ).ok()?;
-        let offset_pattern = Regex::new(r"(?is)\bgetROD\s*\(\s*(\d+)\s*\)).ok()?;
+        let offset_pattern = Regex::new(r"(?is)\bgetROD\s*\(\s*(\d+)\s*\)").ok()?;
         for found in for_pattern.find_iter(&body) {
             let open = found.end().checked_sub(1)?;
             let (condition, condition_end) =
