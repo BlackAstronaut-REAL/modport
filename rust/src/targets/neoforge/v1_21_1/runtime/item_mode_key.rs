@@ -249,7 +249,7 @@ public final class LegacyItemModeModelSync {{
         }}
     }}
 }}
-"#, package=package, mod_id=java_string(mod_id), sync_entries=sync_entries);
+"#, package=package, sync_entries=sync_entries);
     generated.push(("event/LegacyItemModeModelSync.java".to_owned(), sync));
     let tooltip_entries = plans.iter().filter(|plan| {
         !plan.mode_tooltip_lines.is_empty()
