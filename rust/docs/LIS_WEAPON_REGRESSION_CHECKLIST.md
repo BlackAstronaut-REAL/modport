@@ -102,6 +102,7 @@ The existing candidate table is only a progress index, **not the complete weapon
 - [~] Generate per-effect 18×18 HUD textures from the legacy two-page potion atlas using the recovered icon coordinates, with a liquid-color fallback when the atlas is missing, misplaced, or out of bounds. Tests cover both atlas pages, pixel UV extraction, fallback icons, effect registration, and idempotent entrypoint wiring; verify every LIS effect's actual in-game HUD icon and multiplayer sync.
 - [ ] Restore Calling the Cosmos and all other recovered ability activations, including required item state, target checks, cooldowns, and effects.
 - [ ] Verify effect application, duration, amplifier, stacking/refresh behavior, particles, sounds, and client-visible status icons.
+- [~] **Ethereal Grasp:** the source inherits its 72,000-tick BOW-style channeling lifecycle from `ItemChanneling` and overrides `chargeTick`: it traces all entities within 75 blocks with 1.5 ray size, pulls them at 0.5 strength until the source hold-distance threshold, deals divisor-6 max-health damage to Aquatic targets every 10 charge ticks, emits GRASP particles every 5 ticks, and plays `GENERIC_WEAPON_12` every 30 ticks. The source computes a `denom` but does not pass it into the damage call; its tooltip's 12.5%-100% ramp therefore does not match the visible call. Recover inherited channeling + chargeTick as a shared behavior and preserve the actual expression; live behavior remains unported/unverified.
 
 ### 4. Summons, entities, and defenses
 
@@ -158,7 +159,7 @@ The older `rust/docs/LIS_WEAPON_PARITY.md` inventory names the following source-
 | Ranged launcher family | Bow/gun launch classification and projectile binding | [ ] Re-test every member |
 | Infinity Trident / Infinity Trident MKII | Projectile launch, impact, return, state | [~] Re-test both in a generated world |
 | Astral Bow and other bows/guns | Charge, ammo, launch, projectile visuals/effects | [ ] Re-test every member |
-| Ethereal Grasp | Non-bow ability behavior and projectile/action path | [ ] Re-test |
+| Ethereal Grasp | Inherited channeling, 75-block entity pull, Aquatic max-health damage, GRASP particles, loop sound | [~] Source audited; shared channeling runtime still open |
 | Razor of Infinity | True damage and returning projectile | [ ] Re-test |
 | Cluster Knives | Multi-knife volley and form selection | [ ] Re-test |
 | The Apex | Piercing targets and block-impact damage | [ ] Re-test |
