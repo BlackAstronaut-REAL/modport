@@ -2927,13 +2927,13 @@ fn source_held_plan_with_blocks(
     // the player parameter. Ray-traced target applications are recovered by
     // the combat target-effect planner and must never be copied onto the user.
     let player_parameter = Regex::new(
-        r"(?is)\\b(?:func_77659_a|onItemRightClick|use)\\s*\\(\\s*[^,]+,\\s*(?:EntityPlayer(?:MP)?|Player|PlayerEntity)\\s+([A-Za-z_$][A-Za-z0-9_$]*)"
+        r"(?is)\b(?:func_77659_a|onItemRightClick|use)\s*\(\s*[^,]+,\s*(?:EntityPlayer(?:MP)?|Player|PlayerEntity)\s+([A-Za-z_$][A-Za-z0-9_$]*)"
     ).ok()?.captures(&source).and_then(|capture| capture.get(1))
         .map(|capture| capture.as_str().to_owned());
     let effect_field = player_parameter.as_deref().and_then(|player| {
         let player = regex::escape(player);
         let pattern = Regex::new(&format!(
-            r"(?is)\\b{}\\s*\\.\\s*(?:func_70690_d|addPotionEffect|addEffect)\\s*\\(\\s*new\\s+(?:PotionEffect|MobEffectInstance)\\s*\\(\\s*(?:PotionInit\\s*\\.\\s*)?([A-Z0-9_]+)",
+            r"(?is)\b{}\s*\.\s*(?:func_70690_d|addPotionEffect|addEffect)\s*\(\s*new\s+(?:PotionEffect|MobEffectInstance)\s*\(\s*(?:PotionInit\s*\.\s*)?([A-Z0-9_]+)",
             player
         )).ok()?;
         pattern.captures(&use_body).and_then(|capture| {
@@ -2944,7 +2944,7 @@ fn source_held_plan_with_blocks(
     let (effect_duration_ticks, effect_amplifier) = if effect_field.is_some() {
         let player = regex::escape(player_parameter.as_deref()?);
         let values = Regex::new(&format!(
-            r"(?is)\\b{}\\s*\\.\\s*(?:func_70690_d|addPotionEffect|addEffect)\\s*\\(\\s*new\\s+(?:PotionEffect|MobEffectInstance)\\s*\\(\\s*(?:PotionInit\\s*\\.\\s*)?[A-Z0-9_]+\\s*,\\s*(\\d+)(?:\\s*,\\s*(\\d+))?",
+            r"(?is)\b{}\s*\.\s*(?:func_70690_d|addPotionEffect|addEffect)\s*\(\s*new\s+(?:PotionEffect|MobEffectInstance)\s*\(\s*(?:PotionInit\s*\.\s*)?[A-Z0-9_]+\s*,\s*(\d+)(?:\s*,\s*(\d+))?",
             player
         )).ok()?.captures(&use_body);
         values.map(|capture| (
@@ -4134,7 +4134,8 @@ fn compiled_direct_potion_use_callback(
         };
         let simple_owner = owner.rsplit('/').next().unwrap_or(&owner);
         match name.as_str() {
-            "<init>" if simple_owner == "PotionEffect" && descriptor.ends_with("II)V") => {
+            "<init>" if simple_owner == "PotionEffect"
+                && (descriptor.ends_with("II)V") || descriptor.ends_with("I)V")) => {
                 let new_index = instructions[..index].iter().enumerate().rev()
                     .find_map(|(candidate_index, candidate)| {
                         if candidate.opcode != 0xbb {
