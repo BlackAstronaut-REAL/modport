@@ -89,8 +89,8 @@ fn discover_dusk_behavior(source: &str) -> Option<crate::conversion::combat::pla
             .ok()?.captures(body)?.get(1).map(|value| value.as_str().to_ascii_lowercase())
     };
     let particle_spread = |body: &str| {
+        let pattern = Regex::new(
             r"(?is)setSpread\s*\(\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?"
-            r"(?is)setSpread\\s*\\(\\s*(?:\\(double\\)\\s*)?([0-9]+(?:\\.[0-9]+)?)[fFdD]?\\s*,\\s*(?:\\(double\\)\\s*)?([0-9]+(?:\\.[0-9]+)?)[fFdD]?\\s*,\\s*(?:\\(double\\)\\s*)?([0-9]+(?:\\.[0-9]+)?)[fFdD]?"
         ).ok()?;
         let capture = pattern.captures(body)?;
         Some([
