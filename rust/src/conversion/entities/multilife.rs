@@ -47,7 +47,6 @@ pub struct NativeFinalDeathItemDrop {
     pub count: u32,
 }
 
-#[derive(Debug, Clone, Serialize)]
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct NativeMutationProgression {
     /// Concrete imported entity class that owns the mutation state.
@@ -58,6 +57,7 @@ pub struct NativeMutationProgression {
     pub increment: u32,
 }
 
+#[derive(Debug, Clone, Serialize)]
 pub struct NativeMultiLifeEntityPlan {
     pub registry_name: String,
     pub source_class: String,
@@ -224,7 +224,7 @@ fn compiled_integer_constant(class: &ClassFile, instruction: &crate::bytecode::I
 fn source_mutation_progression(source: &str) -> Option<(u32, u32)> {
     let method_body = |name: &str| -> Option<String> {
         let pattern = Regex::new(&format!(
-            r"(?is)\\b{}\\s*\\([^)]*\\)\\s*\\{{",
+            r"(?is)\b{}\s*\([^)]*\)\s*\{{",
             regex::escape(name)
         )).ok()?;
         let found = pattern.find(source)?;
@@ -233,22 +233,22 @@ fn source_mutation_progression(source: &str) -> Option<(u32, u32)> {
         extract_balanced(source, open, '{', '}').ok().map(|(body, _)| body)
     };
     let max_body = method_body("atMaxMutation")?;
-    if !Regex::new(r"(?is)\\bgetMutation\\s*\\(").ok()?.is_match(&max_body) {
+    if !Regex::new(r"(?is)\bgetMutation\s*\(").ok()?.is_match(&max_body) {
         return None;
     }
     let max_value = Regex::new(
-        r"(?is)(?:getMutation\\s*\\(\\s*\\)\\s*==\\s*(\\d+)|(\\d+)\\s*==\\s*getMutation\\s*\\(\\s*\\))"
+        r"(?is)(?:getMutation\s*\(\s*\)\s*==\s*(\d+)|(\d+)\s*==\s*getMutation\s*\(\s*\))"
     ).ok()?.captures(&max_body)?;
     let maximum_stage = max_value.get(1).or_else(|| max_value.get(2))?
         .as_str().parse::<u32>().ok()?;
     let increment_body = method_body("increaseMutation")?;
-    if !Regex::new(r"(?is)\\bgetMutation\\s*\\(").ok()?.is_match(&increment_body)
-        || !Regex::new(r"(?is)\\bsetMutation\\s*\\(").ok()?.is_match(&increment_body)
+    if !Regex::new(r"(?is)\bgetMutation\s*\(").ok()?.is_match(&increment_body)
+        || !Regex::new(r"(?is)\bsetMutation\s*\(").ok()?.is_match(&increment_body)
     {
         return None;
     }
     let increment = Regex::new(
-        r"(?is)setMutation\\s*\\(\\s*(?:this\\s*\\.\\s*)?getMutation\\s*\\(\\s*\\)\\s*\\+\\s*(\\d+)\\s*\\)"
+        r"(?is)setMutation\s*\(\s*(?:this\s*\.\s*)?getMutation\s*\(\s*\)\s*\+\s*(\d+)\s*\)"
     ).ok()?.captures(&increment_body)?.get(1)?.as_str()
         .parse::<u32>().ok()?;
     (maximum_stage > 0 && increment > 0).then_some((maximum_stage, increment))
@@ -288,7 +288,8 @@ fn compiled_mutation_progression(class: &ClassFile) -> Option<(u32, u32)> {
         let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
         class.member_reference(index).is_some_and(|(_, name, _)| name == "setMutation")
     })?;
-    let add_index = (0..setter_index).rev().find(|index| increment_instructions[*index].opcode == 0x60)?;
+    let add_index = (0..setter_index).rev()
+        .find(|index| increment_instructions[*index].opcode == 0x60)?;
     let increment = increment_instructions[..add_index].iter().rev()
         .find_map(|instruction| compiled_integer_constant(class, instruction))
         .filter(|value| *value > 0)? as u32;
