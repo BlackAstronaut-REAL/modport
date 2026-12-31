@@ -3120,6 +3120,52 @@ mod tests {
         assert!(java.contains("new Rule(ResourceLocation.fromNamespaceAndPath(\"lostinfinity\", \"bladesofduality\")"));
     }
 
+
+    #[test]
+    fn discovers_right_click_potion_effects_on_the_ray_traced_target() {
+        let item = NativeHeldItemReductionInput {
+            registry_name: "lostinfinity:contagionater".into(),
+            class_name: "ItemContagionater".into(),
+            source_text: r#"
+                public class ItemContagionater extends ItemCooldown {
+                    public ActionResult<ItemStack> func_77659_a(
+                        World worldIn, EntityPlayer playerIn, EnumHand handIn
+                    ) {
+                        ItemStack stack = playerIn.func_184586_b(handIn);
+                        if (!this.showDurabilityBar(stack)) {
+                            CustomRayTraceResult trace_result = this.entityTrace(
+                                worldIn, playerIn, 45, EntityLivingBase.class);
+                            if (trace_result != null && trace_result.getResultEntity() != null) {
+                                EntityLivingBase hit_entity =
+                                    (EntityLivingBase)trace_result.getResultEntity();
+                                hit_entity.func_70690_d(new PotionEffect(PotionInit.PLAGUE, 500, 5));
+                                hit_entity.func_70690_d(new PotionEffect(PotionInit.CONTAGIOUS, 500));
+                            }
+                        }
+                        return super.func_77659_a(worldIn, playerIn, handIn);
+                    }
+                    protected int getCooldown() { return 100; }
+                }
+            "#.into(),
+        };
+        let effects = BTreeMap::from([
+            ("PLAGUE".to_owned(), "lostinfinity:plague".to_owned()),
+            ("CONTAGIOUS".to_owned(), "lostinfinity:contagious".to_owned()),
+        ]);
+        let rules = discover_right_click_target_effect_items(&[item], &effects);
+        assert_eq!(rules.len(), 1);
+        let rule = &rules[0];
+        assert_eq!(rule.registry_name, "contagionater");
+        assert_eq!(rule.range, 45.0);
+        assert_eq!(rule.cooldown_ticks, 2);
+        assert!(rule.require_bar_hidden);
+        assert_eq!(rule.effects.len(), 2);
+        assert_eq!(rule.effects[0].effect_registry_name, "lostinfinity:plague");
+        assert_eq!((rule.effects[0].duration_ticks, rule.effects[0].amplifier), (500, 5));
+        assert_eq!(rule.effects[1].effect_registry_name, "lostinfinity:contagious");
+        assert_eq!((rule.effects[1].duration_ticks, rule.effects[1].amplifier), (500, 0));
+    }
+
     #[test]
     fn discovers_right_click_mode_gates_with_nonstandard_stack_parameter_names() {
         let item = NativeHeldItemReductionInput {
