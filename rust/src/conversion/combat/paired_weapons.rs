@@ -85,11 +85,11 @@ fn discover_dusk_behavior(source: &str) -> Option<crate::conversion::combat::pla
         && hit.contains("EnumHand.MAIN_HAND")
         && hit.contains("EnumHand.OFF_HAND");
     let particle_field = |body: &str| {
-        Regex::new(r"(?is)setParticle\\s*\\(\\s*ParticleInit\\s*\\.\\s*([A-Za-z_$][A-Za-z0-9_$]*)")
+        Regex::new(r"(?is)setParticle\s*\(\s*ParticleInit\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)")
             .ok()?.captures(body)?.get(1).map(|value| value.as_str().to_ascii_lowercase())
     };
     let particle_spread = |body: &str| {
-        let pattern = Regex::new(
+            r"(?is)setSpread\s*\(\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?"
             r"(?is)setSpread\\s*\\(\\s*(?:\\(double\\)\\s*)?([0-9]+(?:\\.[0-9]+)?)[fFdD]?\\s*,\\s*(?:\\(double\\)\\s*)?([0-9]+(?:\\.[0-9]+)?)[fFdD]?\\s*,\\s*(?:\\(double\\)\\s*)?([0-9]+(?:\\.[0-9]+)?)[fFdD]?"
         ).ok()?;
         let capture = pattern.captures(body)?;
@@ -100,7 +100,7 @@ fn discover_dusk_behavior(source: &str) -> Option<crate::conversion::combat::pla
         ])
     };
     let ignores_particle_range = |body: &str| {
-        Regex::new(r"(?is)setIgnoreRange\\s*\\(\\s*true\\s*\\)")
+        Regex::new(r"(?is)setIgnoreRange\s*\(\s*true\s*\)")
             .is_ok_and(|pattern| pattern.is_match(body))
     };
     Some(NativePairedDuskBehavior {
@@ -219,6 +219,10 @@ mod tests{
                   float angle = (float)(MathHelper.atan2(-dir.x, dir.z) * 57.29578F);
                   float dif = MathHelper.abs(LMath.degreeDifference(attacker.rotationYaw, angle));
                   if (!(dif > 60.0F)) {
+                    CustomParticleConfig config = new CustomParticleConfig();
+                    config.createInstance().setParticle(ParticleInit.GRAVITY_RING)
+                        .setSpread((double)1.5F, (double)1.5F, (double)1.5F).setIgnoreRange(true);
+                    IParticleSpawner.spawnParticle(entity.world, config, entity.getPositionVector());
                     IMaxAttack.dealTrueDamage(attacker, (EntityLivingBase)entity, ((EntityLivingBase)entity).func_110138_aP() * 0.33F);
                     dir = LMath.fastNormalize(dir).func_186678_a((double)5.0F);
                     entity.func_70024_g(dir.x, dir.y, dir.z);
@@ -235,7 +239,12 @@ mod tests{
       public void hitReaction(EntityPlayer player, Entity attacker, float damage, ItemStack stack) {
         if (!player.world.isRemote && player.getHeldItemOffhand() == stack && this.getMode(stack) == 1 && this.isPaired(player, EnumHand.MAIN_HAND)) {
           for (Entity entity : player.world.getEntities(player.func_174813_aQ().func_72314_b((double)10.0F, (double)5.0F, (double)10.0F))) {
-            if (this.isProjectile(entity) && entity != attacker) entity.setDead();
+            if (this.isProjectile(entity) && entity != attacker) {
+              entity.setDead();
+              CustomParticleConfig config = new CustomParticleConfig();
+              config.createInstance().setParticle(ParticleInit.GRAVITY_RING).setIgnoreRange(true);
+              IParticleSpawner.spawnParticle(entity.world, config, entity.getPositionVector());
+            }
           }
         }
       }
@@ -268,5 +277,10 @@ mod tests{
   assert!(dusk.copies_negative_effects);
   assert_eq!(dusk.destroys_projectiles_mode,Some(1));
   assert!(dusk.swaps_hands_after_hit);
+  assert_eq!(dusk.sweep_particle_registry_name.as_deref(), Some("gravity_ring"));
+  assert_eq!(dusk.sweep_particle_spread, [1.5, 1.5, 1.5]);
+  assert!(dusk.sweep_particle_ignore_range);
+  assert_eq!(dusk.ward_particle_registry_name.as_deref(), Some("gravity_ring"));
+  assert!(dusk.ward_particle_ignore_range);
  }
 }
