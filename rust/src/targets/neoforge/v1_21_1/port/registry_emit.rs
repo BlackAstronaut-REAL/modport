@@ -869,6 +869,16 @@ pub(super) fn write_native_registries(
             )?;
             generated.push(format!("src/main/java/{}/entity/{class_name}.java", package.replace('.', "/")));
         }
+        if projectiles.iter().any(|projectile| projectile.impact.as_ref()
+            .and_then(|impact| impact.tick_field_behavior.as_ref())
+            .is_some_and(|field| field.particle_registry_name.as_deref() == Some("gravity_ring"))) {
+            let particle_dir = resources_root.join("assets").join(mod_id).join("particles");
+            fs::create_dir_all(&particle_dir)?;
+            fs::write(
+                particle_dir.join("gravity_ring.json"),
+                format!(r#"{{"textures":["{mod_id}:particles/gravity_ring"]}}"#),
+            )?;
+        }
     }
 
     if !armors.is_empty()
