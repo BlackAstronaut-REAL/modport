@@ -155,6 +155,18 @@ fn source_mode_projectile_variants(
                 pitch_offset,
                 velocity,
                 inaccuracy,
+                return_behavior: projectile.impact.as_ref()
+                    .and_then(|impact| impact.return_behavior.as_ref())
+                    .map(|returning| crate::source::forge::common::items::held_items::LegacyHeldProjectileReturn {
+                        item_lock_tag: returning.item_lock_tag.clone(),
+                        return_item_field: java_field_name(item_id, "ITEM"),
+                        return_distance: returning.return_distance,
+                        initial_speed: returning.initial_speed,
+                        maximum_speed: returning.maximum_speed,
+                        speed_increment: returning.speed_increment,
+                        flight_timeout_ticks: returning.flight_timeout_ticks,
+                        essence_tag: returning.essence_tag.clone(),
+                    }),
             });
         }
         if unsupported_branch || variants.is_empty() {
@@ -221,6 +233,7 @@ fn held_projectile_use_for_item(
             pitch_offset,
             velocity,
             inaccuracy,
+            return_behavior: None,
         });
     }
 
@@ -242,6 +255,18 @@ fn held_projectile_use_for_item(
         pitch_offset: profile.pitch_offset,
         velocity: profile.velocity,
         inaccuracy: profile.inaccuracy,
+        return_behavior: primary.impact.as_ref()
+            .and_then(|impact| impact.return_behavior.as_ref())
+            .map(|returning| crate::source::forge::common::items::held_items::LegacyHeldProjectileReturn {
+                item_lock_tag: returning.item_lock_tag.clone(),
+                return_item_field: java_field_name(item_id, "ITEM"),
+                return_distance: returning.return_distance,
+                initial_speed: returning.initial_speed,
+                maximum_speed: returning.maximum_speed,
+                speed_increment: returning.speed_increment,
+                flight_timeout_ticks: returning.flight_timeout_ticks,
+                essence_tag: returning.essence_tag.clone(),
+            }),
     })
 }
 
