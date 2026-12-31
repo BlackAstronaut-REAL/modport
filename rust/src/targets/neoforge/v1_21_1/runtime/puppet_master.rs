@@ -497,6 +497,12 @@ public final class PuppetMasterClient {{
     private static float previousPitch;
     private static long cameraSessionId;
     private static Entity previousCameraEntity;
+    private static long lookSessionId;
+    private static boolean haveControllerBodyRotation;
+    private static float controllerBodyYaw;
+    private static float controllerBodyPitch;
+    private static float controlledCameraYaw;
+    private static float controlledCameraPitch;
 
     private PuppetMasterClient() {{}}
 
@@ -542,6 +548,8 @@ public final class PuppetMasterClient {{
             havePrevious = false;
             previousState = PuppetMasterEvents.NONE;
             previousSessionId = 0L;
+            lookSessionId = 0L;
+            haveControllerBodyRotation = false;
         }}
         updateControllerCamera();
     }}
@@ -551,10 +559,13 @@ public final class PuppetMasterClient {{
         Input input = event.getInput();
         int state = PuppetMasterEvents.clientState();
         long sessionId = PuppetMasterEvents.clientSessionId();
+        Minecraft minecraft = Minecraft.getInstance();
         if (state != previousState || sessionId != previousSessionId) {{
             havePrevious = false;
             previousState = state;
             previousSessionId = sessionId;
+            haveControllerBodyRotation = false;
+            lookSessionId = 0L;
         }}
         if (state == PuppetMasterEvents.CONTROLLED) {{
             float forward = PuppetMasterEvents.clientForward();
@@ -563,38 +574,63 @@ public final class PuppetMasterClient {{
             input.leftImpulse = side;
             input.jumping = PuppetMasterEvents.clientJump();
             input.shiftKeyDown = PuppetMasterEvents.clientSneak();
-            Minecraft controlledMinecraft = Minecraft.getInstance();
-            if (controlledMinecraft.player != null) {{
-                controlledMinecraft.player.setYRot(PuppetMasterEvents.clientYaw());
-                controlledMinecraft.player.setXRot(PuppetMasterEvents.clientPitch());
-                controlledMinecraft.player.setYHeadRot(PuppetMasterEvents.clientYaw());
-                controlledMinecraft.player.setYBodyRot(PuppetMasterEvents.clientYaw());
+            if (minecraft.player != null) {{
+                minecraft.player.setYRot(PuppetMasterEvents.clientYaw());
+                minecraft.player.setXRot(PuppetMasterEvents.clientPitch());
+                minecraft.player.setYHeadRot(PuppetMasterEvents.clientYaw());
+                minecraft.player.setYBodyRot(PuppetMasterEvents.clientYaw());
             }}
             input.up = forward > 0.0F;
             input.down = forward < 0.0F;
             input.left = side > 0.0F;
             input.right = side < 0.0F;
         }} else if (state == PuppetMasterEvents.CONTROLLING) {{
-            Minecraft minecraft = Minecraft.getInstance();
-            Entity cameraEntity = minecraft.getCameraEntity();
-            if (cameraEntity == null) cameraEntity = minecraft.player;
-            if (minecraft.player != null && cameraEntity != null && (!havePrevious
-                || input.forwardImpulse != previousForward || input.leftImpulse != previousSide
-                || input.jumping != previousJump || input.shiftKeyDown != previousSneak
-                || cameraEntity.getYRot() != previousYaw || cameraEntity.getXRot() != previousPitch)) {{
+            if (minecraft.player != null && sessionId > 0L) {{
+                // MouseHandler applies mouse deltas to the local controller Player,
+                // not Minecraft's remote camera entity. Accumulate those deltas into
+                // a separate remote look angle, then restore the controller body so
+                // local yaw/pitch never leak into its own movement packets.
+                if (!haveControllerBodyRotation || lookSessionId != sessionId) {{
+                    controllerBodyYaw = minecraft.player.getYRot();
+                    controllerBodyPitch = minecraft.player.getXRot();
+                    controlledCameraYaw = controllerBodyYaw;
+                    controlledCameraPitch = controllerBodyPitch;
+                    lookSessionId = sessionId;
+                    haveControllerBodyRotation = true;
+                }}
+                float localYaw = minecraft.player.getYRot();
+                float localPitch = minecraft.player.getXRot();
+                float yawDelta = net.minecraft.util.Mth.wrapDegrees(localYaw - controllerBodyYaw);
+                float pitchDelta = localPitch - controllerBodyPitch;
+                controlledCameraYaw = net.minecraft.util.Mth.wrapDegrees(controlledCameraYaw + yawDelta);
+                controlledCameraPitch = net.minecraft.util.Mth.clamp(
+                    controlledCameraPitch + pitchDelta, -90.0F, 90.0F);
+
+                Entity cameraEntity = minecraft.getCameraEntity();
+                if (cameraEntity != null && cameraEntity != minecraft.player) {{
+                    cameraEntity.setYRot(controlledCameraYaw);
+                    cameraEntity.setXRot(controlledCameraPitch);
+                    cameraEntity.setYHeadRot(controlledCameraYaw);
+                    cameraEntity.setYBodyRot(controlledCameraYaw);
+                }}
+
                 previousForward = input.forwardImpulse;
                 previousSide = input.leftImpulse;
                 previousJump = input.jumping;
                 previousSneak = input.shiftKeyDown;
-                // The mouse rotates getCameraEntity() after setCameraEntity(target).
-                // Forward that live remote-camera rotation rather than the stationary
-                // controller body, which otherwise snaps the camera back every tick.
-                previousYaw = cameraEntity.getYRot();
-                previousPitch = cameraEntity.getXRot();
+                previousYaw = controlledCameraYaw;
+                previousPitch = controlledCameraPitch;
                 havePrevious = true;
+                // A small fixed movement packet each client tick keeps held input and
+                // release state synchronized even when the controller is not changing keys.
                 PacketDistributor.sendToServer(new ControllerInputPayload(
                     sessionId, previousForward, previousSide, previousYaw, previousPitch,
                     previousJump, previousSneak));
+
+                minecraft.player.setYRot(controllerBodyYaw);
+                minecraft.player.setXRot(controllerBodyPitch);
+                minecraft.player.setYHeadRot(controllerBodyYaw);
+                minecraft.player.setYBodyRot(controllerBodyYaw);
             }}
             input.forwardImpulse = 0.0F;
             input.leftImpulse = 0.0F;
@@ -606,6 +642,8 @@ public final class PuppetMasterClient {{
             input.right = false;
         }} else {{
             havePrevious = false;
+            haveControllerBodyRotation = false;
+            lookSessionId = 0L;
         }}
     }}
 
