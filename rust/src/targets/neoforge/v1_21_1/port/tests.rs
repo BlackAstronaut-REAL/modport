@@ -3367,7 +3367,7 @@ use crate::conversion::blocks::gui::NativeGuiSlot;
             warnings: Vec::new(),
         };
         let menu = generate_menu_registry_java("com.example", "ported", &[gui], &[], &[]);
-        assert!(menu.contains("ModMachineRecipes.isFuelItem(\\"nicronium_infuser\\", stack)"));
+        assert!(menu.contains(r#"ModMachineRecipes.isFuelItem("nicronium_infuser", stack)"#));
         assert!(menu.contains("mayPlace(ItemStack stack) { return false; }"));
         assert!(menu.contains("Math.min(backingSize, 2)"));
     }
