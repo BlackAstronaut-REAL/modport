@@ -172,11 +172,122 @@ public final class LegacyItemModeClient {{
 }}
 "#, package=package);
 
-    vec![
+    let mut generated = vec![
         ("network/LegacyItemModePayload.java".to_owned(), payload),
         ("client/LegacyItemModeKey.java".to_owned(), key),
         ("client/LegacyItemModeClient.java".to_owned(), client),
-    ]
+    ];
+
+    let tooltip_entries = plans.iter().filter(|plan| {
+        !plan.mode_tooltip_lines.is_empty()
+            || !plan.unpaired_tooltip_lines.is_empty()
+            || !plan.paired_tooltip_lines.is_empty()
+    }).map(|plan| {
+        let item = java_string(&plan.registry_name.rsplit(':').next().unwrap_or(&plan.registry_name));
+        let mode_lines = plan.mode_tooltip_lines.iter().map(|lines| {
+            format!("List.of({})", lines.iter().map(|line| java_string(line)).collect::<Vec<_>>().join(", "))
+        }).collect::<Vec<_>>().join(", ");
+        let paired_item = plan.paired_item_registry_name.as_deref()
+            .map(|id| format!("ResourceLocation.fromNamespaceAndPath({}, {})",
+                java_string(mod_id), java_string(id)))
+            .unwrap_or_else(|| "null".to_owned());
+        let unpaired = format!("List.of({})", plan.unpaired_tooltip_lines.iter()
+            .map(|line| java_string(line)).collect::<Vec<_>>().join(", "));
+        let paired = format!("List.of({})", plan.paired_tooltip_lines.iter()
+            .map(|line| java_string(line)).collect::<Vec<_>>().join(", "));
+        format!(
+            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), {}, List.of({}), {}, {}, {})",
+            java_string(mod_id), item, java_string(&plan.tag), mode_lines,
+            paired_item, unpaired, paired
+        )
+    }).collect::<Vec<_>>().join(",\\n");
+    if !tooltip_entries.is_empty() {
+        let tooltip = format!(r#"package {package}.client;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import net.minecraft.ChatFormatting;
+import net.minecraft.client.Minecraft;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.CustomData;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.entity.player.ItemTooltipEvent;
+import {package}.NeoForgeMod;
+
+/** Renders mode and paired-item tooltip branches instead of flattening them into static lore. */
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID, value = Dist.CLIENT)
+public final class LegacyItemModeTooltip {{
+    private record Rule(ResourceLocation item, String tag, List<List<String>> modeLines,
+                        ResourceLocation pairedItem, List<String> unpairedLines,
+                        List<String> pairedLines) {{}}
+    private static final List<Rule> RULES = List.of(
+{tooltip_entries}
+    );
+
+    private LegacyItemModeTooltip() {{}}
+
+    private static String plain(String text) {{
+        return text.replaceAll("§[0-9A-FK-ORa-fk-or]", "");
+    }}
+
+    private static void addLines(List<Component> tooltip, List<String> lines) {{
+        for (String line : lines) {{
+            tooltip.add(Component.literal(plain(line)).withStyle(ChatFormatting.GRAY));
+        }}
+    }}
+
+    private static boolean paired(Player player, Rule rule) {{
+        if (player == null || rule.pairedItem() == null) return false;
+        ResourceLocation main = BuiltInRegistries.ITEM.getKey(player.getMainHandItem().getItem());
+        ResourceLocation off = BuiltInRegistries.ITEM.getKey(player.getOffhandItem().getItem());
+        return (rule.item().equals(main) && rule.pairedItem().equals(off))
+            || (rule.item().equals(off) && rule.pairedItem().equals(main));
+    }}
+
+    @SubscribeEvent
+    public static void onTooltip(ItemTooltipEvent event) {{
+        ItemStack stack = event.getItemStack();
+        if (stack.isEmpty()) return;
+        ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
+        if (id == null) return;
+        for (Rule rule : RULES) {{
+            if (!rule.item().equals(id)) continue;
+            Set<String> dynamicText = new HashSet<>();
+            for (List<String> branch : rule.modeLines()) {{
+                for (String line : branch) dynamicText.add(plain(line));
+            }}
+            for (String line : rule.unpairedLines()) dynamicText.add(plain(line));
+            for (String line : rule.pairedLines()) dynamicText.add(plain(line));
+            event.getToolTip().removeIf(component -> dynamicText.contains(plain(component.getString())));
+
+            CompoundTag data = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+            int mode = data.getInt(rule.tag());
+            if (mode >= 0 && mode < rule.modeLines().size()) {{
+                addLines(event.getToolTip(), rule.modeLines().get(mode));
+            }}
+            if (rule.pairedItem() != null) {{
+                Player player = Minecraft.getInstance().player;
+                addLines(event.getToolTip(), paired(player, rule)
+                    ? rule.pairedLines() : rule.unpairedLines());
+            }}
+            return;
+        }}
+    }}
+}}
+"#, package=package, tooltip_entries=tooltip_entries);
+        generated.push(("client/LegacyItemModeTooltip.java".to_owned(), tooltip));
+    }
+    generated
 }
 
 #[cfg(test)]
@@ -192,6 +303,10 @@ mod tests {
                 integer_mode: true,
                 cycle_limit_tag: None,
                 cycle_limit: None,
+                mode_tooltip_lines: Vec::new(),
+                paired_item_registry_name: None,
+                unpaired_tooltip_lines: Vec::new(),
+                paired_tooltip_lines: Vec::new(),
             },
             LegacyItemModeUpdatePlan {
                 registry_name: "cane_of_venoms".to_owned(),
@@ -199,6 +314,10 @@ mod tests {
                 integer_mode: false,
                 cycle_limit_tag: None,
                 cycle_limit: None,
+                mode_tooltip_lines: Vec::new(),
+                paired_item_registry_name: None,
+                unpaired_tooltip_lines: Vec::new(),
+                paired_tooltip_lines: Vec::new(),
             },
         ];
         plans.push(LegacyItemModeUpdatePlan {
@@ -207,6 +326,10 @@ mod tests {
             integer_mode: true,
             cycle_limit_tag: Some("elements_stored".to_owned()),
             cycle_limit: Some(7),
+            mode_tooltip_lines: Vec::new(),
+            paired_item_registry_name: None,
+            unpaired_tooltip_lines: Vec::new(),
+            paired_tooltip_lines: Vec::new(),
         });
         let generated = generate_item_mode_key_java("com.example", "lostinfinity", &plans);
         assert_eq!(generated.len(), 3);
