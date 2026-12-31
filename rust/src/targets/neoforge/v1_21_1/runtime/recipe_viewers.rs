@@ -9,7 +9,7 @@ use regex::Regex;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::Path,
 };
@@ -18,6 +18,7 @@ use walkdir::WalkDir;
 use crate::{
     conversion::recipes::machine_recipes::NativeMachineRecipePlan,
     discovery::mod_graph::EntityMetadata,
+    conversion::entities::legacy_interactions::LegacyMobInteractionReport,
 };
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -167,13 +168,86 @@ fn merge_acquisition(
         .or_insert(entry);
 }
 
-fn visit_loot_entry(
-    entry: &Value,
+fn loot_table_resource(data_root: &Path, table_name: &str, namespace: &str) -> Option<(String, PathBuf)> {
+    let table_id = qualified_id(table_name, namespace);
+    let (table_namespace, table_path) = table_id.split_once(':')?;
+    let valid_segment = |segment: &str| {
+        !segment.is_empty()
+            && segment != "."
+            && segment != ".."
+            && segment.chars().all(|character| {
+                character.is_ascii_alphanumeric() || matches!(character, '_' | '-' | '.')
+            })
+    };
+    if !valid_segment(table_namespace)
+        || !table_path.split('/').all(valid_segment)
+    {
+        return None;
+    }
+    Some((
+        table_id,
+        data_root
+            .join(table_namespace)
+            .join("loot_table")
+            .join(format!("{table_path}.json")),
+    ))
+}
+
+fn visit_loot_table_reference(
+    table_name: &str,
+    data_root: &Path,
     namespace: &str,
     kind: &str,
     source_id: &str,
     source_label: &str,
     source_item_id: &str,
+    visited_tables: &mut BTreeSet<String>,
+    entries: &mut BTreeMap<(String, String, String, String), AcquisitionEntry>,
+) {
+    let Some((table_id, path)) = loot_table_resource(data_root, table_name, namespace) else {
+        return;
+    };
+    if !visited_tables.insert(table_id.clone()) {
+        return;
+    }
+
+    if let (Ok(bytes),) = (fs::read(&path),) {
+        if let Ok(table) = serde_json::from_slice::<Value>(&bytes) {
+            if let Some(pools) = table.get("pools").and_then(Value::as_array) {
+                let table_namespace = table_id.split_once(':').map(|(namespace, _)| namespace).unwrap_or(namespace);
+                for pool in pools {
+                    if let Some(pool_entries) = pool.get("entries").and_then(Value::as_array) {
+                        for entry in pool_entries {
+                            visit_loot_entry(
+                                entry,
+                                data_root,
+                                table_namespace,
+                                kind,
+                                source_id,
+                                source_label,
+                                source_item_id,
+                                visited_tables,
+                                entries,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    visited_tables.remove(&table_id);
+}
+
+fn visit_loot_entry(
+    entry: &Value,
+    data_root: &Path,
+    namespace: &str,
+    kind: &str,
+    source_id: &str,
+    source_label: &str,
+    source_item_id: &str,
+    visited_tables: &mut BTreeSet<String>,
     entries: &mut BTreeMap<(String, String, String, String), AcquisitionEntry>,
 ) {
     let entry_type = entry.get("type").and_then(Value::as_str).unwrap_or_default();
@@ -196,13 +270,35 @@ fn visit_loot_entry(
                 quantity_variable: true,
             });
         }
+    } else if entry_type.ends_with(":loot_table") || entry_type == "loot_table" {
+        if let Some(table_name) = entry.get("name").and_then(Value::as_str) {
+            visit_loot_table_reference(
+                table_name,
+                data_root,
+                namespace,
+                kind,
+                source_id,
+                source_label,
+                source_item_id,
+                visited_tables,
+                entries,
+            );
+        }
     }
 
     for key in ["children", "entries"] {
         if let Some(children) = entry.get(key).and_then(Value::as_array) {
             for child in children {
                 visit_loot_entry(
-                    child, namespace, kind, source_id, source_label, source_item_id, entries,
+                    child,
+                    data_root,
+                    namespace,
+                    kind,
+                    source_id,
+                    source_label,
+                    source_item_id,
+                    visited_tables,
+                    entries,
                 );
             }
         }
@@ -288,11 +384,21 @@ fn scan_loot_tables(
         let Ok(bytes) = fs::read(file.path()) else { continue };
         let Ok(table) = serde_json::from_slice::<Value>(&bytes) else { continue };
         let Some(pools) = table.get("pools").and_then(Value::as_array) else { continue };
+        let mut visited_tables = BTreeSet::new();
+        visited_tables.insert(source_id.clone());
         for pool in pools {
             if let Some(pool_entries) = pool.get("entries").and_then(Value::as_array) {
                 for entry in pool_entries {
                     visit_loot_entry(
-                        entry, &namespace, kind, &source_id, &source_label, &source_item_id, entries,
+                        entry,
+                        &data_root,
+                        &namespace,
+                        kind,
+                        &source_id,
+                        &source_label,
+                        &source_item_id,
+                        &mut visited_tables,
+                        entries,
                     );
                 }
             }
@@ -430,6 +536,113 @@ fn add_mining_bonus_drops(
                 quantity_variable: false,
             });
         }
+    }
+}
+
+fn add_legacy_block_acquisitions(
+    mod_id: &str,
+    interactions: &LegacyMobInteractionReport,
+    entries: &mut BTreeMap<(String, String, String, String), AcquisitionEntry>,
+) {
+    for harvest in &interactions.special_harvests {
+        let Some(output_item) = harvest.output_item.as_deref() else { continue };
+        let source_id = qualified_id(&harvest.registry_name, mod_id);
+        let item_id = qualified_id(output_item, mod_id);
+        let required_item_id = harvest.required_item.as_deref()
+            .map(|item| qualified_id(item, mod_id))
+            .unwrap_or_default();
+        if harvest.output_max_count == 0 {
+            continue;
+        }
+        merge_acquisition(entries, AcquisitionEntry {
+            id: safe_path(&format!("special_harvest/{source_id}/{required_item_id}/{item_id}")),
+            kind: "block_drop".to_owned(),
+            source_id: source_id.clone(),
+            source_label: format!(
+                "Special harvest · {}",
+                title_case(source_id.rsplit(':').next().unwrap_or(&source_id))
+            ),
+            source_item_id: source_id,
+            required_item_id,
+            chance_description: if harvest.required_item_offhand {
+                "Requires the tool in the offhand".to_owned()
+            } else {
+                String::new()
+            },
+            item_id,
+            min_count: harvest.output_min_count,
+            max_count: harvest.output_max_count.max(harvest.output_min_count),
+            quantity_variable: harvest.output_min_count != harvest.output_max_count,
+        });
+    }
+
+    for interaction in &interactions.block_interactions {
+        let source_id = qualified_id(&interaction.registry_name, mod_id);
+        let required_item_id = interaction.required_item.as_deref()
+            .map(|item| qualified_id(item, mod_id))
+            .unwrap_or_default();
+        let rewards = if interaction.output_items.is_empty() {
+            interaction.output_item.as_deref()
+                .map(|item| vec![(item.to_owned(), interaction.output_count)])
+                .unwrap_or_default()
+        } else {
+            interaction.output_items.iter()
+                .map(|reward| (reward.item.clone(), reward.count))
+                .collect::<Vec<_>>()
+        };
+        for (output_item, count) in rewards {
+            if count == 0 {
+                continue;
+            }
+            let item_id = qualified_id(&output_item, mod_id);
+            let mut details = Vec::new();
+            if interaction.consumes_item && !required_item_id.is_empty() {
+                details.push("Consumes the required item");
+            }
+            if interaction.requires_not_sneaking {
+                details.push("Cannot be sneaking");
+            }
+            merge_acquisition(entries, AcquisitionEntry {
+                id: safe_path(&format!("block_interaction/{source_id}/{required_item_id}/{item_id}")),
+                kind: "block_drop".to_owned(),
+                source_id: source_id.clone(),
+                source_label: format!(
+                    "Block interaction · {}",
+                    title_case(source_id.rsplit(':').next().unwrap_or(&source_id))
+                ),
+                source_item_id: source_id.clone(),
+                required_item_id: required_item_id.clone(),
+                chance_description: details.join(" · "),
+                item_id,
+                min_count: count,
+                max_count: count,
+                quantity_variable: false,
+            });
+        }
+    }
+
+    for drop in &interactions.projectile_block_drops {
+        let source_id = qualified_id(&drop.required_block_registry_name, mod_id);
+        let item_id = qualified_id(&drop.drop_item_registry_name, mod_id);
+        if drop.drop_count == 0 {
+            continue;
+        }
+        merge_acquisition(entries, AcquisitionEntry {
+            id: safe_path(&format!("projectile_block/{source_id}/{}/{item_id}", drop.projectile_registry_name)),
+            kind: "block_drop".to_owned(),
+            source_id: source_id.clone(),
+            source_label: format!(
+                "Projectile block drop · {}",
+                title_case(source_id.rsplit(':').next().unwrap_or(&source_id))
+            ),
+            source_item_id: source_id,
+            required_item_id: String::new(),
+            chance_description: format!("Triggered by {}", drop.projectile_registry_name),
+            item_id,
+            min_count: drop.drop_count,
+            max_count: drop.drop_count,
+            quantity_variable: false,
+        });
     }
 }
 
@@ -1096,6 +1309,7 @@ pub fn write_recipe_viewer_plugins(
     machine_recipes: &[NativeMachineRecipePlan],
     entities: &[EntityMetadata],
     mining_bonus_drops: &[crate::conversion::combat::plan::NativeMiningBonusDropRule],
+    legacy_mob_interactions: &LegacyMobInteractionReport,
 ) -> Result<RecipeViewerWriteResult> {
     let mut acquisitions = BTreeMap::<(String, String, String, String), AcquisitionEntry>::new();
     let entity_names = entities.iter()
@@ -1105,6 +1319,7 @@ pub fn write_recipe_viewer_plugins(
     scan_legacy_mob_drops(output_root, package, mod_id, entities, &mut acquisitions)?;
     scan_legacy_chest_hooks(output_root, package, mod_id, &mut acquisitions)?;
     add_mining_bonus_drops(mod_id, mining_bonus_drops, &mut acquisitions);
+    add_legacy_block_acquisitions(mod_id, legacy_mob_interactions, &mut acquisitions);
     let acquisitions = acquisitions.into_values().collect::<Vec<_>>();
     let definitions = machine_definitions(mod_id, machine_recipes);
     let supported_machine_recipes = machine_recipes.iter().filter(|recipe| recipe.runtime_supported).count();
@@ -1204,6 +1419,116 @@ mod tests {
         let mob = values.iter().find(|entry| entry.kind == "mob_drop").unwrap();
         assert_eq!((mob.min_count, mob.max_count), (2, 5));
         assert!(mob.source_item_id.ends_with("void_stalker_spawn_egg"));
+    }
+
+    #[test]
+    fn nested_loot_table_entries_are_followed_with_cycle_protection_and_parent_source() {
+        let temp = tempdir().unwrap();
+        let resources = temp.path().join("resources");
+        let write = |path: &str, body: &str| {
+            let path = resources.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, body).unwrap();
+        };
+        write(
+            "data/lostinfinity/loot_table/entities/void_stalker.json",
+            r#"{"pools":[{"entries":[
+                {"type":"minecraft:item","name":"lostinfinity:direct_shard"},
+                {"type":"minecraft:loot_table","name":"sharedloot:mob_fragments"}
+            ]}]}"#,
+        );
+        write(
+            "data/sharedloot/loot_table/mob_fragments.json",
+            r#"{"pools":[{"entries":[
+                {"type":"minecraft:item","name":"sharedloot:fragment"},
+                {"type":"minecraft:loot_table","name":"lostinfinity:entities/void_stalker"}
+            ]}]}"#,
+        );
+
+        let mut entries = BTreeMap::new();
+        scan_loot_tables(&resources, &BTreeMap::new(), &mut entries).unwrap();
+        let values = entries.into_values().collect::<Vec<_>>();
+        assert_eq!(values.len(), 2);
+        assert!(values.iter().any(|entry| entry.item_id == "lostinfinity:direct_shard"));
+        let nested = values.iter().find(|entry| entry.item_id == "sharedloot:fragment").unwrap();
+        assert_eq!(nested.kind, "mob_drop");
+        assert_eq!(nested.source_id, "lostinfinity:entities/void_stalker");
+        assert_eq!(nested.source_item_id, "lostinfinity:entities/void_stalker_spawn_egg");
+    }
+
+    #[test]
+    fn legacy_special_harvest_and_block_interaction_rewards_are_catalogued() {
+        use crate::conversion::entities::legacy_interactions::{
+            LegacyBlockInteractionReward, LegacyProjectileBlockDrop, LegacySpecificBlockInteraction,
+            LegacySpecialHarvest,
+        };
+
+        let mut interactions = LegacyMobInteractionReport::default();
+        interactions.special_harvests.push(LegacySpecialHarvest {
+            registry_name: "lostinfinity:ancient_ore".into(),
+            block_class: "BlockAncientOre".into(),
+            source_path: "source/BlockAncientOre.java".into(),
+            required_item: Some("minecraft:diamond_pickaxe".into()),
+            required_item_offhand: true,
+            output_item: Some("lostinfinity:star_fragment".into()),
+            output_min_count: 2,
+            output_max_count: 4,
+            replacement_block: None,
+            always_harvestable: false,
+            required_metadata: None,
+            required_state_property: None,
+            required_state_value: None,
+            replacement_chance_denominator: 1,
+            replacement_chance_numerator: 1,
+            runtime_supported: true,
+        });
+        interactions.block_interactions.push(LegacySpecificBlockInteraction {
+            registry_name: "lostinfinity:reward_crystal".into(),
+            block_class: "BlockRewardCrystal".into(),
+            source_path: "source/BlockRewardCrystal.java".into(),
+            required_item: Some("lostinfinity:crystal_key".into()),
+            output_item: None,
+            output_count: 1,
+            output_items: vec![
+                LegacyBlockInteractionReward { item: "lostinfinity:void_key".into(), count: 1 },
+                LegacyBlockInteractionReward { item: "lostinfinity:void_shard".into(), count: 3 },
+            ],
+            replacement_block: None,
+            removes_block: true,
+            consumes_item: true,
+            requires_not_sneaking: true,
+        });
+        interactions.projectile_block_drops.push(LegacyProjectileBlockDrop {
+            projectile_class: "EntityStarBolt".into(),
+            projectile_registry_name: "lostinfinity:star_bolt".into(),
+            required_block_registry_name: "lostinfinity:cracked_asteroid".into(),
+            drop_item_registry_name: "lostinfinity:asteroid_core".into(),
+            drop_count: 2,
+            removes_block: true,
+        });
+
+        let mut entries = BTreeMap::new();
+        add_legacy_block_acquisitions("lostinfinity", &interactions, &mut entries);
+        let values = entries.into_values().collect::<Vec<_>>();
+        assert_eq!(values.len(), 4);
+
+        let harvest = values.iter().find(|entry| entry.item_id == "lostinfinity:star_fragment").unwrap();
+        assert_eq!(harvest.kind, "block_drop");
+        assert_eq!(harvest.source_item_id, "lostinfinity:ancient_ore");
+        assert_eq!(harvest.required_item_id, "minecraft:diamond_pickaxe");
+        assert_eq!((harvest.min_count, harvest.max_count), (2, 4));
+        assert!(harvest.chance_description.contains("offhand"));
+
+        let interaction = values.iter().find(|entry| entry.item_id == "lostinfinity:void_shard").unwrap();
+        assert_eq!(interaction.source_item_id, "lostinfinity:reward_crystal");
+        assert_eq!(interaction.required_item_id, "lostinfinity:crystal_key");
+        assert!(interaction.chance_description.contains("Consumes"));
+        assert!(interaction.chance_description.contains("sneaking"));
+
+        let projectile = values.iter().find(|entry| entry.item_id == "lostinfinity:asteroid_core").unwrap();
+        assert_eq!(projectile.source_item_id, "lostinfinity:cracked_asteroid");
+        assert_eq!((projectile.min_count, projectile.max_count), (2, 2));
+        assert!(projectile.chance_description.contains("star_bolt"));
     }
 
     #[test]
