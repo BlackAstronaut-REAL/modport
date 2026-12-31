@@ -5193,12 +5193,37 @@ mod legacy_mob_attack_event_regression_tests {
             water_mob: false, flying_mob: false, ai_classes: Vec::new(),
             warnings: Vec::new(), behavior: EntityBehavior::default(),
         };
+        let mutation_plan = crate::conversion::entities::multilife::NativeMultiLifePlan {
+            entities: vec![crate::conversion::entities::multilife::NativeMultiLifeEntityPlan {
+                registry_name: "deviant_bear".into(),
+                source_class: "EntityMultipleLives".into(),
+                max_lives: 10,
+                max_lives_expression: "10".into(),
+                final_death_spawn: None,
+                final_death_item_drops: Vec::new(),
+                mutation_progression: Some(crate::conversion::entities::multilife::NativeMutationProgression {
+                    entity_class: "EntityDeviantBear".into(),
+                    maximum_stage: 3,
+                    increment: 1,
+                }),
+                minion_protection: None,
+            }],
+            detected_base_classes: vec!["EntityMultipleLives".into()],
+            ozor_boss: None,
+            droid_boss: None,
+            vycellia_boss: None,
+        };
         let java = generate_legacy_item_events_java(
-            "com.example", "example", &[], &[], &interactions, &[entity]
+            "com.example", "example", &[], &[], &interactions, &[entity], Some(&mutation_plan)
         );
         assert!(java.contains("import com.example.entity.*;"));
         assert!(java.contains("entity instanceof ConvertedEntityDeviantBear deviant"));
-        assert!(java.contains("setLegacyMutation(target, 1);"));
+        assert!(java.contains("int currentMutation = Math.max(0, target.getPersistentData().getInt(\\\"modport_legacy_mutation\\\"))"));
+        assert!(java.contains("if (currentMutation < 3)"));
+        assert!(java.contains("int nextMutation = Math.min(3, currentMutation + 1)"));
+        assert!(java.contains("setLegacyMutation(target, nextMutation);"));
+        assert!(java.contains("The deviant has reached its maximum mutation."));
+        assert!(!java.contains("getInt(\\\"modport_legacy_mutation\\\") == 0"));
         assert!(java.contains(r#"entity.getPersistentData().putInt("modport_legacy_mutation", value)"#));
         assert_eq!(legacy_vanilla_block_constant("minecraft:magma"), "MAGMA_BLOCK");
         assert_eq!(legacy_vanilla_block_constant("minecraft:stone"), "STONE");
