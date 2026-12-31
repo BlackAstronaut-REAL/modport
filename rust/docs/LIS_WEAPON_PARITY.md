@@ -50,7 +50,7 @@ This is a source-recovery inventory, not an in-game certification. A weapon is o
 | Chain of Venoms | Right-click chain targeting and recovered damage profile | Implemented; regression test |
 | Phantom Blade | Teleport/targeting behavior and potion/effect transfer | Implemented; regression test |
 | HeadHunter | 200%-max-health player ray, 500-block range, 20-tick cooldown, held-player tracking HUD | Source-backed adapter hits every online server player intersecting the ray; tracker/HUD and multi-target regression coverage; generated-world/multiplayer verification pending |
-| Forgefire Pickaxe | Correct item identity, crystal progression/mining behavior and lava-contact transfer | Implemented across native tool-charge and item-action paths; in-game verification pending |
+| Forgefire Pickaxe | Twelve independent Reactive Crystal charge keys, 25-per-crystal / 250-per-material cap, charging-table output, material-specific Starforge ore consumption/drops, and lava-contact transfer | Source and runtime generator regressions now cover the full registered crystal set; in-game verification pending |
 | Ranged launcher family | Source-driven bow charge vs click-fire gun classification, launcher/projectile binding and projectile visual separation | Generic support implemented; per-weapon verification pending |
 | Melee potion-effect family | Source-driven potion effects applied by melee hits | Generic support implemented; per-weapon verification pending |
 | Razor of Infinity | Full-target-max-health true damage and a returning disc with item lock/reset | Implemented; focused regression test; in-game verification pending |
