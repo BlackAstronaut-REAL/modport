@@ -1605,11 +1605,11 @@ mod tests {
         );
         write(
             "data/sharedtags/tags/item/mob_drops.json",
-            r#"{"values":["sharedtags:shard_a","#lostinfinity:rare_drops"]}"#,
+            r##"{"values":["sharedtags:shard_a","#lostinfinity:rare_drops"]}"##,
         );
         write(
             "data/lostinfinity/tags/item/rare_drops.json",
-            r#"{"values":["lostinfinity:shard_b","#sharedtags:mob_drops"]}"#,
+            r##"{"values":["lostinfinity:shard_b","#sharedtags:mob_drops"]}"##,
         );
 
         let mut entries = BTreeMap::new();
