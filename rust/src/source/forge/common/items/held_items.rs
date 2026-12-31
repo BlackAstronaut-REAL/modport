@@ -78,6 +78,8 @@ pub struct LegacyHeldProjectileVariant {
     /// "==" is used for switch cases; relational operators preserve threshold branches.
     pub mode_operator: String,
     pub upgraded: bool,
+    /// Literal per-stack NBT integer mutations performed by this launch branch.
+    pub stack_integer_updates: Vec<(String, i32)>,
     pub projectile_registry_name: String,
     pub generated_projectile_class: String,
     pub shot_count: u32,
@@ -6509,6 +6511,7 @@ mod tests {
                     mode_value: 0,
                     mode_operator: "==".to_owned(),
                     upgraded: false,
+                    stack_integer_updates: Vec::new(),
                     projectile_registry_name: "elementium_air".to_owned(),
                     generated_projectile_class: "ConvertedProjectileEntityElementiumAir".to_owned(),
                     shot_count: 1,
