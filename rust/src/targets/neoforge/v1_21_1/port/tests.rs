@@ -5218,12 +5218,12 @@ mod legacy_mob_attack_event_regression_tests {
         );
         assert!(java.contains("import com.example.entity.*;"));
         assert!(java.contains("entity instanceof ConvertedEntityDeviantBear deviant"));
-        assert!(java.contains("int currentMutation = Math.max(0, target.getPersistentData().getInt(\\\"modport_legacy_mutation\\\"))"));
+        assert!(java.contains(r#"int currentMutation = Math.max(0, target.getPersistentData().getInt("modport_legacy_mutation"))"#));
         assert!(java.contains("if (currentMutation < 3)"));
         assert!(java.contains("int nextMutation = Math.min(3, currentMutation + 1)"));
         assert!(java.contains("setLegacyMutation(target, nextMutation);"));
         assert!(java.contains("The deviant has reached its maximum mutation."));
-        assert!(!java.contains("getInt(\\\"modport_legacy_mutation\\\") == 0"));
+        assert!(!java.contains(r#"getInt("modport_legacy_mutation") == 0"#));
         assert!(java.contains(r#"entity.getPersistentData().putInt("modport_legacy_mutation", value)"#));
         assert_eq!(legacy_vanilla_block_constant("minecraft:magma"), "MAGMA_BLOCK");
         assert_eq!(legacy_vanilla_block_constant("minecraft:stone"), "STONE");
