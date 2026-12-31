@@ -48,6 +48,16 @@ pub struct NativeFinalDeathItemDrop {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct NativeMutationProgression {
+    /// Concrete imported entity class that owns the mutation state.
+    pub entity_class: String,
+    /// Value tested by the source's atMaxMutation() helper.
+    pub maximum_stage: u32,
+    /// Amount added by the source's increaseMutation() helper.
+    pub increment: u32,
+}
+
 pub struct NativeMultiLifeEntityPlan {
     pub registry_name: String,
     pub source_class: String,
@@ -56,6 +66,8 @@ pub struct NativeMultiLifeEntityPlan {
     pub final_death_spawn: Option<NativeFinalDeathSpawn>,
     #[serde(default)]
     pub final_death_item_drops: Vec<NativeFinalDeathItemDrop>,
+    #[serde(default)]
+    pub mutation_progression: Option<NativeMutationProgression>,
     #[serde(default)]
     pub minion_protection: Option<NativeMinionProtectionPlan>,
 }
@@ -87,6 +99,7 @@ struct SourceClass {
     has_multi_life_state: bool,
     persistent_fields: BTreeMap<String, String>,
     compiled_max_lives: Option<u32>,
+    compiled_mutation_progression: Option<(u32, u32)>,
     final_death_spawn: Option<(
         String, u32, i32, bool, bool, Option<NativeFinalDeathParticle>, Option<NativeFinalDeathChat>
     )>,
@@ -203,6 +216,83 @@ fn compiled_integer_constant(class: &ClassFile, instruction: &crate::bytecode::I
         }
         _ => None,
     }
+}
+
+/// Recover the shared mutation progression contract from ordinary Java source.
+/// This is deliberately structural: it requires the max-stage predicate and
+/// increment helper to agree on the same getter/setter lifecycle.
+fn source_mutation_progression(source: &str) -> Option<(u32, u32)> {
+    let method_body = |name: &str| -> Option<String> {
+        let pattern = Regex::new(&format!(
+            r"(?is)\\b{}\\s*\\([^)]*\\)\\s*\\{{",
+            regex::escape(name)
+        )).ok()?;
+        let found = pattern.find(source)?;
+        let open = source[found.start()..found.end()].rfind('{')
+            .map(|offset| found.start() + offset)?;
+        extract_balanced(source, open, '{', '}').ok().map(|(body, _)| body)
+    };
+    let max_body = method_body("atMaxMutation")?;
+    if !Regex::new(r"(?is)\\bgetMutation\\s*\\(").ok()?.is_match(&max_body) {
+        return None;
+    }
+    let max_value = Regex::new(
+        r"(?is)(?:getMutation\\s*\\(\\s*\\)\\s*==\\s*(\\d+)|(\\d+)\\s*==\\s*getMutation\\s*\\(\\s*\\))"
+    ).ok()?.captures(&max_body)?;
+    let maximum_stage = max_value.get(1).or_else(|| max_value.get(2))?
+        .as_str().parse::<u32>().ok()?;
+    let increment_body = method_body("increaseMutation")?;
+    if !Regex::new(r"(?is)\\bgetMutation\\s*\\(").ok()?.is_match(&increment_body)
+        || !Regex::new(r"(?is)\\bsetMutation\\s*\\(").ok()?.is_match(&increment_body)
+    {
+        return None;
+    }
+    let increment = Regex::new(
+        r"(?is)setMutation\\s*\\(\\s*(?:this\\s*\\.\\s*)?getMutation\\s*\\(\\s*\\)\\s*\\+\\s*(\\d+)\\s*\\)"
+    ).ok()?.captures(&increment_body)?.get(1)?.as_str()
+        .parse::<u32>().ok()?;
+    (maximum_stage > 0 && increment > 0).then_some((maximum_stage, increment))
+}
+
+/// Compiled-only counterpart for jars that do not include decompiled source.
+fn compiled_mutation_progression(class: &ClassFile) -> Option<(u32, u32)> {
+    let max_method = class.methods.iter().find(|method| method.name == "atMaxMutation")?;
+    let max_code = max_method.code.as_ref()?;
+    let max_instructions = decode_instructions(&max_code.code).ok()?;
+    let calls_getter = |instructions: &[crate::bytecode::Instruction]| {
+        instructions.iter().any(|instruction| {
+            if !matches!(instruction.opcode, 0xb6..=0xb9) || instruction.operands.len() < 2 {
+                return false;
+            }
+            let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+            class.member_reference(index).is_some_and(|(_, name, _)| name == "getMutation")
+        })
+    };
+    if !calls_getter(&max_instructions) { return None; }
+    let maximum_stage = max_instructions.iter().enumerate().find_map(|(index, instruction)| {
+        if !matches!(instruction.opcode, 0x9f | 0xa0) { return None; }
+        max_instructions[index.saturating_sub(5)..index].iter().rev()
+            .find_map(|previous| compiled_integer_constant(class, previous))
+            .filter(|value| *value > 0)
+            .map(|value| value as u32)
+    })?;
+
+    let increment_method = class.methods.iter().find(|method| method.name == "increaseMutation")?;
+    let increment_code = increment_method.code.as_ref()?;
+    let increment_instructions = decode_instructions(&increment_code.code).ok()?;
+    if !calls_getter(&increment_instructions) { return None; }
+    let setter_index = increment_instructions.iter().position(|instruction| {
+        if !matches!(instruction.opcode, 0xb6..=0xb9) || instruction.operands.len() < 2 {
+            return false;
+        }
+        let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+        class.member_reference(index).is_some_and(|(_, name, _)| name == "setMutation")
+    })?;
+    let add_index = (0..setter_index).rev().find(|index| increment_instructions[*index].opcode == 0x60)?;
+    let increment = increment_instructions[..add_index].iter().rev()
+        .find_map(|instruction| compiled_integer_constant(class, instruction))
+        .filter(|value| *value > 0)? as u32;
+    (maximum_stage > 0 && increment > 0).then_some((maximum_stage, increment))
 }
 
 fn compiled_lives_limit(class: &ClassFile) -> Option<u32> {
@@ -690,6 +780,7 @@ pub fn discover_multi_life_entities(graph: &ModGraph, entities: &[EntityMetadata
             has_multi_life_state: is_multi_life_base(&source),
             persistent_fields: persistent_getter_fields(&source),
             compiled_max_lives: None,
+            compiled_mutation_progression: None,
             final_death_spawn,
             compiled_minion_protection: None,
             compiled_final_death_item_drops: Vec::new(),
@@ -708,6 +799,9 @@ pub fn discover_multi_life_entities(graph: &ModGraph, entities: &[EntityMetadata
             if existing.compiled_max_lives.is_none() {
                 existing.compiled_max_lives = compiled_lives_limit(&class);
             }
+            if existing.compiled_mutation_progression.is_none() {
+                existing.compiled_mutation_progression = compiled_mutation_progression(&class);
+            }
             continue;
         }
         sources.insert(key, SourceClass {
@@ -715,6 +809,7 @@ pub fn discover_multi_life_entities(graph: &ModGraph, entities: &[EntityMetadata
             has_multi_life_state: is_compiled_multi_life_base(&class),
             persistent_fields: BTreeMap::new(),
             compiled_max_lives: compiled_lives_limit(&class),
+            compiled_mutation_progression: compiled_mutation_progression(&class),
             final_death_spawn: compiled_final_death_spawn(&class),
             compiled_minion_protection: compiled_minion_protection(&class),
             compiled_final_death_item_drops: compiled_final_death_item_drops(&class),
@@ -736,6 +831,7 @@ pub fn discover_multi_life_entities(graph: &ModGraph, entities: &[EntityMetadata
         let mut maximum_expression = None;
         let mut origin = current.clone();
         let mut final_death_spawn = None;
+        let mut mutation_progression = None;
         let mut minion_protection = None;
         let mut final_death_item_drops = Vec::<NativeFinalDeathItemDrop>::new();
 
@@ -745,6 +841,8 @@ pub fn discover_multi_life_entities(graph: &ModGraph, entities: &[EntityMetadata
         if let Some(class) = sources.get(simple_name(&entity.class_name)) {
             maximum = lives_limit(&class.source).or(class.compiled_max_lives);
             maximum_expression = lives_expression(&class.source, &class.persistent_fields);
+            mutation_progression = source_mutation_progression(&class.source)
+                .or(class.compiled_mutation_progression);
             minion_protection = class.compiled_minion_protection.clone();
             final_death_item_drops.extend(class.compiled_final_death_item_drops.iter().filter_map(|(field, count)| {
                 let registry_name = graph.field_registry.get(field)?;
@@ -762,6 +860,10 @@ pub fn discover_multi_life_entities(graph: &ModGraph, entities: &[EntityMetadata
                 break;
             }
             let Some(class) = sources.get(&current) else { break; };
+            if mutation_progression.is_none() {
+                mutation_progression = source_mutation_progression(&class.source)
+                    .or(class.compiled_mutation_progression);
+            }
             if minion_protection.is_none() {
                 minion_protection = class.compiled_minion_protection.clone();
             }
@@ -816,6 +918,13 @@ pub fn discover_multi_life_entities(graph: &ModGraph, entities: &[EntityMetadata
                 max_lives: maximum.unwrap_or(10).max(1),
                 max_lives_expression: maximum_expression.unwrap_or_else(|| maximum.unwrap_or(10).max(1).to_string()),
                 final_death_spawn,
+                mutation_progression: mutation_progression.map(|(maximum_stage, increment)| {
+                    NativeMutationProgression {
+                        entity_class: simple_name(&entity.class_name).to_owned(),
+                        maximum_stage,
+                        increment,
+                    }
+                }),
                 final_death_item_drops: {
                     final_death_item_drops.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
                     final_death_item_drops.dedup_by(|left, right| {
@@ -1034,6 +1143,30 @@ mod tests {
     }
 
     #[test]
+    fn recovers_mutation_stage_limit_and_increment_from_source_helpers() {
+        let source = r#"
+            class GenericMutationBase {
+                boolean atMaxMutation() { return this.getMutation() == 3; }
+                void increaseMutation() { this.setMutation(this.getMutation() + 1); }
+                int getMutation() { return mutation; }
+                void setMutation(int value) { mutation = value; }
+            }
+        "#;
+        assert_eq!(source_mutation_progression(source), Some((3, 1)));
+        assert_eq!(source_mutation_progression(
+            "class NotADev { boolean atMaxMutation(){return false;} void increaseMutation(){} }"
+        ), None);
+    }
+
+    #[test]
+    fn recovers_compiled_mutation_stage_limit_and_increment() {
+        let class = ClassFile::parse(include_bytes!(
+            "../../../tests/fixtures/lost-infinity-1.12.2/xol/lostinfinity/mob/entity/base/EntityDeviantMob.class"
+        )).unwrap();
+        assert_eq!(compiled_mutation_progression(&class), Some((3, 1)));
+    }
+
+    #[test]
     fn recovers_deviant_true_death_spawn_from_compiled_base_class() {
         let class = ClassFile::parse(include_bytes!(
             "../../../tests/fixtures/lost-infinity-1.12.2/xol/lostinfinity/mob/entity/base/EntityDeviantMob.class"
@@ -1083,6 +1216,11 @@ mod tests {
             .expect("compiled DeviantMob base inherits the multiple-lives contract");
         assert_eq!(plan.entities.len(), 1);
         let final_spawn = plan.entities[0].final_death_spawn.as_ref().unwrap();
+        assert_eq!(plan.entities[0].mutation_progression, Some(NativeMutationProgression {
+            entity_class: "EntityDeviantPiglin".to_owned(),
+            maximum_stage: 3,
+            increment: 1,
+        }));
         assert_eq!(final_spawn.registry_name, "azross");
         assert_eq!(final_spawn.chance_one_in, 20);
         assert_eq!(final_spawn.roll_value, 10);
@@ -1116,6 +1254,7 @@ mod tests {
                 max_lives_expression: "1".to_owned(),
                 final_death_spawn: None,
                 final_death_item_drops: Vec::new(),
+                mutation_progression: None,
                 minion_protection: None,
             }],
             detected_base_classes: vec!["EntityMultiLivesTameable".to_owned()],
@@ -1248,6 +1387,7 @@ mod tests {
                     }),
                 }),
                 final_death_item_drops: Vec::new(),
+                mutation_progression: None,
                 minion_protection: None,
             }],
             detected_base_classes: vec!["EntityMultipleLives".to_owned()],
@@ -1278,6 +1418,7 @@ mod tests {
                 max_lives_expression: "entity.getPersistentData().getInt(\"Stage\") == 0 ? 2 : 7".to_owned(),
                 final_death_spawn: None,
                 final_death_item_drops: Vec::new(),
+                mutation_progression: None,
                 minion_protection: None,
             }],
             detected_base_classes: vec!["VitalBase".to_owned()],
