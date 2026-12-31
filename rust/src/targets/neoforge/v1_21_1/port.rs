@@ -560,6 +560,7 @@ pub fn port_to_neoforge(
         &native_machine_recipes,
         &native_entities,
         native_combat.as_ref().map(|combat| combat.mining_bonus_drops.as_slice()).unwrap_or(&[]),
+        &legacy_mob_interactions,
     )?;
     generated_java_files.extend(viewer_output.generated_java_files);
     generated_resource_files.extend(viewer_output.generated_resource_files);
