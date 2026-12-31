@@ -195,20 +195,27 @@ pub(super) fn generate_legacy_mob_interaction_methods_java(
     mutation_classes.sort();
     mutation_classes.dedup();
     if !mutation_classes.is_empty() {
-        body.push_str(r#"
-    private static void setLegacyMutation(LivingEntity entity, int mutation) {
-        int value = net.minecraft.util.Mth.clamp(mutation, 0, 3);
-        entity.getPersistentData().putInt("modport_legacy_mutation", value);
-"#);
+        body.push_str("    private static void setLegacyMutation(LivingEntity entity, int mutation) {\n");
+        body.push_str("        int value = Math.max(0, mutation);\n");
+        let mut first_class = true;
         for source_class in &mutation_classes {
             if let Some(metadata) = entities.iter().find(|candidate| candidate.class_name == *source_class) {
                 let converted = generated_entity_class(metadata);
+                let maximum_stage = multi_life
+                    .and_then(|plan| plan.entities.iter().find_map(|entry| {
+                        let progression = entry.mutation_progression.as_ref()?;
+                        (progression.entity_class == *source_class).then_some(progression.maximum_stage)
+                    }))
+                    .unwrap_or(3)
+                    .max(1);
+                let branch = if first_class { "if" } else { "else if" };
                 body.push_str(&format!(
-                    "        if (entity instanceof {converted} deviant) deviant.setLegacyMutation(value);\n"
+                    "        {branch} (entity instanceof {converted} deviant) {{\n            value = Math.min(value, {maximum_stage});\n            deviant.setLegacyMutation(value);\n        }}\n"
                 ));
+                first_class = false;
             }
         }
-        body.push_str("    }\n\n");
+        body.push_str("        entity.getPersistentData().putInt(\"modport_legacy_mutation\", value);\n    }\n\n");
     }
     if !interactions.deviator_items.is_empty() {
         body.push_str(r#"
