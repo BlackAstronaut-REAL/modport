@@ -9,6 +9,7 @@ use crate::conversion::items::stack_size::recover_stack_limit_override;
 /// Parse one mode switch whose direct branches each launch exactly one linked projectile
 /// class. Loops with literal bounds preserve multi-shot variants such as Elementium Water.
 fn source_mode_projectile_variants(
+    item_id: &str,
     item_source: &str,
     linked: &[&ProjectileRecord],
 ) -> Option<(String, Vec<crate::source::forge::common::items::held_items::LegacyHeldProjectileVariant>)> {
@@ -211,7 +212,7 @@ fn held_projectile_use_for_item(
 
     if linked.len() > 1 {
         let (mode_tag, variants) =
-            source_mode_projectile_variants(item_source, &linked)?;
+            source_mode_projectile_variants(item_id, item_source, &linked)?;
         let (projectile_registry_name, generated_projectile_class,
             shot_count, pitch_offset, velocity, inaccuracy) = {
             let first = variants.first()?;
