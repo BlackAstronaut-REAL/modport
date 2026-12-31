@@ -1,5 +1,39 @@
 # LIS weapon and item regression checklist
 
+## New priority regressions — 2026-12-31
+
+Priority is ordered by exclamation count: `!!!` is highest, then `!!`, then `!`; unmarked items remain queued at normal priority. These are current user-reported failures and override older partial/source-backed status until re-tested.
+
+### !!! Critical
+
+- [ ] **Puppet Master (`puppet_master`):** the camera now switches to the controlled player, but the controlled player's movement remains locked and mouse-look rotates the controller's own body instead of the remote camera/target. Route controller movement and look input to the controlled player's authoritative movement state, suppress local-body rotation, and retain two-client session/cleanup validation.
+- [ ] **Infinity Stone entities (`infinitystone` / `EntityInfinityStone`):** entities still have no gravity and retain a tall, oversized hitbox relative to the small cube model. Ensure gravity is active throughout the entity lifecycle and make physical dimensions match the rendered scale; verify dropped/spawned cubes fall, collide, and remain easy to pick up.
+- [ ] **JEI/EMI recipes and obtaining methods:** a large number of items still have no viewer recipe/obtaining entry, including Incarnation of the Knife, Catenation Pouch, mob drops, and some block drops. Celestial Miner's Pick currently displays as a working baseline. Audit missing recipe/loot extraction, generated viewer data, and item identity resolution across crafting, mob drops, block drops, and other obtaining paths.
+
+### !! High
+
+- [ ] **Miasma:** currently behaves functionally the same as Unleashing. Recover and emit its own source behavior instead of routing it through the Unleashing effect handler.
+- [ ] **Consumable/use effects:** roughly half of items that should grant effects when drunk, consumed, right-clicked, or otherwise activated fail to apply them. Trace all finish-use, use, interaction, and callback paths, including effect target, duration, amplifier, and server/client ownership.
+- [ ] **Cycle Item Mode keybind:** the mode-cycle keybind does nothing for most items. Audit key registration, key dispatch, server payloads, held-stack/hand selection, and the set of mode-capable items; verify mode state changes and sync.
+- [ ] **Elementium Bows:** element-based modes are missing and mode state appears to resolve to `elements_data` for every tier. Preserve each bow's actual per-stack mode/element state, valid mode range, cycling, launch branch, tooltip, and model selection.
+- [ ] **Contagionator:** plague-related effects are applied to the user instead of the targeted entity. Preserve source target ownership across effect constructors/helpers for the whole use callback.
+- [ ] **Portable Beacon:** activation/behavior is not working. Audit its complete source use path, state, placement/target checks, cooldown, and resulting beacon behavior.
+- [ ] **Vampyreon armor:** damage effects are approximately five times too large. Recheck the normal and Prime source formulas independently, including cadence, target filters, and caps; do not apply a shared 5× adjustment without matching both source implementations.
+- [ ] **Sword and Sniper of Selection:** both are broken: mode cycling can run indefinitely, and damage may use a different selection from the displayed mode. Use one authoritative bounded selection value for cycling, models/tooltips, and attack/projectile damage.
+- [ ] **Dawn / Dusk of Eternity:** both textures are missing; both modes appear in tooltips simultaneously; dynamic lore is inconsistent. Verify both item textures, paired/offhand state, mode-specific tooltip filtering, model swaps, and persistence.
+
+### ! Normal
+
+- [ ] **Thunder Bauble:** activation/behavior does not work.
+- [ ] **Nuclear Receiver:** activation/behavior does not work.
+
+### Unmarked queued work
+
+- [ ] **Creative charge behavior:** charge-based weapons should spawn with full charge in creative and have infinite charge while the player is in creative; verify transitions between creative and survival without corrupting stored charge.
+- [ ] **Dryad's Grip:** only alternate fire works; restore the primary tree-summoning action and its summon lifecycle.
+- [ ] **Galaxy Dungeon bombs and throwing knife:** bombs and the throwing knife act as one-use items; bombs also lack area damage. Keep the working Cluster Knife behavior as a regression baseline while fixing shared consumable/projectile accounting and bomb area impact.
+
+
 Last reopened: 2026-12-30
 
 This checklist supersedes any assumption that a behavior is working merely because it appears in the older source-recovery inventory. The user reports a broad gameplay regression: weapons and abilities that previously worked now do not. Treat every listed behavior as **unverified / suspected broken** until it has been exercised in a generated NeoForge 1.21.1 world.
@@ -18,7 +52,7 @@ These reports override any earlier source-backed or compile-backed status below.
 
 ### Multiplayer control and returning projectiles
 
-- [ ] **Puppet Master (`puppet_master`):** the controller is frozen, the controller camera does not switch to the selected player's view, and target movement is not actually controlled. Implement a real client camera handoff plus reliable bidirectional session/input routing; restore the original camera and movement state on every cleanup path. Verify with two clients and a dedicated server.
+- [ ] **Puppet Master (`puppet_master`):** see the 2026-12-31 critical update above: camera handoff now works, but target movement remains locked and mouse-look rotates the controller body. Fix input routing and local rotation suppression.
 - [ ] **Infinity Trident MK1 (`infinity_trident`):** while the trident is away the held item does not show its locked/empty model state; the item can launch additional tridents and can be spammed after return. Enforce one outstanding projectile per exact stack and synchronize/reset the visual lock only when that projectile returns or is discarded.
 - [ ] **Infinity Trident MK2 (`infinity_trident_mk2`):** launch/return behavior is broken. Verify both full-essence chained launch and low-essence upgraded fallback, along with state, visuals, target chaining, and return.
 
