@@ -140,7 +140,7 @@ public final class ModMenus {{
                 .collect::<BTreeSet<_>>();
             let gui_key = compact_id(&gui.key);
             gui.associated_blocks.iter().any(|block| stations.contains(&compact_id(block)))
-                || stations.iter().any(|station| gui_key == *station || gui_key.contains(station) || station.contains(&gui_key))
+                || stations.iter().any(|station| gui_key == *station || gui_key.contains(station.as_str()) || station.as_str().contains(gui_key.as_str()))
         });
         let charging_helpers = charging_plan.map(|plan| {
             let tool_literal = serde_json::to_string(&format!("{mod_id}:{}", plan.tool_registry_name)).unwrap();
@@ -290,7 +290,7 @@ public final class ModMenus {{
             }
         }
         let charging_on_take = if charging_plan.is_some() {
-            "            if (index == 2) slot.onTake(player, original);\\n"
+            "            if (index == 2) slot.onTake(player, original);\n"
         } else {
             ""
         };
