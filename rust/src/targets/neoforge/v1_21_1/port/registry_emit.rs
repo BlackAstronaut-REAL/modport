@@ -586,7 +586,11 @@ pub(super) fn write_native_registries(
                 let class_name = generated_entity_class(entity);
                 let raw_pickup = raw_cube_pickups.iter().find(|pickup| pickup.entity_registry_name == normalized_id(&entity.registry_name));
                 let has_mutation_state = mob_interactions.deviant_entity_classes
-                    .iter().any(|class| class == &entity.class_name);
+                    .iter().any(|class| class == &entity.class_name)
+                    || multi_life.is_some_and(|plan| plan.entities.iter().any(|entry| {
+                        entry.mutation_progression.as_ref()
+                            .is_some_and(|progression| progression.entity_class == entity.class_name)
+                    }));
                 let mutation_attack = mob_interactions.mutation_attacks.iter()
                     .find(|attack| attack.entity_class == entity.class_name);
                 let entity_loot_tables = mob_interactions.entity_loot_tables.iter()
