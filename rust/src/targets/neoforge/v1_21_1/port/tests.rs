@@ -5268,7 +5268,7 @@ mod legacy_mob_attack_event_regression_tests {
         };
         let java = generate_entity_java_with_mutation(
             "com.example", "lostinfinity", "ported", &entity, None, None, true, false, true,
-            Some(&hooks), Some(&attack), None, None, None, &[]
+            Some(&hooks), Some(&attack), None, None, None, None, &[]
         );
         assert!(java.contains(
             "CombatDamage.dealTrueDamage(this, livingTarget, (float)(livingTarget.getMaxHealth() * (0.5D + 0.2D * this.getLegacyMutation())))"
@@ -5303,11 +5303,11 @@ mod legacy_mob_attack_event_regression_tests {
         };
         let java = generate_entity_java_with_mutation(
             "com.example", "lostinfinity", "ported", &entity, None, None, true, false, false,
-            None, None, None, None, Some(&tables), &[],
+            None, None, None, None, Some(&tables), Some(2), &[],
         );
         assert!(!java.contains("healthRatio"));
         assert!(!java.contains("nextStage"));
-        assert!(java.contains("this.getLegacyMutation() == 3"));
+        assert!(java.contains("this.getLegacyMutation() == 2"));
         assert!(java.contains("ResourceKey.create("));
         assert!(java.contains("ResourceLocation.fromNamespaceAndPath(\"ported\", \"supermutantbear\")"));
         assert!(java.contains("ResourceLocation.fromNamespaceAndPath(\"ported\", \"deviantbear\")"));
@@ -5337,7 +5337,7 @@ mod legacy_mob_attack_event_regression_tests {
         };
         let java = generate_entity_java_with_mutation(
             "com.example", "lostinfinity", "ported", &entity, None, Some(&trade),
-            true, false, false, None, None, None, None, None, &[],
+            true, false, false, None, None, None, None, None, None, &[],
         );
         assert!(java.contains("public net.minecraft.world.InteractionResult mobInteract("));
         assert!(java.contains("this.getPersistentData().getInt(\"modport_legacy_mutation\") >= 3"));
@@ -5373,7 +5373,7 @@ mod legacy_mob_attack_event_regression_tests {
         };
         let java = generate_entity_java_with_mutation(
             "com.example", "lostinfinity", "ported", &entity, None, None, false, false, false,
-            None, Some(&attack), None, None, None, &[],
+            None, Some(&attack), None, None, None, None, &[],
         );
         assert!(java.contains("doHurtTarget"), "generated entity omitted attack override:\\n{java}");
         assert!(
@@ -5433,7 +5433,7 @@ mod legacy_mob_attack_event_regression_tests {
         };
         let java = generate_entity_java_with_mutation(
             "com.example", "lostinfinity", "ported", &entity, None, None, true, false, false,
-            None, None, Some(&ranged), Some(&projectile), None, &[]
+            None, None, Some(&ranged), Some(&projectile), None, None, &[]
         );
         let projectile_java = generate_projectile_java("com.example", &projectile);
         assert!(java.contains("new LegacyMutableRangedAttackGoal(this"));
