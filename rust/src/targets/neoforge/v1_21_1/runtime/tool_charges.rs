@@ -367,7 +367,7 @@ mod tests {
         assert!(java.contains("CHARGES_PER_CRYSTAL = 25"));
         assert!(java.contains("MAX_CHARGES = 250"));
         assert!(java.contains("charges.putInt(material, Math.max(0, Math.min(MAX_CHARGES, amount)))"));
-        assert!(java.contains("getCharge(player.getMainHandItem()"));
+        assert!(java.contains("private static int getCharge(ItemStack stack, String material)"));
     }
 
     #[test]
