@@ -82,8 +82,17 @@ public final class ModEntities {{
         } else {
             entity_category(entity)
         };
-        let width = entity.width.clamp(0.1, 16.0);
-        let height = entity.height.clamp(0.1, 32.0);
+        // Raw Infinity Stone pickups render at their recovered model scale; keep
+        // their physical dimensions in the same coordinate space instead of leaving
+        // the full humanoid/default entity hitbox around a tiny floating cube.
+        let raw_pickup_scale = raw_cube_pickups.iter()
+            .find(|pickup| pickup.entity_registry_name == normalized_id(&entity.registry_name))
+            .map(|pickup| pickup.visual_scale)
+            .filter(|scale| scale.is_finite() && *scale > 0.0)
+            .unwrap_or(1.0)
+            .clamp(0.01, 8.0);
+        let width = (entity.width * raw_pickup_scale).clamp(0.1, 16.0);
+        let height = (entity.height * raw_pickup_scale).clamp(0.1, 32.0);
         body.push_str(&format!(
             r#"    public static final DeferredHolder<EntityType<?>, EntityType<{class_name}>> {field} = ENTITY_TYPES.register("{id}", () -> EntityType.Builder.<{class_name}>of({class_name}::new, MobCategory.{category}).sized({width}F, {height}F).build("{id}"));
 "#,
@@ -461,6 +470,11 @@ public final class {class_name} extends PathfinderMob {{
         // Restore vanilla falling; RawCubeItem.createEntity continues to copy drop momentum.
         this.setNoGravity(false);
         this.setInvulnerable(true);
+    }}
+
+    @Override
+    public boolean isNoGravity() {{
+        return false;
     }}
 
     @Override
