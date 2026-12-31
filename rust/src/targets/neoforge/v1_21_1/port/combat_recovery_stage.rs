@@ -430,6 +430,16 @@ if !pickle_man_buff_items.is_empty() {
         ));
     }
     combat.right_click_max_health_items = right_click_max_health;
+    combat.right_click_target_effect_items =
+        crate::conversion::combat::recovery::discover_right_click_target_effect_items(
+            &held_item_reduction_inputs, &projectile_effect_registry_names
+        );
+    if !combat.right_click_target_effect_items.is_empty() {
+        warnings.push(format!(
+            "Recovered {} right-click ray-traced target potion effect item(s).",
+            combat.right_click_target_effect_items.len()
+        ));
+    }
     let mode_switch_melee = crate::conversion::combat::recovery::discover_mode_switch_melee_items(
         &held_item_reduction_inputs
     );
