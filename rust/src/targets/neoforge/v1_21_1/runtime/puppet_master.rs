@@ -138,6 +138,28 @@ public final class PuppetMasterEvents {{
 
     private PuppetMasterEvents() {{}}
 
+    // Keep packet codecs within StreamCodec.composite's supported arity by grouping
+    // the five movement/session fields and the two button flags into separate values.
+    private record InputMovement(long sessionId, float forward, float side, float yaw, float pitch) {{}}
+    private record InputButtons(boolean jump, boolean sneak) {{}}
+
+    private static final StreamCodec<ByteBuf, InputMovement> INPUT_MOVEMENT_CODEC =
+        StreamCodec.composite(
+            ByteBufCodecs.VAR_LONG, InputMovement::sessionId,
+            ByteBufCodecs.FLOAT, InputMovement::forward,
+            ByteBufCodecs.FLOAT, InputMovement::side,
+            ByteBufCodecs.FLOAT, InputMovement::yaw,
+            ByteBufCodecs.FLOAT, InputMovement::pitch,
+            InputMovement::new
+        );
+
+    private static final StreamCodec<ByteBuf, InputButtons> INPUT_BUTTONS_CODEC =
+        StreamCodec.composite(
+            ByteBufCodecs.BOOL, InputButtons::jump,
+            ByteBufCodecs.BOOL, InputButtons::sneak,
+            InputButtons::new
+        );
+
     public record StatePayload(int state, long sessionId, String pairedPlayerId) implements CustomPacketPayload {{
         public static final Type<StatePayload> TYPE = new Type<>(
             ResourceLocation.fromNamespaceAndPath("{mod_id}", "puppet_state"));
@@ -155,16 +177,17 @@ public final class PuppetMasterEvents {{
         implements CustomPacketPayload {{
         public static final Type<ControllerInputPayload> TYPE = new Type<>(
             ResourceLocation.fromNamespaceAndPath("{mod_id}", "puppet_controller_input"));
-        public static final StreamCodec<ByteBuf, ControllerInputPayload> STREAM_CODEC = StreamCodec.composite(
-            ByteBufCodecs.VAR_LONG, ControllerInputPayload::sessionId,
-            ByteBufCodecs.FLOAT, ControllerInputPayload::forward,
-            ByteBufCodecs.FLOAT, ControllerInputPayload::side,
-            ByteBufCodecs.FLOAT, ControllerInputPayload::yaw,
-            ByteBufCodecs.FLOAT, ControllerInputPayload::pitch,
-            ByteBufCodecs.BOOL, ControllerInputPayload::jump,
-            ByteBufCodecs.BOOL, ControllerInputPayload::sneak,
-            ControllerInputPayload::new
-        );
+        public static final StreamCodec<ByteBuf, ControllerInputPayload> STREAM_CODEC =
+            StreamCodec.composite(
+                INPUT_MOVEMENT_CODEC,
+                payload -> new InputMovement(payload.sessionId(), payload.forward(),
+                    payload.side(), payload.yaw(), payload.pitch()),
+                INPUT_BUTTONS_CODEC,
+                payload -> new InputButtons(payload.jump(), payload.sneak()),
+                (movement, buttons) -> new ControllerInputPayload(
+                    movement.sessionId(), movement.forward(), movement.side(),
+                    movement.yaw(), movement.pitch(), buttons.jump(), buttons.sneak())
+            );
         @Override public Type<? extends CustomPacketPayload> type() {{ return TYPE; }}
     }}
 
@@ -173,16 +196,17 @@ public final class PuppetMasterEvents {{
         implements CustomPacketPayload {{
         public static final Type<TargetInputPayload> TYPE = new Type<>(
             ResourceLocation.fromNamespaceAndPath("{mod_id}", "puppet_target_input"));
-        public static final StreamCodec<ByteBuf, TargetInputPayload> STREAM_CODEC = StreamCodec.composite(
-            ByteBufCodecs.VAR_LONG, TargetInputPayload::sessionId,
-            ByteBufCodecs.FLOAT, TargetInputPayload::forward,
-            ByteBufCodecs.FLOAT, TargetInputPayload::side,
-            ByteBufCodecs.FLOAT, TargetInputPayload::yaw,
-            ByteBufCodecs.FLOAT, TargetInputPayload::pitch,
-            ByteBufCodecs.BOOL, TargetInputPayload::jump,
-            ByteBufCodecs.BOOL, TargetInputPayload::sneak,
-            TargetInputPayload::new
-        );
+        public static final StreamCodec<ByteBuf, TargetInputPayload> STREAM_CODEC =
+            StreamCodec.composite(
+                INPUT_MOVEMENT_CODEC,
+                payload -> new InputMovement(payload.sessionId(), payload.forward(),
+                    payload.side(), payload.yaw(), payload.pitch()),
+                INPUT_BUTTONS_CODEC,
+                payload -> new InputButtons(payload.jump(), payload.sneak()),
+                (movement, buttons) -> new TargetInputPayload(
+                    movement.sessionId(), movement.forward(), movement.side(),
+                    movement.yaw(), movement.pitch(), buttons.jump(), buttons.sneak())
+            );
         @Override public Type<? extends CustomPacketPayload> type() {{ return TYPE; }}
     }}
 
@@ -753,6 +777,10 @@ public final class ModItems {
         assert!(server.contains("new StatePayload("));
         assert!(server.contains("StatePayload(int state, long sessionId, String pairedPlayerId)"));
         assert!(server.contains("ByteBufCodecs.STRING_UTF8, StatePayload::pairedPlayerId"));
+        assert!(server.contains("private record InputMovement"));
+        assert!(server.contains("private record InputButtons"));
+        assert!(server.contains("INPUT_MOVEMENT_CODEC"));
+        assert!(server.contains("INPUT_BUTTONS_CODEC"));
         assert!(server.contains("controller.getUUID()"));
         assert!(server.contains("target.getUUID()"));
         assert!(server.contains("payload.sessionId() != clientSessionId"));
