@@ -4433,11 +4433,13 @@ fn compiled_constructor_int_field_value(class: &ClassFile, field_name: &str) -> 
             let cp_index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
             let Some((_, name, _)) = class.member_reference(cp_index) else { continue; };
             if name != field_name { continue; }
-            let value = index.checked_sub(1)
+            let Some(value) = index.checked_sub(1)
                 .and_then(|previous| instructions.get(previous))
                 .and_then(|previous| int_constant(class, previous))
                 .and_then(|value| u32::try_from(value).ok())
-                .filter(|value| (2..=64).contains(value))?;
+                .filter(|value| (2..=64).contains(value)) else {
+                    continue;
+                };
             values.insert(value);
         }
     }
