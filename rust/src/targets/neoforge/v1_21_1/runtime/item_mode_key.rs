@@ -417,6 +417,44 @@ mod tests {
     }
 
     #[test]
+    fn synchronizes_mode_models_for_both_paired_eternity_swords() {
+        let plans = [
+            LegacyItemModeUpdatePlan {
+                registry_name: "dawn_of_eternity".to_owned(),
+                tag: "mode_data".to_owned(),
+                integer_mode: true,
+                cycle_limit_tag: None,
+                cycle_limit: Some(2),
+                mode_tooltip_lines: vec![vec!["Ascentrum".to_owned()], vec!["Restorum".to_owned()]],
+                paired_item_registry_name: Some("dusk_of_eternity".to_owned()),
+                unpaired_tooltip_lines: vec!["Alone".to_owned()],
+                paired_tooltip_lines: vec!["Paired".to_owned()],
+            },
+            LegacyItemModeUpdatePlan {
+                registry_name: "dusk_of_eternity".to_owned(),
+                tag: "mode_data".to_owned(),
+                integer_mode: true,
+                cycle_limit_tag: None,
+                cycle_limit: Some(2),
+                mode_tooltip_lines: vec![vec!["Harmonic".to_owned()], vec!["Null".to_owned()]],
+                paired_item_registry_name: Some("dawn_of_eternity".to_owned()),
+                unpaired_tooltip_lines: vec!["Alone".to_owned()],
+                paired_tooltip_lines: vec!["Paired".to_owned()],
+            },
+        ];
+        let generated = generate_item_mode_key_java("com.example", "lostinfinity", &plans);
+        let sync = generated.iter()
+            .find(|(path, _)| path.ends_with("LegacyItemModeModelSync.java"))
+            .map(|(_, source)| source)
+            .expect("mode model synchronizer");
+        assert!(sync.contains("\\"dawn_of_eternity\\"), "Dawn needs an inventory mode rule");
+        assert!(sync.contains("\\"dusk_of_eternity\\"), "Dusk needs an inventory mode rule");
+        assert!(sync.contains("for (int slot = 0; slot < inventory.getContainerSize(); slot++)"),
+            "offhand and carried stacks must receive the same persisted mode-to-model synchronization");
+        assert!(sync.contains("new CustomModelData(model)"));
+    }
+
+    #[test]
     fn generates_serverbound_main_hand_mode_key_runtime_for_boolean_and_integer_modes() {
         let mut plans = vec![
             LegacyItemModeUpdatePlan {
