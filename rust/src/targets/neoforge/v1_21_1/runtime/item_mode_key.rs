@@ -98,17 +98,17 @@ public record LegacyItemModePayload() implements CustomPacketPayload {{
                         int nextMode = data.getInt(rule.tag()) + 1;
                         if (nextMode >= limit) nextMode = 0;
                         data.putInt(rule.tag(), nextMode);
-                        stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(nextMode));
+                        stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(nextMode + 1));
                     }} else {{
                         int nextMode = data.getInt(rule.tag()) == 0 ? 1 : 0;
                         data.putInt(rule.tag(), nextMode);
-                        stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(nextMode));
+                        stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(nextMode + 1));
                     }}
                 }} else {{
                     boolean nextMode = !data.getBoolean(rule.tag());
                     data.putBoolean(rule.tag(), nextMode);
                     int visibleMode = data.contains("characters_data")
-                        ? data.getInt("characters_data") : (nextMode ? 1 : 0);
+                        ? data.getInt("characters_data") + 1 : (nextMode ? 2 : 1);
                     stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(visibleMode));
                 }}
                 stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
@@ -224,6 +224,8 @@ mod tests {
         assert!(payload.contains("data.putInt(rule.cycleLimitTag(), limit);"));
         assert!(payload.contains("if (!data.contains(rule.tag())) data.putInt(rule.tag(), 0);"));
         assert!(payload.contains("data.contains(\"characters_data\")"));
+        assert!(payload.contains("new CustomModelData(nextMode + 1)"));
+        assert!(payload.contains("data.getInt(\"characters_data\") + 1"));
         assert!(payload.contains("!data.getBoolean(rule.tag())"));
         let key = generated.iter().find(|(path, _)| path.contains("Key.java"))
             .map(|(_, source)| source).expect("key mapping source");
