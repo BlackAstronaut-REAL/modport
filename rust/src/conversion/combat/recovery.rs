@@ -3203,7 +3203,7 @@ fn compiled_right_click_true_damage_rule(
                 .map(|value| value as f32)
         });
         if let Some(multiplier) = multiplier {
-            selected = Some((multiplier, 0.3F32));
+            selected = Some((multiplier, 0.3f32));
             break;
         }
     }
