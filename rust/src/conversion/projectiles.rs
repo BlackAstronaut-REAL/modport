@@ -110,6 +110,10 @@ pub(crate) struct ProjectileTickFieldProfile {
     pub(crate) damage_interval_ticks: u32,
     pub(crate) damage_distance: f32,
     pub(crate) damage_divisor: u32,
+    pub(crate) particle_registry_name: Option<String>,
+    pub(crate) particle_count_per_tick: u32,
+    /// Multiplier for the source getROD(n) random offset around the projectile.
+    pub(crate) particle_offset_scale: f32,
 }
 
 #[derive(Debug, Clone)]
@@ -1252,10 +1256,52 @@ pub(crate) fn source_projectile_tick_field_profile(
     let damage_divisor = arguments[2].trim().parse::<u32>().ok()
         .filter(|value| (1..=1000).contains(value))?;
 
+    let particle_registry_name = Regex::new(
+        r"(?is)ParticleInit\\s*\\.\\s*([A-Za-z_$][A-Za-z0-9_$]*)"
+    ).ok()?.captures(&body).and_then(|capture| capture.get(1))
+        .map(|value| value.as_str().to_ascii_lowercase());
+    let mut particle_count_per_tick = 0u32;
+    let mut particle_offset_scale = 0.0f32;
+    if let Some(particle_name) = particle_registry_name.as_deref() {
+        let for_pattern = Regex::new(r"(?is)\\bfor\\s*\\(").ok()?;
+        let count_pattern = Regex::new(
+            r"(?is)\\b[A-Za-z_$][A-Za-z0-9_$]*\\s*=\\s*0\\s*;\\s*[A-Za-z_$][A-Za-z0-9_$]*\\s*<\\s*(\\d+)"
+        ).ok()?;
+        let offset_pattern = Regex::new(r"(?is)\\bgetROD\\s*\\(\\s*(\\d+)\\s*\\)").ok()?;
+        for found in for_pattern.find_iter(&body) {
+            let open = found.end().checked_sub(1)?;
+            let (condition, condition_end) =
+                crate::source::java::extract_balanced(&body, open, '(', ')').ok()?;
+            let start = condition_end + body[condition_end..].len()
+                - body[condition_end..].trim_start().len();
+            if !body.get(start..)?.starts_with('{') { continue; }
+            let (loop_body, _) =
+                crate::source::java::extract_balanced(&body, start, '{', '}').ok()?;
+            if !loop_body.contains(&format!("ParticleInit.{particle_name}"))
+                && !loop_body.to_ascii_lowercase().contains(&format!("particleinit.{particle_name}")) {
+                continue;
+            }
+            let Some(count) = count_pattern.captures(&condition)
+                .and_then(|capture| capture.get(1))
+                .and_then(|value| value.as_str().parse::<u32>().ok())
+                .filter(|value| (1..=64).contains(value)) else { continue; };
+            let Some(offset) = offset_pattern.captures(&loop_body)
+                .and_then(|capture| capture.get(1))
+                .and_then(|value| value.as_str().parse::<f32>().ok())
+                .filter(|value| value.is_finite() && *value > 0.0 && *value <= 16.0) else { continue; };
+            particle_count_per_tick = count;
+            particle_offset_scale = offset;
+            break;
+        }
+    }
+
     Some(ProjectileTickFieldProfile {
         radius_x, radius_y, radius_z,
         pull_x, pull_y, pull_z,
         damage_interval_ticks, damage_distance, damage_divisor,
+        particle_registry_name,
+        particle_count_per_tick,
+        particle_offset_scale,
     })
 }
 
@@ -4330,8 +4376,8 @@ mod projectile_tick_field_tests {
                     if (this.field_70170_p.field_72995_K) {
                         for (int i = 0; i < 3; ++i) {
                             this.field_70170_p.func_175682_a(ParticleInit.GRAVITY_RING, true,
-                                this.field_70165_t, this.field_70163_u, this.field_70161_v,
-                                0.0F, 0.0F, 0.0F, new int[0]);
+                                this.field_70165_t + this.getROD(1), this.field_70163_u + this.getROD(1),
+                                this.field_70161_v + this.getROD(1), 0.0F, 0.0F, 0.0F, new int[0]);
                         }
                     } else if (this.func_85052_h() != null) {
                         for (EntityLivingBase entity : this.field_70170_p.func_72872_a(
@@ -4366,6 +4412,9 @@ mod projectile_tick_field_tests {
         assert_eq!(profile.damage_interval_ticks, 5);
         assert_eq!(profile.damage_distance, 3.0);
         assert_eq!(profile.damage_divisor, 6);
+        assert_eq!(profile.particle_registry_name.as_deref(), Some("gravity_ring"));
+        assert_eq!(profile.particle_count_per_tick, 3);
+        assert_eq!(profile.particle_offset_scale, 1.0);
         let impact = projectile_impact_profile(source).expect("impact and tick profile");
         assert_eq!(impact.tick_field_behavior.as_ref().map(|value| value.damage_divisor), Some(6));
     }
