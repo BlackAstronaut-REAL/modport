@@ -191,6 +191,8 @@ pub struct NativeNameSelectionRule {
     pub damage_divisor: u32,
     pub damage_multiplier: f32,
     pub group_patterns: Vec<String>,
+    /// Whether the legacy item toggles automatic cycling on ordinary right-click.
+    pub toggle_on_right_click: bool,
     #[serde(default)]
     pub cycle_sound: Option<NativeSelectionSoundCue>,
 }
