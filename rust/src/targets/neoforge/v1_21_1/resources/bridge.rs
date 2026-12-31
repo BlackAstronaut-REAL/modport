@@ -427,8 +427,29 @@ mod tests {
                 }]
             }]
         })).unwrap()).unwrap();
+        let supermutant = loot.with_file_name("supermutantbear.json");
+        fs::write(&supermutant, serde_json::to_vec(&json!({
+            "pools": [{
+                "name": "lostinfinity:deviantbear",
+                "rolls": 1,
+                "entries": [{
+                    "type": "item",
+                    "name": "lostinfinity:supermutated_hide",
+                    "weight": 1,
+                    "functions": [
+                        {"function": "set_count", "count": {"min": 1, "max": 1}},
+                        {"function": "looting_enchant", "count": {"min": 0, "max": 1}}
+                    ]
+                }]
+            }]
+        })).unwrap()).unwrap();
 
         copy_source_resources(&source, &output, Some("lostinfinity"), Some("ported")).unwrap();
+        let supermutant_path = output.join("data/ported/loot_table/supermutantbear.json");
+        assert!(supermutant_path.is_file(), "supermutant loot table was not moved with the normal deviant table");
+        let supermutant_table: Value = serde_json::from_slice(&fs::read(supermutant_path).unwrap()).unwrap();
+        assert_eq!(supermutant_table["type"], "minecraft:entity");
+        assert_eq!(supermutant_table["pools"][0]["entries"][0]["name"], "ported:supermutated_hide");
         let migrated_path = output.join("data/ported/loot_table/deviantbear.json");
         assert!(migrated_path.is_file(), "legacy loot table was not moved to the 1.21 datapack path");
         assert!(!output.join("assets/ported/loot_tables/deviantbear.json").exists());
