@@ -634,6 +634,24 @@ pub struct NativePairedWeaponRule {
     pub true_guard_mode: i32,
     pub true_guard_chance: f32,
     pub true_guard_requires_airborne_attacker: bool,
+    #[serde(default)]
+    pub dusk_behavior: Option<NativePairedDuskBehavior>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct NativePairedDuskBehavior {
+    pub hex_mode: i32,
+    pub sentinum_mode: i32,
+    pub hex_damage_multiplier: f32,
+    pub sentinum_damage_multiplier: f32,
+    pub sweep_damage_multiplier: f32,
+    pub sweep_range: f32,
+    pub sweep_vertical_range: f32,
+    pub sweep_half_angle_degrees: f32,
+    pub sweep_knockback: f32,
+    pub copies_negative_effects: bool,
+    pub destroys_projectiles_mode: Option<i32>,
+    pub swaps_hands_after_hit: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
