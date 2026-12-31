@@ -127,7 +127,7 @@ public final class ModeSwitchMelee {{
             boolean nextMode = !executionMode;
             tag.putBoolean(rule.modeTag(), nextMode);
             stack.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
-            stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(nextMode ? 1 : 0));
+            stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(nextMode ? 2 : 1));
             return;
         }}
     }}
