@@ -5071,6 +5071,13 @@ pub fn generate_held_item_java_with_projectile(
             imports.push_str("import net.minecraft.sounds.SoundSource;\n");
         }
     }
+    let has_returning_projectile = projectile_use.is_some_and(|projectile| {
+        projectile.return_behavior.is_some()
+            || projectile.variants.iter().any(|variant| variant.return_behavior.is_some())
+    });
+    if has_returning_projectile {
+        imports.push_str(&format!("import {package}.registry.ModItems;\n"));
+    }
     if let Some(projectile) = projectile_use {
         let classes = if projectile.variants.is_empty() {
             BTreeSet::from([projectile.generated_projectile_class.clone()])
@@ -5139,7 +5146,10 @@ pub fn generate_held_item_java_with_projectile(
     if dynamic_lore_tag.is_some() || plan.use_integer_mode_tag.is_some()
         || plan.inventory_tick.is_some() || plan.held_state_tick.is_some()
         || plan.stack_cooldown_millis.is_some() || plan.stack_cooldown_mode.is_some()
-        || projectile_use.as_ref().is_some_and(|projectile| projectile.mode_tag.is_some()) {
+        || projectile_use.as_ref().is_some_and(|projectile| {
+            projectile.mode_tag.is_some() || projectile.return_behavior.is_some()
+                || projectile.variants.iter().any(|variant| variant.return_behavior.is_some())
+        }) {
         imports.push_str("import net.minecraft.core.component.DataComponents;\nimport net.minecraft.nbt.CompoundTag;\nimport net.minecraft.world.item.component.CustomData;\nimport net.minecraft.world.item.component.CustomModelData;\n");
     }
     if !lore.is_empty() || plan.use_integer_mode_tag.is_some()
@@ -5308,17 +5318,36 @@ pub fn generate_held_item_java_with_projectile(
         let projectile_use_call = projectile_use.map(|projectile| {
             let launch_body = |projectile_class: &str, projectile_id: &str,
                                shot_count: u32, pitch_offset: f32,
-                               velocity: f32, inaccuracy: f32| {
+                               velocity: f32, inaccuracy: f32,
+                               returning: Option<&LegacyHeldProjectileReturn>| {
                 let projectile_field = projectile_field_name(projectile_id);
-                format!(
-                    "                    for (int shotIndex = 0; shotIndex < {shot_count}; shotIndex++) {{\n                        {projectile_class} projectile = new {projectile_class}(\n                            ModEntities.{projectile_field}.get(), player, level\n                        );\n                        projectile.shootFromRotation(\n                            player, player.getXRot(), player.getYRot(), {pitch_offset}F, {velocity}F, {inaccuracy}F\n                        );\n                        projectile.setDeltaMovement(projectile.getDeltaMovement().add(player.getDeltaMovement()));\n                        projectile.hasImpulse = true;\n                        level.addFreshEntity(projectile);\n                    }}\n",
+                let mut code = String::new();
+                if let Some(returning) = returning {
+                    code.push_str(&format!(
+                        "                    CompoundTag returnData = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();\n                    if (!returnData.contains({tag})) returnData.putInt({tag}, 0);\n                    if (returnData.getInt({tag}) != 0) return;\n                    returnData.putInt({tag}, 1);\n                    returnData.putString(\"modport_return_id\", java.util.UUID.randomUUID().toString());\n                    stack.set(DataComponents.CUSTOM_DATA, CustomData.of(returnData));\n                    stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(1));\n",
+                        tag=java_string(&returning.item_lock_tag)
+                    ));
+                }
+                code.push_str(&format!(
+                    "                    for (int shotIndex = 0; shotIndex < {shot_count}; shotIndex++) {{\n                        {projectile_class} projectile = new {projectile_class}(\n                            ModEntities.{projectile_field}.get(), player, level\n                        );\n{return_setup}                        projectile.shootFromRotation(\n                            player, player.getXRot(), player.getYRot(), {pitch_offset}F, {velocity}F, {inaccuracy}F\n                        );\n                        projectile.setDeltaMovement(projectile.getDeltaMovement().add(player.getDeltaMovement()));\n                        projectile.hasImpulse = true;\n                        level.addFreshEntity(projectile);\n                    }}\n",
                     shot_count=shot_count.max(1),
                     projectile_class=projectile_class,
                     projectile_field=projectile_field,
+                    return_setup=returning.map(|returning| {
+                        let essence = returning.essence_tag.as_deref().map(|tag| format!(
+                            "                        projectile.setEssence(stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().getInt({}));\n",
+                            java_string(tag)
+                        )).unwrap_or_default();
+                        format!(
+                            "                        projectile.setReturnItem(ModItems.{}.get());\n                        projectile.setReturnStackId(stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().getString(\"modport_return_id\"));\n{}",
+                            returning.return_item_field, essence
+                        )
+                    }).unwrap_or_default(),
                     pitch_offset=format!("{:?}", pitch_offset),
                     velocity=format!("{:?}", velocity),
                     inaccuracy=format!("{:?}", inaccuracy),
-                )
+                ));
+                code
             };
             if let Some(tag) = projectile.mode_tag.as_deref()
                 .filter(|_| !projectile.variants.is_empty()) {
@@ -5332,7 +5361,8 @@ pub fn generate_held_item_java_with_projectile(
                             variant.shot_count,
                             variant.pitch_offset,
                             variant.velocity,
-                            variant.inaccuracy
+                            variant.inaccuracy,
+                            variant.return_behavior.as_ref()
                         )
                     )
                 }).collect::<String>();
@@ -5347,7 +5377,8 @@ pub fn generate_held_item_java_with_projectile(
                     projectile.shot_count,
                     projectile.pitch_offset,
                     projectile.velocity,
-                    projectile.inaccuracy
+                    projectile.inaccuracy,
+                    projectile.return_behavior.as_ref()
                 ).replace("                    for (", "            for (")
                     .replace("                        ", "                ")
             }
