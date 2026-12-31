@@ -4096,27 +4096,29 @@ fn source_name_selection_rule(
         return None;
     }
 
-    let mode_body = methods.iter()
-        .find(|(name, _)| name == "modeUpdate")
-        .map(|(_, body)| body.as_str())
-        .or_else(|| {
-            // Some legacy selection items initialize and toggle their cycling
-            // flag directly in the right-click hook instead of using modeUpdate.
-            let setter = Regex::new(
-                r#"(?:func_74757_a|putBoolean|setBoolean)\s*\(\s*"([^"]+)"\s*,"#
-            ).ok()?;
-            let getter = Regex::new(
-                r#"(?:func_74767_n|getBoolean)\s*\(\s*"([^"]+)"\s*\)"#
-            ).ok()?;
-            methods.iter().find_map(|(_, body)| {
+    let mode_update = methods.iter().find(|(name, _)| name == "modeUpdate");
+    let (mode_body, toggle_on_right_click) = if let Some((_, body)) = mode_update {
+        (body.as_str(), false)
+    } else {
+        // Some selection weapons toggle their cycling flag directly in the
+        // normal item-use callback instead of implementing IModeSelect.
+        let setter = Regex::new(
+            r#"(?:func_74757_a|putBoolean|setBoolean)\s*\(\s*"([^"]+)"\s*,"#
+        ).ok()?;
+        let getter = Regex::new(
+            r#"(?:func_74767_n|getBoolean)\s*\(\s*"([^"]+)"\s*\)"#
+        ).ok()?;
+        methods.iter()
+            .find(|(name, _)| is_legacy_item_use_hook(name))
+            .and_then(|(_, body)| {
                 setter.captures_iter(body).find_map(|capture| {
                     let tag = capture.get(1)?.as_str();
                     getter.captures_iter(body)
                         .any(|read| read.get(1).is_some_and(|value| value.as_str() == tag))
-                        .then_some(body.as_str())
+                        .then_some((body.as_str(), true))
                 })
-            })
-        })?;
+            })?
+    };
     let cycling_tag = Regex::new(
         r#"(?is)(?:func_74757_a|putBoolean|setBoolean)\s*\(\s*"([^"]+)"\s*,"#
     ).ok()?.captures_iter(mode_body).find_map(|capture| {
@@ -4146,6 +4148,7 @@ fn source_name_selection_rule(
         damage_divisor,
         damage_multiplier,
         group_patterns,
+        toggle_on_right_click,
         cycle_sound,
     })
 }
@@ -4413,6 +4416,7 @@ fn compiled_name_selection_rule(
         damage_divisor,
         damage_multiplier,
         group_patterns: compiled_name_selection_patterns(&class)?,
+        toggle_on_right_click: false,
         cycle_sound,
     })
 }
