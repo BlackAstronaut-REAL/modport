@@ -27,7 +27,7 @@ pub(super) fn tint_of(block: &BlockRecord) -> Option<&str> {
 }
 
 /// Rewrites a plain cube model as explicit faces carrying `tintindex` 0; other model kinds are left alone.
-pub(super) fn tint_cube_model(model: &Value) -> Option<Value> {
+pub(super) fn tint_cube_model(model: &Value, top_only: bool) -> Option<Value> {
     let textures = model.get("textures")?;
     let get = |key: &str| textures.get(key).cloned();
     let (down, up, side) = match model.get("parent")?.as_str()? {
@@ -36,7 +36,11 @@ pub(super) fn tint_cube_model(model: &Value) -> Option<Value> {
         "minecraft:block/cube_bottom_top" => (get("bottom")?, get("top")?, get("side")?),
         _ => return None,
     };
-    let face = |name: &str| json!({"texture": format!("#{name}"), "cullface": name, "tintindex": 0});
+    let face = |name: &str| if top_only && name != "up" {
+        json!({"texture": format!("#{name}"), "cullface": name})
+    } else {
+        json!({"texture": format!("#{name}"), "cullface": name, "tintindex": 0})
+    };
     let mut result = json!({
         "parent": "minecraft:block/block",
         "textures": {"particle": side.clone(), "down": down, "up": up, "north": side.clone(), "south": side.clone(), "west": side.clone(), "east": side},

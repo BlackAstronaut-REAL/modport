@@ -540,6 +540,10 @@ pub(super) fn discover_target_content(
             }
             if let Some(tint) = super::tint_block::classify(&source.source_text, &source.superclass) {
                 block.properties.insert("legacy_tint".to_owned(), serde_json::Value::String(tint));
+                // BlockGrass subclasses colour only the top; the sides and bottom keep their own texture.
+                if source.superclass.rsplit(['.', '/']).next() == Some("BlockGrass") {
+                    block.properties.insert("legacy_tint_top_only".to_owned(), serde_json::Value::Bool(true));
+                }
             }
         }
     }

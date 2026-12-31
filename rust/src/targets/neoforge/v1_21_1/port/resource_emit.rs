@@ -633,7 +633,7 @@ pub(super) fn write_native_resources(
         if super::tint_block::tint_of(block).is_some() && block_model.is_file() {
             if let Some(tinted) = fs::read_to_string(&block_model).ok()
                 .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-                .and_then(|model| super::tint_block::tint_cube_model(&model)) {
+                .and_then(|model| super::tint_block::tint_cube_model(&model, block.properties.get("legacy_tint_top_only").and_then(Value::as_bool).unwrap_or(false))) {
                 write_json_file(&block_model, &tinted)?;
             }
         }
@@ -647,7 +647,9 @@ pub(super) fn write_native_resources(
                 .and_then(|model| {
                     let parent = model.get("parent").and_then(Value::as_str).unwrap_or("");
                     let flat = matches!(parent, "minecraft:block/cross" | "minecraft:block/crop" | "minecraft:block/tinted_cross" | "minecraft:block/block");
-                    if !flat { return None; }
+                    // A `block/block` parent with its own elements is a real (tinted) cube, not a flat icon.
+                    let has_elements = model.get("elements").and_then(Value::as_array).is_some_and(|elements| !elements.is_empty());
+                    if !flat || has_elements { return None; }
                     model.get("textures").and_then(Value::as_object).and_then(|t| {
                         t.values().filter_map(Value::as_str)
                             .find(|v| !v.contains("missingno") && !v.starts_with('#')).map(str::to_owned)

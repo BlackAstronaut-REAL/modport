@@ -80,6 +80,7 @@ use runtime_behavior_emit_stage::*;
 
 mod legacy_spawn_eggs;
 mod biome_lang;
+mod random_spawn_block;
 mod compiled_worldgen_stage;
 use compiled_worldgen_stage::*;
 

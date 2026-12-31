@@ -710,6 +710,9 @@ pub(super) fn collect_blocks(
             warnings.push(format!("Skipped block {} because its registry ID was empty.", source.class_name));
             continue;
         }
+        if let Some(spawn) = super::random_spawn_block::recover(&source.source_text, &id, target_mod_id) {
+            properties.insert("random_spawn".to_owned(), spawn);
+        }
         blocks.push(BlockRecord {
             id,
             class_name: source.class_name.clone(),

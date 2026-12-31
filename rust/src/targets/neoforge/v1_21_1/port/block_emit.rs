@@ -376,6 +376,32 @@ public final class ModBlocks {{
         }
 "#);
         }
+        if let (Some(spawn), false) = (block.properties.get("random_spawn"), block.shape == "crop") {
+            let entity = spawn.get("entity").and_then(Value::as_str).unwrap_or("");
+            let min = spawn.get("min").and_then(Value::as_u64).unwrap_or(1);
+            let max = spawn.get("max").and_then(Value::as_u64).unwrap_or(min).max(min);
+            let rain_guard = if spawn.get("no_rain").and_then(Value::as_bool).unwrap_or(false) { "            if (level.isRainingAt(pos.above())) return;\n" } else { "" };
+            let air_guard = if spawn.get("needs_air_above").and_then(Value::as_bool).unwrap_or(false) { "            if (!level.getBlockState(pos.above()).isAir()) return;\n" } else { "" };
+            anonymous_methods.push_str(&format!(r#"
+        @Override
+        protected void randomTick(BlockState state, net.minecraft.server.level.ServerLevel level, BlockPos pos, net.minecraft.util.RandomSource random) {{
+            super.randomTick(state, level, pos, random);
+{rain_guard}{air_guard}            net.minecraft.world.entity.EntityType<?> type = net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE
+                .getOptional(net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("{mod_id}", "{entity}")).orElse(null);
+            if (type == null) return;
+            int count = {min} + random.nextInt({span});
+            for (int i = 0; i < count; i++) {{
+                net.minecraft.world.entity.Entity spawned = type.create(level);
+                if (spawned == null) return;
+                spawned.moveTo(pos.getX() + 0.5D, pos.getY() + 1.01D, pos.getZ() + 0.5D, random.nextFloat() * 360.0F, 0.0F);
+                if (spawned instanceof net.minecraft.world.entity.Mob mob) {{
+                    mob.finalizeSpawn(level, level.getCurrentDifficultyAt(pos), net.minecraft.world.entity.MobSpawnType.NATURAL, null);
+                }}
+                level.addFreshEntity(spawned);
+            }}
+        }}
+"#, span = max - min + 1));
+        }
         if block.properties.get("reed_like").and_then(Value::as_bool).unwrap_or(false) {
             // BlockReed: stays upright on soil or on its own stalk, and the whole column drops when the base goes.
             let siblings = blocks.iter()
