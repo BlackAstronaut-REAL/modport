@@ -6551,6 +6551,78 @@ mod tests {
     }
 
     #[test]
+    fn generates_threshold_selected_trident_projectiles_and_preserves_upgrade_state() {
+        let source = r#"
+            public class ItemThresholdTrident extends ItemCooldown {
+                public ActionResult<ItemStack> onItemRightClick(World world, EntityPlayer player, EnumHand hand) {
+                    if (!this.showDurabilityBar(player.getHeldItem(hand))) {
+                        player.getHeldItem(hand).getTagCompound().setLong("lastUse", System.currentTimeMillis());
+                    }
+                    return super.onItemRightClick(world, player, hand);
+                }
+                protected int getCooldown() { return 500; }
+            }
+        "#;
+        let plan = source_held_plan(
+            "infinity_trident_mk2", "ItemThresholdTrident", source, &BTreeSet::new()
+        ).expect("trident cooldown use plan");
+        let returning = LegacyHeldProjectileReturn {
+            item_lock_tag: "empty_data".to_owned(),
+            return_item_id: "lostinfinity:infinity_trident_mk2".to_owned(),
+            return_distance: 1.5,
+            initial_speed: 0.8,
+            maximum_speed: 1.8,
+            speed_increment: 0.05,
+            flight_timeout_ticks: Some(1200),
+            essence_tag: None,
+        };
+        let projectile = LegacyHeldProjectileUse {
+            mode_tag: Some("essence".to_owned()),
+            variants: vec![
+                LegacyHeldProjectileVariant {
+                    mode_value: 10,
+                    mode_operator: ">=".to_owned(),
+                    upgraded: false,
+                    projectile_registry_name: "infinity_trident_mk2".to_owned(),
+                    generated_projectile_class: "ConvertedProjectileEntityInfinityTridentMK2".to_owned(),
+                    shot_count: 1,
+                    pitch_offset: 0.0,
+                    velocity: 2.0,
+                    inaccuracy: 0.0,
+                    return_behavior: Some(returning.clone()),
+                },
+                LegacyHeldProjectileVariant {
+                    mode_value: 10,
+                    mode_operator: "<".to_owned(),
+                    upgraded: true,
+                    projectile_registry_name: "infinity_trident".to_owned(),
+                    generated_projectile_class: "ConvertedProjectileEntityInfinityTrident".to_owned(),
+                    shot_count: 1,
+                    pitch_offset: 0.0,
+                    velocity: 2.0,
+                    inaccuracy: 0.0,
+                    return_behavior: Some(returning),
+                },
+            ],
+            projectile_registry_name: "infinity_trident_mk2".to_owned(),
+            generated_projectile_class: "ConvertedProjectileEntityInfinityTridentMK2".to_owned(),
+            shot_count: 1,
+            pitch_offset: 0.0,
+            velocity: 2.0,
+            inaccuracy: 0.0,
+            return_behavior: None,
+        };
+        let generated = generate_held_item_java_with_projectile(
+            "com.example", "HeldItemThresholdTrident", &plan, &[], Some(&projectile)
+        );
+        assert!(generated.contains(r#"projectileModeData.getInt("essence") >= 10"#));
+        assert!(generated.contains(r#"projectileModeData.getInt("essence") < 10"#));
+        assert!(generated.contains("projectile.setUpgraded();"));
+        assert!(generated.contains(r#"projectile.setReturnItem("lostinfinity:infinity_trident_mk2");"#));
+        assert!(generated.contains(r#"returnData.getInt("empty_data") != 0"#));
+    }
+
+    #[test]
     fn uses_inherited_item_cooldown_default_and_rejects_dynamic_or_complex_durations() {
         let inherited = r#"
             public class ItemInheritedCooldown extends ItemCooldown {
