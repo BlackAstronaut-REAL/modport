@@ -6201,6 +6201,58 @@ mod tests {
     use tempfile::tempdir;
 
 
+
+    #[test]
+    fn preserves_gravitator_cooldown_and_gravity_warper_launch() {
+        let source = r#"
+            public class ItemGravitator extends ItemCooldown {
+                public ActionResult<ItemStack> func_77659_a(World worldIn, EntityPlayer playerIn, EnumHand handIn) {
+                    if (!this.showDurabilityBar(playerIn.func_184586_b(handIn))) {
+                        if (!worldIn.field_72995_K) {
+                            EntityGravityWarper shot = new EntityGravityWarper(worldIn, playerIn);
+                            shot.setThrower(playerIn);
+                            shot.func_184538_a(playerIn, playerIn.field_70125_A, playerIn.field_70177_z,
+                                0.0F, 0.3F, 1.0F);
+                            worldIn.func_72838_d(shot);
+                        }
+                        playerIn.func_184185_a(SoundInit.ITEM_STARSTORM, 1.0F, 1.0F);
+                        playerIn.func_184586_b(handIn).func_77978_p().func_74772_a(
+                            "lastUse", System.currentTimeMillis());
+                    }
+                    return super.func_77659_a(worldIn, playerIn, handIn);
+                }
+                protected int getCooldown() { return 500; }
+            }
+        "#;
+        let plan = source_held_plan(
+            "gravitator", "ItemGravitator", source, &BTreeSet::new()
+        ).expect("Gravitator should use the shared held cooldown wrapper");
+        assert!(plan.use_requires_bar_hidden);
+        assert_eq!(plan.stack_cooldown_millis, Some(500));
+        assert_eq!(plan.cooldown_ticks, 0);
+
+        let projectile = LegacyHeldProjectileUse {
+            mode_tag: None,
+            variants: Vec::new(),
+            projectile_registry_name: "gravity_warper".to_owned(),
+            generated_projectile_class: "ConvertedProjectileEntityGravityWarper".to_owned(),
+            shot_count: 1,
+            pitch_offset: 0.0,
+            velocity: 0.3,
+            inaccuracy: 1.0,
+            return_behavior: None,
+        };
+        let generated = generate_held_item_java_with_projectile(
+            "com.example", "HeldGravitator", &plan, &[], Some(&projectile)
+        );
+        assert!(generated.contains("public boolean isBarVisible(ItemStack stack)"));
+        assert!(generated.contains("customData.putLong(\"lastUse\", System.currentTimeMillis())"));
+        assert!(generated.contains("if (!(true && !this.isBarVisible(stack)))"));
+        assert!(generated.contains("ModEntities.PROJECTILE_GRAVITY_WARPER.get(), player, level"));
+        assert!(generated.contains("projectile.shootFromRotation(\n                    player, player.getXRot(), player.getYRot(), 0.0F, 0.3F, 1.0F"));
+        assert!(generated.contains("level.addFreshEntity(projectile);"));
+    }
+
     #[test]
     fn recovers_inherited_item_channeling_lifecycle_and_active_stack_guard() {
         let directory = tempdir().unwrap();
