@@ -716,6 +716,9 @@ pub(super) fn collect_blocks(
             warnings.push(format!("Skipped block {} because its registry ID was empty.", source.class_name));
             continue;
         }
+        if !plant_like && infer_block_shape(source, plant_like) == "cross" {
+            properties.insert("solid_cross".to_owned(), json!(true));
+        }
         if let Some(spawn) = super::random_spawn_block::recover(&source.source_text, &id, target_mod_id) {
             properties.insert("random_spawn".to_owned(), spawn);
         }
