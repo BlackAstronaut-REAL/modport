@@ -156,7 +156,7 @@ The older `rust/docs/LIS_WEAPON_PARITY.md` inventory names the following source-
 | Phantom Blade | Teleport, targeting, potion/effect transfer | [ ] Re-test |
 | HeadHunter | Right-click damage and held-player tracking | [~] Re-test generated-world behavior |
 | Forgefire Pickaxe | 12 Reactive Crystal counters, charging-table persistence, Starforge mining charge use, depleted-ore drops, lava transfer | [~] Source/runtime covered; generated-world verification pending |
-| Gravitator | Gravity Warper launch, 15-block pull, five-tick close damage, GRAVITY_RING trail | [~] Launcher/cooldown generation covered; projectile field remains open |
+| Gravitator | Gravity Warper launch, 15-block pull, five-tick close damage, three GRAVITY_RING particles per client tick | [~] Source and generated runtime covered; CI/resource/in-game verification pending |
 | Ranged launcher family | Bow/gun launch classification and projectile binding | [ ] Re-test every member |
 | Infinity Trident / Infinity Trident MKII | Projectile launch, impact, return, state | [~] Re-test both in a generated world |
 | Astral Bow and other bows/guns | Charge, ammo, launch, projectile visuals/effects | [ ] Re-test every member |
