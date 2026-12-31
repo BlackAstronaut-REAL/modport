@@ -61,6 +61,7 @@ pub fn generate_multi_life_events_java(package: &str, plan: &NativeMultiLifePlan
 import {package}.NeoForgeMod;
 import {package}.registry.ModEntities;
 import {package}.registry.ModItems;
+import {package}.entity.*;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.AABB;
@@ -111,6 +112,13 @@ public final class MultiLifeEvents {{
         let ozor_life_hook = if plan.ozor_boss.is_some() {
             "            OzorBossEvents.onLifeConsumed(entity, nextUsed, maxLives);\n".to_owned()
         } else { String::new() };
+        let mutation_promotion = entry.mutation_progression.as_ref().map(|progression| {
+            let class_name = generated_entity_class(&progression.entity_class);
+            format!(
+                "            if (nextUsed >= maxLives && entity instanceof {} deviant) {{\n                int mutation = deviant.getLegacyMutation();\n                if (mutation > 0 && mutation < {}) {{\n                    deviant.setLegacyMutation(Math.min({}, mutation + {}));\n                    deviant.getPersistentData().putInt(LIVES_USED_KEY, 0);\n                    deviant.setHealth(deviant.getMaxHealth());\n                    event.setCanceled(true);\n                    return;\n                }}\n            }}\n",
+                class_name, progression.maximum_stage, progression.maximum_stage, progression.increment
+            )
+        }).unwrap_or_default();
         java.push_str(&format!(r#"        if (entity.getType() == ModEntities.{field}.get()) {{
             int used = entity.getPersistentData().getInt(LIVES_USED_KEY);
             int nextUsed = used + 1;
@@ -121,10 +129,11 @@ public final class MultiLifeEvents {{
                 entity.setHealth(entity.getMaxHealth());
                 event.setCanceled(true);
             }}
-{final_death_action}{final_death_items}            return;
+{mutation_promotion}{final_death_action}{final_death_items}            return;
         }}
 "#, max_lives_expression=entry.max_lives_expression,
     ozor_life_hook=ozor_life_hook,
+    mutation_promotion=mutation_promotion,
     final_death_items=if entry.final_death_item_drops.is_empty() {
         String::new()
     } else {
