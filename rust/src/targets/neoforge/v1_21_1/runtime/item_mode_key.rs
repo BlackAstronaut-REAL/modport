@@ -295,6 +295,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn generates_dynamic_mode_and_paired_tooltip_handler_when_source_branches_exist() {
+        let plan = LegacyItemModeUpdatePlan {
+            registry_name: "dawn_of_eternity".to_owned(),
+            tag: "mode_data".to_owned(),
+            integer_mode: true,
+            cycle_limit_tag: None,
+            cycle_limit: None,
+            mode_tooltip_lines: vec![
+                vec!["§bCurrent mode: Ascentrum".to_owned()],
+                vec!["§bCurrent mode: Restorum".to_owned()],
+            ],
+            paired_item_registry_name: Some("dusk_of_eternity".to_owned()),
+            unpaired_tooltip_lines: vec!["§8Without its twins, the sword feels strangely heavier...".to_owned()],
+            paired_tooltip_lines: vec!["§5You can feel their power resonating!".to_owned()],
+        };
+        let generated = generate_item_mode_key_java("com.example", "lostinfinity", &[plan]);
+        assert_eq!(generated.len(), 4);
+        let tooltip = generated.iter().find(|(path, _)| path.ends_with("LegacyItemModeTooltip.java"))
+            .map(|(_, source)| source).expect("dynamic tooltip source");
+        assert!(tooltip.contains("ResourceLocation.fromNamespaceAndPath(\"lostinfinity\", \"dusk_of_eternity\")"));
+        assert!(tooltip.contains("List.of(\"§bCurrent mode: Ascentrum\")"));
+        assert!(tooltip.contains("rule.modeLines().get(mode)"));
+        assert!(tooltip.contains("paired(player, rule)"));
+        assert!(tooltip.contains("Without its twins"));
+        assert!(tooltip.contains("You can feel their power resonating"));
+        assert!(tooltip.contains("event.getToolTip().removeIf"));
+    }
+
+    #[test]
     fn generates_serverbound_main_hand_mode_key_runtime_for_boolean_and_integer_modes() {
         let mut plans = vec![
             LegacyItemModeUpdatePlan {
