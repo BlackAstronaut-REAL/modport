@@ -1222,6 +1222,13 @@ mod tests {
             maximum_stage: 3,
             increment: 1,
         }));
+        let mutation_java = generate_multi_life_events_java("com.example", &plan);
+        assert!(mutation_java.contains("entity instanceof ConvertedEntityDeviantPiglin deviant"));
+        assert!(mutation_java.contains("mutation > 0 && mutation < 3"));
+        assert!(mutation_java.contains("deviant.setLegacyMutation(Math.min(3, mutation + 1))"));
+        assert!(mutation_java.contains("deviant.getPersistentData().putInt(LIVES_USED_KEY, 0)"));
+        assert!(mutation_java.contains("deviant.setHealth(deviant.getMaxHealth())"));
+        assert!(mutation_java.contains("event.setCanceled(true);"));
         assert_eq!(final_spawn.registry_name, "azross");
         assert_eq!(final_spawn.chance_one_in, 20);
         assert_eq!(final_spawn.roll_value, 10);
