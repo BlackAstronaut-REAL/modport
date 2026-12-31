@@ -154,6 +154,8 @@ pub struct NativeProjectilePlan {
     #[serde(default)]
     pub bound_items: Vec<String>,
     #[serde(default)]
+    pub return_behavior_recovered: bool,
+    #[serde(default)]
     pub impact_effects_recovered: bool,
     #[serde(default)]
     pub impact_behavior: String,
