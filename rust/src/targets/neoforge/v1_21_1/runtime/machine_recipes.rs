@@ -95,32 +95,9 @@ public final class ModMachineRecipes {{
             return tickFuel(activeFuelRecipe == null ? fallbackFuelRecipe : activeFuelRecipe, inventory, machineState);
         }
 
-        for (Entry recipe : RECIPES) {
-            if (!recipe.machine().equals(machine) || recipe.matching().equals("fuel_smelting")) continue;
-            int ingredientCount = recipe.ingredients().length;
-            boolean slotCountMatches = !recipe.matching().equals("sequence") && (
-                    recipe.matching().equals("unordered_catalyst")
-                        ? ingredientCount + 1 == outputIndex
-                        : ingredientCount == outputIndex
-            );
-            if (!slotCountMatches) continue;
-            int[] consumeFrom = match(recipe, inventory, outputIndex);
-            if (consumeFrom == null) continue;
-            ResourceLocation resultId = ResourceLocation.tryParse(recipe.result());
-            if (resultId == null) continue;
-            var item = BuiltInRegistries.ITEM.get(resultId);
-            ItemStack output = inventory.getItem(outputIndex);
-            if (!output.isEmpty() && !ItemStack.isSameItem(output, new ItemStack(item))) continue;
-            if (!output.isEmpty() && output.getCount() + recipe.resultCount() > output.getMaxStackSize()) continue;
-            for (int slot = 0; slot < consumeFrom.length; slot++) {
-                int amount = consumeFrom[slot];
-                if (amount > 0) inventory.getItem(slot).shrink(amount);
-            }
-            if (output.isEmpty()) inventory.setItem(outputIndex, new ItemStack(item, recipe.resultCount()));
-            else output.grow(recipe.resultCount());
-            inventory.setChanged();
-            return true;
-        }
+        // Non-fuel recipes are menu recipes: refreshMenu previews them and
+        // consumeMenuOutput consumes them only when the output slot is taken.
+        // The Chemistry Table uses its separate sequence button handler.
         return false;
     }
 
@@ -393,6 +370,15 @@ mod tests {
         assert!(java.contains("private static boolean tickFuel"));
         assert!(java.contains("state[2] >= recipe.cookTicks()"));
         assert!(java.contains("String fuel, int fuelTicks, int cookTicks"));
+        let tick_start = java.find("public static boolean tick(String machine").unwrap();
+        let tick_end = java.find("private static boolean tickFuel", tick_start).unwrap();
+        let tick_body = &java[tick_start..tick_end];
+        assert!(tick_body.contains("return tickFuel(activeFuelRecipe == null ? fallbackFuelRecipe : activeFuelRecipe"));
+        assert!(tick_body.contains("return false;"));
+        assert!(!tick_body.contains("for (Entry recipe : RECIPES)"),
+            "ordinary GUI recipes must not auto-consume from the block-entity ticker");
+        assert!(java.contains("public static void refreshMenu(String machineId, Container inventory)"));
+        assert!(java.contains("public static void consumeMenuOutput(String machineId, Container inventory)"));
         assert!(java.contains("public static boolean tickSequence"));
         assert!(java.contains("public static void refreshMenu(String machineId, Container inventory)"));
         assert!(java.contains("public static void consumeMenuOutput(String machineId, Container inventory)"));
