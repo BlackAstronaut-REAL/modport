@@ -170,6 +170,8 @@ pub struct LegacyHeldItemPlan {
     pub held_effect_duration_ticks: u32,
     pub held_effect_amplifier: u32,
     pub held_effect_interval_ticks: u32,
+    /// A serialized custom-data list of potion effects applied to nearby entities.
+    pub held_effect_list: Option<LegacyHeldEffectListPlan>,
     /// Boolean NBT flag toggled by the item's right-click action.
     pub use_toggle_boolean_tag: Option<String>,
     pub use_toggle_default_value: Option<bool>,
@@ -203,6 +205,16 @@ pub struct LegacyHeldItemPlan {
     /// Constant number consumed when finishing use; runtime-computed amounts fall back to one.
     pub finish_consume_count: u32,
     pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LegacyHeldEffectListPlan {
+    /// Custom-data NBT list containing serialized MobEffectInstance compounds.
+    pub tag: String,
+    pub interval_ticks: u32,
+    pub duration_ticks: u32,
+    pub radius: f32,
+    pub offhand_only: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -2793,6 +2805,77 @@ fn source_sneaking_requirements(body: &str) -> (bool, bool) {
 }
 
 
+fn source_held_effect_list_plan(
+    source: &str,
+    held_body: &str,
+) -> Option<LegacyHeldEffectListPlan> {
+    // Require an actual NBT-list loader on the same item plus a heldTick
+    // consumer. This is intentionally generic and does not depend on item IDs.
+    let getter = method_body(source, &["getPotionEffects"])?;
+    let list_tag = Regex::new(
+        r#"(?is)(?:func_150295_c|getTagList)\s*\(\s*"([^"]+)"\s*,\s*(?:10|Tag\.TAG_COMPOUND)"#
+    ).ok()?.captures(&getter)?.get(1)?.as_str().to_owned();
+    let list_read = Regex::new(
+        &format!(r#"(?is)(?:func_150295_c|getTagList)\s*\(\s*"{0}"\s*,"#, regex::escape(&list_tag))
+    ).ok()?;
+    if !list_read.is_match(&getter)
+        || !Regex::new(r"(?is)getPotionEffects\s*\(\s*(?:stack|itemStack)\s*\)")
+            .ok()?.is_match(held_body)
+    {
+        return None;
+    }
+
+    let effect_loop = Regex::new(
+        r"(?is)for\s*\(\s*PotionEffect\s+[A-Za-z_$][A-Za-z0-9_$]*\s*:"
+    ).ok()?.is_match(held_body);
+    let applies_loaded_effect = Regex::new(
+        r"(?is)(?:func_70690_d|addPotionEffect|addEffect)\s*\(\s*new\s+PotionEffect\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:func_188419_a|getPotion)\s*\(\s*\)\s*,\s*400\s*,"
+    ).ok()?.is_match(held_body);
+    if !effect_loop || !applies_loaded_effect {
+        return None;
+    }
+
+    let interval = Regex::new(
+        r"(?is)(?:field_70173_aa|ticksExisted|tickCount)\s*%\s*(\d+)\s*==\s*0"
+    ).ok()?.captures(held_body)?.get(1)?.as_str().parse::<u32>().ok()
+        .filter(|value| (1..=72_000).contains(value))?;
+    let radius_call = Regex::new(
+        r"(?is)(?:func_72314_b|grow|inflate)\s*\("
+    ).ok()?;
+    let mut radius = None;
+    for found in radius_call.find_iter(held_body) {
+        let open = found.end().checked_sub(1)?;
+        let (args, _) = crate::source::java::extract_balanced(held_body, open, '(', ')').ok()?;
+        let args = crate::source::java::split_top_level(&args, ',');
+        if args.len() != 3 { continue; }
+        let values = args.iter().map(|arg| {
+            arg.trim().trim_end_matches(['f', 'F', 'd', 'D']).parse::<f32>().ok()
+        }).collect::<Option<Vec<_>>>()?;
+        if values.iter().all(|value| value.is_finite() && *value > 0.0)
+            && (values[0] - values[1]).abs() < 0.001
+            && (values[1] - values[2]).abs() < 0.001
+        {
+            radius = Some(values[0]);
+            break;
+        }
+    }
+    let radius = radius.filter(|value| *value <= 4096.0)?;
+    let offhand_only = Regex::new(
+        r"(?is)(?:EnumHand|InteractionHand)\s*\.\s*OFF_HAND"
+    ).ok()?.is_match(held_body);
+    if !offhand_only {
+        return None;
+    }
+
+    Some(LegacyHeldEffectListPlan {
+        tag: list_tag,
+        interval_ticks: interval,
+        duration_ticks: 400,
+        radius,
+        offhand_only,
+    })
+}
+
 fn source_held_tick_requires_active_use(body: &str) -> bool {
     let active_stack = Regex::new(
         r"(?is)\b(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)?(?:func_184607_cu|getItemInUse|getUseItem)\s*\(\s*\)\s*==\s*(?:stack|heldStack|itemStack)\b"
@@ -2850,6 +2933,7 @@ fn source_held_plan_with_blocks(
     let has_held_tick = source.contains("IHeldTick") || source.contains("heldTick");
     let held_body = expanded_method_body(&source, &["heldTick"]).unwrap_or_default();
     let held_state_tick = source_tick_state_plan_from_body(&held_body);
+    let held_effect_list = source_held_effect_list_plan(&source, &held_body);
     let held_requires_active_use = source_held_tick_requires_active_use(&held_body);
     let active_use_body = if held_requires_active_use {
         expanded_method_body(&source, &["chargeTick"]).unwrap_or_default()
@@ -3116,6 +3200,7 @@ fn source_held_plan_with_blocks(
         held_effect_duration_ticks,
         held_effect_amplifier,
         held_effect_interval_ticks: interval.max(1),
+        held_effect_list,
         use_toggle_boolean_tag,
         use_toggle_default_value,
         use_consumes_item,
@@ -4689,6 +4774,7 @@ fn compiled_held_plan_with_blocks(
         held_effect_duration_ticks,
         held_effect_amplifier: 0,
         held_effect_interval_ticks: interval.max(1),
+        held_effect_list: None,
         use_toggle_boolean_tag: held_effect_tag,
         use_toggle_default_value: None,
         use_consumes_item,
