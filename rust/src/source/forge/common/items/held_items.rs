@@ -8894,6 +8894,10 @@ mod tests {
         let plan = compiled_held_plan(
             &class, "sniper_of_selection", "ItemSniperOfSelection", &BTreeSet::new()
         ).expect("compiled held tick item plan");
+        let mode = plan.mode_update.as_ref()
+            .expect("compiled modeUpdate boolean must be registered for key cycling");
+        assert_eq!(mode.tag, "cycling_style");
+        assert!(!mode.integer_mode);
         assert!(plan.use_requires_bar_hidden);
         assert_eq!(plan.stack_cooldown_millis, Some(2_500));
         assert_eq!(plan.cooldown_ticks, 0);
