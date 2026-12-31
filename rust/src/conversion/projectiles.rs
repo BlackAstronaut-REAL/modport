@@ -1695,6 +1695,7 @@ pub(crate) fn projectile_impact_profile_with_effects(
         }
     }
     if rules.is_empty() && return_behavior.is_none() && split_behavior.is_none()
+        && tick_field_behavior.is_none()
         && area_radius.is_none() && area_effects.is_empty()
         && direct_hit_damage.is_none() && !kill_target_on_direct_hit {
         return None;
@@ -3435,7 +3436,7 @@ pub(crate) fn compiled_projectile_impact_profile_with_effects(
             }
         }
     }
-    if rules.is_empty() && split_behavior.is_none() && tick_field_behavior.is_none()
+    if rules.is_empty() && split_behavior.is_none()
         && area_radius.is_none() && area_effects.is_empty()
         && direct_hit_damage.is_none() && !kill_target_on_direct_hit {
         return None;
