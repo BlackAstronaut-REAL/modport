@@ -94,6 +94,7 @@ public record LegacyItemModePayload() implements CustomPacketPayload {{
                             if (stackLimit > 0) limit = stackLimit;
                         }}
                         if (limit <= 0) return;
+                        if (!data.contains(rule.tag())) data.putInt(rule.tag(), 0);
                         int nextMode = data.getInt(rule.tag()) + 1;
                         if (nextMode >= limit) nextMode = 0;
                         data.putInt(rule.tag(), nextMode);
@@ -106,7 +107,9 @@ public record LegacyItemModePayload() implements CustomPacketPayload {{
                 }} else {{
                     boolean nextMode = !data.getBoolean(rule.tag());
                     data.putBoolean(rule.tag(), nextMode);
-                    stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(nextMode ? 1 : 0));
+                    int visibleMode = data.contains("characters_data")
+                        ? data.getInt("characters_data") : (nextMode ? 1 : 0);
+                    stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(visibleMode));
                 }}
                 stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
                 return;
@@ -219,6 +222,8 @@ mod tests {
         assert!(payload.contains("int nextMode = data.getInt(rule.tag()) + 1"));
         assert!(payload.contains("if (nextMode >= limit) nextMode = 0;"));
         assert!(payload.contains("data.putInt(rule.cycleLimitTag(), limit);"));
+        assert!(payload.contains("if (!data.contains(rule.tag())) data.putInt(rule.tag(), 0);"));
+        assert!(payload.contains("data.contains(\"characters_data\")"));
         assert!(payload.contains("!data.getBoolean(rule.tag())"));
         let key = generated.iter().find(|(path, _)| path.contains("Key.java"))
             .map(|(_, source)| source).expect("key mapping source");
