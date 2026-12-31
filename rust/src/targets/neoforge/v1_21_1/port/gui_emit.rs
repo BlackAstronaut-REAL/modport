@@ -246,10 +246,48 @@ public final class ModMenus {{
             this.access = access;
 "#, key = gui.key));
         for slot in &gui.slots {
-            body.push_str(&format!(
-                "            this.addSlot(new Slot(backing, {}, {}, {}) {{\n                @Override public boolean mayPlace(ItemStack stack) {{ return {} != backing.getContainerSize() - 1; }}\n            }});\n",
-                slot.index, slot.x, slot.y, slot.index
-            ));
+            if charging_plan.is_some() && slot.index == 0 {
+                body.push_str(&format!(
+                    "            this.addSlot(new Slot(backing, 0, {}, {}) {{\\n                @Override public boolean mayPlace(ItemStack stack) {{ return {menu_class}.this.modportIsChargeTool(stack); }}\\n            }});\\n",
+                    slot.x, slot.y, menu_class = menu_class
+                ));
+            } else if charging_plan.is_some() && slot.index == 1 {
+                body.push_str(&format!(
+                    "            this.addSlot(new Slot(backing, 1, {}, {}) {{\\n                @Override public boolean mayPlace(ItemStack stack) {{ return {menu_class}.this.modportCrystalMaterial(stack) != null; }}\\n            }});\\n",
+                    slot.x, slot.y, menu_class = menu_class
+                ));
+            } else if charging_plan.is_some() && slot.index == 2 {
+                body.push_str(&format!(
+                    r#"            this.addSlot(new Slot(backing, 2, {}, {}) {{
+                @Override public boolean mayPlace(ItemStack stack) {{ return false; }}
+                @Override public ItemStack onTake(Player player, ItemStack stack) {{
+                    if ({menu_class}.this.modportChargeCost > 0) {{
+                        {menu_class}.this.modportRefreshingChargeOutput = true;
+                        try {{
+                            {menu_class}.this.backing.setItem(0, ItemStack.EMPTY);
+                            ItemStack crystal = {menu_class}.this.backing.getItem(1);
+                            if (!crystal.isEmpty()) {{
+                                crystal.shrink({menu_class}.this.modportChargeCost);
+                                {menu_class}.this.backing.setItem(1, crystal.isEmpty() ? ItemStack.EMPTY : crystal);
+                            }}
+                            {menu_class}.this.backing.setItem(2, ItemStack.EMPTY);
+                        }} finally {{
+                            {menu_class}.this.modportRefreshingChargeOutput = false;
+                            {menu_class}.this.modportChargeCost = 0;
+                        }}
+                    }}
+                    return super.onTake(player, stack);
+                }}
+            }});
+"#,
+                    slot.x, slot.y, menu_class = menu_class
+                ));
+            } else {
+                body.push_str(&format!(
+                    "            this.addSlot(new Slot(backing, {}, {}, {}) {{\n                @Override public boolean mayPlace(ItemStack stack) {{ return {} != backing.getContainerSize() - 1; }}\n            }});\n",
+                    slot.index, slot.x, slot.y, slot.index
+                ));
+            }
         }
         let player_inventory_slots = r#"            for (int row = 0; row < 3; row++) {
                 for (int column = 0; column < 9; column++) {
