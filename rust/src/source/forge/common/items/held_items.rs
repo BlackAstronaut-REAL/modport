@@ -674,7 +674,7 @@ fn source_mode_tooltip_lines(source: &str) -> Vec<Vec<String>> {
         .or_else(|| declared_method_body(&source, "appendHoverText")) else {
             return Vec::new();
         };
-    let Ok(switch_pattern) = Regex::new(r"(?is)\\bswitch\\s*\\(") else { return Vec::new(); };
+    let Ok(switch_pattern) = Regex::new(r"(?is)\bswitch\s*\(") else { return Vec::new(); };
     for matched in switch_pattern.find_iter(&body) {
         let open = matched.end().saturating_sub(1);
         let Ok((condition, after_condition)) =
@@ -688,7 +688,7 @@ fn source_mode_tooltip_lines(source: &str) -> Vec<Vec<String>> {
         let Ok((switch_body, _)) = crate::source::java::extract_balanced(&body, brace, '{', '}') else {
             continue;
         };
-        let Ok(case_pattern) = Regex::new(r"(?m)\\bcase\\s+(\\d+)\\s*:") else { return Vec::new(); };
+        let Ok(case_pattern) = Regex::new(r"(?m)\bcase\s+(\d+)\s*:") else { return Vec::new(); };
         let cases = case_pattern.captures_iter(&switch_body).filter_map(|capture| {
             Some((
                 capture.get(0)?.start(),
@@ -720,11 +720,11 @@ fn source_paired_tooltip_state(source: &str) -> (Option<String>, Vec<String>, Ve
         };
     let paired_class = declared_method_body(&source, "isPaired")
         .and_then(|body| {
-            Regex::new(r"(?is)\\binstanceof\\s+([A-Za-z_$][A-Za-z0-9_$.]*)").ok()?
+            Regex::new(r"(?is)\binstanceof\s+([A-Za-z_$][A-Za-z0-9_$.]*)").ok()?
                 .captures(&body)?.get(1).map(|value| value.as_str().rsplit('.').next().unwrap_or(value.as_str()).to_owned())
         });
     let Some(paired_class) = paired_class else { return (None, Vec::new(), Vec::new()); };
-    let Ok(if_pattern) = Regex::new(r"(?is)\\bif\\s*\\(") else {
+    let Ok(if_pattern) = Regex::new(r"(?is)\bif\s*\(") else {
         return (None, Vec::new(), Vec::new());
     };
     for matched in if_pattern.find_iter(&tooltip_body) {
