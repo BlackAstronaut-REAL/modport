@@ -5913,6 +5913,55 @@ mod tests {
     use tempfile::tempdir;
 
     #[test]
+    fn recovers_mode_and_paired_item_tooltip_branches() {
+        let source = r#"
+            public class ItemDawnOfEternity implements IModeSelect {
+                public void modeUpdate(ItemStack stack, EntityPlayer player) { this.toggleMode(stack); }
+                private int getMode(ItemStack stack) { return stack.getTagCompound().getInteger("mode_data"); }
+                private void toggleMode(ItemStack stack) {
+                    stack.getTagCompound().setInteger("mode_data", this.getMode(stack) == 0 ? 1 : 0);
+                }
+                private boolean isPaired(EntityLivingBase player, EnumHand other) {
+                    return player.getHeldItem(other).getItem() instanceof ItemDuskOfEternity;
+                }
+                public void func_77624_a(ItemStack stack, World world, List<String> tooltip, ITooltipFlag flag) {
+                    tooltip.add("Twin sword of the Dusk of Eternity.");
+                    EntityPlayer player = Minecraft.getMinecraft().player;
+                    if ((player.getHeldItem(EnumHand.MAIN_HAND) != stack
+                            || !this.isPaired(player, EnumHand.OFF_HAND))
+                        && (player.getHeldItem(EnumHand.OFF_HAND) != stack
+                            || !this.isPaired(player, EnumHand.MAIN_HAND))) {
+                        tooltip.add(TextFmt.Dark_Gray + "Without its twins, the sword feels strangely heavier...");
+                    } else {
+                        tooltip.add(TextFmt.Dark_Purple + "You can feel their power resonating!");
+                    }
+                    switch (this.getMode(stack)) {
+                        case 0:
+                            tooltip.add(TextFmt.Aqua + "Current mode: Ascentrum");
+                            tooltip.add(TextFmt.Red + "Main hand: If your target is grounded, deal max-health damage.");
+                            break;
+                        case 1:
+                            tooltip.add(TextFmt.Aqua + "Current mode: Restorum");
+                            tooltip.add(TextFmt.Green + "Main hand: Restore life from the paired blade.");
+                            break;
+                    }
+                }
+            }
+        "#;
+        let modes = source_mode_tooltip_lines(source);
+        assert_eq!(modes.len(), 2);
+        assert!(modes[0].iter().any(|line| line.contains("Ascentrum")));
+        assert!(modes[0].iter().any(|line| line.contains("grounded")));
+        assert!(modes[1].iter().any(|line| line.contains("Restorum")));
+        assert!(modes[1].iter().any(|line| line.contains("Restore life")));
+
+        let (paired_item, unpaired, paired) = source_paired_tooltip_state(source);
+        assert_eq!(paired_item.as_deref(), Some("dusk_of_eternity"));
+        assert!(unpaired.iter().any(|line| line.contains("Without its twins")));
+        assert!(paired.iter().any(|line| line.contains("power resonating")));
+    }
+
+    #[test]
     fn discovers_energetic_heart_held_sound_use_and_cooldown() {
         let source = r#"
             class ItemEnergeticHeart extends ItemCooldown implements IHeldTick {
