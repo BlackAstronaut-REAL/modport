@@ -31,6 +31,7 @@ pub struct NativeRecipeViewerReport {
     pub mob_drop_entries: usize,
     pub block_drop_entries: usize,
     pub other_loot_entries: usize,
+    pub special_method_entries: usize,
     pub acquisition_catalog: String,
 }
 
@@ -168,7 +169,7 @@ fn merge_acquisition(
         .or_insert(entry);
 }
 
-fn loot_table_resource(data_root: &Path, table_name: &str, namespace: &str) -> Option<(String, PathBuf)> {
+fn loot_table_resource(resources_root: &Path, table_name: &str, namespace: &str) -> Option<(String, PathBuf)> {
     let table_id = qualified_id(table_name, namespace);
     let (table_namespace, table_path) = table_id.split_once(':')?;
     let valid_segment = |segment: &str| {
@@ -184,14 +185,14 @@ fn loot_table_resource(data_root: &Path, table_name: &str, namespace: &str) -> O
     {
         return None;
     }
-    let path = data_root
-        .join(table_namespace)
-        .join("loot_table")
-        .join(format!("{table_path}.json"));
+    let singular = resources_root.join("data").join(table_namespace).join("loot_table").join(format!("{table_path}.json"));
+    let plural = resources_root.join("data").join(table_namespace).join("loot_tables").join(format!("{table_path}.json"));
+    let legacy_assets = resources_root.join("assets").join(table_namespace).join("loot_tables").join(format!("{table_path}.json"));
+    let path = if singular.is_file() { singular } else if plural.is_file() { plural } else { legacy_assets };
     Some((table_id, path))
 }
 
-fn item_tag_resource(data_root: &Path, tag_name: &str, namespace: &str) -> Option<(String, PathBuf)> {
+fn item_tag_resource(resources_root: &Path, tag_name: &str, namespace: &str) -> Option<(String, PathBuf)> {
     let tag_name = tag_name.strip_prefix('#').unwrap_or(tag_name);
     let tag_id = qualified_id(tag_name, namespace);
     let (tag_namespace, tag_path) = tag_id.split_once(':')?;
@@ -206,7 +207,7 @@ fn item_tag_resource(data_root: &Path, tag_name: &str, namespace: &str) -> Optio
     if !valid_segment(tag_namespace) || !tag_path.split('/').all(valid_segment) {
         return None;
     }
-    let tag_root = data_root.join(tag_namespace).join("tags");
+    let tag_root = resources_root.join("data").join(tag_namespace).join("tags");
     let singular = tag_root.join("item").join(format!("{tag_path}.json"));
     let plural = tag_root.join("items").join(format!("{tag_path}.json"));
     let path = if singular.is_file() { singular } else { plural };
@@ -237,13 +238,13 @@ fn add_loot_item(
         item_id,
         min_count,
         max_count,
-        quantity_variable: true,
+        quantity_variable: min_count != max_count,
     });
 }
 
 fn visit_item_tag_reference(
     tag_name: &str,
-    data_root: &Path,
+    resources_root: &Path,
     namespace: &str,
     kind: &str,
     source_id: &str,
@@ -254,7 +255,7 @@ fn visit_item_tag_reference(
     visited_tags: &mut BTreeSet<String>,
     entries: &mut BTreeMap<(String, String, String, String), AcquisitionEntry>,
 ) {
-    let Some((tag_id, path)) = item_tag_resource(data_root, tag_name, namespace) else {
+    let Some((tag_id, path)) = item_tag_resource(resources_root, tag_name, namespace) else {
         return;
     };
     if !visited_tags.insert(tag_id.clone()) {
@@ -273,7 +274,7 @@ fn visit_item_tag_reference(
                     if let Some(nested_tag) = value_name.strip_prefix('#') {
                         visit_item_tag_reference(
                             nested_tag,
-                            data_root,
+                            resources_root,
                             tag_namespace,
                             kind,
                             source_id,
@@ -307,7 +308,7 @@ fn visit_item_tag_reference(
 
 fn visit_loot_table_reference(
     table_name: &str,
-    data_root: &Path,
+    resources_root: &Path,
     namespace: &str,
     kind: &str,
     source_id: &str,
@@ -317,7 +318,7 @@ fn visit_loot_table_reference(
     visited_tags: &mut BTreeSet<String>,
     entries: &mut BTreeMap<(String, String, String, String), AcquisitionEntry>,
 ) {
-    let Some((table_id, path)) = loot_table_resource(data_root, table_name, namespace) else {
+    let Some((table_id, path)) = loot_table_resource(resources_root, table_name, namespace) else {
         return;
     };
     if !visited_tables.insert(table_id.clone()) {
@@ -333,7 +334,7 @@ fn visit_loot_table_reference(
                         for entry in pool_entries {
                             visit_loot_entry(
                                 entry,
-                                data_root,
+                                resources_root,
                                 table_namespace,
                                 kind,
                                 source_id,
@@ -355,7 +356,7 @@ fn visit_loot_table_reference(
 
 fn visit_loot_entry(
     entry: &Value,
-    data_root: &Path,
+    resources_root: &Path,
     namespace: &str,
     kind: &str,
     source_id: &str,
@@ -386,7 +387,7 @@ fn visit_loot_entry(
             let (min_count, max_count) = item_count_range(entry);
             visit_item_tag_reference(
                 tag_name,
-                data_root,
+                resources_root,
                 namespace,
                 kind,
                 source_id,
@@ -402,7 +403,7 @@ fn visit_loot_entry(
         if let Some(table_name) = entry.get("name").and_then(Value::as_str) {
             visit_loot_table_reference(
                 table_name,
-                data_root,
+                resources_root,
                 namespace,
                 kind,
                 source_id,
@@ -420,7 +421,7 @@ fn visit_loot_entry(
             for child in children {
                 visit_loot_entry(
                     child,
-                    data_root,
+                    resources_root,
                     namespace,
                     kind,
                     source_id,
@@ -535,7 +536,7 @@ fn scan_loot_tables(
                 for entry in pool_entries {
                     visit_loot_entry(
                         entry,
-                        &data_root,
+                        resources_root,
                         &namespace,
                         kind,
                         &source_id,
@@ -550,6 +551,302 @@ fn scan_loot_tables(
         }
     }
     Ok(())
+}
+
+
+/// Reads legacy flat loot tables from assets/<namespace>/loot_tables/<name>.json.
+fn scan_legacy_flat_loot_tables(
+    resources_root: &Path,
+    entity_names: &BTreeMap<String, String>,
+    block_names: &BTreeSet<String>,
+    entries: &mut BTreeMap<(String, String, String, String), AcquisitionEntry>,
+) -> Result<usize> {
+    let root = resources_root.join("assets");
+    if !root.exists() { return Ok(0); }
+    let mut recovered = 0usize;
+    for file in WalkDir::new(&root).follow_links(false).into_iter().filter_map(|entry| entry.ok()) {
+        if !file.file_type().is_file() || file.path().extension().and_then(|extension| extension.to_str()) != Some("json") { continue; }
+        let Ok(relative) = file.path().strip_prefix(&root) else { continue };
+        let parts = relative.components().filter_map(|component| component.as_os_str().to_str().map(str::to_owned)).collect::<Vec<_>>();
+        if parts.len() < 3 || parts[1] != "loot_tables" { continue; }
+        let namespace = &parts[0];
+        let mut table_parts = parts[2..].to_vec();
+        if let Some(last) = table_parts.last_mut() { *last = last.trim_end_matches(".json").to_owned(); }
+        let table_name = table_parts.join("/");
+        if table_name.is_empty() { continue; }
+        let registry_id = format!("{namespace}:{table_name}");
+        let (kind, group, source_item_id, source_label) =
+            if let Some(name) = entity_names.get(&registry_id) {
+                ("mob_drop", "entities", format!("{registry_id}_spawn_egg"), format!("Mob drops · {name}"))
+            } else if block_names.contains(&registry_id) {
+                ("block_drop", "blocks", registry_id.clone(), format!("Block drops · {}", title_case(&table_name)))
+            } else {
+                ("other_loot", "loot_tables", "minecraft:chest".to_owned(), format!("Loot table · {}", title_case(&table_name)))
+            };
+        let source_id = format!("{namespace}:{group}/{table_name}");
+        let Ok(bytes) = fs::read(file.path()) else { continue };
+        let Ok(table) = serde_json::from_slice::<Value>(&bytes) else { continue };
+        let Some(pools) = table.get("pools").and_then(Value::as_array) else { continue };
+        let mut visited_tables = BTreeSet::new();
+        let mut visited_tags = BTreeSet::new();
+        visited_tables.insert(registry_id);
+        for pool in pools {
+            if let Some(pool_entries) = pool.get("entries").and_then(Value::as_array) {
+                for entry in pool_entries {
+                    visit_loot_entry(entry, resources_root, namespace, kind, &source_id, &source_label,
+                        &source_item_id, &mut visited_tables, &mut visited_tags, entries);
+                }
+            }
+        }
+        recovered += 1;
+    }
+    Ok(recovered)
+}
+
+fn legacy_acquisition_block_ids(
+    resources_root: &Path,
+    mod_id: &str,
+    mining_bonus_drops: &[crate::conversion::combat::plan::NativeMiningBonusDropRule],
+    interactions: &LegacyMobInteractionReport,
+) -> BTreeSet<String> {
+    let qualify = |value: &str| if value.contains(':') { value.to_owned() } else { format!("{mod_id}:{value}") };
+    let mut result = BTreeSet::new();
+    for rule in mining_bonus_drops { result.extend(rule.block_registry_names.iter().map(|value| qualify(value))); }
+    for harvest in &interactions.special_harvests { result.insert(qualify(&harvest.registry_name)); }
+    for interaction in &interactions.block_interactions { result.insert(qualify(&interaction.registry_name)); }
+    for drop in &interactions.projectile_block_drops { result.insert(qualify(&drop.required_block_registry_name)); }
+    let root = resources_root.join("assets");
+    if root.exists() {
+        for file in WalkDir::new(&root).follow_links(false).into_iter().filter_map(|entry| entry.ok()) {
+            if !file.file_type().is_file() || file.path().extension().and_then(|extension| extension.to_str()) != Some("json") { continue; }
+            let Ok(relative) = file.path().strip_prefix(&root) else { continue };
+            let parts = relative.components().filter_map(|component| component.as_os_str().to_str().map(str::to_owned)).collect::<Vec<_>>();
+            if parts.len() < 3 || parts[1] != "blockstates" { continue; }
+            let mut name = parts[2..].to_vec();
+            if let Some(last) = name.last_mut() { *last = last.trim_end_matches(".json").to_owned(); }
+            let path = name.join("/");
+            if !path.is_empty() { result.insert(format!("{}:{path}", parts[0])); }
+        }
+    }
+    result
+}
+
+fn compact_identifier(value: &str) -> String {
+    value.chars().filter(|character| character.is_ascii_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+fn identifier_tokens(value: &str) -> Vec<String> {
+    value.split(|character: char| !character.is_ascii_alphanumeric())
+        .map(str::to_ascii_lowercase)
+        .filter(|token| token.len() >= 3 && !matches!(token.as_str(), "the" | "and" | "for" | "with" | "from"))
+        .collect()
+}
+
+fn candidate_with_path(candidates: &BTreeMap<String, String>, namespace: &str, path: &str) -> Option<String> {
+    candidates.keys().find(|id| {
+        id.split_once(':').is_some_and(|(candidate_namespace, candidate_path)| {
+            candidate_namespace == namespace && candidate_path.eq_ignore_ascii_case(path)
+        })
+    }).cloned()
+}
+
+fn candidate_paths_with_prefix(candidates: &BTreeMap<String, String>, namespace: &str, prefix: &str, excluded: &[&str]) -> Vec<String> {
+    candidates.keys().filter(|id| {
+        let Some((candidate_namespace, raw_path)) = id.split_once(':') else { return false };
+        let path = raw_path.to_ascii_lowercase();
+        candidate_namespace == namespace && path.starts_with(prefix)
+            && !excluded.iter().any(|excluded| path == *excluded)
+    }).cloned().collect()
+}
+
+fn resolve_jei_description_items(
+    namespace: &str,
+    hint: &str,
+    category: &str,
+    candidates: &BTreeMap<String, String>,
+) -> Vec<String> {
+    let compact_hint = compact_identifier(hint);
+    if compact_hint.is_empty() { return Vec::new(); }
+
+    if category == "chemistryclays" {
+        return candidate_with_path(candidates, namespace, &format!("{hint}_catenation_pouch")).into_iter().collect();
+    }
+    if category == "ingots" {
+        return candidate_with_path(candidates, namespace, &format!("{hint}_ingot")).into_iter().collect();
+    }
+    if category == "machines" {
+        let exact = match hint {
+            "engine" => Some("combustion_engine"),
+            "fusion" => Some("fusion_table"),
+            _ => None,
+        };
+        if let Some(path) = exact {
+            return candidate_with_path(candidates, namespace, path).into_iter().collect();
+        }
+        if hint == "irg" {
+            return candidates.iter().filter(|(id, display)| {
+                id.split_once(':').is_some_and(|(candidate_namespace, _)| candidate_namespace == namespace)
+                    && compact_identifier(display) == "interdimensionalriftgenerator"
+            }).map(|(id, _)| id.clone()).collect();
+        }
+    }
+    if category == "minigames.map" {
+        return candidate_with_path(candidates, namespace, &format!("map_{hint}")).into_iter().collect();
+    }
+    if category == "misc.claysupports" {
+        return ["clay_support_base", "clay_support_cap", "clay_reinforcement"]
+            .iter().filter_map(|path| candidate_with_path(candidates, namespace, path)).collect();
+    }
+    if category == "misc.essence" {
+        return ["luminescent_cubes", "gloominessence_cubes"]
+            .iter().filter_map(|path| candidate_with_path(candidates, namespace, path)).collect();
+    }
+    if category == "unknown" && hint == "lifeforce" {
+        return candidate_with_path(candidates, namespace, "contained_lifeforce").into_iter().collect();
+    }
+    if category == "unknown" && hint == "fossils" {
+        return candidate_paths_with_prefix(candidates, namespace, "fossil_", &["fossil_finder", "fossil_combiner"]);
+    }
+    if category == "unknown" && hint == "scroll" {
+        return candidate_with_path(candidates, namespace, "scroll_of_redirection").into_iter().collect();
+    }
+    if category == "unknown" && hint == "watchfuleye" {
+        return candidate_paths_with_prefix(candidates, namespace, "watchful_eye_", &[]);
+    }
+    if category == "unknown" && hint == "droidlocation" {
+        return candidate_paths_with_prefix(candidates, namespace, "droidlocationdata_", &[]);
+    }
+
+    let mut ranked = Vec::<(usize, String)>::new();
+    for (id, display) in candidates {
+        if !id.split_once(':').is_some_and(|(candidate_namespace, _)| candidate_namespace == namespace) { continue; }
+        let path = id.rsplit(':').next().unwrap_or(id);
+        let compact_path = compact_identifier(path);
+        if compact_path == compact_hint { ranked.push((10_000 + compact_path.len(), id.clone())); continue; }
+        let tokens = identifier_tokens(path);
+        let matching = tokens.iter().filter(|token| compact_hint.contains(token.as_str())).collect::<BTreeSet<_>>();
+        if !tokens.is_empty() && matching.len() == tokens.len() {
+            ranked.push((100 + matching.iter().map(|token| token.len()).sum::<usize>(), id.clone()));
+            continue;
+        }
+        let name_tokens = identifier_tokens(display);
+        let name_matching = name_tokens.iter().filter(|token| compact_hint.contains(token.as_str())).collect::<BTreeSet<_>>();
+        if !name_tokens.is_empty() && name_matching.len() == name_tokens.len() {
+            ranked.push((50 + name_matching.iter().map(|token| token.len()).sum::<usize>(), id.clone()));
+        }
+    }
+    ranked.sort_by(|left, right| right.0.cmp(&left.0).then(left.1.cmp(&right.1)));
+    let Some((score, id)) = ranked.first().cloned() else { return Vec::new() };
+    if ranked.get(1).is_some_and(|next| next.0 == score && next.1 != id) { return Vec::new(); }
+    vec![id]
+}
+
+/// Turns the source mod's own description.<namespace>.jei.* keys into obtaining recipes.
+fn scan_legacy_jei_descriptions(
+    resources_root: &Path,
+    entries: &mut BTreeMap<(String, String, String, String), AcquisitionEntry>,
+) -> Result<usize> {
+    let root = resources_root.join("assets");
+    if !root.exists() { return Ok(0); }
+    let mut candidates = BTreeMap::<String, String>::new();
+    let mut descriptions = BTreeMap::<String, String>::new();
+    let mut translations = BTreeMap::<String, String>::new();
+    let mut language_files = WalkDir::new(&root).follow_links(false).into_iter()
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.file_type().is_file())
+        .filter(|entry| entry.path().extension().and_then(|extension| extension.to_str())
+            .is_some_and(|extension| matches!(extension, "lang" | "json")))
+        .collect::<Vec<_>>();
+    language_files.sort_by_key(|entry| {
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if name.starts_with("en_us") { 0 } else { 1 }
+    });
+    for file in language_files {
+        let Ok(relative) = file.path().strip_prefix(&root) else { continue };
+        let parts = relative.components().filter_map(|component| component.as_os_str().to_str().map(str::to_owned)).collect::<Vec<_>>();
+        if parts.len() < 3 || parts[1] != "lang" { continue; }
+        let mut values = BTreeMap::<String, String>::new();
+        match file.path().extension().and_then(|extension| extension.to_str()) {
+            Some("lang") => {
+                let Ok(text) = fs::read_to_string(file.path()) else { continue };
+                for line in text.lines() {
+                    let line = line.trim_start_matches('\u{feff}').trim();
+                    if line.is_empty() || line.starts_with('#') { continue; }
+                    if let Some((key, value)) = line.split_once('=') { values.entry(key.trim().to_owned()).or_insert_with(|| value.trim().to_owned()); }
+                }
+            }
+            Some("json") => {
+                let Ok(bytes) = fs::read(file.path()) else { continue };
+                let Ok(Value::Object(object)) = serde_json::from_slice::<Value>(&bytes) else { continue };
+                for (key, value) in object { if let Some(value) = value.as_str() { values.entry(key).or_insert(value.to_owned()); } }
+            }
+            _ => continue,
+        }
+        for (key, value) in values {
+            if key.strip_prefix("description.").is_some_and(|after| after.contains(".jei.")) {
+                descriptions.entry(key).or_insert(value);
+            } else if key.starts_with("item.") || key.starts_with("tile.") || key.starts_with("block.") {
+                translations.entry(format!("{}|{}", parts[0], key)).or_insert(value);
+            }
+        }
+    }
+    for file in WalkDir::new(&root).follow_links(false).into_iter().filter_map(|entry| entry.ok()) {
+        if !file.file_type().is_file() || file.path().extension().and_then(|extension| extension.to_str()) != Some("json") { continue; }
+        let Ok(relative) = file.path().strip_prefix(&root) else { continue };
+        let parts = relative.components().filter_map(|component| component.as_os_str().to_str().map(str::to_owned)).collect::<Vec<_>>();
+        let path_parts = if parts.len() >= 4 && parts[1] == "models" && parts[2] == "item" {
+            parts[3..].to_vec()
+        } else if parts.len() >= 3 && parts[1] == "blockstates" {
+            parts[2..].to_vec()
+        } else {
+            continue;
+        };
+        let mut path_parts = path_parts;
+        if let Some(last) = path_parts.last_mut() { *last = last.trim_end_matches(".json").to_owned(); }
+        let path = path_parts.join("/");
+        if !path.is_empty() { candidates.entry(format!("{}:{path}", parts[0])).or_insert_with(|| title_case(&path)); }
+    }
+    for (compound, display) in &translations {
+        let Some((namespace, key)) = compound.split_once('|') else { continue };
+        let raw = key.strip_prefix("item.").or_else(|| key.strip_prefix("tile.")).or_else(|| key.strip_prefix("block."));
+        let Some(raw) = raw else { continue };
+        let mut parts = raw.split('.').collect::<Vec<_>>();
+        if parts.last().is_some_and(|part| matches!(*part, "name" | "desc" | "description" | "tooltip")) { parts.pop(); }
+        if parts.first().is_some_and(|part| *part == namespace) { parts.remove(0); }
+        if !parts.is_empty() {
+            candidates.entry(format!("{namespace}:{}", parts.join("/")))
+                .and_modify(|name| *name = display.clone())
+                .or_insert_with(|| display.clone());
+        }
+    }
+    let mut recovered = 0usize;
+    for (key, description) in descriptions {
+        let Some(after) = key.strip_prefix("description.") else { continue };
+        let Some((source_namespace, method)) = after.split_once(".jei.") else { continue };
+        let mut parts = method.split('.').collect::<Vec<_>>();
+        let Some(hint) = parts.pop() else { continue };
+        if hint.is_empty() || parts.is_empty() { continue; }
+        let category = parts.join(".");
+        let item_ids = resolve_jei_description_items(source_namespace, hint, &category, &candidates);
+        for item_id in item_ids {
+            let display = candidates.get(&item_id).cloned().unwrap_or_else(|| title_case(item_id.rsplit(':').next().unwrap_or(&item_id)));
+            merge_acquisition(entries, AcquisitionEntry {
+                id: safe_path(&format!("jei_description/{key}/{}", item_id.replace(':', "_"))),
+                kind: "special_method".to_owned(),
+                source_id: key.clone(),
+                source_label: format!("Legacy JEI · {display}"),
+                source_item_id: String::new(),
+                required_item_id: String::new(),
+                chance_description: description.clone(),
+                item_id,
+                min_count: 1,
+                max_count: 1,
+                quantity_variable: false,
+            });
+            recovered += 1;
+        }
+    }
+    Ok(recovered)
 }
 
 fn scan_legacy_mob_drops(
@@ -960,6 +1257,7 @@ public final class ModportJeiPlugin implements IModPlugin {
     private static final RecipeType<ObtainingRecipe> MOB_DROPS = RecipeType.create(MOD_ID, "obtaining/mob_drops", ObtainingRecipe.class);
     private static final RecipeType<ObtainingRecipe> BLOCK_DROPS = RecipeType.create(MOD_ID, "obtaining/block_drops", ObtainingRecipe.class);
     private static final RecipeType<ObtainingRecipe> OTHER_LOOT = RecipeType.create(MOD_ID, "obtaining/other_loot", ObtainingRecipe.class);
+    private static final RecipeType<ObtainingRecipe> SPECIAL_METHODS = RecipeType.create(MOD_ID, "obtaining/special_methods", ObtainingRecipe.class);
 
     private final List<MachineCategory> machineCategories = new ArrayList<>();
 
@@ -980,6 +1278,7 @@ public final class ModportJeiPlugin implements IModPlugin {
         if (hasKind("mob_drop")) registration.addRecipeCategories(new ObtainingCategory(gui, MOB_DROPS, "Mob Drops", Items.SPAWNER));
         if (hasKind("block_drop")) registration.addRecipeCategories(new ObtainingCategory(gui, BLOCK_DROPS, "Block Drops", Items.STONE));
         if (hasKind("other_loot")) registration.addRecipeCategories(new ObtainingCategory(gui, OTHER_LOOT, "Other Loot", Items.CHEST));
+        if (hasKind("special_method")) registration.addRecipeCategories(new ObtainingCategory(gui, SPECIAL_METHODS, "Special Methods", Items.BOOK));
     }
 
     @Override
@@ -991,6 +1290,7 @@ public final class ModportJeiPlugin implements IModPlugin {
         if (hasKind("mob_drop")) registration.addRecipes(MOB_DROPS, OBTAINING_RECIPES.stream().filter(recipe -> recipe.kind.equals("mob_drop")).toList());
         if (hasKind("block_drop")) registration.addRecipes(BLOCK_DROPS, OBTAINING_RECIPES.stream().filter(recipe -> recipe.kind.equals("block_drop")).toList());
         if (hasKind("other_loot")) registration.addRecipes(OTHER_LOOT, OBTAINING_RECIPES.stream().filter(recipe -> recipe.kind.equals("other_loot")).toList());
+        if (hasKind("special_method")) registration.addRecipes(SPECIAL_METHODS, OBTAINING_RECIPES.stream().filter(recipe -> recipe.kind.equals("special_method")).toList());
     }
 
     @Override
@@ -1005,6 +1305,19 @@ public final class ModportJeiPlugin implements IModPlugin {
 
     private static boolean hasKind(String kind) {
         return OBTAINING_RECIPES.stream().anyMatch(recipe -> recipe.kind.equals(kind));
+    }
+
+    private static List<String> wrapDescription(String value, int maximumCharacters) {
+        List<String> lines = new ArrayList<>();
+        StringBuilder line = new StringBuilder();
+        for (String word : value.split("\\s+")) {
+            if (word.isBlank()) continue;
+            if (line.length() > 0 && line.length() + 1 + word.length() > maximumCharacters) { lines.add(line.toString()); line.setLength(0); }
+            if (line.length() > 0) line.append(' ');
+            line.append(word);
+        }
+        if (line.length() > 0) lines.add(line.toString());
+        return lines;
     }
 
     private static ItemStack stack(String id, int count) {
@@ -1124,7 +1437,7 @@ public final class ModportJeiPlugin implements IModPlugin {
             this.recipeType = recipeType;
             this.title = title;
             this.iconItem = iconItem;
-            this.background = gui.createBlankDrawable(184, 84);
+            this.background = gui.createBlankDrawable(184, 120);
         }
 
         @Override public RecipeType<ObtainingRecipe> getRecipeType() { return recipeType; }
@@ -1146,16 +1459,21 @@ public final class ModportJeiPlugin implements IModPlugin {
         public void draw(ObtainingRecipe recipe, mezz.jei.api.gui.ingredient.IRecipeSlotsView slots,
                          net.minecraft.client.gui.GuiGraphics graphics, double mouseX, double mouseY) {
             graphics.drawString(Minecraft.getInstance().font, Component.literal(recipe.sourceLabel), 8, 7, 0x404040, false);
-            String count = recipe.quantityVariable
-                ? (recipe.minCount == recipe.maxCount
-                    ? "Quantity: roll-dependent"
-                    : "Quantity: " + recipe.minCount + "–" + recipe.maxCount + " per roll")
-                : (recipe.minCount == recipe.maxCount
-                    ? "Quantity: " + recipe.minCount
-                    : "Quantity: " + recipe.minCount + "–" + recipe.maxCount);
-            graphics.drawString(Minecraft.getInstance().font, Component.literal(count), 8, 57, 0x404040, false);
-            if (!recipe.chanceDescription.isBlank()) {
-                graphics.drawString(Minecraft.getInstance().font, Component.literal(recipe.chanceDescription), 8, 68, 0x404040, false);
+            if (recipe.kind.equals("special_method")) {
+                List<String> lines = wrapDescription(recipe.chanceDescription, 58);
+                for (int index = 0; index < lines.size() && index < 6; index++) {
+                    graphics.drawString(Minecraft.getInstance().font, Component.literal(lines.get(index)), 8, 48 + index * 11, 0x404040, false);
+                }
+            } else {
+                String count = recipe.quantityVariable
+                    ? (recipe.minCount == recipe.maxCount
+                        ? "Quantity: roll-dependent"
+                        : "Quantity: " + recipe.minCount + "–" + recipe.maxCount + " per roll")
+                    : (recipe.minCount == recipe.maxCount
+                        ? "Quantity: " + recipe.minCount
+                        : "Quantity: " + recipe.minCount + "–" + recipe.maxCount);
+                graphics.drawString(Minecraft.getInstance().font, Component.literal(count), 8, 57, 0x404040, false);
+                if (!recipe.chanceDescription.isBlank()) graphics.drawString(Minecraft.getInstance().font, Component.literal(recipe.chanceDescription), 8, 68, 0x404040, false);
             }
         }
     }
@@ -1219,6 +1537,7 @@ public final class ModportEmiPlugin implements EmiPlugin {
     private static final EmiRecipeCategory MOB_DROPS = new TitledCategory("obtaining/mob_drops", "Mob Drops", Items.SPAWNER);
     private static final EmiRecipeCategory BLOCK_DROPS = new TitledCategory("obtaining/block_drops", "Block Drops", Items.STONE);
     private static final EmiRecipeCategory OTHER_LOOT = new TitledCategory("obtaining/other_loot", "Other Loot", Items.CHEST);
+    private static final EmiRecipeCategory SPECIAL_METHODS = new TitledCategory("obtaining/special_methods", "Special Methods", Items.BOOK);
 
     @Override
     public void register(EmiRegistry registry) {
@@ -1251,10 +1570,27 @@ public final class ModportEmiPlugin implements EmiPlugin {
             registry.addCategory(OTHER_LOOT);
             for (ObtainingRecipe recipe : OBTAINING_RECIPES) if (recipe.kind.equals("other_loot")) registry.addRecipe(new EmiObtainingRecipe(OTHER_LOOT, recipe));
         }
+        if (hasKind("special_method")) {
+            registry.addCategory(SPECIAL_METHODS);
+            for (ObtainingRecipe recipe : OBTAINING_RECIPES) if (recipe.kind.equals("special_method")) registry.addRecipe(new EmiObtainingRecipe(SPECIAL_METHODS, recipe));
+        }
     }
 
     private static boolean hasKind(String kind) {
         return OBTAINING_RECIPES.stream().anyMatch(recipe -> recipe.kind.equals(kind));
+    }
+
+    private static List<String> wrapDescription(String value, int maximumCharacters) {
+        List<String> lines = new ArrayList<>();
+        StringBuilder line = new StringBuilder();
+        for (String word : value.split("\\s+")) {
+            if (word.isBlank()) continue;
+            if (line.length() > 0 && line.length() + 1 + word.length() > maximumCharacters) { lines.add(line.toString()); line.setLength(0); }
+            if (line.length() > 0) line.append(' ');
+            line.append(word);
+        }
+        if (line.length() > 0) lines.add(line.toString());
+        return lines;
     }
 
     private static ItemStack stack(String id, int count) {
@@ -1414,7 +1750,7 @@ public final class ModportEmiPlugin implements EmiPlugin {
             return output.isEmpty() ? List.of() : List.of(EmiStack.of(output));
         }
         @Override public int getDisplayWidth() { return 184; }
-        @Override public int getDisplayHeight() { return 84; }
+        @Override public int getDisplayHeight() { return 120; }
         @Override public void addWidgets(WidgetHolder widgets) {
             ItemStack source = sourceStack(recipe);
             if (!source.isEmpty()) widgets.addSlot(EmiStack.of(source), 8, 32);
@@ -1425,16 +1761,21 @@ public final class ModportEmiPlugin implements EmiPlugin {
             ItemStack output = stack(recipe.itemId, recipe.maxCount);
             if (!output.isEmpty()) widgets.addSlot(EmiStack.of(output), 132, 32).recipeContext(this);
             widgets.addText(Component.literal(recipe.sourceLabel), 8, 7, 0x404040, false);
-            String count = recipe.quantityVariable
-                ? (recipe.minCount == recipe.maxCount
-                    ? "Quantity: roll-dependent"
-                    : "Quantity: " + recipe.minCount + "–" + recipe.maxCount + " per roll")
-                : (recipe.minCount == recipe.maxCount
-                    ? "Quantity: " + recipe.minCount
-                    : "Quantity: " + recipe.minCount + "–" + recipe.maxCount);
-            widgets.addText(Component.literal(count), 8, 57, 0x404040, false);
-            if (!recipe.chanceDescription.isBlank()) {
-                widgets.addText(Component.literal(recipe.chanceDescription), 8, 68, 0x404040, false);
+            if (recipe.kind.equals("special_method")) {
+                List<String> lines = wrapDescription(recipe.chanceDescription, 58);
+                for (int index = 0; index < lines.size() && index < 6; index++) {
+                    widgets.addText(Component.literal(lines.get(index)), 8, 48 + index * 11, 0x404040, false);
+                }
+            } else {
+                String count = recipe.quantityVariable
+                    ? (recipe.minCount == recipe.maxCount
+                        ? "Quantity: roll-dependent"
+                        : "Quantity: " + recipe.minCount + "–" + recipe.maxCount + " per roll")
+                    : (recipe.minCount == recipe.maxCount
+                        ? "Quantity: " + recipe.minCount
+                        : "Quantity: " + recipe.minCount + "–" + recipe.maxCount);
+                widgets.addText(Component.literal(count), 8, 57, 0x404040, false);
+                if (!recipe.chanceDescription.isBlank()) widgets.addText(Component.literal(recipe.chanceDescription), 8, 68, 0x404040, false);
             }
         }
     }
@@ -1460,7 +1801,10 @@ pub fn write_recipe_viewer_plugins(
     let entity_names = entities.iter()
         .map(|entity| (qualified_id(&entity.registry_name, mod_id), entity.display_name.clone()))
         .collect::<BTreeMap<_, _>>();
+    let block_names = legacy_acquisition_block_ids(resources_root, mod_id, mining_bonus_drops, legacy_mob_interactions);
     scan_loot_tables(resources_root, &entity_names, &mut acquisitions)?;
+    scan_legacy_flat_loot_tables(resources_root, &entity_names, &block_names, &mut acquisitions)?;
+    scan_legacy_jei_descriptions(resources_root, &mut acquisitions)?;
     scan_legacy_mob_drops(output_root, package, mod_id, entities, &mut acquisitions)?;
     scan_legacy_chest_hooks(output_root, package, mod_id, &mut acquisitions)?;
     add_mining_bonus_drops(mod_id, mining_bonus_drops, &mut acquisitions);
@@ -1501,8 +1845,9 @@ pub fn write_recipe_viewer_plugins(
     let mob_drop_entries = acquisitions.iter().filter(|entry| entry.kind == "mob_drop").count();
     let block_drop_entries = acquisitions.iter().filter(|entry| entry.kind == "block_drop").count();
     let other_loot_entries = acquisitions.iter().filter(|entry| entry.kind == "other_loot").count();
+    let special_method_entries = acquisitions.iter().filter(|entry| entry.kind == "special_method").count();
     let machine_categories = definitions.len();
-    let acquisition_categories = ["mob_drop", "block_drop", "other_loot"]
+    let acquisition_categories = ["mob_drop", "block_drop", "other_loot", "special_method"]
         .iter().filter(|kind| acquisitions.iter().any(|entry| entry.kind.as_str() == **kind)).count();
     let catalog_relative = catalog_path.strip_prefix(resources_root).unwrap_or(&catalog_path)
         .to_string_lossy().replace('\\', "/");
@@ -1517,6 +1862,7 @@ pub fn write_recipe_viewer_plugins(
             mob_drop_entries,
             block_drop_entries,
             other_loot_entries,
+            special_method_entries,
             acquisition_catalog: catalog_relative.clone(),
         },
         generated_java_files: vec![
@@ -1532,6 +1878,137 @@ mod tests {
     use super::*;
     use crate::conversion::recipes::machine_recipes::NativeMachineIngredient;
     use tempfile::tempdir;
+
+    #[test]
+    fn legacy_flat_loot_tables_are_classified_using_entity_and_block_registries() {
+        let temp = tempdir().unwrap();
+        let resources = temp.path().join("resources");
+        let write = |path: &str, body: &str| {
+            let path = resources.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, body).unwrap();
+        };
+        write("assets/lostinfinity/loot_tables/crabulon.json",
+            r#"{"pools":[{"entries":[{"type":"minecraft:item","name":"lostinfinity:crabulon_chitin"}]}]}"#);
+        write("assets/lostinfinity/loot_tables/ancient_ore.json",
+            r#"{"pools":[{"entries":[{"type":"minecraft:item","name":"lostinfinity:ancient_fragment"}]}]}"#);
+        write("assets/lostinfinity/loot_tables/other_cache.json",
+            r#"{"pools":[{"entries":[{"type":"minecraft:item","name":"lostinfinity:cache_key"}]}]}"#);
+
+        let entities = BTreeMap::from([
+            ("lostinfinity:crabulon".to_owned(), "Crabulon".to_owned()),
+        ]);
+        let blocks = BTreeSet::from(["lostinfinity:ancient_ore".to_owned()]);
+        let mut entries = BTreeMap::new();
+        let tables = scan_legacy_flat_loot_tables(&resources, &entities, &blocks, &mut entries).unwrap();
+        let values = entries.into_values().collect::<Vec<_>>();
+
+        assert_eq!(tables, 3);
+        assert_eq!(values.iter().filter(|entry| entry.kind == "mob_drop").count(), 1);
+        assert_eq!(values.iter().filter(|entry| entry.kind == "block_drop").count(), 1);
+        assert_eq!(values.iter().filter(|entry| entry.kind == "other_loot").count(), 1);
+        let mob = values.iter().find(|entry| entry.kind == "mob_drop").unwrap();
+        assert_eq!(mob.source_item_id, "lostinfinity:crabulon_spawn_egg");
+        assert_eq!(mob.item_id, "lostinfinity:crabulon_chitin");
+    }
+
+    #[test]
+    fn legacy_jei_description_keys_become_special_method_entries_for_the_matching_items() {
+        let temp = tempdir().unwrap();
+        let resources = temp.path().join("resources");
+        let lang = resources.join("assets/lostinfinity/lang/en_us.lang");
+        fs::create_dir_all(lang.parent().unwrap()).unwrap();
+        fs::write(&lang, r#"
+            item.incarnation_of_the_knife.name=Incarnation of the Knife
+            item.colixium_catenation_pouch.name=Catenation Pouch (Colixium)
+            item.colixium.name=Colixium
+            description.lostinfinity.jei.misc.knifeincarnation=Click the Knife Icon, then defeat the Galaxy Spire.
+            description.lostinfinity.jei.chemistryclays.colixium=Drop the ingredients into Concentrated Acid, then use the Colixium Catenation Pouch.
+        "#).unwrap();
+        let knife_model = resources.join("assets/lostinfinity/models/item/incarnation_of_the_knife.json");
+        let pouch_model = resources.join("assets/lostinfinity/models/item/colixium_catenation_pouch.json");
+        let clay_model = resources.join("assets/lostinfinity/models/item/colixium.json");
+        for path in [&knife_model, &pouch_model, &clay_model] {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "{}").unwrap();
+        }
+
+        let mut entries = BTreeMap::new();
+        let recovered = scan_legacy_jei_descriptions(&resources, &mut entries).unwrap();
+        let values = entries.into_values().collect::<Vec<_>>();
+        assert_eq!(recovered, 2);
+        assert_eq!(values.len(), 2);
+        let knife = values.iter().find(|entry| entry.item_id == "lostinfinity:incarnation_of_the_knife").unwrap();
+        assert_eq!(knife.kind, "special_method");
+        assert!(knife.chance_description.contains("Galaxy Spire"));
+        let pouch = values.iter().find(|entry| entry.item_id == "lostinfinity:colixium_catenation_pouch").unwrap();
+        assert_eq!(pouch.kind, "special_method");
+        assert!(pouch.chance_description.contains("Concentrated Acid"));
+    }
+
+    #[test]
+    fn legacy_jei_group_methods_expand_to_every_matching_registry_item() {
+        let temp = tempdir().unwrap();
+        let resources = temp.path().join("resources");
+        let lang = resources.join("assets/lostinfinity/lang/en_us.lang");
+        fs::create_dir_all(lang.parent().unwrap()).unwrap();
+        fs::write(&lang, r#"
+            description.lostinfinity.jei.minigames.map.ingenuity=Win the Blue Labyrinth.
+            description.lostinfinity.jei.unknown.watchfuleye=Throw Spike Balls at the corresponding Colored Tentacle Eyes.
+            description.lostinfinity.jei.unknown.droidlocation=Data of Droid death.
+            description.lostinfinity.jei.unknown.fossils=Use a Fossil Finder to discover these fossils.
+            description.lostinfinity.jei.unknown.scroll=Given to you when the Screamer escapes.
+            description.lostinfinity.jei.misc.claysupports=Use the Clay Terraformer to complete patterns.
+            description.lostinfinity.jei.misc.essence=Activate Idol in Nonexistence with Illumination Stone.
+            description.lostinfinity.jei.ingots.kyvorium=Create with the Meta Materializer.
+            description.lostinfinity.jei.machines.irg=Portal opens around an Inter-dimensional Rift Generator.
+        "#).unwrap();
+
+        let paths = [
+            "map_ingenuity",
+            "watchful_eye_blue", "watchful_eye_pink", "watchful_eye_purple",
+            "droidlocationdata_d", "droidlocationdata_e", "droidlocationdata_n", "droidlocationdata_o",
+            "fossil_eel_botjaw", "fossil_eel_topjaw", "fossil_ribbed_tail", "fossil_small_ribs", "fossil_track",
+            "fossil_finder", "fossil_combiner", "scroll_of_redirection",
+            "clay_support_base", "clay_support_cap", "clay_reinforcement",
+            "luminescent_cubes", "gloominessence_cubes", "kyvorium_ingot",
+        ];
+        for path in paths {
+            let model = resources.join(format!("assets/lostinfinity/models/item/{path}.json"));
+            fs::create_dir_all(model.parent().unwrap()).unwrap();
+            fs::write(model, "{}").unwrap();
+        }
+        let blockstate = resources.join("assets/lostinfinity/blockstates/cthulhu_spawner.json");
+        fs::create_dir_all(blockstate.parent().unwrap()).unwrap();
+        fs::write(&blockstate, "{}").unwrap();
+
+        let lang = fs::read_to_string(&lang).unwrap() + "\ntile.cthulhu_spawner.name=Inter-dimensional Rift Generator\n";
+        fs::write(&resources.join("assets/lostinfinity/lang/en_us.lang"), lang).unwrap();
+
+        let mut entries = BTreeMap::new();
+        let recovered = scan_legacy_jei_descriptions(&resources, &mut entries).unwrap();
+        let values = entries.into_values().collect::<Vec<_>>();
+        let ids = values.iter().map(|entry| entry.item_id.as_str()).collect::<BTreeSet<_>>();
+        assert_eq!(recovered, 21);
+        assert!(ids.contains("lostinfinity:map_ingenuity"));
+        assert!(ids.contains("lostinfinity:watchful_eye_blue"));
+        assert!(ids.contains("lostinfinity:watchful_eye_pink"));
+        assert!(ids.contains("lostinfinity:watchful_eye_purple"));
+        assert!(ids.contains("lostinfinity:droidlocationdata_d"));
+        assert!(ids.contains("lostinfinity:droidlocationdata_e"));
+        assert!(ids.contains("lostinfinity:droidlocationdata_n"));
+        assert!(ids.contains("lostinfinity:droidlocationdata_o"));
+        assert!(ids.contains("lostinfinity:scroll_of_redirection"));
+        assert!(ids.contains("lostinfinity:clay_support_base"));
+        assert!(ids.contains("lostinfinity:clay_support_cap"));
+        assert!(ids.contains("lostinfinity:clay_reinforcement"));
+        assert!(ids.contains("lostinfinity:luminescent_cubes"));
+        assert!(ids.contains("lostinfinity:gloominessence_cubes"));
+        assert!(ids.contains("lostinfinity:kyvorium_ingot"));
+        assert!(ids.contains("lostinfinity:cthulhu_spawner"));
+        assert!(!ids.contains("lostinfinity:fossil_finder"));
+        assert!(!ids.contains("lostinfinity:fossil_combiner"));
+    }
 
     #[test]
     fn loot_catalog_separates_mobs_blocks_and_other_sources_and_keeps_count_ranges() {

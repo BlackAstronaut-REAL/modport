@@ -531,6 +531,8 @@ mod tests {
         let java = generate_machine_recipe_runtime_java("com.example", &[recipe]);
         assert!(java.contains("\"fuel_smelting\", \"\", \"newmod:powerful_polarcronite\", 1000, 1500"));
         assert!(java.contains("fuel.shrink(1)"));
+        assert!(java.contains("public static boolean isFuelItem(String machine, ItemStack stack)"));
+        assert!(java.contains("recipe.machine().equals(machine) && !recipe.fuel().isBlank()"));
         assert!(java.contains("state[2] >= recipe.cookTicks()"));
     }
 

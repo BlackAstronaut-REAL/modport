@@ -19,6 +19,8 @@ pub struct NativeGuiSlot {
     pub index: usize,
     pub x: i32,
     pub y: i32,
+    pub is_output: bool,
+    pub is_fuel: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -216,14 +218,19 @@ fn is_player_inventory_owner(owner: &str) -> bool {
         || owner.contains("field_71071_by")
 }
 
-fn flatten_inventory_slots(raw_slots: Vec<(String, usize, i32, i32)>) -> Vec<NativeGuiSlot> {
+fn flatten_inventory_slots(raw_slots: Vec<(String, usize, i32, i32, bool, bool)>) -> Vec<NativeGuiSlot> {
     let mut seen = BTreeSet::<(String, usize)>::new();
     let mut inventory_order = Vec::<String>::new();
     let mut maximum_index = BTreeMap::<String, usize>::new();
-    let mut unique_slots = Vec::<(String, usize, i32, i32)>::new();
+    let mut unique_slots = Vec::<(String, usize, i32, i32, bool, bool)>::new();
 
-    for (owner, index, x, y) in raw_slots {
-        let owner = owner.to_ascii_lowercase().replace(' ', "");
+    for (owner, index, x, y, is_output, is_fuel) in raw_slots {
+        let mut owner = owner.to_ascii_lowercase().replace(' ', "");
+        let is_output = is_output || owner.contains("output") || owner.contains("result");
+        let is_fuel = is_fuel || owner.contains("fuel");
+        if is_output && !owner.contains("output") && !owner.contains("result") {
+            owner.push_str("#output_slot");
+        }
         if owner.is_empty() || is_player_inventory_owner(&owner)
             || !seen.insert((owner.clone(), index))
         {
@@ -235,7 +242,7 @@ fn flatten_inventory_slots(raw_slots: Vec<(String, usize, i32, i32)>) -> Vec<Nat
         maximum_index.entry(owner.clone())
             .and_modify(|maximum| *maximum = (*maximum).max(index))
             .or_insert(index);
-        unique_slots.push((owner, index, x, y));
+        unique_slots.push((owner, index, x, y, is_output, is_fuel));
     }
 
     // The generated machine block entity uses one flattened inventory. Preserve
@@ -247,7 +254,7 @@ fn flatten_inventory_slots(raw_slots: Vec<(String, usize, i32, i32)>) -> Vec<Nat
     inventory_order.sort_by_key(|owner| owner.contains("output") || owner.contains("result"));
 
     let mut minimum_index = BTreeMap::<String, usize>::new();
-    for (owner, index, _, _) in &unique_slots {
+    for (owner, index, _, _, _, _) in &unique_slots {
         minimum_index.entry(owner.clone())
             .and_modify(|minimum| *minimum = (*minimum).min(*index))
             .or_insert(*index);
@@ -272,7 +279,7 @@ fn flatten_inventory_slots(raw_slots: Vec<(String, usize, i32, i32)>) -> Vec<Nat
         });
     }
 
-    let mut result = unique_slots.into_iter().map(|(owner, index, x, y)| {
+    let mut result = unique_slots.into_iter().map(|(owner, index, x, y, is_output, is_fuel)| {
         let relative_index = if offsets[&owner] == 0 {
             index
         } else {
@@ -282,6 +289,8 @@ fn flatten_inventory_slots(raw_slots: Vec<(String, usize, i32, i32)>) -> Vec<Nat
             index: offsets[&owner].saturating_add(relative_index),
             x,
             y,
+            is_output,
+            is_fuel,
         }
     }).collect::<Vec<_>>();
     result.sort_by_key(|slot| slot.index);
@@ -305,11 +314,21 @@ fn slots(source: &str) -> Vec<NativeGuiSlot> {
         // always the argument four places from the end, just before the slot
         // index and GUI coordinates.
         let inventory = args[args.len() - 4].trim().to_owned();
+        let constructor = matched.as_str().strip_prefix("new").unwrap_or(matched.as_str())
+            .split('(').next().unwrap_or("").trim().to_ascii_lowercase();
+        let is_output = constructor.contains("output") || constructor.contains("result")
+            || inventory.to_ascii_lowercase().contains("output")
+            || inventory.to_ascii_lowercase().contains("result");
+        let is_fuel = constructor.contains("fuel") || inventory.to_ascii_lowercase().contains("fuel");
+        let inventory = if is_output && !inventory.to_ascii_lowercase().contains("output")
+            && !inventory.to_ascii_lowercase().contains("result") {
+            format!("{inventory}#output_slot")
+        } else { inventory };
         let tail = &args[args.len() - 3..];
         let Some(index) = tail[0].trim().parse::<usize>().ok() else { continue };
         let Some(x) = tail[1].trim().parse::<i32>().ok() else { continue };
         let Some(y) = tail[2].trim().parse::<i32>().ok() else { continue };
-        raw_slots.push((inventory, index, x, y));
+        raw_slots.push((inventory, index, x, y, is_output, is_fuel));
     }
     flatten_inventory_slots(raw_slots)
 }
@@ -741,9 +760,9 @@ mod tests {
             }
         "#;
         assert_eq!(slots(source), vec![
-            NativeGuiSlot { index: 0, x: 17, y: 17 },
-            NativeGuiSlot { index: 1, x: 142, y: 35 },
-            NativeGuiSlot { index: 2, x: 134, y: 35 },
+            NativeGuiSlot { index: 0, x: 17, y: 17, is_output: false, is_fuel: false },
+            NativeGuiSlot { index: 1, x: 142, y: 35, is_output: true, is_fuel: false },
+            NativeGuiSlot { index: 2, x: 134, y: 35, is_output: true, is_fuel: false },
         ]);
     }
 
@@ -760,10 +779,10 @@ mod tests {
             }
         "#;
         assert_eq!(slots(source), vec![
-            NativeGuiSlot { index: 0, x: 17, y: 17 },
-            NativeGuiSlot { index: 1, x: 35, y: 17 },
-            NativeGuiSlot { index: 2, x: 53, y: 17 },
-            NativeGuiSlot { index: 3, x: 134, y: 35 },
+            NativeGuiSlot { index: 0, x: 17, y: 17, is_output: false, is_fuel: false },
+            NativeGuiSlot { index: 1, x: 35, y: 17, is_output: false, is_fuel: false },
+            NativeGuiSlot { index: 2, x: 53, y: 17, is_output: false, is_fuel: false },
+            NativeGuiSlot { index: 3, x: 134, y: 35, is_output: true, is_fuel: false },
         ]);
     }
 
@@ -779,8 +798,8 @@ mod tests {
             }
         "#;
         assert_eq!(slots(source), vec![
-            NativeGuiSlot { index: 0, x: 17, y: 17 },
-            NativeGuiSlot { index: 1, x: 134, y: 35 },
+            NativeGuiSlot { index: 0, x: 17, y: 17, is_output: false, is_fuel: false },
+            NativeGuiSlot { index: 1, x: 134, y: 35, is_output: true, is_fuel: false },
         ]);
     }
 
@@ -796,9 +815,9 @@ mod tests {
             }
         "#;
         assert_eq!(slots(source), vec![
-            NativeGuiSlot { index: 0, x: 17, y: 21 },
-            NativeGuiSlot { index: 1, x: 17, y: 57 },
-            NativeGuiSlot { index: 2, x: 98, y: 39 },
+            NativeGuiSlot { index: 0, x: 17, y: 21, is_output: false, is_fuel: false },
+            NativeGuiSlot { index: 1, x: 17, y: 57, is_output: false, is_fuel: true },
+            NativeGuiSlot { index: 2, x: 98, y: 39, is_output: true, is_fuel: false },
         ]);
     }
 
@@ -857,8 +876,8 @@ mod tests {
         assert_eq!(result[0].image_width, 194);
         assert_eq!(result[0].image_height, 178);
         assert_eq!(result[0].slots, vec![
-            NativeGuiSlot { index: 0, x: 56, y: 17 },
-            NativeGuiSlot { index: 1, x: 116, y: 35 },
+            NativeGuiSlot { index: 0, x: 56, y: 17, is_output: false, is_fuel: false },
+            NativeGuiSlot { index: 1, x: 116, y: 35, is_output: false, is_fuel: false },
         ]);
     }
 }
@@ -1026,8 +1045,15 @@ fn compiled_container_slots(class: &ClassFile) -> Vec<NativeGuiSlot> {
             bc_int(class, &instructions[n - 1]),
         ) else { continue };
         if slot < 0 { continue; }
-        let inventory = compiled_slot_inventory_owner(class, &instructions[n - 4], &method.descriptor);
-        raw_slots.push((inventory, slot as usize, x, y));
+        let owner_lower = owner_simple.to_ascii_lowercase();
+        let is_output = owner_lower.contains("output") || owner_lower.contains("result");
+        let is_fuel = owner_lower.contains("fuel");
+        let mut inventory = compiled_slot_inventory_owner(class, &instructions[n - 4], &method.descriptor);
+        if is_output && !inventory.to_ascii_lowercase().contains("output")
+            && !inventory.to_ascii_lowercase().contains("result") {
+            inventory.push_str("#output_slot");
+        }
+        raw_slots.push((inventory, slot as usize, x, y, is_output, is_fuel));
     }
     flatten_inventory_slots(raw_slots)
 }

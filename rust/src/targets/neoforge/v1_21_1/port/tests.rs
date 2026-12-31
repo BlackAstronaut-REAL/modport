@@ -3252,10 +3252,10 @@ use crate::conversion::blocks::gui::NativeGuiSlot;
             image_width: 176,
             image_height: 166,
             slots: vec![
-                NativeGuiSlot { index: 0, x: 18, y: 12 },
-                NativeGuiSlot { index: 1, x: 18, y: 34 },
-                NativeGuiSlot { index: 2, x: 18, y: 56 },
-                NativeGuiSlot { index: 3, x: 142, y: 35 },
+                NativeGuiSlot { index: 0, x: 18, y: 12, is_output: false, is_fuel: false },
+                NativeGuiSlot { index: 1, x: 18, y: 34, is_output: false, is_fuel: false },
+                NativeGuiSlot { index: 2, x: 18, y: 56, is_output: false, is_fuel: false },
+                NativeGuiSlot { index: 3, x: 142, y: 35, is_output: true, is_fuel: false },
             ],
             buttons: vec![
                 NativeGuiButton { id: 0, x: 43, y: 11, width: 14, height: 17, packet_class: "PacketChemistryTable".into() },
@@ -3268,6 +3268,8 @@ use crate::conversion::blocks::gui::NativeGuiSlot;
         assert!(crate::conversion::blocks::gui::has_selection_sequence_buttons(&gui));
         let menu = generate_menu_registry_java("com.example", "example", &[gui.clone()], &[], &[]);
         assert!(menu.contains("target.addSequenceValue(id)"));
+        assert!(menu.contains("Math.min(backingSize, 3)"));
+        assert!(menu.contains("mayPlace(ItemStack stack) { return false; }"));
         let button_method = menu.find("public boolean clickMenuButton").unwrap();
         let menu_class_end = menu[button_method..].find("\n    }").unwrap() + button_method;
         assert!(menu.find("this.addSlot(new Slot(playerInventory").unwrap() < button_method);
@@ -3302,10 +3304,10 @@ use crate::conversion::blocks::gui::NativeGuiSlot;
             image_width: 176,
             image_height: 166,
             slots: vec![
-                NativeGuiSlot { index: 0, x: 20, y: 20 },
-                NativeGuiSlot { index: 1, x: 40, y: 20 },
-                NativeGuiSlot { index: 2, x: 60, y: 20 },
-                NativeGuiSlot { index: 3, x: 120, y: 20 },
+                NativeGuiSlot { index: 0, x: 20, y: 20, is_output: false, is_fuel: false },
+                NativeGuiSlot { index: 1, x: 40, y: 20, is_output: false, is_fuel: false },
+                NativeGuiSlot { index: 2, x: 60, y: 20, is_output: false, is_fuel: false },
+                NativeGuiSlot { index: 3, x: 120, y: 20, is_output: true, is_fuel: false },
             ],
             buttons: Vec::new(),
             associated_blocks: vec!["module_creator".into()],
@@ -3340,6 +3342,34 @@ use crate::conversion::blocks::gui::NativeGuiSlot;
         assert!(menu.contains("this.backing, stack);"));
         assert!(menu.contains("public void broadcastChanges()"));
         assert!(menu.contains("index == backingSize - 1"));
+        assert!(menu.contains("Math.min(backingSize, 3)"));
+    }
+
+    #[test]
+    fn generates_machine_specific_fuel_slot_filter_for_custom_fuel_slots() {
+        let gui = NativeGuiPlan {
+            key: "nicronium_infuser".into(),
+            source_gui_id: "78".into(),
+            source_handler_class: "GuiHandler".into(),
+            source_screen_class: "GuiNicroniumInfuser".into(),
+            source_menu_class: "ContainerNicroniumInfuser".into(),
+            source_path: "ContainerNicroniumInfuser.java".into(),
+            texture_path: None,
+            image_width: 176,
+            image_height: 166,
+            slots: vec![
+                NativeGuiSlot { index: 0, x: 20, y: 20, is_output: false, is_fuel: false },
+                NativeGuiSlot { index: 1, x: 20, y: 50, is_output: false, is_fuel: true },
+                NativeGuiSlot { index: 2, x: 140, y: 35, is_output: true, is_fuel: false },
+            ],
+            buttons: Vec::new(),
+            associated_blocks: vec!["nicronium_infuser".into()],
+            warnings: Vec::new(),
+        };
+        let menu = generate_menu_registry_java("com.example", "ported", &[gui], &[], &[]);
+        assert!(menu.contains("ModMachineRecipes.isFuelItem(\\"nicronium_infuser\\", stack)"));
+        assert!(menu.contains("mayPlace(ItemStack stack) { return false; }"));
+        assert!(menu.contains("Math.min(backingSize, 2)"));
     }
 
     #[test]
@@ -3355,9 +3385,9 @@ use crate::conversion::blocks::gui::NativeGuiSlot;
             image_width: 176,
             image_height: 166,
             slots: vec![
-                NativeGuiSlot { index: 0, x: 27, y: 47 },
-                NativeGuiSlot { index: 1, x: 76, y: 47 },
-                NativeGuiSlot { index: 2, x: 134, y: 47 },
+                NativeGuiSlot { index: 0, x: 27, y: 47, is_output: false, is_fuel: false },
+                NativeGuiSlot { index: 1, x: 76, y: 47, is_output: false, is_fuel: false },
+                NativeGuiSlot { index: 2, x: 134, y: 47, is_output: true, is_fuel: false },
             ],
             buttons: Vec::new(),
             associated_blocks: vec!["pickchargingtable".into()],

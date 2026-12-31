@@ -1291,7 +1291,7 @@ mod tests {
             source_menu_class: "ContainerModuleCreator".into(), source_path: "GuiModuleCreator.java".into(),
             texture_path: None, image_width: 176, image_height: 166,
             slots: (0..5).map(|index| crate::conversion::blocks::gui::NativeGuiSlot {
-                index, x: (index as i32) * 18, y: 20,
+                index, x: (index as i32) * 18, y: 20, is_output: index == 4,
             }).collect(),
             associated_blocks: vec!["module_creator".into()], buttons: Vec::new(), warnings: Vec::new(),
         };
@@ -1621,9 +1621,9 @@ mod tests {
             image_width: 176,
             image_height: 166,
             slots: vec![
-                crate::conversion::blocks::gui::NativeGuiSlot { index: 0, x: 17, y: 21 },
-                crate::conversion::blocks::gui::NativeGuiSlot { index: 1, x: 17, y: 57 },
-                crate::conversion::blocks::gui::NativeGuiSlot { index: 2, x: 98, y: 39 },
+                crate::conversion::blocks::gui::NativeGuiSlot { index: 0, x: 17, y: 21, is_output: false, is_fuel: false },
+                crate::conversion::blocks::gui::NativeGuiSlot { index: 1, x: 17, y: 57, is_output: false, is_fuel: false },
+                crate::conversion::blocks::gui::NativeGuiSlot { index: 2, x: 98, y: 39, is_output: true, is_fuel: false },
             ],
             buttons: Vec::new(),
             associated_blocks: vec!["nicronium_infuser".into()],

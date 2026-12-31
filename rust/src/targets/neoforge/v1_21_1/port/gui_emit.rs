@@ -274,7 +274,14 @@ public final class ModMenus {{
             this.backing = backing;
             this.access = access;
 "#, key = gui.key));
+        let has_explicit_output_slot = gui.slots.iter().any(|slot| slot.is_output);
+        let inferred_output_slot = if !has_explicit_output_slot && machine_recipe_enabled && slot_count > 0 {
+            Some(slot_count - 1)
+        } else { None };
+        let output_slot_limit = gui.slots.iter().filter(|slot| slot.is_output)
+            .map(|slot| slot.index).min().or(inferred_output_slot).unwrap_or(slot_count);
         for slot in &gui.slots {
+            let slot_is_output = slot.is_output || inferred_output_slot == Some(slot.index);
             if charging_plan.is_some() && slot.index == 0 {
                 body.push_str(&format!(
                     "            this.addSlot(new Slot(backing, 0, {}, {}) {{\n                @Override public boolean mayPlace(ItemStack stack) {{ return {menu_class}.this.modportIsChargeTool(stack); }}\n            }});\n",
@@ -311,7 +318,18 @@ public final class ModMenus {{
 "#,
                     slot.x, slot.y, menu_class = menu_class
                 ));
-            } else if machine_recipe_enabled && charging_plan.is_none() && slot.index == slot_count.saturating_sub(1) {
+            } else if slot.is_fuel {
+                body.push_str(&format!(
+                    r#"            this.addSlot(new Slot(backing, {index}, {x}, {y}) {{
+                @Override public boolean mayPlace(ItemStack stack) {{ return ModMachineRecipes.isFuelItem({machine_id}, stack); }}
+            }});
+"#,
+                    index = slot.index,
+                    x = slot.x,
+                    y = slot.y,
+                    machine_id = serde_json::to_string(&gui.key).unwrap()
+                ));
+            } else if slot_is_output && machine_recipe_enabled && charging_plan.is_none() {
                 body.push_str(&format!(
                     r#"            this.addSlot(new Slot(backing, {index}, {x}, {y}) {{
                 @Override public boolean mayPlace(ItemStack stack) {{ return false; }}
@@ -326,10 +344,15 @@ public final class ModMenus {{
                     machine_id = serde_json::to_string(&gui.key).unwrap(),
                     menu_class = menu_class
                 ));
+            } else if slot_is_output {
+                body.push_str(&format!(
+                    "            this.addSlot(new Slot(backing, {}, {}, {}) {{\n                @Override public boolean mayPlace(ItemStack stack) {{ return false; }}\n            }});\n",
+                    slot.index, slot.x, slot.y
+                ));
             } else {
                 body.push_str(&format!(
-                    "            this.addSlot(new Slot(backing, {}, {}, {}) {{\n                @Override public boolean mayPlace(ItemStack stack) {{ return {} != backing.getContainerSize() - 1; }}\n            }});\n",
-                    slot.index, slot.x, slot.y, slot.index
+                    "            this.addSlot(new Slot(backing, {}, {}, {}));\n",
+                    slot.index, slot.x, slot.y
                 ));
             }
         }
@@ -359,7 +382,7 @@ public final class ModMenus {{
             int backingSize = this.backing.getContainerSize();
             if (index < backingSize) {
                 if (!this.moveItemStackTo(stack, backingSize, this.slots.size(), true)) return ItemStack.EMPTY;
-            } else if (!this.moveItemStackTo(stack, 0, Math.max(0, backingSize - 1), false)) {
+            } else if (!this.moveItemStackTo(stack, 0, Math.min(backingSize, INPUT_SLOT_LIMIT_REPLACE), false)) {
                 return ItemStack.EMPTY;
             }
             if (stack.isEmpty()) slot.set(ItemStack.EMPTY);
@@ -368,7 +391,8 @@ CHARGING_ON_TAKE_REPLACE
             return original;
         }
 "#.replace("STILL_VALID_REPLACE", &still_valid)
-            .replace("CHARGING_ON_TAKE_REPLACE", &charging_on_take);
+            .replace("CHARGING_ON_TAKE_REPLACE", &charging_on_take)
+            .replace("INPUT_SLOT_LIMIT_REPLACE", &output_slot_limit.to_string());
         body.push_str(&player_inventory_slots);
         body.push_str(&refresh_override);
         if crate::conversion::blocks::gui::has_selection_sequence_buttons(gui) {
