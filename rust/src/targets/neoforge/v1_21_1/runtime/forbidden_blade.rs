@@ -100,7 +100,7 @@ public final class ForbiddenBladeAreaAbility {{
         int nextMode = Math.floorMod(data.getInt(rule.modeTag()) + 1, 2);
         data.putInt(rule.modeTag(), nextMode);
         stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
-        stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(nextMode));
+        stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(nextMode + 1));
         event.setCanceled(true);
     }}
 
