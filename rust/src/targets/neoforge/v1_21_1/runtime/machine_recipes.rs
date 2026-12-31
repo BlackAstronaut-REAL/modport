@@ -79,20 +79,29 @@ public final class ModMachineRecipes {{
         // only burn/tick once per game tick.
         Entry fallbackFuelRecipe = null;
         Entry activeFuelRecipe = null;
+        int fallbackFuelRecipeIndex = -1;
+        int activeFuelRecipeIndex = -1;
         if (inventory.getContainerSize() == 3) {
-            for (Entry candidate : RECIPES) {
+            for (int recipeIndex = 0; recipeIndex < RECIPES.length; recipeIndex++) {
+                Entry candidate = RECIPES[recipeIndex];
                 if (!candidate.machine().equals(machine) || !candidate.matching().equals("fuel_smelting")) continue;
-                if (fallbackFuelRecipe == null) fallbackFuelRecipe = candidate;
+                if (fallbackFuelRecipe == null) {
+                    fallbackFuelRecipe = candidate;
+                    fallbackFuelRecipeIndex = recipeIndex;
+                }
                 String expected = candidate.ingredients().length == 0 ? "" : candidate.ingredients()[0];
                 ItemStack input = inventory.getItem(0);
                 if (!expected.isEmpty() && !input.isEmpty() && key(input).equals(expected)) {
                     activeFuelRecipe = candidate;
+                    activeFuelRecipeIndex = recipeIndex;
                     break;
                 }
             }
         }
         if (fallbackFuelRecipe != null) {
-            return tickFuel(activeFuelRecipe == null ? fallbackFuelRecipe : activeFuelRecipe, inventory, machineState);
+            Entry selected = activeFuelRecipe == null ? fallbackFuelRecipe : activeFuelRecipe;
+            int selectedIndex = activeFuelRecipe == null ? fallbackFuelRecipeIndex : activeFuelRecipeIndex;
+            return tickFuel(selected, inventory, machineState, selectedIndex + 1);
         }
 
         // Non-fuel recipes are menu recipes: refreshMenu previews them and
@@ -101,9 +110,8 @@ public final class ModMachineRecipes {{
         return false;
     }
 
-    private static boolean tickFuel(Entry recipe, Container inventory, int[] state) {
+    private static boolean tickFuel(Entry recipe, Container inventory, int[] state, int recipeIdentity) {
         if (inventory.getContainerSize() != 3 || state == null || state.length < 4) return false;
-        int recipeIdentity = recipe.result().hashCode();
         boolean changed = false;
         if (state[3] != recipeIdentity) {
             // A shared machine has one progress counter. Reset it when a
@@ -482,7 +490,9 @@ mod tests {
         let java = generate_machine_recipe_runtime_java("com.example", &recipes);
         assert!(java.contains("Entry fallbackFuelRecipe = null"));
         assert!(java.contains("Entry activeFuelRecipe = null"));
-        assert!(java.contains("int recipeIdentity = recipe.result().hashCode()"));
+        assert!(java.contains("int selectedIndex = activeFuelRecipe == null ? fallbackFuelRecipeIndex : activeFuelRecipeIndex"));
+        assert!(java.contains("tickFuel(selected, inventory, machineState, selectedIndex + 1)"));
+        assert!(java.contains("tickFuel(Entry recipe, Container inventory, int[] state, int recipeIdentity)"));
         assert!(java.contains("if (state[3] != recipeIdentity)"));
         assert!(java.contains("state[2] = 0;"));
         assert!(java.contains("key(input).equals(expected)"));
