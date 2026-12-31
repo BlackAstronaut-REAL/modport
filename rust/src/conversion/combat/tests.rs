@@ -384,6 +384,7 @@ mod tests {
                 right_click_true_damage_items: Vec::new(),
                 hyper_knuckle_execute_items: Vec::new(),
                 right_click_max_health_items: Vec::new(),
+                right_click_target_effect_items: Vec::new(),
                 mode_switch_melee_items: Vec::new(),
                 name_selection_items: Vec::new(),
                 phantom_blade_items: Vec::new(),
