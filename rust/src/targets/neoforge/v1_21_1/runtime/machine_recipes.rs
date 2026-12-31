@@ -232,11 +232,10 @@ public final class ModMachineRecipes {{
     }
 
     /** Consumes the exact inputs for a menu result only after the result is taken. */
-    public static void consumeMenuOutput(String machineId, Container inventory) {
-        if (inventory == null || inventory.getContainerSize() < 2) return;
+    public static void consumeMenuOutput(String machineId, Container inventory, ItemStack taken) {
+        if (inventory == null || inventory.getContainerSize() < 2 || taken == null || taken.isEmpty()) return;
         int outputIndex = inventory.getContainerSize() - 1;
-        ItemStack output = inventory.getItem(outputIndex);
-        if (output.isEmpty()) return;
+        ItemStack output = taken;
         for (Entry recipe : RECIPES) {
             if (!recipe.machine().equals(machineId)
                     || recipe.matching().equals("fuel_smelting")
@@ -386,7 +385,7 @@ mod tests {
         assert!(!tick_body.contains("for (Entry recipe : RECIPES)"),
             "ordinary GUI recipes must not auto-consume from the block-entity ticker");
         assert!(java.contains("public static void refreshMenu(String machineId, Container inventory)"));
-        assert!(java.contains("public static void consumeMenuOutput(String machineId, Container inventory)"));
+        assert!(java.contains("public static void consumeMenuOutput(String machineId, Container inventory, ItemStack taken)"));
         assert!(!java.contains("recipe.runtimeSupported()"),
             "runtime-supported recipes are already filtered before Entry creation");
         assert!(java.contains("!recipe.matching().equals(\"fuel_smelting\")"));
