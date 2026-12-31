@@ -304,6 +304,8 @@ mod tests {
                 zero_gravity: false,
                 gravity: None,
                 homing_behavior: None,
+                tick_field_behavior: None,
+
                 split_behavior: Some(ProjectileSplitProfile {
                     delay_ticks: 15,
                     child_count: 12,
@@ -366,6 +368,8 @@ mod tests {
                 zero_gravity: false,
                 gravity: None,
                 homing_behavior: None,
+                tick_field_behavior: None,
+
                 split_behavior: None,
             }),
         };
@@ -3999,6 +4003,8 @@ mod projectile_impact_tests {
         zero_gravity: false,
                 gravity: None,
                 homing_behavior: None,
+        tick_field_behavior: None,
+
         split_behavior: None,
     }),
         };
@@ -4054,6 +4060,8 @@ mod projectile_impact_tests {
                 zero_gravity: false,
                 gravity: None,
                 homing_behavior: None,
+                tick_field_behavior: None,
+
                 split_behavior: None,
             }),
         };
@@ -4114,6 +4122,8 @@ mod projectile_impact_tests {
         zero_gravity: false,
                 gravity: None,
                 homing_behavior: None,
+        tick_field_behavior: None,
+
         split_behavior: None,
     };
         let projectile = ProjectileRecord {
@@ -4531,6 +4541,8 @@ mod projectile_launcher_profile_tests {
             zero_gravity: true,
                 gravity: Some(0.0),
                 homing_behavior: None,
+            tick_field_behavior: None,
+
             split_behavior: None,
         };
         let mk2 = ProjectileRecord {
