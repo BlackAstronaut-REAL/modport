@@ -1,0 +1,238 @@
+package @@PACKAGE@@.combat;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.tags.DamageTypeTags;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.damagesource.DamageTypes;
+import net.minecraft.world.effect.MobEffect;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.CustomData;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.EntityHitResult;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.util.Mth;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.ItemTooltipEvent;
+import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
+import net.neoforged.neoforge.event.tick.PlayerTickEvent;
+
+/**
+ * Lost Infinity player events (EventsPlayerAction): miraged items, Nonexistence void rescue,
+ * dimension-exit cleanup, and the Power Puncher dash with its Supersonic tick hook.
+ */
+@EventBusSubscriber(modid = "@@MODID@@")
+public final class LegacyPlayerEvents {
+    private static final String MOD_ID = "@@MODID@@";
+    private static final String MIRAGE_TAG = "InfinityMiraged";
+    private static final ResourceLocation POWER_PUNCHER = ResourceLocation.fromNamespaceAndPath(MOD_ID, "power_puncher");
+    private static final ResourceLocation RELIC_OF_MIRAGE = ResourceLocation.fromNamespaceAndPath(MOD_ID, "relic_of_the_mirage");
+    private static final ResourceKey<net.minecraft.world.level.Level> NONEXISTENCE =
+        ResourceKey.create(Registries.DIMENSION, ResourceLocation.fromNamespaceAndPath(MOD_ID, "nonexistence"));
+    private static final BlockPos GALAXY_DUNGEON_ENTRY = new BlockPos(776, 41, 348);
+
+    private LegacyPlayerEvents() {}
+
+    private static Holder<MobEffect> effectHolder(String path) {
+        return BuiltInRegistries.MOB_EFFECT.getHolder(ResourceKey.create(
+            Registries.MOB_EFFECT, ResourceLocation.fromNamespaceAndPath(MOD_ID, path)
+        )).orElse(null);
+    }
+
+    private static void addEffect(Player player, String path, int duration) {
+        Holder<MobEffect> effect = effectHolder(path);
+        if (effect != null) player.addEffect(new MobEffectInstance(effect, duration, 0));
+    }
+
+    private static void removeEffect(Player player, String path) {
+        Holder<MobEffect> effect = effectHolder(path);
+        if (effect != null) player.removeEffect(effect);
+    }
+
+    private static boolean hasEffect(Player player, String path) {
+        Holder<MobEffect> effect = effectHolder(path);
+        return effect != null && player.hasEffect(effect);
+    }
+
+    private static boolean isItem(ItemStack stack, ResourceLocation id) {
+        return BuiltInRegistries.ITEM.getKey(stack.getItem()).equals(id);
+    }
+
+    private static CompoundTag data(ItemStack stack) {
+        return stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+    }
+
+    private static boolean onCooldown(ItemStack stack, long millis) {
+        return System.currentTimeMillis() - data(stack).getLong("lastUse") <= millis;
+    }
+
+    @SubscribeEvent
+    public static void onPlayerTick(PlayerTickEvent.Pre event) {
+        Player player = event.getEntity();
+        if (player.level().isClientSide) return;
+
+        for (InteractionHand hand : InteractionHand.values()) {
+            ItemStack stack = player.getItemInHand(hand);
+            if (stack.isEmpty()) continue;
+            CompoundTag tag = data(stack);
+            if (tag.contains(MIRAGE_TAG) && Math.abs(tag.getInt(MIRAGE_TAG) - player.tickCount) > 300) {
+                player.setItemInHand(hand, ItemStack.EMPTY);
+                player.sendSystemMessage(Component.literal("\u00a7bThe miraged item vanishes into thin air..."));
+                player.level().playSound(null, player.blockPosition(), SoundEvents.ENDERMAN_TELEPORT,
+                    SoundSource.PLAYERS, 1.0F, 0.8F + player.getRandom().nextFloat() * 0.4F);
+            }
+        }
+
+        if (hasEffect(player, "supersonic")) {
+            boolean found = false;
+            for (InteractionHand hand : InteractionHand.values()) {
+                ItemStack stack = player.getItemInHand(hand);
+                if (isItem(stack, POWER_PUNCHER)) {
+                    puncherMoveTick(player, hand, stack);
+                    found = true;
+                }
+            }
+            if (!found) removeEffect(player, "supersonic");
+        }
+    }
+
+    private static boolean travelling(CompoundTag tag) {
+        return tag.contains("TargetX") && tag.contains("TargetY") && tag.contains("TargetZ");
+    }
+
+    /** ItemPowerPuncher.moveTick */
+    private static void puncherMoveTick(Player player, InteractionHand hand, ItemStack stack) {
+        CompoundTag tag = data(stack);
+        if (!travelling(tag)) return;
+        Vec3 target = new Vec3(tag.getDouble("TargetX"), tag.getDouble("TargetY"), tag.getDouble("TargetZ"));
+        Vec3 delta = target.subtract(player.position());
+        double dist = delta.length();
+        if (dist > 2.0) {
+            Vec3 dir = delta.normalize();
+            double mult = Mth.clamp(dist / 14.0, player.onGround() ? 3.0 : 1.0, 7.0);
+            player.setDeltaMovement(dir.scale(mult));
+            player.hurtMarked = true;
+            if (player.level() instanceof ServerLevel server) {
+                Vec3 trail = player.position().subtract(dir.scale(mult));
+                server.sendParticles(ParticleTypes.CLOUD, trail.x, trail.y + 1.0, trail.z, 2, 0.2, 0.2, 0.2, 0.01);
+            }
+            return;
+        }
+        tag.remove("TargetX");
+        tag.remove("TargetY");
+        tag.remove("TargetZ");
+        stack.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
+        player.setDeltaMovement(Vec3.ZERO);
+        player.hurtMarked = true;
+        removeEffect(player, "transfusion");
+        removeEffect(player, "supersonic");
+        for (Entity rift : player.level().getEntities(player, player.getBoundingBox().inflate(4.0))) {
+            if (BuiltInRegistries.ENTITY_TYPE.getKey(rift.getType()).getPath().endsWith("rift")) rift.discard();
+        }
+        Block fracture = BuiltInRegistries.BLOCK.get(ResourceLocation.fromNamespaceAndPath(MOD_ID, "cosmic_fracture"));
+        BlockPos origin = player.blockPosition();
+        if (fracture == net.minecraft.world.level.block.Blocks.AIR) return;
+        for (BlockPos pos : BlockPos.betweenClosed(origin.offset(-4, -4, -4), origin.offset(4, 4, 4))) {
+            if (player.level().getBlockState(pos).getBlock() == fracture) player.level().removeBlock(pos, false);
+        }
+    }
+
+    @SubscribeEvent
+    public static void onRightClickItem(PlayerInteractEvent.RightClickItem event) {
+        Player player = event.getEntity();
+        if (player.level().isClientSide) return;
+        ItemStack stack = event.getItemStack();
+        if (isItem(stack, POWER_PUNCHER) && !onCooldown(stack, 600L)) {
+            // forcedDistanceTrace(75): the dash target is the hit point, or the end of the ray.
+            HitResult hit = player.pick(75.0, 1.0F, false);
+            Vec3 target = hit.getLocation();
+            CompoundTag tag = data(stack);
+            tag.putDouble("TargetDist", player.position().distanceTo(target) / 8.0);
+            tag.putDouble("TargetX", target.x);
+            tag.putDouble("TargetY", target.y);
+            tag.putDouble("TargetZ", target.z);
+            stack.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
+            addEffect(player, "supersonic", 60);
+            addEffect(player, "transfusion", 60);
+            player.level().playSound(null, player.blockPosition(), SoundEvents.ENDER_DRAGON_FLAP,
+                SoundSource.PLAYERS, 1.5F, 0.7F + player.getRandom().nextFloat() * 0.6F);
+        } else if (isItem(stack, RELIC_OF_MIRAGE) && !onCooldown(stack, 3000L)) {
+            Vec3 eye = player.getEyePosition();
+            Vec3 end = eye.add(player.getLookAngle().scale(60.0));
+            EntityHitResult found = net.minecraft.world.entity.projectile.ProjectileUtil.getEntityHitResult(
+                player.level(), player, eye, end, player.getBoundingBox().expandTowards(player.getLookAngle().scale(60.0)).inflate(1.0),
+                e -> e instanceof Player && e != player && !e.isSpectator());
+            if (found != null && found.getEntity() instanceof Player traced && !traced.getMainHandItem().isEmpty()) {
+                ItemStack copy = traced.getMainHandItem().copy();
+                copy.setCount(1);
+                CompoundTag tag = data(copy);
+                tag.putInt(MIRAGE_TAG, player.tickCount);
+                copy.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
+                ItemEntity drop = new ItemEntity(player.level(), player.getX(), player.getY() + 1.0, player.getZ(), copy);
+                drop.setDeltaMovement(Vec3.ZERO);
+                player.level().addFreshEntity(drop);
+                if (player.level() instanceof ServerLevel server) {
+                    server.sendParticles(ParticleTypes.ENCHANT, player.getX(), player.getY() + 1.0, player.getZ(), 20, 0.5, 0.5, 0.5, 0.3);
+                    server.sendParticles(ParticleTypes.ENCHANT, traced.getX(), traced.getY() + 1.0, traced.getZ(), 10, 0.5, 0.5, 0.5, 0.1);
+                }
+                player.level().playSound(null, player.blockPosition(), SoundEvents.ILLUSIONER_CAST_SPELL,
+                    SoundSource.PLAYERS, 1.0F, 0.8F + player.getRandom().nextFloat() * 0.4F);
+            }
+        }
+    }
+
+    /** Falling out of Nonexistence returns the player to the galaxy dungeon entry. */
+    @SubscribeEvent
+    public static void onVoidFall(LivingIncomingDamageEvent event) {
+        if (!(event.getEntity() instanceof Player player) || player.level().isClientSide) return;
+        if (!event.getSource().is(DamageTypes.FELL_OUT_OF_WORLD) || !player.level().dimension().equals(NONEXISTENCE)) return;
+        player.teleportTo(GALAXY_DUNGEON_ENTRY.getX() + 0.5, GALAXY_DUNGEON_ENTRY.getY(), GALAXY_DUNGEON_ENTRY.getZ() + 0.5);
+        player.fallDistance = -1.0F;
+        player.setDeltaMovement(Vec3.ZERO);
+        event.setCanceled(true);
+    }
+
+    /** Leaving the Celestial Void or the Grandmaster Outpost clears saturation (legacy potion id 23). */
+    @SubscribeEvent
+    public static void onDimensionChange(PlayerEvent.PlayerChangedDimensionEvent event) {
+        ResourceLocation from = event.getFrom().location();
+        if (from.getNamespace().equals(MOD_ID)
+            && (from.getPath().equals("celestial_void") || from.getPath().equals("grandmaster_outpost"))) {
+            event.getEntity().removeEffect(MobEffects.SATURATION);
+        }
+    }
+
+    @EventBusSubscriber(modid = "@@MODID@@", value = Dist.CLIENT)
+    public static final class Client {
+        private Client() {}
+
+        @SubscribeEvent
+        public static void onTooltip(ItemTooltipEvent event) {
+            if (data(event.getItemStack()).contains(MIRAGE_TAG)) {
+                event.getToolTip().add(Component.literal("MIRAGED").withStyle(net.minecraft.ChatFormatting.ITALIC, net.minecraft.ChatFormatting.AQUA));
+            }
+        }
+    }
+}

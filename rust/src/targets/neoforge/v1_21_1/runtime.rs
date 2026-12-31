@@ -178,6 +178,7 @@ pub mod item_mode_key;
 pub mod pickle_man_buff;
 pub mod legacy_armor_sets;
 pub mod lost_infinity_effects;
+pub mod lost_infinity_player_events;
 pub use self::pickle_man_buff::{generate_pickle_man_buff_java, write_pickle_man_buff_java};
 
 
