@@ -2848,8 +2848,11 @@ fn source_held_effect_list_plan(
         let (args, _) = crate::source::java::extract_balanced(held_body, open, '(', ')').ok()?;
         let args = crate::source::java::split_top_level(&args, ',');
         if args.len() != 3 { continue; }
+        let number = Regex::new(r"(?is)(-?\d+(?:\.\d+)?)").ok()?;
         let values = args.iter().map(|arg| {
-            arg.trim().trim_end_matches(['f', 'F', 'd', 'D']).parse::<f32>().ok()
+            number.captures(arg)
+                .and_then(|capture| capture.get(1))
+                .and_then(|value| value.as_str().parse::<f32>().ok())
         }).collect::<Option<Vec<_>>>()?;
         if values.iter().all(|value| value.is_finite() && *value > 0.0)
             && (values[0] - values[1]).abs() < 0.001
@@ -5398,7 +5401,7 @@ pub fn generate_held_item_java_with_projectile(
     if plan.finish_effect_field.is_some() || plan.finish_consumes_item || plan.finish_returns_empty
         || plan.release_using.is_some() || plan.use_tick.is_some()
         || plan.entity_interaction.is_some()
-        || plan.hit_entity.is_some()
+        || plan.hit_entity.is_some() || plan.held_effect_list.is_some()
         || plan.left_click_entity.as_ref().is_some_and(|interaction| {
             !interaction.target_effects.is_empty() || interaction.damage_amount > 0
         })
@@ -10112,6 +10115,67 @@ mod tests {
             "com.example", "HeldFalseDefaultToggle", &plan, &[]
         );
         assert!(generated.contains("? !customData.getBoolean(\"armed\") : false;"));
+    }
+
+
+    #[test]
+    fn recovers_dynamic_offhand_potion_beacon_area_effects_from_nbt_list() {
+        let source = r#"
+            public class ItemPortableBeacon extends Item implements IHeldTick {
+                public Collection<PotionEffect> getPotionEffects(ItemStack stack) {
+                    Collection<PotionEffect> potionEffects = new ArrayList();
+                    if (stack.func_77942_o()
+                        && stack.func_77978_p().func_150297_b("PotionEffects", 9)) {
+                        NBTTagList list = stack.func_77978_p().func_150295_c("PotionEffects", 10);
+                        for (int i = 0; i < list.func_74745_c(); ++i) {
+                            PotionEffect effect = PotionEffect.func_82722_b(list.func_150305_b(i));
+                            if (effect != null) potionEffects.add(effect);
+                        }
+                    }
+                    return potionEffects;
+                }
+
+                public void heldTick(EntityPlayer player, EnumHand hand, ItemStack stack) {
+                    if (!player.field_70170_p.field_72995_K
+                        && hand == EnumHand.OFF_HAND
+                        && player.field_70173_aa % 40 == 0) {
+                        Collection<PotionEffect> effects = this.getPotionEffects(stack);
+                        if (!effects.isEmpty()) {
+                            AxisAlignedBB area = player.func_174813_aQ().func_72314_b(
+                                (double)64.0F, (double)64.0F, (double)64.0F);
+                            player.field_70170_p.func_72872_a(EntityLivingBase.class, area).forEach((target) -> {
+                                for (PotionEffect effect : effects) {
+                                    target.func_70690_d(new PotionEffect(
+                                        effect.func_188419_a(), 400, effect.func_76458_c(),
+                                        effect.func_82720_e(), effect.func_188418_e()));
+                                }
+                            });
+                        }
+                    }
+                }
+            }
+        "#;
+        let plan = source_held_plan(
+            "portable_beacon", "ItemPortableBeacon", source, &BTreeSet::new()
+        ).expect("dynamic IHeldTick effect-list item plan");
+        let effects = plan.held_effect_list.as_ref()
+            .expect("NBT potion effect list should be recovered");
+        assert_eq!(effects.tag, "PotionEffects");
+        assert_eq!(effects.interval_ticks, 40);
+        assert_eq!(effects.duration_ticks, 400);
+        assert_eq!(effects.radius, 64.0);
+        assert!(effects.offhand_only);
+
+        let generated = generate_held_item_java(
+            "com.example", "HeldPortableBeacon", &plan, &[]
+        );
+        assert!(generated.contains("hand == InteractionHand.OFF_HAND"));
+        assert!(generated.contains("getList(\"PotionEffects\", Tag.TAG_COMPOUND)"));
+        assert!(generated.contains("player.getBoundingBox().inflate(64D, 64D, 64D)"));
+        assert!(generated.contains("for (LivingEntity affected"));
+        assert!(generated.contains("MobEffectInstance.load(storedEffects.getCompound(index))"));
+        assert!(generated.contains("affected.addEffect(new MobEffectInstance"));
+        assert!(!generated.contains("player.addEffect(new MobEffectInstance"));
     }
 
     #[test]
