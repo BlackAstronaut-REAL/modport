@@ -12,7 +12,7 @@ Priority is ordered by exclamation count: `!!!` is highest, then `!!`, then `!`;
 
 ### !! High
 
-- [ ] **Miasma:** currently behaves functionally the same as Unleashing. Recover and emit its own source behavior instead of routing it through the Unleashing effect handler.
+- [~] **Miasma:** source behavior is now distinct from Unleashing: it redirects nearby hostile mobs that are targeting the affected entity to the nearest other living target, then emits five source-textured Miasma particles and the `mind_control_potion` sound. The particle registry/provider and descriptor are now generated for LIS; CI and in-game AI/particle/sound verification remain.
 - [ ] **Consumable/use effects:** roughly half of items that should grant effects when drunk, consumed, right-clicked, or otherwise activated fail to apply them. Trace all finish-use, use, interaction, and callback paths, including effect target, duration, amplifier, and server/client ownership.
 - [ ] **Cycle Item Mode keybind:** the mode-cycle keybind does nothing for most items. Audit key registration, key dispatch, server payloads, held-stack/hand selection, and the set of mode-capable items; verify mode state changes and sync.
 - [ ] **Elementium Bows:** element-based modes are missing and mode state appears to resolve to `elements_data` for every tier. Preserve each bow's actual per-stack mode/element state, valid mode range, cycling, launch branch, tooltip, and model selection.
