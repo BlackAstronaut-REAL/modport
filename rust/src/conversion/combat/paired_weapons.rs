@@ -183,7 +183,7 @@ mod tests{
             break;
           case 1:
             IMaxAttack.dealTrueDamage(attacker, target, target.func_110138_aP() * 0.75F);
-            for (Entity entity : attacker.world.getEntities(attacker.getBoundingBox().expand(10.0D, 5.0D, 10.0D))) {
+            for (Entity entity : attacker.world.getEntities(attacker.func_174813_aQ().func_72314_b((double)10.0F, (double)5.0F, (double)10.0F))) {
               if (entity != attacker && entity != target && entity instanceof EntityLivingBase && !(entity instanceof EntityImmaterial)) {
                 Vec3d dir = entity.getPositionVector().subtract(attacker.getPositionVector());
                 if (!(dir.lengthSquared() > 100.0D)) {
@@ -198,14 +198,14 @@ mod tests{
               }
             }
         }
-        ItemStack other = attacker.getHeldItemOffhand();
-        attacker.setHeldItem(EnumHand.MAIN_HAND, other);
-        attacker.setHeldItem(EnumHand.OFF_HAND, stack);
+        ItemStack other = attacker.func_184592_cb();
+        attacker.func_184611_a(EnumHand.MAIN_HAND, other);
+        attacker.func_184611_a(EnumHand.OFF_HAND, stack);
         return true;
       }
       public void hitReaction(EntityPlayer player, Entity attacker, float damage, ItemStack stack) {
         if (!player.world.isRemote && player.getHeldItemOffhand() == stack && this.getMode(stack) == 1 && this.isPaired(player, EnumHand.MAIN_HAND)) {
-          for (Entity entity : player.world.getEntities(player.getBoundingBox().expand(10.0D, 5.0D, 10.0D))) {
+          for (Entity entity : player.world.getEntities(player.func_174813_aQ().func_72314_b((double)10.0F, (double)5.0F, (double)10.0F))) {
             if (this.isProjectile(entity) && entity != attacker) entity.setDead();
           }
         }
