@@ -614,6 +614,11 @@ pub(super) fn write_native_registries(
                                 compact(&projectile.class_name) == compact(class_name)
                             })),
                         entity_loot_tables,
+                        multi_life.and_then(|plan| plan.entities.iter()
+                            .find(|entry| entry.mutation_progression.as_ref()
+                                .is_some_and(|progression| progression.entity_class == entity.class_name))
+                            .and_then(|entry| entry.mutation_progression.as_ref())
+                            .map(|progression| progression.maximum_stage)),
                         entities,
                     )
                 )?;
