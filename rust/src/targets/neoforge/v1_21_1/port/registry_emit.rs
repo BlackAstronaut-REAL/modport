@@ -233,29 +233,36 @@ fn source_projectile_variant(
         r"(?is)\bnew\s+{}\s*\(",
         regex::escape(simple)
     )).ok()?;
-    let constructor_count = constructor.find_iter(source).count();
-    if constructor_count != 1 { return None; }
+    let constructor_matches = constructor.find_iter(source).collect::<Vec<_>>();
+    if constructor_matches.len() != 1 { return None; }
+    // Each source branch can reuse a local name such as shot. Scope launch parsing
+    // to the current constructor through its corresponding world/entity spawn call.
+    let launch_tail = &source[constructor_matches[0].start()..];
+    let launch_end = ["func_72838_d", "spawnEntity", "addFreshEntity"]
+        .iter().filter_map(|marker| launch_tail.find(marker)).min()
+        .unwrap_or(launch_tail.len());
+    let launch_source = &launch_tail[..launch_end];
     let variable = regex::Regex::new(&format!(
         r"(?is)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*new\s+{}\s*\(",
         regex::escape(simple)
-    )).ok()?.captures(source)
+    )).ok()?.captures(launch_source)
         .and_then(|capture| capture.get(1))
         .map(|capture| capture.as_str().to_owned())?;
     let shoot_pattern = regex::Regex::new(&format!(
         r"(?is)\b{}\s*\.\s*(?:func_184538_a|shootFromRotation)\s*\(",
         regex::escape(&variable)
     )).ok()?;
-    let shoot_matches = shoot_pattern.find_iter(source).collect::<Vec<_>>();
+    let shoot_matches = shoot_pattern.find_iter(launch_source).collect::<Vec<_>>();
     if shoot_matches.len() != 1 { return None; }
     let upgraded_pattern = regex::Regex::new(&format!(
         r"(?is)\b{}\s*\.\s*setUpgraded\s*\(",
         regex::escape(&variable)
     )).ok()?;
-    let upgraded = upgraded_pattern.is_match(branch_source);
+    let upgraded = upgraded_pattern.is_match(launch_source);
     let stack_integer_updates = source_stack_integer_updates(branch_source);
     let shoot_open = shoot_matches[0].end().checked_sub(1)?;
     let (arguments, _) =
-        crate::source::java::extract_balanced(source, shoot_open, '(', ')').ok()?;
+        crate::source::java::extract_balanced(launch_source, shoot_open, '(', ')').ok()?;
     let args = crate::source::java::split_top_level(&arguments, ',');
     if args.len() < 6 { return None; }
     let parse_float = |value: &str| {
@@ -270,12 +277,12 @@ fn source_projectile_variant(
     let loop_pattern = regex::Regex::new(
         r"(?is)\bfor\s*\(\s*(?:int|var)\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*0\s*;\s*[A-Za-z_$][A-Za-z0-9_$]*\s*<\s*(\d+)"
     ).ok()?;
-    let loops = loop_pattern.captures_iter(source).collect::<Vec<_>>();
+    let loops = loop_pattern.captures_iter(launch_source).collect::<Vec<_>>();
     let shot_count = if loops.len() == 1 {
         loops[0].get(1)?.as_str().parse::<u32>().ok()
             .filter(|count| (1..=128).contains(count))?
     } else if loops.is_empty() {
-        u32::try_from(constructor_count).ok().filter(|count| (1..=128).contains(count))?
+        u32::try_from(constructor_matches.len()).ok().filter(|count| (1..=128).contains(count))?
     } else {
         return None;
     };
