@@ -839,7 +839,12 @@ public final class ModItems {
         assert!(server.contains("Float.isFinite(payload.yaw())"));
         assert!(server.contains("target.setYRot(yaw)"));
         assert!(client.contains("PuppetMasterEvents.clientYaw()"));
-        assert!(client.contains("previousYaw = cameraEntity.getYRot()"));
+        assert!(client.contains("float yawDelta = net.minecraft.util.Mth.wrapDegrees(localYaw - controllerBodyYaw)"));
+        assert!(client.contains("controlledCameraYaw = net.minecraft.util.Mth.wrapDegrees(controlledCameraYaw + yawDelta)"));
+        assert!(client.contains("cameraEntity.setYRot(controlledCameraYaw)"));
+        assert!(client.contains("previousYaw = controlledCameraYaw"));
+        assert!(client.contains("minecraft.player.setYRot(controllerBodyYaw)"));
+        assert!(client.contains("fixed movement packet each client tick"));
         assert!(server.contains("!controlled.isAlive()"));
         assert!(server.contains("CONTROLLERS_BY_TARGET.remove(id)"));
         assert!(server.contains("endPair(controller.getUUID())"));
@@ -852,8 +857,8 @@ public final class ModItems {
         assert!(client.contains("previousPitch = cameraEntity.getXRot()"));
         assert!(client.contains("minecraft.setCameraEntity(target)"));
         assert!(client.contains("Entity cameraEntity = minecraft.getCameraEntity()"));
-        assert!(client.contains("cameraEntity.getXRot() != previousPitch"));
-        assert!(client.contains("previousYaw = cameraEntity.getYRot()"));
+        assert!(client.contains("cameraEntity.setXRot(controlledCameraPitch)"));
+        assert!(client.contains("controllerBodyPitch = minecraft.player.getXRot()"));
         assert!(client.contains("PacketDistributor.sendToServer"));
         assert!(client.contains("minecraft.setCameraEntity(restore)"));
         assert!(client.contains("minecraft.level.getPlayerByUUID(targetId)"));
