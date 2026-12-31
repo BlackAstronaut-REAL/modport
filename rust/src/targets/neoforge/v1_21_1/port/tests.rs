@@ -4467,7 +4467,12 @@ mod projectile_launcher_profile_tests {
         assert!(java.contains("receipts.contains(returnStackId)"));
         assert!(java.contains("receipts.putLong(returnStackId, now)"));
         assert!(java.contains("now - receipts.getLong(receiptId) > 1200L"));
-        assert!(java.contains("if (!restored && !returnStackId.isEmpty())"));
+        assert!(java.contains("if (returnStackId.isEmpty())"));
+        assert!(java.contains("if (restored)"));
+        assert!(java.contains("receipts.putLong(returnStackId, now)"));
+        assert!(java.contains("returnStackId.equals(existingReturnId)"));
+        assert!(!java.contains("new ItemStack(getReturnItem())"),
+            "a return must restore the original stack rather than fabricate a replacement");
         assert!(java.contains("data.remove(\"modport_return_id\")"));
         assert!(java.contains("if (this.isRemoved()) return;"));
     }
