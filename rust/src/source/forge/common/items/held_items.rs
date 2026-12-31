@@ -791,12 +791,27 @@ fn source_paired_tooltip_state(source: &str) -> (Option<String>, Vec<String>, Ve
             output.trim_matches('_').to_owned()
         };
         let mate_id = snake(&paired_class);
+        // Infer whether the then-branch describes a paired or unpaired state.
+        // Legacy sources use both shapes: if (isPaired) ... else ... and
+        // if (not paired) ... else ... (including != hand identity checks).
+        let then_is_unpaired = condition.contains("!=")
+            || Regex::new(r"(?is)!\s*(?:this\s*\.\s*)?isPaired")
+                .is_ok_and(|pattern| pattern.is_match(&condition));
+        let (unpaired_lines, paired_lines) = if then_is_unpaired {
+            (
+                crate::conversion::items::lore::extract_legacy_lore(&unpaired_body),
+                crate::conversion::items::lore::extract_legacy_lore(&paired_body),
+            )
+        } else {
+            (
+                crate::conversion::items::lore::extract_legacy_lore(&paired_body),
+                crate::conversion::items::lore::extract_legacy_lore(&unpaired_body),
+            )
+        };
         return (
             (!mate_id.is_empty()).then_some(mate_id),
-            // The condition is isPaired(...): the then-branch is paired, while
-            // the else-branch describes the lone/unpaired tooltip state.
-            crate::conversion::items::lore::extract_legacy_lore(&paired_body),
-            crate::conversion::items::lore::extract_legacy_lore(&unpaired_body),
+            unpaired_lines,
+            paired_lines,
         );
     }
     (None, Vec::new(), Vec::new())
