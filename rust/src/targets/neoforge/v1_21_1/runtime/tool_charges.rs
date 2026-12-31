@@ -360,8 +360,9 @@ mod tests {
                 let mut chars = material.chars();
                 chars.next().map(|first| first.to_uppercase().collect::<String>() + chars.as_str()).unwrap()
             };
-            assert!(java.contains(&format!("{display}: \" + {material} + \"/250 charges")) == false
-                || java.contains(&format!("\"{display}: \" + {material} + \"/250 charges")));
+            assert!(java.contains(&format!(
+                "Component.literal(\"{display}: \" + {material} + \"/250 charges\")"
+            )), "missing tooltip charge field for {material}");
         }
         assert!(java.contains("CHARGES_PER_CRYSTAL = 25"));
         assert!(java.contains("MAX_CHARGES = 250"));
