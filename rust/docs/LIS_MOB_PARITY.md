@@ -75,11 +75,12 @@ custom entity target, and the unregistered-custom fallback.
 
 Deviant mutation state is a synchronized integer in the range 0–3 and is persisted
 with the entity. The source Supermutation Rod promotes an eligible stage-0 deviant
-to stage 1; prime deviants reject that operation. After a stage-1 or stage-2 deviant
-uses its final life, the shared multi-life death hook advances it by one mutation
-stage, restores its health, and resets its used-life counter. Stage 3 is therefore
-reachable through the original lifecycle and selects the separate supermutant
-loot table. This is a final-life transition, not a health-ratio promotion tick.
+to stage 1; prime deviants reject that operation. The source `EntityMultipleLives` base has an empty
+`updateLifeAction()`, so losing a life does **not** advance mutation. Stage 2/3
+must come from another source action or persisted entity state; no automatic
+stage-1-to-stage-2/3 transition is present in the generic multi-life lifecycle.
+The entity renderer selects the matching stage texture, and the entity's default
+loot table selects the separate supermutant table only when mutation is 3.
 
 The entity's source-backed default loot table is recovered from its loot-table
 registry field. Deviants use the normal table for stages 0–2 and select their
