@@ -581,20 +581,16 @@ public final class PuppetMasterClient {{
             if (minecraft.player != null && cameraEntity != null && (!havePrevious
                 || input.forwardImpulse != previousForward || input.leftImpulse != previousSide
                 || input.jumping != previousJump || input.shiftKeyDown != previousSneak
-                || minecraft.player.getYRot() != previousYaw || minecraft.player.getXRot() != previousPitch)) {{
+                || cameraEntity.getYRot() != previousYaw || cameraEntity.getXRot() != previousPitch)) {{
                 previousForward = input.forwardImpulse;
                 previousSide = input.leftImpulse;
                 previousJump = input.jumping;
                 previousSneak = input.shiftKeyDown;
-                // MouseHandler rotates the local controller player even when the
-                // camera is redirected. Mirror that rotation onto the remote camera
-                // entity, then forward the same angles to the target's server player.
-                previousYaw = minecraft.player.getYRot();
-                previousPitch = minecraft.player.getXRot();
-                cameraEntity.setYRot(previousYaw);
-                cameraEntity.setXRot(previousPitch);
-                cameraEntity.setYHeadRot(previousYaw);
-                cameraEntity.setYBodyRot(previousYaw);
+                // The mouse rotates getCameraEntity() after setCameraEntity(target).
+                // Forward that live remote-camera rotation rather than the stationary
+                // controller body, which otherwise snaps the camera back every tick.
+                previousYaw = cameraEntity.getYRot();
+                previousPitch = cameraEntity.getXRot();
                 havePrevious = true;
                 PacketDistributor.sendToServer(new ControllerInputPayload(
                     sessionId, previousForward, previousSide, previousYaw, previousPitch,
@@ -805,7 +801,7 @@ public final class ModItems {
         assert!(server.contains("Float.isFinite(payload.yaw())"));
         assert!(server.contains("target.setYRot(yaw)"));
         assert!(client.contains("PuppetMasterEvents.clientYaw()"));
-        assert!(client.contains("previousYaw = minecraft.player.getYRot()"));
+        assert!(client.contains("previousYaw = cameraEntity.getYRot()"));
         assert!(server.contains("!controlled.isAlive()"));
         assert!(server.contains("CONTROLLERS_BY_TARGET.remove(id)"));
         assert!(server.contains("endPair(controller.getUUID())"));
@@ -814,8 +810,8 @@ public final class ModItems {
         assert!(client.contains("ClientTickEvent.Post"));
         assert!(client.contains("MovementInputUpdateEvent"));
         assert!(client.contains("minecraft.getCameraEntity()"));
-        assert!(client.contains("cameraEntity.setYRot(previousYaw)"));
-        assert!(client.contains("previousPitch = minecraft.player.getXRot()"));
+        assert!(!client.contains("cameraEntity.setYRot(previousYaw)"));
+        assert!(client.contains("previousPitch = cameraEntity.getXRot()"));
         assert!(client.contains("minecraft.setCameraEntity(target)"));
         assert!(client.contains("Entity cameraEntity = minecraft.getCameraEntity()"));
         assert!(client.contains("cameraEntity.getXRot() != previousPitch"));
