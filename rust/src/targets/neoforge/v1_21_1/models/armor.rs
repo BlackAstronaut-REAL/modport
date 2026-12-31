@@ -76,6 +76,35 @@ fn humanoid_anchor_rest_offset(anchor: &str) -> [f64; 3] {
     }
 }
 
+/// Resolve legacy ModelBiped limb fields even when the class file uses SRG
+/// names rather than readable MCP names. These aliases are especially
+/// important for armor: an unrecognized leg falls back to the body anchor,
+/// visually collapsing both legs into the center of the model.
+fn humanoid_limb_anchor(slot: &str, variable: &str, part_name: &str, source_name: &str) -> Option<&'static str> {
+    let names = [variable, part_name, source_name].join(" ").to_ascii_lowercase();
+    let left = names.contains("left") || names.contains("lef")
+        || names.contains("field_178724_i") || names.contains("field_78113_g")
+        || names.contains("field_178722_k") || names.contains("field_78124_i");
+    let right = names.contains("right") || names.contains("rig")
+        || names.contains("field_178723_h") || names.contains("field_78112_f")
+        || names.contains("field_178721_j") || names.contains("field_78123_h");
+    let arm = names.contains("arm") || names.contains("shoulder")
+        || names.contains("field_178723_h") || names.contains("field_78112_f")
+        || names.contains("field_178724_i") || names.contains("field_78113_g");
+    let leg = names.contains("leg") || names.contains("foot") || names.contains("boot")
+        || names.contains("field_178721_j") || names.contains("field_78123_h")
+        || names.contains("field_178722_k") || names.contains("field_78124_i");
+    match slot {
+        "CHEST" if arm && left => Some("left_arm"),
+        "CHEST" if arm && right => Some("right_arm"),
+        "LEGS" if leg && left => Some("left_leg"),
+        "LEGS" if leg && right => Some("right_leg"),
+        "FEET" if left => Some("left_leg"),
+        "FEET" if right => Some("right_leg"),
+        _ => None,
+    }
+}
+
 /// Emit the legacy armor model with per-equipment-slot visibility groups. Model
 /// classes such as Lost Infinity's reusable four-piece ArmorSet contain all
 /// four slots in one geometry class; the generated item extension selects the
@@ -132,24 +161,12 @@ pub fn generate_neoforge_armor_model_sources_for_slot(
         if effective_parents[index].is_some() { return None; }
         let slot = slots[index]?;
         let part = &model.parts[index];
-        let name = format!("{} {} {}", part.variable, part.name, part.source_name).to_ascii_lowercase();
-        let left = name.contains("left") || name.contains("lef");
-        let right = name.contains("right") || name.contains("rig");
-        let arm = name.contains("arm") || name.contains("shoulder");
-        let leg = name.contains("leg") || name.contains("foot") || name.contains("boot");
-        match slot {
-            "HEAD" => Some("head"),
-            "CHEST" if arm && left => Some("left_arm"),
-            "CHEST" if arm && right => Some("right_arm"),
-            "CHEST" => Some("body"),
-            "LEGS" if leg && left => Some("left_leg"),
-            "LEGS" if leg && right => Some("right_leg"),
-            "LEGS" => Some("body"),
-            "FEET" if left => Some("left_leg"),
-            "FEET" if right => Some("right_leg"),
-            "FEET" => Some("body"),
-            _ => None,
-        }
+        if slot == "HEAD" { return Some("head"); }
+        humanoid_limb_anchor(slot, &part.variable, &part.name, &part.source_name)
+            .or_else(|| match slot {
+                "CHEST" | "LEGS" | "FEET" => Some("body"),
+                _ => None,
+            })
     };
 
     // The legacy ModelBiped renderer parts already include vanilla pivots
@@ -316,3 +333,25 @@ pub fn generate_neoforge_armor_model_sources_for_slot(
 }
 
 
+
+
+#[cfg(test)]
+mod tests {
+    use super::humanoid_limb_anchor;
+
+    #[test]
+    fn legacy_srg_leg_fields_keep_left_and_right_armor_geometry_separate() {
+        assert_eq!(humanoid_limb_anchor("LEGS", "field_178721_j", "field_178721_j", ""), Some("right_leg"));
+        assert_eq!(humanoid_limb_anchor("LEGS", "field_178722_k", "field_178722_k", ""), Some("left_leg"));
+        assert_eq!(humanoid_limb_anchor("LEGS", "field_78123_h", "field_78123_h", ""), Some("right_leg"));
+        assert_eq!(humanoid_limb_anchor("LEGS", "field_78124_i", "field_78124_i", ""), Some("left_leg"));
+    }
+
+    #[test]
+    fn readable_and_inherited_limb_names_keep_their_humanoid_anchors() {
+        assert_eq!(humanoid_limb_anchor("LEGS", "bipedRightLeg", "right_leg", ""), Some("right_leg"));
+        assert_eq!(humanoid_limb_anchor("LEGS", "bipedLeftLeg", "left_leg", ""), Some("left_leg"));
+        assert_eq!(humanoid_limb_anchor("CHEST", "field_178723_h", "", ""), Some("right_arm"));
+        assert_eq!(humanoid_limb_anchor("CHEST", "field_178724_i", "", ""), Some("left_arm"));
+    }
+}
