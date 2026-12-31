@@ -3257,7 +3257,7 @@ use crate::conversion::blocks::gui::NativeGuiSlot;
             warnings: Vec::new(),
         };
         assert!(crate::conversion::blocks::gui::has_selection_sequence_buttons(&gui));
-        let menu = generate_menu_registry_java("com.example", &[gui.clone()]);
+        let menu = generate_menu_registry_java("com.example", "example", &[gui.clone()], &[]);
         assert!(menu.contains("target.addSequenceValue(id)"));
         let button_method = menu.find("public boolean clickMenuButton").unwrap();
         let menu_class_end = menu[button_method..].find("\n    }").unwrap() + button_method;
@@ -3278,6 +3278,53 @@ use crate::conversion::blocks::gui::NativeGuiSlot;
         assert_eq!(deduplicated_screen.matches("Button sequenceButton0 =").count(), 1);
         assert_eq!(deduplicated_screen.matches("Button sequenceButton1 =").count(), 1);
         assert_eq!(deduplicated_screen.matches("Button sequenceButton2 =").count(), 1);
+    }
+
+    #[test]
+    fn generates_forgefire_charge_preview_and_inventory_consumption_in_charging_gui() {
+        let gui = NativeGuiPlan {
+            key: "pick_charging_table".into(),
+            source_gui_id: "lostinfinity:pick_charging_table".into(),
+            source_handler_class: "GuiHandler".into(),
+            source_screen_class: "GuiPickChargingTable".into(),
+            source_menu_class: "ContainerPickChargingTable".into(),
+            source_path: "GuiPickChargingTable.java".into(),
+            texture_path: None,
+            image_width: 176,
+            image_height: 166,
+            slots: vec![
+                NativeGuiSlot { index: 0, x: 27, y: 47 },
+                NativeGuiSlot { index: 1, x: 76, y: 47 },
+                NativeGuiSlot { index: 2, x: 134, y: 47 },
+            ],
+            buttons: Vec::new(),
+            associated_blocks: vec!["pickchargingtable".into()],
+            warnings: Vec::new(),
+        };
+        let charge_plan = crate::conversion::items::tool_charges::NativeToolChargePlan {
+            tool_registry_name: "forgefirepickaxe".into(),
+            station_registry_names: vec!["pickchargingtable".into()],
+            charges_per_crystal: 25,
+            maximum_charges_per_material: 250,
+            depleted_ore_registry_name: None,
+            replenishment_ore_registry_names: Vec::new(),
+            materials: vec![crate::conversion::items::tool_charges::NativeToolChargeMaterial {
+                material: "emberium".into(),
+                crystal_registry_name: "reactive_crystal_emberium".into(),
+                ore_registry_name: None,
+                ore_chunk_registry_name: None,
+            }],
+        };
+        let menu = generate_menu_registry_java("com.example", "ported", &[gui], &[charge_plan]);
+        assert!(menu.contains("MODPORT_CHARGE_TOOL = \"ported:forgefirepickaxe\""));
+        assert!(menu.contains("return \"emberium\""));
+        assert!(menu.contains("modportRefreshChargeOutput()"));
+        assert!(menu.contains("modportIsChargeTool(stack)"));
+        assert!(menu.contains("modportCrystalMaterial(stack) != null"));
+        assert!(menu.contains("crystal.shrink"));
+        assert!(menu.contains("slot.onTake(player, original)"));
+        assert!(menu.contains("MODPORT_CHARGE_PER_CRYSTAL = 25"));
+        assert!(menu.contains("MODPORT_MAX_CHARGES = 250"));
     }
 }
 
