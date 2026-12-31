@@ -3032,6 +3032,7 @@ mod tests {
         assert_eq!(rule.group_tag, "characters_data");
         assert_eq!(rule.cycling_tag, "cycling_style");
         assert_eq!(rule.cycle_interval_ticks, 5);
+        assert!(rule.toggle_on_right_click, "Sword of Selection toggles from its right-click source hook");
         assert_eq!(rule.damage_divisor, 2);
         assert_eq!(rule.damage_multiplier, 3.0);
         assert_eq!(rule.group_patterns, vec!["[a-h]", "[i-o]", "[p-z]", "[0-9]"]);
@@ -3039,11 +3040,13 @@ mod tests {
         let java = generate_name_selection_ability_java("com.example", "example", &rules);
         assert!(java.contains("PlayerInteractEvent.RightClickItem"));
         assert!(java.contains("PlayerTickEvent.Post"));
-        assert!(java.contains("player.tickCount % 5 != 0"));
-        assert!(java.contains("data.getBoolean(\"cycling_style\")"));
-        assert!(java.contains("rule.item().getPath().equals(\"sword_of_selection\")"));
-        assert!(java.contains("Math.floorMod(data.getInt(rule.groupTag()) + 1, rule.patterns().size())"));
+        assert!(java.contains("rule.toggleOnRightClick()"));
+        assert!(java.contains("rule.cyclingTag()"));
+        assert!(java.contains("player.tickCount % rule.cycleIntervalTicks() == 0"));
+        assert!(java.contains("Math.floorMod(selected + 1, rule.patterns().size())"));
         assert!(java.contains("data.putInt(rule.groupTag(), selected)"));
+        assert!(java.contains("modport_name_selection_model"));
+        assert!(java.contains("!stack.has(DataComponents.CUSTOM_MODEL_DATA)"));
         assert!(java.contains("event.setCanceled(true)"));
         assert!(java.contains("player.level().playSound(null, player.blockPosition()"));
         assert!(java.contains("new CustomModelData(selected + 1)"));
@@ -3054,12 +3057,16 @@ mod tests {
         let mut multiple_rules = rules.clone();
         let mut second_rule = rule.clone();
         second_rule.registry_name = "sniper_of_selection".to_owned();
+        second_rule.cycling_tag = "alternate_cycle_key".to_owned();
+        second_rule.cycle_interval_ticks = 9;
+        second_rule.toggle_on_right_click = false;
         multiple_rules.push(second_rule);
         let multiple_java = generate_name_selection_ability_java(
             "com.example", "example", &multiple_rules
         );
         assert!(multiple_java.contains("),\n        new Rule("));
         assert!(!multiple_java.contains("),\\n        new Rule("));
+        assert!(multiple_java.contains("\"alternate_cycle_key\", 9, false"));
     }
 
     #[test]
@@ -4594,6 +4601,7 @@ mod hotbar_death_save_regression_tests {
         assert_eq!(rules[0].group_tag, "characters_data");
         assert_eq!(rules[0].cycling_tag, "cycling_style");
         assert_eq!(rules[0].cycle_interval_ticks, 5);
+        assert!(!rules[0].toggle_on_right_click, "Sniper mode selection is delegated to IModeSelect");
         assert_eq!(rules[0].damage_divisor, 2);
         assert!((rules[0].damage_multiplier - 3.0).abs() < 0.0001);
         assert_eq!(rules[0].group_patterns, vec![
@@ -4624,6 +4632,7 @@ mod hotbar_death_save_regression_tests {
         assert_eq!(rule.group_tag, "characters_data");
         assert_eq!(rule.cycling_tag, "cycling_style");
         assert_eq!(rule.cycle_interval_ticks, 5);
+        assert!(!rule.toggle_on_right_click);
         assert_eq!(rule.damage_divisor, 2);
         assert!((rule.damage_multiplier - 3.0).abs() < 0.001);
         assert_eq!(rule.group_patterns, vec!["[a-h]", "[i-o]", "[p-z]", "[0-9]"]);
@@ -4662,7 +4671,7 @@ mod hotbar_death_save_regression_tests {
     }
 
     #[test]
-    fn name_selection_generator_advances_once_per_sneak_right_click() {
+    fn name_selection_generator_uses_recovered_toggles_and_syncs_paused_models() {
         let rule = NativeNameSelectionRule {
             registry_name: "sniper_of_selection".into(),
             group_tag: "characters_data".into(),
@@ -4673,6 +4682,7 @@ mod hotbar_death_save_regression_tests {
             group_patterns: vec![
                 "[a-h]".into(), "[i-o]".into(), "[p-z]".into(), "[0-9]".into()
             ],
+            toggle_on_right_click: false,
             cycle_sound: Some(NativeSelectionSoundCue {
                 registry_name: "generic_weapon_3".into(),
                 category: "MASTER".into(),
@@ -4685,11 +4695,14 @@ mod hotbar_death_save_regression_tests {
         assert!(java.contains("PlayerInteractEvent.RightClickItem"));
         assert!(java.contains("player.isShiftKeyDown()"));
         assert!(!java.contains("ServerTickEvent"));
+        assert!(java.contains("rule.cyclingTag()"));
+        assert!(java.contains("rule.cycleIntervalTicks()"));
+        assert!(java.contains("rule.toggleOnRightClick()"));
         assert!(java.contains("data.putInt(rule.groupTag(), selected)"));
+        assert!(java.contains("modport_name_selection_model"));
+        assert!(java.contains("!stack.has(DataComponents.CUSTOM_MODEL_DATA)"));
         assert!(java.contains("event.setCanceled(true)"));
-        assert!(!java.contains("cyclingTag"));
-        assert!(!java.contains("rule.interval()"));
-        assert!(java.contains("Math.floorMod(data.getInt(rule.groupTag()) + 1"));
+        assert!(java.contains("Math.floorMod(selected + 1"));
         assert!(java.contains("new CustomModelData(selected + 1)"));
         assert!(java.contains("ResourceLocation.fromNamespaceAndPath(\"lostinfinity\", \"generic_weapon_3\")"));
         assert!(java.contains("SoundSource.MASTER"));
