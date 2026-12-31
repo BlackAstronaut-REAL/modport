@@ -207,8 +207,8 @@ fn source_stack_integer_updates(source: &str) -> Vec<(String, i32)> {
         if !owner.to_ascii_lowercase().contains("stack") { continue; }
         let Some(tag) = capture.get(2).map(|value| value.as_str().to_owned()) else { continue; };
         let Some(value) = capture.get(3).and_then(|value| value.as_str().parse::<i32>().ok()) else { continue; };
-        if let Some(existing) = updates.iter_mut().find(|(existing, _)| existing == &tag) {
-            existing.1 = value;
+        if let Some(index) = updates.iter().position(|(existing, _)| existing == &tag) {
+            updates[index].1 = value;
         } else {
             updates.push((tag, value));
         }
