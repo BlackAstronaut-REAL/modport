@@ -3281,6 +3281,59 @@ use crate::conversion::blocks::gui::NativeGuiSlot;
     }
 
     #[test]
+    fn generates_menu_recipe_preview_and_consumption_for_taken_output() {
+        let gui = NativeGuiPlan {
+            key: "module_creator".into(),
+            source_gui_id: "module_creator".into(),
+            source_handler_class: "GuiHandler".into(),
+            source_screen_class: "GuiModuleCreator".into(),
+            source_menu_class: "ContainerModuleCreator".into(),
+            source_path: "GuiModuleCreator.java".into(),
+            texture_path: None,
+            image_width: 176,
+            image_height: 166,
+            slots: vec![
+                NativeGuiSlot { index: 0, x: 20, y: 20 },
+                NativeGuiSlot { index: 1, x: 40, y: 20 },
+                NativeGuiSlot { index: 2, x: 60, y: 20 },
+                NativeGuiSlot { index: 3, x: 120, y: 20 },
+            ],
+            buttons: Vec::new(),
+            associated_blocks: vec!["module_creator".into()],
+            warnings: Vec::new(),
+        };
+        let recipe = crate::conversion::recipes::machine_recipes::NativeMachineRecipePlan {
+            machine_id: "module_creator".into(),
+            source_recipe_class: "ModuleCreatorRecipes".into(),
+            source_path: "ModuleCreatorRecipes.java".into(),
+            recipe_id: "module_creator_test_output".into(),
+            ingredients: (0..3).map(|index| {
+                crate::conversion::recipes::machine_recipes::NativeMachineIngredient {
+                    item: Some(format!("ported:ingredient_{index}")),
+                    count: 1,
+                }
+            }).collect(),
+            result_item: "ported:module_output".into(),
+            result_count: 1,
+            matching_mode: "unordered".into(),
+            catalyst_item: None,
+            fuel_item: None,
+            fuel_burn_ticks: 0,
+            cook_ticks: 0,
+            associated_blocks: vec!["module_creator".into()],
+            gui_slot_count: 4,
+            runtime_supported: true,
+            warnings: Vec::new(),
+        };
+        let menu = generate_menu_registry_java("com.example", "ported", &[gui], &[], &[recipe]);
+        assert!(menu.contains("ModMachineRecipes.refreshMenu(\"module_creator\", this.backing);"));
+        assert!(menu.contains("ModMachineRecipes.consumeMenuOutput(\"module_creator\""));
+        assert!(menu.contains("this.backing, stack);"));
+        assert!(menu.contains("public void broadcastChanges()"));
+        assert!(menu.contains("index == backingSize - 1"));
+    }
+
+    #[test]
     fn generates_forgefire_charge_preview_and_inventory_consumption_in_charging_gui() {
         let gui = NativeGuiPlan {
             key: "pick_charging_table".into(),
