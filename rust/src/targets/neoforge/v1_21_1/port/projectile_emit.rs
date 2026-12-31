@@ -668,7 +668,7 @@ fn generate_projectile_launcher_java_with_variants_and_parent(
     if let Some(tag) = profile.boolean_mode_tag.as_deref() {
         let default_value = if profile.boolean_mode_default.unwrap_or(false) { "true" } else { "false" };
         mode_state_setup.push_str(&format!(
-            "            boolean modeEnabled = modeData.contains({tag}) ? !modeData.getBoolean({tag}) : {default_value};\n            modeData.putBoolean({tag}, modeEnabled);\n            stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(modeEnabled ? 1 : 0));\n",
+            "            boolean modeEnabled = modeData.contains({tag}) ? !modeData.getBoolean({tag}) : {default_value};\n            modeData.putBoolean({tag}, modeEnabled);\n            stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(modeEnabled ? 2 : 1));\n",
             tag=java_string_literal(tag), default_value=default_value
         ));
     }
@@ -680,7 +680,7 @@ fn generate_projectile_launcher_java_with_variants_and_parent(
                 op=op, bound=bound, upper=upper)
         }).unwrap_or_default();
         mode_state_setup.push_str(&format!(
-            "            int modeValue = modeData.getInt({tag}) + ({step});\n{wrap_code}            modeData.putInt({tag}, modeValue);\n            stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(modeValue));\n",
+            "            int modeValue = modeData.getInt({tag}) + ({step});\n{wrap_code}            modeData.putInt({tag}, modeValue);\n            stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(modeValue + 1));\n",
             tag=java_string_literal(tag), step=profile.integer_mode_step, wrap_code=wrap_code
         ));
     }
