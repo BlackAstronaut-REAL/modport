@@ -6359,6 +6359,35 @@ mod tests {
     }
 
     #[test]
+    fn recovers_forbidden_blade_integer_mode_through_item_mode_key() {
+        let source = r#"
+            public class ItemBladeOfTheForbidden extends ItemSword implements IModeSelect {
+                public void modeUpdate(ItemStack stack, EntityPlayer player) {
+                    if (!stack.hasTagCompound()) stack.setTagCompound(new NBTTagCompound());
+                    int attack_style = stack.getTagCompound().getInteger("swordtype_data");
+                    if (attack_style == 0) {
+                        stack.getTagCompound().setInteger("swordtype_data", 1);
+                    } else {
+                        stack.getTagCompound().setInteger("swordtype_data", 0);
+                    }
+                }
+            }
+        "#;
+        let plan = source_held_plan(
+            "blade_of_the_forbidden",
+            "ItemBladeOfTheForbidden",
+            source,
+            &BTreeSet::new(),
+        ).expect("IModeSelect-only Blade of the Forbidden should be recovered");
+        let mode = plan.mode_update.as_ref().expect("integer mode-key plan");
+        assert_eq!(mode.registry_name, "blade_of_the_forbidden");
+        assert_eq!(mode.tag, "swordtype_data");
+        assert!(mode.integer_mode);
+        assert_eq!(mode.cycle_limit, None);
+        assert_eq!(mode.cycle_limit_tag, None);
+    }
+
+    #[test]
     fn recovers_nested_boolean_item_mode_select_updates() {
         let source = r#"
             public class ItemCaneOfVenoms extends Item implements IModeSelect {
