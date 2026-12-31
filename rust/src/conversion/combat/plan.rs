@@ -32,6 +32,8 @@ pub struct NativeCombatPlan {
     #[serde(default)]
     pub right_click_max_health_items: Vec<NativeRightClickMaxHealthRule>,
     #[serde(default)]
+    pub right_click_target_effect_items: Vec<NativeRightClickTargetEffectRule>,
+    #[serde(default)]
     pub mode_switch_melee_items: Vec<NativeModeSwitchMeleeRule>,
     #[serde(default)]
     pub forbidden_blade_area_items: Vec<NativeForbiddenBladeAreaRule>,
@@ -463,6 +465,22 @@ pub struct NativeRightClickMaxHealthRule {
     /// Number of MultiLife death counters removed by a qualifying selection hit.
     #[serde(default)]
     pub target_lives_to_remove: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NativeRightClickTargetEffect {
+    pub effect_registry_name: String,
+    pub duration_ticks: u32,
+    pub amplifier: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NativeRightClickTargetEffectRule {
+    pub registry_name: String,
+    pub range: f32,
+    pub cooldown_ticks: u32,
+    pub require_bar_hidden: bool,
+    pub effects: Vec<NativeRightClickTargetEffect>,
 }
 
 #[derive(Debug, Clone, Serialize)]
