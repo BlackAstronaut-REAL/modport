@@ -576,16 +576,18 @@ public final class PuppetMasterClient {{
             input.right = side < 0.0F;
         }} else if (state == PuppetMasterEvents.CONTROLLING) {{
             Minecraft minecraft = Minecraft.getInstance();
-            if (minecraft.player != null && (!havePrevious
+            Entity viewEntity = minecraft.getCameraEntity();
+            if (viewEntity == null) viewEntity = minecraft.player;
+            if (minecraft.player != null && viewEntity != null && (!havePrevious
                 || input.forwardImpulse != previousForward || input.leftImpulse != previousSide
                 || input.jumping != previousJump || input.shiftKeyDown != previousSneak
-                || minecraft.player.getYRot() != previousYaw || minecraft.player.getXRot() != previousPitch)) {{
+                || viewEntity.getYRot() != previousYaw || viewEntity.getXRot() != previousPitch)) {{
                 previousForward = input.forwardImpulse;
                 previousSide = input.leftImpulse;
                 previousJump = input.jumping;
                 previousSneak = input.shiftKeyDown;
-                previousYaw = minecraft.player.getYRot();
-                previousPitch = minecraft.player.getXRot();
+                previousYaw = viewEntity.getYRot();
+                previousPitch = viewEntity.getXRot();
                 havePrevious = true;
                 PacketDistributor.sendToServer(new ControllerInputPayload(
                     sessionId, previousForward, previousSide, previousYaw, previousPitch,
@@ -805,6 +807,8 @@ public final class ModItems {
         assert!(client.contains("ClientTickEvent.Post"));
         assert!(client.contains("MovementInputUpdateEvent"));
         assert!(client.contains("minecraft.getCameraEntity()"));
+        assert!(client.contains("viewEntity.getYRot() != previousYaw"));
+        assert!(client.contains("previousPitch = viewEntity.getXRot()"));
         assert!(client.contains("minecraft.setCameraEntity(target)"));
         assert!(client.contains("minecraft.setCameraEntity(restore)"));
         assert!(client.contains("minecraft.level.getPlayerByUUID(targetId)"));
