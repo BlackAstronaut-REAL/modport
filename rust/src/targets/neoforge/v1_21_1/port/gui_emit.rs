@@ -274,7 +274,6 @@ public final class ModMenus {{
             this.backing = backing;
             this.access = access;
 "#, key = gui.key));
-        body.push_str(&refresh_override);
         for slot in &gui.slots {
             if charging_plan.is_some() && slot.index == 0 {
                 body.push_str(&format!(
@@ -371,6 +370,7 @@ CHARGING_ON_TAKE_REPLACE
 "#.replace("STILL_VALID_REPLACE", &still_valid)
             .replace("CHARGING_ON_TAKE_REPLACE", &charging_on_take);
         body.push_str(&player_inventory_slots);
+        body.push_str(&refresh_override);
         if crate::conversion::blocks::gui::has_selection_sequence_buttons(gui) {
             body.push_str(r#"
         @Override
