@@ -987,7 +987,7 @@ pub(super) fn write_native_registries(
         fs::write(
             event_root.join("LegacyItemEvents.java"),
             generate_legacy_item_events_java(
-                package, mod_id, item_actions, block_actions, mob_interactions, entities
+                package, mod_id, item_actions, block_actions, mob_interactions, entities, multi_life
             )
         )?;
         generated.push(format!("src/main/java/{}/event/LegacyItemEvents.java", package.replace('.', "/")));
