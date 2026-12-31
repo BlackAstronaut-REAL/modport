@@ -50,7 +50,7 @@ fn discover_dusk_behavior(source: &str) -> Option<crate::conversion::combat::pla
     let multipliers = true_damage_multipliers(hit);
     if multipliers.len() < 3 { return None; }
     let sweep_box = Regex::new(
-        r"(?is)func_72314_b\s*\(\s*(?:\(double\)\s*)?([0-9]+(?:\\.[0-9]+)?)F?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\\.[0-9]+)?)F?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\\.[0-9]+)?)F?"
+        r"(?is)func_72314_b\s*\(\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)F?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)F?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)F?"
     ).ok()?.captures(hit)?;
     let range = sweep_box.get(1)?.as_str().parse::<f32>().ok()?;
     let vertical = sweep_box.get(2)?.as_str().parse::<f32>().ok()?;
@@ -58,9 +58,9 @@ fn discover_dusk_behavior(source: &str) -> Option<crate::conversion::combat::pla
     if (range - range_z).abs() > f32::EPSILON || range <= 0.0 || vertical <= 0.0 {
         return None;
     }
-    let half_angle = Regex::new(r"(?is)degreeDifference\s*\([^;]*?\)\s*;?[^;]*?dif\s*>\s*([0-9]+(?:\\.[0-9]+)?)")
+    let half_angle = Regex::new(r"(?is)\bdif\s*>\s*([0-9]+(?:\.[0-9]+)?)")
         .ok()?.captures(hit)?.get(1)?.as_str().parse::<f32>().ok()?;
-    let knockback = Regex::new(r"(?is)func_186678_a\s*\(\s*\(double\)\s*([0-9]+(?:\\.[0-9]+)?)F?")
+    let knockback = Regex::new(r"(?is)func_186678_a\s*\(\s*\(double\)\s*([0-9]+(?:\.[0-9]+)?)F?")
         .ok()?.captures(hit)?.get(1)?.as_str().parse::<f32>().ok()?;
     let hit_reaction = method(&methods, "hitReaction").unwrap_or("");
     let destroys_projectiles_mode = if hit_reaction.contains("isProjectile")
@@ -169,11 +169,68 @@ mod tests{
   }"#;
   let inputs=vec![
    NativeHeldItemReductionInput{registry_name:"lostinfinity:dawn_of_eternity".into(),class_name:"ItemDawnOfEternity".into(),source_text:dawn.into()},
-   NativeHeldItemReductionInput{registry_name:"lostinfinity:dusk_of_eternity".into(),class_name:"ItemDuskOfEternity".into(),source_text:"class ItemDuskOfEternity {}".into()}
+   NativeHeldItemReductionInput{registry_name:"lostinfinity:dusk_of_eternity".into(),class_name:"ItemDuskOfEternity".into(),source_text:r#"
+    class ItemDuskOfEternity extends ItemSword implements IMaxAttack, IHitReactive, IPotionReactive, ISwitchModels, IModeSelect {
+      public boolean func_77644_a(ItemStack stack, EntityLivingBase target, EntityLivingBase attacker) {
+        if (!this.isPaired(attacker, EnumHand.OFF_HAND)) return true;
+        switch (this.getMode(stack)) {
+          case 0:
+            IMaxAttack.dealTrueDamage(attacker, target, target.func_110138_aP() * 0.5F);
+            for (PotionEffect effect : attacker.func_70651_bq()) {
+              Potion potion = effect.func_188419_a();
+              if (this.isBadPotion(potion)) target.func_70690_d(new PotionEffect(potion, effect.func_76459_b(), effect.func_76458_c()));
+            }
+            break;
+          case 1:
+            IMaxAttack.dealTrueDamage(attacker, target, target.func_110138_aP() * 0.75F);
+            for (Entity entity : attacker.world.getEntities(attacker.getBoundingBox().expand(10.0D, 5.0D, 10.0D))) {
+              if (entity != attacker && entity != target && entity instanceof EntityLivingBase && !(entity instanceof EntityImmaterial)) {
+                Vec3d dir = entity.getPositionVector().subtract(attacker.getPositionVector());
+                if (!(dir.lengthSquared() > 100.0D)) {
+                  float angle = (float)(MathHelper.atan2(-dir.x, dir.z) * 57.29578F);
+                  float dif = MathHelper.abs(LMath.degreeDifference(attacker.rotationYaw, angle));
+                  if (!(dif > 60.0F)) {
+                    IMaxAttack.dealTrueDamage(attacker, (EntityLivingBase)entity, ((EntityLivingBase)entity).func_110138_aP() * 0.33F);
+                    dir = LMath.fastNormalize(dir).func_186678_a((double)5.0F);
+                    entity.func_70024_g(dir.x, dir.y, dir.z);
+                  }
+                }
+              }
+            }
+        }
+        ItemStack other = attacker.getHeldItemOffhand();
+        attacker.setHeldItem(EnumHand.MAIN_HAND, other);
+        attacker.setHeldItem(EnumHand.OFF_HAND, stack);
+        return true;
+      }
+      public void hitReaction(EntityPlayer player, Entity attacker, float damage, ItemStack stack) {
+        if (!player.world.isRemote && player.getHeldItemOffhand() == stack && this.getMode(stack) == 1 && this.isPaired(player, EnumHand.MAIN_HAND)) {
+          for (Entity entity : player.world.getEntities(player.getBoundingBox().expand(10.0D, 5.0D, 10.0D))) {
+            if (this.isProjectile(entity) && entity != attacker) entity.setDead();
+          }
+        }
+      }
+      private boolean isBadPotion(Potion potion) { return potion.isBadEffect() || potion instanceof PotionBasic && ((PotionBasic)potion).negativeLostEffect(); }
+      private boolean isProjectile(Entity entity) { return entity instanceof EntityThrowable || entity instanceof EntityArrow || entity instanceof EntityFireball || entity instanceof EntityShulkerBullet; }
+      private boolean isPaired(EntityLivingBase player, EnumHand hand) { return player.getHeldItem(hand).getItem() instanceof ItemDawnOfEternity; }
+      private int getMode(ItemStack stack) { return stack.getTagCompound().getInteger("mode_data"); }
+    }
+"#.into()}
   ];
   let rules=discover_paired_weapon_rules(&inputs);assert_eq!(rules.len(),1);assert_eq!(rules[0].paired_item_registry_name,"dusk_of_eternity");
   assert_eq!(rules[0].grounded_target_divisor,2);assert_eq!(rules[0].grounded_target_multiplier,3.0);
   assert_eq!(rules[0].airborne_target_multiplier,1.5);assert_eq!(rules[0].restoring_target_multiplier,0.5);
   assert_eq!(rules[0].normal_guard_mode,1);assert_eq!(rules[0].true_guard_mode,0);
+  let dusk = rules[0].dusk_behavior.as_ref().expect("Dusk source behaviors should be recovered");
+  assert_eq!(dusk.hex_damage_multiplier,0.5);
+  assert_eq!(dusk.sentinum_damage_multiplier,0.75);
+  assert_eq!(dusk.sweep_damage_multiplier,0.33);
+  assert_eq!(dusk.sweep_range,10.0);
+  assert_eq!(dusk.sweep_vertical_range,5.0);
+  assert_eq!(dusk.sweep_half_angle_degrees,60.0);
+  assert_eq!(dusk.sweep_knockback,5.0);
+  assert!(dusk.copies_negative_effects);
+  assert_eq!(dusk.destroys_projectiles_mode,Some(1));
+  assert!(dusk.swaps_hands_after_hit);
  }
 }
