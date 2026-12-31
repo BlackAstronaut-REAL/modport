@@ -454,7 +454,7 @@ mod tests {
             paired_tooltip_lines: Vec::new(),
         });
         let generated = generate_item_mode_key_java("com.example", "lostinfinity", &plans);
-        assert_eq!(generated.len(), 3);
+        assert_eq!(generated.len(), 4);
         let payload = generated.iter().find(|(path, _)| path.contains("Payload"))
             .map(|(_, source)| source).expect("payload source");
         assert!(payload.contains("registrar.playToServer(TYPE, STREAM_CODEC, LegacyItemModePayload::handle)"));
