@@ -17,7 +17,7 @@ pub fn generate_right_click_target_effects_java(
             effect.amplifier
         )).collect::<Vec<_>>().join(", ");
         format!(
-            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), {}D, {}, {}, List.of({}))",
+            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), {:?}D, {}, {}, List.of({}))",
             java_string_literal(mod_id),
             java_string_literal(&rule.registry_name),
             rule.range,
