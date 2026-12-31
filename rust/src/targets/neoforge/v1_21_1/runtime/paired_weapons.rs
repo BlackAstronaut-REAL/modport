@@ -53,8 +53,6 @@ public final class PairedWeaponHooks {{
      CombatDamage.dealTrueDamage(player,target,target.getMaxHealth()*rule.restoreMultiplier());
      player.setHealth(player.getMaxHealth());
     }}
-    ItemStack oldMain=player.getMainHandItem(),oldOff=player.getOffhandItem();
-    player.setItemInHand(InteractionHand.MAIN_HAND,oldOff);player.setItemInHand(InteractionHand.OFF_HAND,oldMain);
    }}finally{{processing=false;}}
    return;
   }}
@@ -69,6 +67,6 @@ mod tests{
  fn emits_paired_damage_modes_and_hand_swap(){
   let rule=NativePairedWeaponRule{registry_name:"dawn_of_eternity".into(),paired_item_registry_name:"dusk_of_eternity".into(),mode_tag:"mode_data".into(),grounded_mode:0,restoring_mode:1,grounded_target_divisor:2,grounded_target_multiplier:3.0,airborne_target_multiplier:1.5,restoring_target_multiplier:0.5,normal_guard_mode:1,normal_guard_chance:0.5,normal_guard_heals_full:true,true_guard_mode:0,true_guard_chance:0.5,true_guard_requires_airborne_attacker:true};
   let java=generate_paired_weapon_hooks_java("example","lostinfinity",&[rule]);
-  assert!(java.contains("LivingDamageEvent.Post"));assert!(java.contains("CombatDamage.dealMaxHealthDamage"));assert!(java.contains("CombatDamage.dealTrueDamage"));assert!(java.contains("InteractionHand.MAIN_HAND,oldOff"));
+  assert!(java.contains("LivingDamageEvent.Post"));assert!(java.contains("CombatDamage.dealMaxHealthDamage"));assert!(java.contains("CombatDamage.dealTrueDamage"));assert!(!java.contains("setItemInHand"), "paired attacks must not swap the player's equipment");
  }
 }
