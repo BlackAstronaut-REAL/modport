@@ -6600,6 +6600,7 @@ mod tests {
                     mode_value: 10,
                     mode_operator: ">=".to_owned(),
                     upgraded: false,
+                    stack_integer_updates: vec![("essence".to_owned(), 0)],
                     projectile_registry_name: "infinity_trident_mk2".to_owned(),
                     generated_projectile_class: "ConvertedProjectileEntityInfinityTridentMK2".to_owned(),
                     shot_count: 1,
@@ -6612,6 +6613,7 @@ mod tests {
                     mode_value: 10,
                     mode_operator: "<".to_owned(),
                     upgraded: true,
+                    stack_integer_updates: Vec::new(),
                     projectile_registry_name: "infinity_trident".to_owned(),
                     generated_projectile_class: "ConvertedProjectileEntityInfinityTrident".to_owned(),
                     shot_count: 1,
@@ -6635,6 +6637,8 @@ mod tests {
         assert!(generated.contains(r#"projectileModeData.getInt("essence") >= 10"#));
         assert!(generated.contains(r#"projectileModeData.getInt("essence") < 10"#));
         assert!(generated.contains("projectile.setUpgraded();"));
+        assert!(generated.contains(r#"launchData.putInt("essence", 0);"#));
+        assert!(generated.contains("CustomData.of(launchData)"));
         assert!(generated.contains(r#"projectile.setReturnItem("lostinfinity:infinity_trident_mk2");"#));
         assert!(generated.contains(r#"returnData.getInt("empty_data") != 0"#));
     }
