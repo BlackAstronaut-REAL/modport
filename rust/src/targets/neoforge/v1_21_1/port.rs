@@ -434,7 +434,7 @@ pub fn port_to_neoforge(
         .filter(|projectile| projectile.impact.as_ref()
             .is_some_and(|impact| impact.return_behavior.is_some()))
         .flat_map(|projectile| projectile.bound_item.iter().chain(projectile.bound_items.iter()))
-        .map(normalized_id)
+        .map(|item| normalized_id(item.as_str()))
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect::<Vec<_>>();
