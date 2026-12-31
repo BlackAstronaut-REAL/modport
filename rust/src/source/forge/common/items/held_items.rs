@@ -4422,6 +4422,96 @@ fn compiled_item_stack_mode_state(
 }
 
 
+
+fn compiled_constructor_int_field_value(class: &ClassFile, field_name: &str) -> Option<u32> {
+    let mut values = BTreeSet::new();
+    for method in class.methods.iter().filter(|method| method.name == "<init>") {
+        let Some(instructions) = method.code.as_ref()
+            .and_then(|code| decode_instructions(&code.code).ok()) else { continue; };
+        for (index, instruction) in instructions.iter().enumerate() {
+            if instruction.opcode != 0xb5 || instruction.operands.len() < 2 { continue; }
+            let cp_index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+            let Some((_, name, _)) = class.member_reference(cp_index) else { continue; };
+            if name != field_name { continue; }
+            let value = index.checked_sub(1)
+                .and_then(|previous| instructions.get(previous))
+                .and_then(|previous| int_constant(class, previous))
+                .and_then(|value| u32::try_from(value).ok())
+                .filter(|value| (2..=64).contains(value))?;
+            values.insert(value);
+        }
+    }
+    (values.len() == 1).then(|| *values.first().unwrap())
+}
+
+fn compiled_integer_mode_update_plan(
+    class: &ClassFile,
+    registry_name: &str,
+) -> Option<LegacyItemModeUpdatePlan> {
+    compiled_method(class, &["modeUpdate"])?;
+    let bodies = compiled_item_method_call_graph(class, &["modeUpdate"]);
+    let mut reads = BTreeSet::<String>::new();
+    let mut writes = BTreeSet::<String>::new();
+    let mut incremented = BTreeSet::<String>::new();
+    let mut bounded_compare = BTreeSet::<String>::new();
+    let mut reset_state = BTreeSet::<String>::new();
+
+    for instructions in &bodies {
+        for (index, instruction) in instructions.iter().enumerate() {
+            let Some((_, name, _)) = compiled_item_member_ref(class, instruction) else { continue; };
+            if matches!(name.as_str(), "func_74762_e" | "getInteger" | "getInt") {
+                if let Some(tag) = compiled_item_string_constant_before(class, instructions, index) {
+                    reads.insert(tag.clone());
+                    let compare_follows = instructions.iter().skip(index + 1).take(16)
+                        .any(|candidate| matches!(candidate.opcode, 0xa2..=0xa4));
+                    if compare_follows {
+                        bounded_compare.insert(tag);
+                    }
+                }
+            }
+            if matches!(name.as_str(), "func_74768_a" | "putInt" | "putInteger" | "setInteger") {
+                let Some(tag) = compiled_item_string_constant_before(class, instructions, index) else { continue; };
+                writes.insert(tag.clone());
+                if instructions[..index].iter().rev().take(12).any(|candidate| {
+                    matches!(candidate.opcode, 0x60 | 0x64)
+                }) {
+                    incremented.insert(tag.clone());
+                }
+                if instructions[..index].iter().rev().take(8)
+                    .any(|candidate| int_constant(class, candidate) == Some(0))
+                {
+                    reset_state.insert(tag);
+                }
+            }
+        }
+    }
+
+    let states = incremented.intersection(&reads).cloned().collect::<Vec<_>>();
+    if states.len() != 1 { return None; }
+    let state_tag = states[0].clone();
+    if !writes.contains(&state_tag) || !reset_state.contains(&state_tag) { return None; }
+
+    let limits = bounded_compare.iter()
+        .filter(|tag| *tag != &state_tag)
+        .cloned()
+        .collect::<Vec<_>>();
+    if limits.len() != 1 { return None; }
+    let limit_tag = limits[0].clone();
+    let cycle_limit = compiled_constructor_int_field_value(class, &limit_tag)?;
+
+    Some(LegacyItemModeUpdatePlan {
+        registry_name: registry_name.rsplit(':').next().unwrap_or(registry_name).to_owned(),
+        tag: state_tag,
+        integer_mode: true,
+        cycle_limit_tag: Some(limit_tag),
+        cycle_limit: Some(cycle_limit),
+        mode_tooltip_lines: Vec::new(),
+        paired_item_registry_name: None,
+        unpaired_tooltip_lines: Vec::new(),
+        paired_tooltip_lines: Vec::new(),
+    })
+}
+
 fn compiled_boolean_mode_update_plan(
     class: &ClassFile,
     registry_name: &str,
@@ -4432,6 +4522,9 @@ fn compiled_boolean_mode_update_plan(
     // unbounded selection or silently truncate a multi-state mode.
     compiled_method(class, &["modeUpdate"])?;
     let bodies = compiled_item_method_call_graph(class, &["modeUpdate"]);
+    if let Some(integer_plan) = compiled_integer_mode_update_plan(class, registry_name) {
+        return Some(integer_plan);
+    }
     let (boolean_tag, _, integer_tag, _, _, _, _, _) =
         compiled_item_stack_mode_state(class, &bodies);
     if integer_tag.is_some() {
