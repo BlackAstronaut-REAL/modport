@@ -1161,7 +1161,17 @@ mod held_projectile_use_tests {
             ).expect("each tier should retain every projectile available to that item");
             assert_eq!(resolved.mode_tag.as_deref(), Some("elements_data"));
             assert_eq!(resolved.variants.len(), state_count);
-            assert_eq!(resolved.variants[0].projectile_registry_name, "elementium_air");
+            let expected_elements = [
+                "elementium_air", "elementium_water", "elementium_earth",
+                "elementium_fire", "elementium_shadow", "elementium_blight",
+                "elementium_plague",
+            ];
+            assert_eq!(
+                resolved.variants.iter().map(|variant| variant.projectile_registry_name.as_str())
+                    .collect::<Vec<_>>(),
+                expected_elements[..state_count],
+                "{item_id} must map every selectable element to its corresponding projectile"
+            );
             assert_eq!(resolved.variants[0].velocity, 4.0);
             assert_eq!(resolved.variants[1].projectile_registry_name, "elementium_water");
             assert_eq!(resolved.variants[1].shot_count, 8);
