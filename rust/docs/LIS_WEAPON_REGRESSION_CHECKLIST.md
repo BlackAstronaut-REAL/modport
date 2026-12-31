@@ -170,6 +170,8 @@ The older `rust/docs/LIS_WEAPON_PARITY.md` inventory names the following source-
 | Sonic Shield | Defensive effects and sonic-shriek immunity | [ ] Re-test |
 | Dusk of Eternity (paired with Dawn of Eternity) | Offhand Hexcorum mode removes one random harmful active effect when a harmful effect is applied; projectile ward `hitReaction` now dispatches for fixed/potion true-damage player hits too | [~] Source-discovered potion adapter and shared fixed/potion hit-reaction dispatch; multiplayer/runtime test pending |
 
+- [~] Shared name-selection runtime: cycling key, interval, and toggle ownership now come from source/compiled discovery; persisted group indexes are normalized to the available prefix-pattern count; CUSTOM_MODEL_DATA is repaired even while auto-cycling is paused. Sword right-click and Sniper IModeSelect remain distinct. In-game model/render verification remains open.
+
 ## Verified functional items
 
 **None recorded yet.** Items are added here only after generated-world gameplay verification. A source adapter, fixture, Rust test, or successful compile alone does not qualify.
