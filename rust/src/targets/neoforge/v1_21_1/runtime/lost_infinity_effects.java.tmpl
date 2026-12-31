@@ -28,6 +28,8 @@ import @@PACKAGE@@.registry.ModEffects;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.living.LivingDropsEvent;
+import net.neoforged.neoforge.event.entity.living.MobEffectEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.event.entity.living.LivingHealEvent;
 import net.neoforged.neoforge.event.tick.EntityTickEvent;
 
@@ -157,7 +159,74 @@ public final class LegacyStatusEffects {
                 }
             }
         }
+        if (server && entity instanceof Player tearPlayer && age % 30 == 0
+            && (e = entity.getEffect(ModEffects.EFFECT_DIMENSIONAL_TEAR)) != null) dimensionalTear(tearPlayer, e);
         if (server && (e = entity.getEffect(ModEffects.EFFECT_MIASMA)) != null) miasma(entity, 5 + e.getAmplifier() * 3);
+    }
+
+
+    private static boolean holdsItem(Player player, String... paths) {
+        for (ItemStack stack : new ItemStack[] {player.getMainHandItem(), player.getOffhandItem()}) {
+            ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
+            for (String path : paths) {
+                if (id.getNamespace().equals(MOD_ID) && id.getPath().equals(path)) return true;
+            }
+        }
+        return false;
+    }
+
+    private static void blockInteraction(PlayerInteractEvent event) {
+        Player player = event.getEntity();
+        boolean phased = player.hasEffect(ModEffects.EFFECT_PHASED);
+        boolean spectral = player.hasEffect(ModEffects.EFFECT_SPECTRAL) && !event.getItemStack().isEmpty()
+            && !BuiltInRegistries.ITEM.getKey(event.getItemStack().getItem()).equals(ResourceLocation.fromNamespaceAndPath(MOD_ID, "rift_walker"));
+        boolean spectralEmpty = player.hasEffect(ModEffects.EFFECT_SPECTRAL) && event.getItemStack().isEmpty();
+        if ((phased || spectral || spectralEmpty) && event.isCancelable()) event.setCanceled(true);
+    }
+
+    @SubscribeEvent
+    public static void onRightClickBlock(PlayerInteractEvent.RightClickBlock event) { blockInteraction(event); }
+
+    @SubscribeEvent
+    public static void onRightClickItem(PlayerInteractEvent.RightClickItem event) { blockInteraction(event); }
+
+    @SubscribeEvent
+    public static void onEntityInteract(PlayerInteractEvent.EntityInteract event) { blockInteraction(event); }
+
+    @SubscribeEvent
+    public static void onLeftClickBlock(PlayerInteractEvent.LeftClickBlock event) { blockInteraction(event); }
+
+    @SubscribeEvent
+    public static void onEffectExpired(MobEffectEvent.Expired event) {
+        MobEffectInstance instance = event.getEffectInstance();
+        LivingEntity living = event.getEntity();
+        if (instance == null || living.level().isClientSide) return;
+        if (instance.getEffect().equals(ModEffects.EFFECT_SPONTANEOUS_COMBUSTION)) {
+            int level = instance.getAmplifier();
+            CombatDamage.dealPotionDamage(living, living.getMaxHealth() * (0.3F + 0.15F * level));
+            if (living.level() instanceof ServerLevel server) {
+                server.sendParticles(ParticleTypes.EXPLOSION, living.getX(), living.getY() + 1.0, living.getZ(), 1, 0.0, 0.0, 0.0, 0.0);
+                server.playSound(null, living.blockPosition(), net.minecraft.sounds.SoundEvents.GENERIC_EXPLODE.value(),
+                    net.minecraft.sounds.SoundSource.PLAYERS, 1.0F, 1.0F);
+            }
+        }
+    }
+
+    private static void dimensionalTear(Player player, MobEffectInstance effect) {
+        if (holdsItem(player, "synchronizer", "advanced_synchronizer")) {
+            player.removeEffect(ModEffects.EFFECT_DIMENSIONAL_TEAR);
+            return;
+        }
+        int level = effect.getAmplifier() + 1;
+        CombatDamage.dealPotionDamage(player, level * player.getMaxHealth() / 20.0F);
+        if (player.getHealth() <= 0.0F) {
+            announce(player, "\u00a7c" + player.getName().getString() + " was split interdimensionally.");
+        } else {
+            float multi = level / 2;
+            var rand = player.getRandom();
+            player.push((-0.5F + rand.nextFloat()) * multi, (-0.5F + rand.nextFloat()) * multi, (-0.5F + rand.nextFloat()) * multi);
+            player.hurtMarked = true;
+        }
     }
 
     private static void transfuse(LivingEntity entity, int amplifier) {
