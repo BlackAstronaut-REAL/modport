@@ -150,6 +150,7 @@ fn source_mode_projectile_variants(
             }
             variants.push(LegacyHeldProjectileVariant {
                 mode_value: *mode_value,
+                mode_operator: "==".to_owned(),
                 projectile_registry_name: projectile.id.clone(),
                 generated_projectile_class: super::projectile_emit::generated_projectile_class(projectile),
                 shot_count,
@@ -189,6 +190,160 @@ fn source_mode_projectile_variants(
 
 /// Preserve uniquely linked single launches, or recover an explicit integer-mode switch
 /// when every linked projectile appears in exactly one literal case branch.
+fn source_projectile_variant(
+    item_id: &str,
+    projectile: &ProjectileRecord,
+    source: &str,
+    mode_value: i32,
+    mode_operator: &str,
+) -> Option<crate::source::forge::common::items::held_items::LegacyHeldProjectileVariant> {
+    use crate::source::forge::common::items::held_items::{
+        LegacyHeldProjectileReturn, LegacyHeldProjectileVariant,
+    };
+    let simple = projectile.class_name.rsplit(['/', '.']).next()
+        .unwrap_or(&projectile.class_name);
+    let constructor = regex::Regex::new(&format!(
+        r"(?is)\bnew\s+{}\s*\(",
+        regex::escape(simple)
+    )).ok()?;
+    let constructor_count = constructor.find_iter(source).count();
+    if constructor_count != 1 { return None; }
+    let variable = regex::Regex::new(&format!(
+        r"(?is)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*new\s+{}\s*\(",
+        regex::escape(simple)
+    )).ok()?.captures(source)
+        .and_then(|capture| capture.get(1))
+        .map(|capture| capture.as_str().to_owned())?;
+    let shoot_pattern = regex::Regex::new(&format!(
+        r"(?is)\b{}\s*\.\s*(?:func_184538_a|shootFromRotation)\s*\(",
+        regex::escape(&variable)
+    )).ok()?;
+    let shoot_matches = shoot_pattern.find_iter(source).collect::<Vec<_>>();
+    if shoot_matches.len() != 1 { return None; }
+    let shoot_open = shoot_matches[0].end().checked_sub(1)?;
+    let (arguments, _) =
+        crate::source::java::extract_balanced(source, shoot_open, '(', ')').ok()?;
+    let args = crate::source::java::split_top_level(&arguments, ',');
+    if args.len() < 6 { return None; }
+    let parse_float = |value: &str| {
+        value.trim().trim_end_matches(|ch: char| {
+            matches!(ch, 'f' | 'F' | 'd' | 'D')
+        }).parse::<f32>().ok()
+            .filter(|number| number.is_finite() && number.abs() <= 1024.0)
+    };
+    let pitch_offset = parse_float(&args[3])?;
+    let velocity = parse_float(&args[4])?;
+    let inaccuracy = parse_float(&args[5])?;
+    let loop_pattern = regex::Regex::new(
+        r"(?is)\bfor\s*\(\s*(?:int|var)\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*0\s*;\s*[A-Za-z_$][A-Za-z0-9_$]*\s*<\s*(\d+)"
+    ).ok()?;
+    let loops = loop_pattern.captures_iter(source).collect::<Vec<_>>();
+    let shot_count = if loops.len() == 1 {
+        loops[0].get(1)?.as_str().parse::<u32>().ok()
+            .filter(|count| (1..=128).contains(count))?
+    } else if loops.is_empty() {
+        u32::try_from(constructor_count).ok().filter(|count| (1..=128).contains(count))?
+    } else {
+        return None;
+    };
+    Some(LegacyHeldProjectileVariant {
+        mode_value,
+        mode_operator: mode_operator.to_owned(),
+        projectile_registry_name: projectile.id.clone(),
+        generated_projectile_class: super::projectile_emit::generated_projectile_class(projectile),
+        shot_count,
+        pitch_offset,
+        velocity,
+        inaccuracy,
+        return_behavior: projectile.impact.as_ref()
+            .and_then(|impact| impact.return_behavior.as_ref())
+            .map(|returning| LegacyHeldProjectileReturn {
+                item_lock_tag: returning.item_lock_tag.clone(),
+                return_item_id: item_id.to_owned(),
+                return_distance: returning.return_distance,
+                initial_speed: returning.initial_speed,
+                maximum_speed: returning.maximum_speed,
+                speed_increment: returning.speed_increment,
+                flight_timeout_ticks: returning.flight_timeout_ticks,
+                essence_tag: returning.essence_tag.clone(),
+            }),
+    })
+}
+
+/// Recover two-way numeric NBT branches using a conditional instead of a switch.
+fn source_conditional_projectile_variants(
+    item_id: &str,
+    item_source: &str,
+    linked: &[&ProjectileRecord],
+) -> Option<(String, Vec<crate::source::forge::common::items::held_items::LegacyHeldProjectileVariant>)> {
+    if linked.len() != 2 { return None; }
+    let source = crate::source::java::strip_java_comments(item_source);
+    let declaration_pattern = regex::Regex::new(
+        r#"(?is)\b(?:int|long|short|byte|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*[^;]*(?:func_74762_e|getInteger|getInt)\s*\(\s*"([^"]+)"\s*\)[^;]*;"#
+    ).ok()?;
+    let mut variable_tags = BTreeMap::<String, String>::new();
+    for capture in declaration_pattern.captures_iter(&source) {
+        variable_tags.insert(capture.get(1)?.as_str().to_owned(), capture.get(2)?.as_str().to_owned());
+    }
+    if variable_tags.is_empty() { return None; }
+    let if_pattern = regex::Regex::new(r"(?is)\bif\s*\(").ok()?;
+    let comparison_pattern = regex::Regex::new(
+        r"(?is)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*(>=|<=|==|!=|>|<)\s*(\d+)\b"
+    ).ok()?;
+    let mut recovered = BTreeMap::<String, (String, String, i32)>::new();
+    for matched_if in if_pattern.find_iter(&source) {
+        let condition_open = matched_if.end().checked_sub(1)?;
+        let (condition, condition_end) =
+            crate::source::java::extract_balanced(&source, condition_open, '(', ')').ok()?;
+        let Some(comparison) = comparison_pattern.captures(&condition) else { continue; };
+        let variable = comparison.get(1)?.as_str();
+        let Some(tag) = variable_tags.get(variable) else { continue; };
+        let operator = comparison.get(2)?.as_str().to_owned();
+        let threshold = comparison.get(3)?.as_str().parse::<i32>().ok()?;
+        let Some(relative_brace) = source[condition_end..].find('{') else { continue; };
+        let body_open = condition_end + relative_brace;
+        let Ok((body, _)) =
+            crate::source::java::extract_balanced(&source, body_open, '{', '}')
+        else { continue; };
+        let matches = linked.iter().filter(|projectile| {
+            let simple = projectile.class_name.rsplit(['/', '.']).next()
+                .unwrap_or(&projectile.class_name);
+            let constructor = regex::Regex::new(&format!(
+                r"(?is)\bnew\s+{}\s*\(",
+                regex::escape(simple)
+            ));
+            constructor.is_ok_and(|pattern| pattern.is_match(&body))
+        }).collect::<Vec<_>>();
+        if matches.len() != 1 { continue; }
+        let projectile_id = matches[0].id.clone();
+        recovered.insert(projectile_id, (tag.clone(), operator, threshold));
+    }
+    if recovered.len() != 1 { return None; }
+    let (matched_projectile_id, (mode_tag, operator, threshold)) =
+        recovered.into_iter().next()?;
+    let inverse = match operator.as_str() {
+        ">=" => "<",
+        ">" => "<=",
+        "<=" => ">",
+        "<" => ">=",
+        "==" => "!=",
+        "!=" => "==",
+        _ => return None,
+    };
+    let mut variants = Vec::with_capacity(2);
+    for projectile in linked {
+        let condition = if projectile.id == matched_projectile_id {
+            operator.as_str()
+        } else {
+            inverse
+        };
+        variants.push(source_projectile_variant(
+            item_id, projectile, &source, threshold, condition
+        )?);
+    }
+    Some((mode_tag, variants))
+}
+
 fn held_projectile_use_for_item(
     item_id: &str,
     item_source: &str,
@@ -212,7 +367,8 @@ fn held_projectile_use_for_item(
 
     if linked.len() > 1 {
         let (mode_tag, variants) =
-            source_mode_projectile_variants(item_id, item_source, &linked)?;
+            source_mode_projectile_variants(item_id, item_source, &linked)
+                .or_else(|| source_conditional_projectile_variants(item_id, item_source, &linked))?;
         let (projectile_registry_name, generated_projectile_class,
             shot_count, pitch_offset, velocity, inaccuracy) = {
             let first = variants.first()?;
