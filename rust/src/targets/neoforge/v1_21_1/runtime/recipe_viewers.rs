@@ -501,14 +501,25 @@ fn scan_loot_tables(
             continue;
         }
         let source_id = format!("{namespace}:{table_name}");
-        let (source_item_id, fallback_label) = source_item_for_loot_group(group, &source_id);
-        let source_label = if group == "entities" {
-            entity_names.get(&source_id).map(|name| format!("Mob drops · {name}"))
-                .unwrap_or(fallback_label)
-        } else if group == "blocks" {
-            fallback_label
+        let (source_item_id, source_label) = if group == "entities" {
+            // The loot-table path is <namespace>:entities/<mob>, while the
+            // registry-backed entity/spawn-egg id is <namespace>:<mob>.
+            let entity_id = format!("{namespace}:{table_name}");
+            let entity_name = entity_names.get(&entity_id)
+                .cloned()
+                .unwrap_or_else(|| title_case(&table_name));
+            (
+                format!("{entity_id}_spawn_egg"),
+                format!("Mob drops · {entity_name}"),
+            )
         } else {
-            format!("{fallback_label} · {}", title_case(&table_name))
+            let (source_item_id, fallback_label) = source_item_for_loot_group(group, &source_id);
+            let label = if group == "blocks" {
+                fallback_label
+            } else {
+                format!("{fallback_label} · {}", title_case(&table_name))
+            };
+            (source_item_id, label)
         };
 
         let Ok(bytes) = fs::read(file.path()) else { continue };
@@ -1542,15 +1553,19 @@ mod tests {
             r#"{"pools":[{"entries":[{"type":"minecraft:item","name":"lostinfinity:void_key"}]}]}"#,
         );
 
+        let entity_names = BTreeMap::from([
+            ("lostinfinity:void_stalker".to_owned(), "Void Stalker".to_owned()),
+        ]);
         let mut entries = BTreeMap::new();
-        scan_loot_tables(&resources, &BTreeMap::new(), &mut entries).unwrap();
+        scan_loot_tables(&resources, &entity_names, &mut entries).unwrap();
         let values = entries.into_values().collect::<Vec<_>>();
         assert_eq!(values.iter().filter(|entry| entry.kind == "mob_drop").count(), 1);
         assert_eq!(values.iter().filter(|entry| entry.kind == "block_drop").count(), 1);
         assert_eq!(values.iter().filter(|entry| entry.kind == "other_loot").count(), 1);
         let mob = values.iter().find(|entry| entry.kind == "mob_drop").unwrap();
         assert_eq!((mob.min_count, mob.max_count), (2, 5));
-        assert!(mob.source_item_id.ends_with("void_stalker_spawn_egg"));
+        assert_eq!(mob.source_item_id, "lostinfinity:void_stalker_spawn_egg");
+        assert_eq!(mob.source_label, "Mob drops · Void Stalker");
     }
 
     #[test]
