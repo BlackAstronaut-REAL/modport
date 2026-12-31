@@ -140,7 +140,7 @@ fn registration_expression_map(roots: &[PathBuf], source_modid: &str) -> BTreeMa
 
 fn source_armor_set_piece_item(expression: &str, target_modid: &str) -> Option<String> {
     let pattern = Regex::new(
-        r"(?is)^\\s*(?:ArmorInit\\s*\\.\\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\\s*\\.\\s*(helmet|chestplate|leggings|boots)\\s*$"
+        r"(?is)^\s*(?:ArmorInit\s*\.\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(helmet|chestplate|leggings|boots)\s*$"
     ).ok()?;
     let capture = pattern.captures(expression.trim())?;
     let set_field = capture.get(1)?.as_str();
