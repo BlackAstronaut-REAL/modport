@@ -227,14 +227,14 @@ public final class ModMenus {{
         });
         let machine_recipe_refresh = if machine_recipe_enabled && charging_plan.is_none() {
             format!(
-                "            ModMachineRecipes.refreshMenu({}, this.backing);\\n",
+                "            ModMachineRecipes.refreshMenu({}, this.backing);\n",
                 serde_json::to_string(&gui.key).unwrap()
             )
         } else {
             String::new()
         };
         let charging_refresh = if charging_plan.is_some() {
-            "            modportRefreshChargeOutput();\\n"
+            "            modportRefreshChargeOutput();\n"
         } else {
             ""
         };
@@ -317,7 +317,7 @@ public final class ModMenus {{
                     r#"            this.addSlot(new Slot(backing, {index}, {x}, {y}) {{
                 @Override public boolean mayPlace(ItemStack stack) {{ return false; }}
                 @Override public void onTake(Player player, ItemStack stack) {{
-                    ModMachineRecipes.consumeMenuOutput({machine_id}, {menu_class}.this.backing);
+                    ModMachineRecipes.consumeMenuOutput({machine_id}, {menu_class}.this.backing, stack);
                     ModMachineRecipes.refreshMenu({machine_id}, {menu_class}.this.backing);
                     super.onTake(player, stack);
                 }}
@@ -334,7 +334,7 @@ public final class ModMenus {{
                 ));
             }
         }
-        let charging_on_take = "            if (index == backingSize - 1) slot.onTake(player, original);\\n";
+        let charging_on_take = "            if (index == backingSize - 1) slot.onTake(player, original);\n";
         let player_inventory_slots = r#"            for (int row = 0; row < 3; row++) {
                 for (int column = 0; column < 9; column++) {
                     this.addSlot(new Slot(playerInventory, column + row * 9 + 9, 8 + column * 18, 84 + row * 18));
