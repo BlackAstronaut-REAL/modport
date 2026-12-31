@@ -196,10 +196,30 @@ fn source_mode_projectile_variants(
 
 /// Preserve uniquely linked single launches, or recover an explicit integer-mode switch
 /// when every linked projectile appears in exactly one literal case branch.
+fn source_stack_integer_updates(source: &str) -> Vec<(String, i32)> {
+    let Ok(pattern) = regex::Regex::new(
+        r#"(?is)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:\.\s*(?:func_77978_p|getTagCompound|getOrCreateTag)\s*\(\s*\))?\s*\.\s*(?:func_74768_a|setInteger|putInt)\s*\(\s*"([^"]+)"\s*,\s*(-?\d+)\s*\)"#
+    ) else { return Vec::new(); };
+    let mut updates = Vec::new();
+    for capture in pattern.captures_iter(source) {
+        let owner = capture.get(1).map(|value| value.as_str()).unwrap_or("");
+        if !owner.to_ascii_lowercase().contains("stack") { continue; }
+        let Some(tag) = capture.get(2).map(|value| value.as_str().to_owned()) else { continue; };
+        let Some(value) = capture.get(3).and_then(|value| value.as_str().parse::<i32>().ok()) else { continue; };
+        if let Some(existing) = updates.iter_mut().find(|(existing, _)| existing == &tag) {
+            existing.1 = value;
+        } else {
+            updates.push((tag, value));
+        }
+    }
+    updates
+}
+
 fn source_projectile_variant(
     item_id: &str,
     projectile: &ProjectileRecord,
     source: &str,
+    branch_source: &str,
     mode_value: i32,
     mode_operator: &str,
 ) -> Option<crate::source::forge::common::items::held_items::LegacyHeldProjectileVariant> {
@@ -230,7 +250,8 @@ fn source_projectile_variant(
         r"(?is)\b{}\s*\.\s*setUpgraded\s*\(",
         regex::escape(&variable)
     )).ok()?;
-    let upgraded = upgraded_pattern.is_match(source);
+    let upgraded = upgraded_pattern.is_match(branch_source);
+    let stack_integer_updates = source_stack_integer_updates(branch_source);
     let shoot_open = shoot_matches[0].end().checked_sub(1)?;
     let (arguments, _) =
         crate::source::java::extract_balanced(source, shoot_open, '(', ')').ok()?;
@@ -261,6 +282,7 @@ fn source_projectile_variant(
         mode_value,
         mode_operator: mode_operator.to_owned(),
         upgraded,
+        stack_integer_updates,
         projectile_registry_name: projectile.id.clone(),
         generated_projectile_class: super::projectile_emit::generated_projectile_class(projectile),
         shot_count,
@@ -350,7 +372,7 @@ fn source_conditional_projectile_variants(
             inverse
         };
         variants.push(source_projectile_variant(
-            item_id, projectile, &source, threshold, condition
+            item_id, projectile, &source, if projectile.id == matched_projectile_id { &body_placeholder } else { "" }, threshold, condition
         )?);
     }
     Some((mode_tag, variants))
