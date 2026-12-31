@@ -224,8 +224,18 @@ pub(super) fn generate_legacy_mob_interaction_methods_java(
             if action.supermutates {
                 for class_name in &action.supported_deviants {
                     let Some(entity_type) = legacy_mob_entity_type_expression(class_name, entities) else { continue };
+                    let simple_class = class_name.rsplit(['.', '/', '$']).next().unwrap_or(class_name);
+                    let (maximum_stage, increment) = multi_life
+                        .and_then(|plan| plan.entities.iter().find_map(|entry| {
+                            let progression = entry.mutation_progression.as_ref()?;
+                            (progression.entity_class == simple_class)
+                                .then_some((progression.maximum_stage, progression.increment))
+                        }))
+                        .unwrap_or((3, 1));
+                    let maximum_stage = maximum_stage.max(1);
+                    let increment = increment.max(1);
                     body.push_str(&format!(
-                        "            if (target.getType() == {entity_type}) {{\n                if (target.getPersistentData().getInt(\"modport_legacy_mutation\") == 0) {{\n                    setLegacyMutation(target, 1);\n                    level.sendParticles(net.minecraft.core.particles.ParticleTypes.LAVA, target.getX(), target.getY() + target.getBbHeight() * 0.5D, target.getZ(), 12, target.getBbWidth() * 0.5D, target.getBbHeight() * 0.5D, target.getBbWidth() * 0.5D, 0.1D);\n                }}\n                return;\n            }}\n"
+                        "            if (target.getType() == {entity_type}) {{\n                int currentMutation = Math.max(0, target.getPersistentData().getInt(\"modport_legacy_mutation\"));\n                if (currentMutation < {maximum_stage}) {{\n                    int nextMutation = Math.min({maximum_stage}, currentMutation + {increment});\n                    setLegacyMutation(target, nextMutation);\n                    level.sendParticles(net.minecraft.core.particles.ParticleTypes.LAVA, target.getX(), target.getY() + target.getBbHeight() * 0.5D, target.getZ(), 12, target.getBbWidth() * 0.5D, target.getBbHeight() * 0.5D, target.getBbWidth() * 0.5D, 0.1D);\n                }} else {{\n                    player.sendSystemMessage(net.minecraft.network.chat.Component.literal(\"The deviant has reached its maximum mutation.\"));\n                }}\n                return;\n            }}\n"
                     ));
                 }
                 for class_name in &action.prime_deviants {
@@ -497,6 +507,7 @@ pub(super) fn generate_legacy_item_events_java(
     block_actions: &[LegacyBlockActionPlan],
     mob_interactions: &LegacyMobInteractionReport,
     entities: &[EntityMetadata],
+    multi_life: Option<&crate::conversion::entities::multilife::NativeMultiLifePlan>,
 ) -> String {
     let tiered_gate_imports = if block_actions.iter().any(|action| action.security_gate.is_some()) {
         format!("import {package}.registry.ModEffects;\nimport net.minecraft.world.effect.MobEffectInstance;")
