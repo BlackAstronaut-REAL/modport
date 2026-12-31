@@ -123,6 +123,10 @@ pub fn write_native_combat_with_adapters(
         java_root.join("LegacyQuantumMarkParticle.java"),
         crate::targets::neoforge::v1_21_1::runtime::particles::generate_legacy_quantum_mark_particle_java(package),
     )?;
+    fs::write(
+        java_root.join("LegacyGravityRingParticle.java"),
+        crate::targets::neoforge::v1_21_1::runtime::particles::generate_legacy_gravity_ring_particle_java(package),
+    )?;
     if !plan.projectile_trails.is_empty() {
         fs::write(
             java_root.join("LegacyLaserFizzleParticle.java"),
