@@ -4885,7 +4885,11 @@ mod projectile_launcher_profile_tests {
             &recovered,
             &class_files,
         );
+        assert!(mk2_launcher.contains("int launchVariantValue = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().getInt(\"essence\")"),
+            "MK2 projectile variant must be selected from essence, not the empty/trident-return lock");
         assert!(mk2_launcher.contains("if (launchVariantValue >= 10)"));
+        assert!(mk2_launcher.contains("weaponState.getInt(\"empty_data\") != 0"));
+        assert!(mk2_launcher.contains("weaponState.putInt(\"empty_data\", 1)"));
         assert!(mk2_launcher.contains(&format!("new {mk2_projectile_java_class}(")));
         assert!(mk2_launcher.contains(&format!("new {mk1_projectile_java_class}(")));
         assert!(mk2_launcher.contains("branchState.putInt(\"essence\", 0)"));
