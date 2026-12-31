@@ -3126,6 +3126,149 @@ fn compiled_multiversal_ghost_strike_rule(
     })
 }
 
+/// Recover the generic player-only ray damage pattern from compiled item
+/// bytecode. The source path is preferred, but compiled imports must retain
+/// Head Hunter and equivalent items without depending on a decompiler.
+fn compiled_right_click_true_damage_rule(
+    item: &NativeHeldItemReductionInput,
+    class_files: &BTreeMap<String, PathBuf>,
+) -> Option<NativeRightClickTrueDamageRule> {
+    let simple_name = item.class_name.rsplit(['/', '.']).next().unwrap_or(&item.class_name);
+    let path = class_files.get(simple_name).or_else(|| {
+        class_files.iter().find(|(name, path)| {
+            name.rsplit('/').next() == Some(simple_name)
+                || path.file_stem().and_then(|stem| stem.to_str()) == Some(simple_name)
+        }).map(|(_, path)| path)
+    })?;
+    let bytes = fs::read(path).ok()?;
+    let class = ClassFile::parse(&bytes).ok()?;
+
+    let mut selected = None::<(f32, f32)>;
+    let use_method = class.methods.iter().find(|method| is_legacy_item_use_hook(&method.name))?;
+    let instructions = decode_instructions(&use_method.code.as_ref()?.code).ok()?;
+    let calls = compiled_method_member_calls(&class, use_method);
+    let has_player_list = calls.iter().any(|(owner, name, descriptor)| {
+        (name == "func_181057_v" || name == "getPlayers" || name == "players")
+            && (owner.to_ascii_lowercase().contains("playerlist")
+                || owner.to_ascii_lowercase().contains("serverconfigurationmanager")
+                || descriptor.to_ascii_lowercase().contains("player"))
+    });
+    let has_player_cast = instructions.iter().any(|instruction| {
+        if instruction.opcode != 0xc0 || instruction.operands.len() < 2 { return false; }
+        let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+        class.class_name(index).is_some_and(|name| {
+            let name = name.to_ascii_lowercase();
+            name.ends_with("entityplayer") || name.ends_with("entityplayermp")
+                || name.ends_with("/serverplayer")
+        })
+    });
+    let has_eye = calls.iter().any(|(_, name, _)| {
+        matches!(name.as_str(), "func_174824_e" | "getEyePosition" | "getPositionEyes")
+    });
+    let has_look = calls.iter().any(|(_, name, _)| {
+        matches!(name.as_str(), "func_70040_Z" | "getLook" | "getLookAngle")
+    });
+    let has_ray_box = calls.iter().any(|(_, name, _)| {
+        matches!(name.as_str(), "func_186668_a" | "intersects" | "clip")
+    });
+    let has_distance_sqr = calls.iter().any(|(_, name, _)| {
+        matches!(name.as_str(), "func_189985_c" | "lengthSqr" | "distanceToSqr")
+    });
+    let damage_calls = calls.iter().filter(|(_, name, _)| name == "dealTrueDamage").count();
+    let has_player_loop = has_player_list || has_player_cast;
+    if !has_player_loop || !has_eye || !has_look || !has_ray_box
+        || !has_distance_sqr || damage_calls == 0 {
+        return None;
+    }
+
+    for (index, instruction) in instructions.iter().enumerate() {
+        if !matches!(instruction.opcode, 0xb6 | 0xb7 | 0xb8 | 0xb9)
+            || instruction.operands.len() < 2 { continue; }
+        let reference = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+        let Some((_, name, _)) = class.member_reference(reference) else { continue; };
+        if name != "dealTrueDamage" { continue; }
+        let window = instructions[..index].iter().rev().take(20).collect::<Vec<_>>();
+        let has_max_health = window.iter().any(|candidate| {
+            if !matches!(candidate.opcode, 0xb6 | 0xb7 | 0xb8 | 0xb9)
+                || candidate.operands.len() < 2 { return false; }
+            let reference = u16::from_be_bytes([candidate.operands[0], candidate.operands[1]]);
+            class.member_reference(reference).is_some_and(|(_, method, _)| {
+                matches!(method.as_str(), "func_110138_aP" | "getMaxHealth")
+            })
+        });
+        if !has_max_health { continue; }
+        let multiplier = window.iter().find_map(|candidate| {
+            compiled_attack_double(&class, candidate)
+                .filter(|value| value.is_finite() && *value > 0.0 && *value <= 100.0)
+                .map(|value| value as f32)
+        });
+        if let Some(multiplier) = multiplier {
+            selected = Some((multiplier, 0.3F32));
+            break;
+        }
+    }
+    let (max_health_multiplier, fallback_tolerance) = selected?;
+    let mut range_squared = instructions.iter().filter_map(|instruction| {
+        compiled_attack_double(&class, instruction)
+    }).filter(|value| value.is_finite() && *value > 16.0 * 16.0 && *value <= 4096.0 * 4096.0)
+        .max_by(|left, right| left.partial_cmp(right).unwrap_or(std::cmp::Ordering::Equal))?;
+    if range_squared <= 0.0 { return None; }
+    let range = range_squared.sqrt() as f32;
+    if !range.is_finite() || range <= 0.0 || range > 4096.0 { return None; }
+
+    let tolerance = instructions.iter().filter_map(|instruction| {
+        compiled_attack_double(&class, instruction)
+    }).find(|value| (*value - 0.3).abs() < 0.0001)
+        .map(|value| value as f32).unwrap_or(fallback_tolerance);
+
+    let mut parent_name = Some(class.super_name()?.to_owned());
+    let mut visited = BTreeSet::new();
+    let mut cooldown_millis = None::<u32>;
+    for _ in 0..12 {
+        let Some(name) = parent_name.take() else { break; };
+        if !visited.insert(name.clone()) { break; }
+        let simple = name.rsplit('/').next().unwrap_or(&name);
+        let parent_path = class_files.iter().find(|(key, path)| {
+            *key == &name || key.rsplit('/').next() == Some(simple)
+                || path.file_stem().and_then(|stem| stem.to_str()) == Some(simple)
+        }).map(|(_, path)| path);
+        let Some(parent_path) = parent_path else { break; };
+        let parent_bytes = fs::read(parent_path).ok()?;
+        let parent = ClassFile::parse(&parent_bytes).ok()?;
+        cooldown_millis = parent.methods.iter()
+            .find(|method| method.name.eq_ignore_ascii_case("getCooldown"))
+            .and_then(|method| method.code.as_ref())
+            .and_then(|code| decode_instructions(&code.code).ok())
+            .and_then(|instructions| instructions.iter().rev()
+                .find_map(|instruction| compiled_attack_integer(&parent, instruction)))
+            .filter(|value| *value > 0)
+            .map(|value| value as u32);
+        if cooldown_millis.is_some() { break; }
+        parent_name = parent.super_name().map(str::to_owned);
+    }
+    let cooldown_ticks = cooldown_millis.unwrap_or(0).saturating_add(49) / 50;
+    let held_tracker = class.methods.iter().find(|method| method.name == "heldTick")
+        .is_some_and(|method| {
+            compiled_method_member_calls(&class, method).iter().any(|(_, name, _)| name == "sendToPlayer")
+                && compiled_method_member_calls(&class, method).iter().any(|(_, name, _)| {
+                    name.to_ascii_lowercase().contains("update")
+                })
+        });
+
+    Some(NativeRightClickTrueDamageRule {
+        registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
+            .trim().to_ascii_lowercase(),
+        max_health_multiplier,
+        range,
+        ray_tolerance: tolerance,
+        cooldown_ticks,
+        target_players_only: true,
+        track_players_while_held: held_tracker,
+        ghost_entity_class_name: None,
+        ghost_entity_registry_name: None,
+    })
+}
+
 fn compiled_method_member_calls(
     class: &ClassFile,
     method: &crate::bytecode::MemberInfo,
@@ -3370,6 +3513,7 @@ pub fn discover_right_click_true_damage_items_with_classes(
         source_right_click_true_damage_rule(item)
             .or_else(|| source_multiversal_ghost_strike_rule(item))
             .or_else(|| compiled_multiversal_ghost_strike_rule(item, class_files))
+            .or_else(|| compiled_right_click_true_damage_rule(item, class_files))
     }).collect::<Vec<_>>();
     rules.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
     rules.dedup_by(|left, right| left.registry_name == right.registry_name);
