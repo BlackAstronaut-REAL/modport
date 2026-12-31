@@ -87,7 +87,7 @@ pub struct LegacyHeldProjectileVariant {
 #[derive(Debug, Clone)]
 pub struct LegacyHeldProjectileReturn {
     pub item_lock_tag: String,
-    pub return_item_field: String,
+    pub return_item_id: String,
     pub return_distance: f32,
     pub initial_speed: f32,
     pub maximum_speed: f32,
@@ -5071,13 +5071,6 @@ pub fn generate_held_item_java_with_projectile(
             imports.push_str("import net.minecraft.sounds.SoundSource;\n");
         }
     }
-    let has_returning_projectile = projectile_use.is_some_and(|projectile| {
-        projectile.return_behavior.is_some()
-            || projectile.variants.iter().any(|variant| variant.return_behavior.is_some())
-    });
-    if has_returning_projectile {
-        imports.push_str(&format!("import {package}.registry.ModItems;\n"));
-    }
     if let Some(projectile) = projectile_use {
         let classes = if projectile.variants.is_empty() {
             BTreeSet::from([projectile.generated_projectile_class.clone()])
@@ -5339,8 +5332,8 @@ pub fn generate_held_item_java_with_projectile(
                             java_string(tag)
                         )).unwrap_or_default();
                         format!(
-                            "                        projectile.setReturnItem(ModItems.{}.get());\n                        projectile.setReturnStackId(stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().getString(\"modport_return_id\"));\n{}",
-                            returning.return_item_field, essence
+                            "                        projectile.setReturnItem({});\n                        projectile.setReturnStackId(stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().getString(\"modport_return_id\"));\n{}",
+                            java_string_literal(&returning.return_item_id), essence
                         )
                     }).unwrap_or_default(),
                     pitch_offset=format!("{:?}", pitch_offset),
@@ -6433,7 +6426,7 @@ mod tests {
             inaccuracy: 0.0,
             return_behavior: Some(LegacyHeldProjectileReturn {
                 item_lock_tag: "empty_data".to_owned(),
-                return_item_field: "INFINITY_TRIDENT_MK1".to_owned(),
+                return_item_id: "lostinfinity:infinity_trident_mk1".to_owned(),
                 return_distance: 1.5,
                 initial_speed: 0.8,
                 maximum_speed: 1.8,
@@ -6445,11 +6438,11 @@ mod tests {
         let generated = generate_held_item_java_with_projectile(
             "com.example", "HeldItemInfinityTridentMk1", &plan, &[], Some(&projectile)
         );
-        assert!(generated.contains("import com.example.registry.ModItems;"));
+        assert!(!generated.contains("import com.example.registry.ModItems;"));
         assert!(generated.contains("if (returnData.getInt(\"empty_data\") != 0) return InteractionResultHolder.fail(stack);"));
         assert!(generated.contains("returnData.putString(\"modport_return_id\", java.util.UUID.randomUUID().toString());"));
         assert!(generated.contains("stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(1));"));
-        assert!(generated.contains("projectile.setReturnItem(ModItems.INFINITY_TRIDENT_MK1.get());"));
+        assert!(generated.contains("projectile.setReturnItem(\"lostinfinity:infinity_trident_mk1\");"));
         assert!(generated.contains("projectile.setReturnStackId(stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().getString(\"modport_return_id\"));"));
         assert!(generated.contains("projectile.setEssence(stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().getInt(\"essence\"));"));
     }
