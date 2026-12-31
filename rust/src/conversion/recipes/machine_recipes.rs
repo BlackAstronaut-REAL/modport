@@ -1291,7 +1291,7 @@ mod tests {
             source_menu_class: "ContainerModuleCreator".into(), source_path: "GuiModuleCreator.java".into(),
             texture_path: None, image_width: 176, image_height: 166,
             slots: (0..5).map(|index| crate::conversion::blocks::gui::NativeGuiSlot {
-                index, x: (index as i32) * 18, y: 20, is_output: index == 4,
+                index, x: (index as i32) * 18, y: 20, is_output: index == 4, is_fuel: false,
             }).collect(),
             associated_blocks: vec!["module_creator".into()], buttons: Vec::new(), warnings: Vec::new(),
         };
