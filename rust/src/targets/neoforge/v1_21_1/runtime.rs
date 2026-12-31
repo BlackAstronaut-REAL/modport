@@ -55,6 +55,10 @@ pub use self::melee_true_damage::generate_melee_true_damage_ability_java;
 pub mod right_click_max_health;
 pub use self::right_click_max_health::generate_right_click_max_health_java;
 
+/// NeoForge 1.21.1 right-click ray target potion effects.
+pub mod right_click_target_effects;
+pub use self::right_click_target_effects::generate_right_click_target_effects_java;
+
 /// NeoForge 1.21.1 server/client player-tracker runtime and HUD.
 pub mod headhunter_tracker;
 pub use self::headhunter_tracker::{
