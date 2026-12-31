@@ -294,7 +294,7 @@ public final class LegacyStatusEffects {
     @SubscribeEvent
     public static void onLeftClickBlock(PlayerInteractEvent.LeftClickBlock event) {
         if (shouldBlockInteraction(event.getEntity(), event.getItemStack())) {
-            event.setCancellationResult(InteractionResult.FAIL);
+            // LeftClickBlock is cancellable, but unlike right-click events it has no cancellation result.
             event.setCanceled(true);
         }
     }
