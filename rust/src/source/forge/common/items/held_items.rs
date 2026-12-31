@@ -4312,6 +4312,37 @@ fn compiled_item_stack_mode_state(
         requires_sneaking, requires_not_sneaking, consumes_item)
 }
 
+
+fn compiled_boolean_mode_update_plan(
+    class: &ClassFile,
+    registry_name: &str,
+) -> Option<LegacyItemModeUpdatePlan> {
+    // Only recover compiled modeUpdate callbacks when the callback itself
+    // performs one unambiguous boolean toggle. Integer counters need a
+    // separately recovered upper bound; otherwise the key could create an
+    // unbounded selection or silently truncate a multi-state mode.
+    compiled_method(class, &["modeUpdate"])?;
+    let bodies = compiled_item_method_call_graph(class, &["modeUpdate"]);
+    let (boolean_tag, _, integer_tag, _, _, _, _, _) =
+        compiled_item_stack_mode_state(class, &bodies);
+    if integer_tag.is_some() {
+        return None;
+    }
+    let tag = boolean_tag?;
+    Some(LegacyItemModeUpdatePlan {
+        registry_name: registry_name.rsplit(':').next().unwrap_or(registry_name).to_owned(),
+        tag,
+        integer_mode: false,
+        cycle_limit_tag: None,
+        cycle_limit: None,
+        mode_tooltip_lines: Vec::new(),
+        paired_item_registry_name: None,
+        unpaired_tooltip_lines: Vec::new(),
+        paired_tooltip_lines: Vec::new(),
+    })
+}
+
+
 fn compiled_state_tick_fallback_is_unconditional(
     bodies: &[Vec<Instruction>],
 ) -> bool {
@@ -4404,6 +4435,7 @@ fn compiled_held_plan_with_blocks(
         .and_then(|method| compiled_item_continue_use_behavior(class, method));
     let compiled_use_tick = compiled_method(class, &["onUsingTick", "func_77630_a"])
         .and_then(|method| compiled_use_tick_plan(class, method, effect_fields));
+    let mode_update = compiled_boolean_mode_update_plan(class, registry_name);
     let compiled_release_using = compiled_method(class, &["onPlayerStoppedUsing", "func_77615_a"])
         .and_then(|method| compiled_release_using_plan(class, method, effect_fields));
     let entity_interaction = compiled_method(class, &["itemInteractionForEntity"])
@@ -4596,6 +4628,7 @@ fn compiled_held_plan_with_blocks(
             && hit_entity.is_none()
             && left_click_entity.is_none()
             && stack_cooldown_millis.is_none()
+            && mode_update.is_none()
     ) {
         return None;
     }
@@ -4622,7 +4655,7 @@ fn compiled_held_plan_with_blocks(
         cooldown_ticks,
         stack_cooldown_millis,
         stack_cooldown_mode: None,
-        mode_update: None,
+        mode_update,
         use_requires_bar_hidden,
         use_requires_sneaking: mode_requires_sneaking,
         use_requires_not_sneaking: mode_requires_not_sneaking,
