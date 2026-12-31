@@ -768,6 +768,7 @@ pub(super) fn generate_entity_java_with_mutation(
         code
     };
     let mutation_state = if has_mutation_state {
+        let mutation_maximum_stage = maximum_mutation_stage.unwrap_or(3).max(1).to_string();
         r#"
     private static final net.minecraft.network.syncher.EntityDataAccessor<Integer> LEGACY_MUTATION =
         net.minecraft.network.syncher.SynchedEntityData.defineId(CLASS_NAME.class, net.minecraft.network.syncher.EntityDataSerializers.INT);
@@ -783,7 +784,7 @@ pub(super) fn generate_entity_java_with_mutation(
     }
 
     public void setLegacyMutation(int mutation) {
-        int value = net.minecraft.util.Mth.clamp(mutation, 0, 3);
+        int value = net.minecraft.util.Mth.clamp(mutation, 0, MAX_MUTATION_STAGE);
         this.entityData.set(LEGACY_MUTATION, value);
         if (!this.level().isClientSide()) {
             this.getPersistentData().putInt("modport_legacy_mutation", value);
@@ -803,6 +804,7 @@ pub(super) fn generate_entity_java_with_mutation(
             ? tag.getInt("LegacyMutation") : tag.getInt("modport_legacy_mutation"));
     }
 "#.replace("CLASS_NAME", &class_name)
+            .replace("MAX_MUTATION_STAGE", &mutation_maximum_stage)
     } else { String::new() };
     let mutation_loot_table_method = entity_loot_tables.map(|tables| {
         let table_location = |id: &str| {
