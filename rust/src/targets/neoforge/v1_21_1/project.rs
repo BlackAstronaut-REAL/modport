@@ -90,6 +90,8 @@ pub fn create_neoforge_project(
         crate::targets::neoforge::v1_21_1::runtime::particles::generate_legacy_blood_drop_particle_java(package)));
     files.push((format!("{java_root}/combat/LegacyQuantumMarkParticle.java"),
         crate::targets::neoforge::v1_21_1::runtime::particles::generate_legacy_quantum_mark_particle_java(package)));
+    files.push((format!("{java_root}/combat/LegacyGravityRingParticle.java"),
+        crate::targets::neoforge::v1_21_1::runtime::particles::generate_legacy_gravity_ring_particle_java(package)));
     files.push((format!("{java_root}/registry/ModBlocks.java"), render(
         blocks_registry(),
         &[("@PACKAGE@", package), ("@MOD_ID@", mod_id)],
