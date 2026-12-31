@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    path::Path,
+    path::{Path, PathBuf},
 };
 use walkdir::WalkDir;
 
@@ -211,7 +211,7 @@ fn visit_loot_table_reference(
         return;
     }
 
-    if let (Ok(bytes),) = (fs::read(&path),) {
+    if let Ok(bytes) = fs::read(&path) {
         if let Ok(table) = serde_json::from_slice::<Value>(&bytes) {
             if let Some(pools) = table.get("pools").and_then(Value::as_array) {
                 let table_namespace = table_id.split_once(':').map(|(namespace, _)| namespace).unwrap_or(namespace);
@@ -1625,6 +1625,7 @@ mod tests {
         ];
         let result = write_recipe_viewer_plugins(
             &output, &resources, "example.ported", "lostinfinity", &recipes, &[], &[],
+            &LegacyMobInteractionReport::default(),
         ).unwrap();
 
         assert_eq!(result.report.machine_categories, 1);
