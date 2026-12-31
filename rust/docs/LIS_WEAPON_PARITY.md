@@ -7,6 +7,11 @@ This is a source-recovery inventory, not an in-game certification. A weapon is o
 **Universal source reference for every weapon:** [Complete decompiled `item/weapon` package](https://github.com/BlackAstronaut-REAL/modport-examples/tree/main/1.12.2/Lost%20Infinity/Decompiled/lostinfinity-1.16.4.jar_Decompiler.com/xol/lostinfinity/item/weapon) (`modport-examples`, reference-only). This applies to every LIS weapon class, including classes not yet listed in this inventory. The package contains 156 top-level Java files plus 7 nested `data/` and `droid/` files; map support classes separately from registered items.
 
 
+## Gravitator — launcher covered; projectile field outstanding
+
+- **Gravitator** (`gravitator`) uses the shared source held-item launcher: it fires one `EntityGravityWarper`, retains the per-stack cooldown-bar gate and 500 ms cooldown, and launches with velocity 0.3 and inaccuracy 1.0. A generator regression checks the cooldown wrapper, registered projectile constructor, launch parameters and server-side spawn.
+- **EntityGravityWarper** is a zero-gravity projectile whose hit callback discards it. Its missing tick behavior is separate: the legacy server tick scans living entities in a 15×15×15 expanded box, excludes the thrower, pulls each target toward the projectile with component velocities 0.5/0.6/0.5, and applies divisor-6 max-health damage to targets within 3 blocks every five projectile ticks. The client emits three GRAVITY_RING particles per tick. Those in-flight field, damage and particle behaviors are not yet generated; the weapon remains partial.
+
 ## Elementium Bow family — partial source-backed recovery
 
 - **Elementium Bow MK1/MK2/MK3** share `ItemElementiumBow` but carry distinct constructor-defined element limits: four, five, and seven states. The shared Z-key mode handler now advances `elements_data` modulo the stack's `elements_stored` value, initializing that value from the matching `ItemInit` registration when the stack has no limit tag. The launcher preserves the source projectile selection for Air, Water, Earth, Fire, Shadow, Blight, and Plague; Water remains an eight-shot spread volley.
