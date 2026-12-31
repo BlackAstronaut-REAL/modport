@@ -455,6 +455,12 @@ mod tests {
         });
         let generated = generate_item_mode_key_java("com.example", "lostinfinity", &plans);
         assert_eq!(generated.len(), 4);
+        let model_sync = generated.iter().find(|(path, _)| path.ends_with("LegacyItemModeModelSync.java"))
+            .map(|(_, source)| source).expect("model component initializer");
+        assert!(model_sync.contains("PlayerTickEvent.Post"));
+        assert!(model_sync.contains("!stack.has(DataComponents.CUSTOM_MODEL_DATA)"));
+        assert!(model_sync.contains("new CustomModelData(model)"));
+        assert!(model_sync.contains("data.getBoolean(rule.tag()) ? 2 : 1"));
         let payload = generated.iter().find(|(path, _)| path.contains("Payload"))
             .map(|(_, source)| source).expect("payload source");
         assert!(payload.contains("registrar.playToServer(TYPE, STREAM_CODEC, LegacyItemModePayload::handle)"));
