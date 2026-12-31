@@ -991,6 +991,25 @@ pub(super) fn generate_projectile_return_methods(projectile: &ProjectileRecord) 
     private void finishReturn(Player player) {{
         boolean restored = false;
         String returnStackId = this.getPersistentData().getString("modport_return_stack_id");
+        // A thrown stack may only be restored once. If overlapping or duplicated
+        // projectiles share an identity, the first return wins and later ones
+        // must not manufacture fallback copies after the original is unlocked.
+        if (!returnStackId.isEmpty()) {{
+            CompoundTag receipts = player.getPersistentData().getCompound("modport_return_receipts");
+            long now = this.level().getGameTime();
+            java.util.ArrayList<String> expiredReceipts = new java.util.ArrayList<>();
+            for (String receiptId : receipts.getAllKeys()) {{
+                if (now - receipts.getLong(receiptId) > 1200L) expiredReceipts.add(receiptId);
+            }}
+            for (String receiptId : expiredReceipts) receipts.remove(receiptId);
+            if (receipts.contains(returnStackId)) {{
+                player.getPersistentData().put("modport_return_receipts", receipts);
+                this.discard();
+                return;
+            }}
+            receipts.putLong(returnStackId, now);
+            player.getPersistentData().put("modport_return_receipts", receipts);
+        }}
         for (int slot = 0; slot < player.getInventory().getContainerSize(); slot++) {{
             ItemStack existing = player.getInventory().getItem(slot);
             String existingReturnId = existing.isEmpty() ? ""
