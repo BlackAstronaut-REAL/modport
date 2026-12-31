@@ -28,6 +28,10 @@ mod tests {
         let java = generate_lost_infinity_effects_java("com.example", "example");
         assert!(!java.contains("@@"));
         assert!(java.contains("package com.example.combat;"));
-        assert!(java.contains("EFFECT_BLOOD_TOXIN"));
+        assert!(java.contains("effectInstance(entity, \"blood_toxin\")"));
+        assert!(java.contains("effectInstance(entity, \"planesplit\")"));
+        assert!(java.contains("effectHolder(ResourceKey.create("));
+        assert!(java.contains("private static void addEffect(LivingEntity entity, String path, int duration, int amplifier)"));
+        assert!(!java.contains("ModEffects.EFFECT_"));
     }
 }
