@@ -493,3 +493,26 @@ public final class LegacyGravityRingParticle implements ParticleProvider<SimpleP
 "#)
 }
 
+
+#[cfg(test)]
+mod gravity_ring_particle_tests {
+    use super::*;
+
+    #[test]
+    fn registers_gravity_ring_and_generates_legacy_particle_motion() {
+        let registry = generate_legacy_particle_registry_java_with_laser_fizzle(
+            "com.example", "lostinfinity", false
+        );
+        assert!(registry.contains("GRAVITY_RING"));
+        assert!(registry.contains("PARTICLES.register(\"gravity_ring\""));
+
+        let provider = generate_legacy_gravity_ring_particle_java("com.example");
+        assert!(provider.contains("LegacyParticleRegistry.GRAVITY_RING.get()"));
+        assert!(provider.contains("this.xd = 0.5D - random.nextDouble()"));
+        assert!(provider.contains("this.quadSize += this.growSpeed"));
+        assert!(provider.contains("this.yd += 0.002D"));
+        assert!(provider.contains("this.xd *= 0.96D"));
+        assert!(provider.contains("this.onGround"));
+    }
+}
+
