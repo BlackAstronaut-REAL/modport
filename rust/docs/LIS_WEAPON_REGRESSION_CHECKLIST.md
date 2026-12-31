@@ -112,6 +112,9 @@ The existing candidate table is only a progress index, **not the complete weapon
 
 ### 5. Selection and multi-form items
 
+- [~] **Ray of Selection:** selected character group is copied into the laser projectile; impact checks the four source name-prefix groups and applies 150% max-health damage. Gravity is disabled, with the source firing cue and four LASER_FIZZLE particles per client tick recovered. Verify key toggling, all four model groups, block occlusion, actual hit behavior, and multiplayer sync in a generated world.
+
+
 - [~] **Blade of the Forbidden:** both source-derived area modes are emitted (nearby-health equalization with Quantum Mark particles, and missing-health-scaled max-health damage). Its `IModeSelect` integer tag is handled by the shared Z-key payload; the area ability no longer installs a conflicting shift-right-click toggle. Verify actual key input, model variants, multiplayer damage, and particles in a generated world.
 
 - [~] Blades of Duality (bladesofduality) and its Convergence upgrade (bladesofconvergence) use the recovered per-hit mode toggle: Duality launches attacker/direct target at Y velocity 4 or deals max-health true damage above Y=100; Convergence applies the corresponding launch or execution to a 15-block area. Mode and model state are stored on the held stack, with server-player velocity synchronization and cancelled-attack protection. Generated-world combat, target filtering, model updates, and multiplayer parity remain open.
@@ -165,11 +168,11 @@ The older `rust/docs/LIS_WEAPON_PARITY.md` inventory names the following source-
 | Sabre of the Pickle Lord | Death-save, Pickle Man summon/buff | [ ] Re-test |
 | World Splitter | Summon and periodic aura | [ ] Re-test |
 | Sniper of Selection | Four prefix groups, IModeSelect cycling toggle, 100-block shot, 150% max-health damage, 4-life removal, 50-tick cooldown | [~] Re-test generated-world behavior |
-| Ray of Selection | Selection-filtered laser projectile | [ ] Re-test |
+| Ray of Selection | Selection-filtered laser projectile | [~] Source/emit coverage; in-game verification pending |
 | Blade of the Forbidden | Two-mode area health/damage behavior | [~] Source/emit regression; generated-world verification pending |
 | Rapier of Revenge | Death-save and timed damage state | [ ] Re-test |
 | Abyssal Crabulon summon item | Summon and ground survival | [ ] Re-test |
-| Sonic Shield | Defensive effects and sonic-shriek immunity | [ ] Re-test |
+| Sonic Shield | Defensive effects and sonic-shriek immunity | [~] Tooltip-driven damage-type immunity is implemented; test Warden shriek in-game |
 | Dusk of Eternity (paired with Dawn of Eternity) | Offhand Hexcorum mode removes one random harmful active effect when a harmful effect is applied; projectile ward `hitReaction` now dispatches for fixed/potion true-damage player hits too | [~] Source-discovered potion adapter and shared fixed/potion hit-reaction dispatch; multiplayer/runtime test pending |
 
 - [~] Shared name-selection runtime: cycling key, interval, and toggle ownership now come from source/compiled discovery; persisted group indexes are normalized to the available prefix-pattern count; CUSTOM_MODEL_DATA is repaired even while auto-cycling is paused. Sword right-click and Sniper IModeSelect remain distinct. In-game model/render verification remains open.
