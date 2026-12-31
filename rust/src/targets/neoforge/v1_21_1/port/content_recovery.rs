@@ -639,6 +639,12 @@ pub(super) fn infer_block_shape(source: &BlockSource, plant_like: bool) -> &'sta
         return "stairs";
     }
     if plant_like { return "cross"; }
+    // getRenderType() == 1 draws crossed planes (not a cube) even on a solid, collidable block.
+    if crate::parsing::regex_cache::cached_regex(r"(?:func_149645_b|getRenderType)\s*\(\s*\)\s*\{\s*return\s+1\s*;")
+        .map(|regex| regex.is_match(&source.source_text)).unwrap_or(false)
+    {
+        return "cross";
+    }
     "cube"
 }
 

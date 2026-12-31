@@ -1,6 +1,7 @@
 //! OreSpawn-only entity behavior adapters.
 
 pub mod beaver_chop;
+pub mod easter_bunny_eggs;
 pub mod cages;
 pub mod spawn_eggs;
 pub mod spawn_rules;

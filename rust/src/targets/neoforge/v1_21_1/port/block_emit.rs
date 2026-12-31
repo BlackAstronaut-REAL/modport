@@ -310,7 +310,9 @@ public final class ModBlocks {{
             .map(java_block_sound_type).unwrap_or(if leaves { "GRASS" } else { "STONE" });
 
         let has_gravity = block.properties.get("has_gravity").and_then(Value::as_bool).unwrap_or(false);
-        let non_solid_model = matches!(block.shape.as_str(), "cross" | "crop" | "torch");
+        // A cross-rendered block that is not a plant keeps its collision (e.g. Crystal Energy).
+        let non_solid_model = matches!(block.shape.as_str(), "cross" | "crop" | "torch")
+            && !(block.shape == "cross" && !block.plant_like);
         let no_collision = block.properties.get("no_collision").and_then(Value::as_bool)
             .unwrap_or(block.plant_like || non_solid_model);
         // Cross/crop models are alpha-cutout planes: they must not be treated

@@ -402,6 +402,13 @@ match crate::mods::orespawn::items::food_effects::write(output_root, &target_pac
             }
             }
             if orespawn_adapter_active {
+match crate::mods::orespawn::entities::easter_bunny_eggs::write(output_root, &target_package, &target_mod_id, &graph.java_files) {
+                Ok(0) => {}
+                Ok(count) => warnings.push(format!("Easter Bunny: now lays random spawn eggs ({count} outcomes).")),
+                Err(error) => warnings.push(format!("Could not add Easter Bunny eggs: {error:#}")),
+            }
+            }
+            if orespawn_adapter_active {
 match crate::mods::orespawn::entities::beaver_chop::write(output_root, &target_package, graph.java_files.contains_key("Beaver")) {
                 Ok(0) => {}
                 Ok(_) => warnings.push("Beaver: now walks to nearby wood, fells the connected tree, heals and plays the chainsaw sound.".to_owned()),
