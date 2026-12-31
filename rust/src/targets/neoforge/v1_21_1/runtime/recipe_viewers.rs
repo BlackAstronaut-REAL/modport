@@ -184,13 +184,11 @@ fn loot_table_resource(data_root: &Path, table_name: &str, namespace: &str) -> O
     {
         return None;
     }
-    Some((
-        table_id,
-        data_root
-            .join(table_namespace)
-            .join("loot_table")
-            .join(format!("{table_path}.json")),
-    ))
+    let path = data_root
+        .join(table_namespace)
+        .join("loot_table")
+        .join(format!("{table_path}.json"));
+    Some((table_id, path))
 }
 
 fn item_tag_resource(data_root: &Path, tag_name: &str, namespace: &str) -> Option<(String, PathBuf)> {
