@@ -179,15 +179,28 @@ pub(super) fn generate_legacy_mob_interaction_methods_java(
     package: &str,
     interactions: &LegacyMobInteractionReport,
     entities: &[EntityMetadata],
+    multi_life: Option<&crate::conversion::entities::multilife::NativeMultiLifePlan>,
 ) -> String {
     let mut body = String::new();
-    if !interactions.deviant_entity_classes.is_empty() {
+    let mut mutation_classes = interactions.deviant_entity_classes.clone();
+    if let Some(plan) = multi_life {
+        for entry in &plan.entities {
+            if let Some(progression) = &entry.mutation_progression {
+                if !mutation_classes.contains(&progression.entity_class) {
+                    mutation_classes.push(progression.entity_class.clone());
+                }
+            }
+        }
+    }
+    mutation_classes.sort();
+    mutation_classes.dedup();
+    if !mutation_classes.is_empty() {
         body.push_str(r#"
     private static void setLegacyMutation(LivingEntity entity, int mutation) {
         int value = net.minecraft.util.Mth.clamp(mutation, 0, 3);
         entity.getPersistentData().putInt("modport_legacy_mutation", value);
 "#);
-        for source_class in &interactions.deviant_entity_classes {
+        for source_class in &mutation_classes {
             if let Some(metadata) = entities.iter().find(|candidate| candidate.class_name == *source_class) {
                 let converted = generated_entity_class(metadata);
                 body.push_str(&format!(
@@ -876,7 +889,7 @@ public final class LegacyItemEvents {{
             "    private static void onSpecialProjectileBlockDrop{index}(ProjectileImpactEvent event) {{\n        if (event.getProjectile().getType() != ModEntities.{entity_field}.get()) return;\n        if (event.getProjectile().level().isClientSide) return;\n        if (!(event.getRayTraceResult() instanceof BlockHitResult hit)) return;\n        Level level = event.getProjectile().level();\n        BlockPos pos = hit.getBlockPos();\n        if (!level.getBlockState(pos).is({block_check})) return;\n{drop_code}{remove_block}    }}\n\n"
         ));
     }
-    body.push_str(&generate_legacy_mob_interaction_methods_java(package, mob_interactions, entities));
+    body.push_str(&generate_legacy_mob_interaction_methods_java(package, mob_interactions, entities, multi_life));
     body.push_str("}\n");
     body
 }
