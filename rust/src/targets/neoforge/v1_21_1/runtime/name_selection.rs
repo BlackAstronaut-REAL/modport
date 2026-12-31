@@ -20,10 +20,13 @@ pub fn generate_name_selection_ability_java(
             java_float_literal(cue.pitch_base), java_float_literal(cue.pitch_random_range)
         )).unwrap_or_else(|| "null".to_owned());
         format!(
-            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), {}, List.of({}), {})",
+            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), {}, {}, {}, {}, List.of({}), {})",
             java_string_literal(mod_id),
             java_string_literal(&rule.registry_name.replace('"', "").replace('\\', "")),
             java_string_literal(&rule.group_tag.replace('"', "").replace('\\', "")),
+            java_string_literal(&rule.cycling_tag.replace('"', "").replace('\\', "")),
+            rule.cycle_interval_ticks.max(1),
+            rule.toggle_on_right_click,
             patterns, cycle_sound
         )
     }).collect::<Vec<_>>().join(",\n");
@@ -54,7 +57,8 @@ public final class NameSelectionAbility {{
     );
     private record SoundCue(ResourceLocation id, SoundSource category, float volume,
         float pitchBase, float pitchRandomRange) {{}}
-    private record Rule(ResourceLocation item, String groupTag,
+    private record Rule(ResourceLocation item, String groupTag, String cyclingTag,
+        int cycleIntervalTicks, boolean toggleOnRightClick,
         List<String> patterns, SoundCue cycleSound) {{}}
 
     private NameSelectionAbility() {{}}
@@ -74,35 +78,60 @@ public final class NameSelectionAbility {{
         if (player.level().isClientSide() || player.isShiftKeyDown()) return;
         ItemStack stack = player.getItemInHand(event.getHand());
         Rule rule = matchingRule(stack);
-        if (rule == null || !rule.item().getPath().equals("sword_of_selection")
-                || rule.patterns().isEmpty()) return;
+        if (rule == null || !rule.toggleOnRightClick() || rule.patterns().isEmpty()) return;
 
-        // The legacy sword toggles automatic cycling on ordinary right-click;
-        // the Sniper's IModeSelect toggle remains owned by the shared ItemModeToggle.
+        // Toggle ownership is discovered from the source callback. IModeSelect
+        // weapons continue to receive their key-driven toggle through the shared payload.
         CompoundTag data = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
-        boolean cycling = !data.contains("cycling_style") || !data.getBoolean("cycling_style");
-        data.putBoolean("cycling_style", cycling);
-        if (!data.contains(rule.groupTag())) data.putInt(rule.groupTag(), 0);
+        boolean cycling = !data.contains(rule.cyclingTag()) || !data.getBoolean(rule.cyclingTag());
+        data.putBoolean(rule.cyclingTag(), cycling);
+        int selected = Math.floorMod(data.getInt(rule.groupTag()), rule.patterns().size());
+        data.putInt(rule.groupTag(), selected);
+        data.putInt("modport_name_selection_model", selected + 1);
         stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
-        stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(data.getInt(rule.groupTag()) + 1));
+        stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(selected + 1));
         event.setCanceled(true);
     }}
 
     @SubscribeEvent
     public static void onPlayerTick(PlayerTickEvent.Post event) {{
         Player player = event.getEntity();
-        if (player.level().isClientSide() || player.isSpectator() || player.tickCount % 5 != 0) return;
+        if (player.level().isClientSide() || player.isSpectator()) return;
         for (InteractionHand hand : InteractionHand.values()) {{
             ItemStack stack = player.getItemInHand(hand);
             Rule rule = matchingRule(stack);
             if (rule == null || rule.patterns().isEmpty()) continue;
             CompoundTag data = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
-            if (!data.getBoolean("cycling_style")) continue;
-            int selected = Math.floorMod(data.getInt(rule.groupTag()) + 1, rule.patterns().size());
-            data.putInt(rule.groupTag(), selected);
-            stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
-            stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(selected + 1));
-            if (rule.cycleSound() != null) {{
+            boolean dataChanged = false;
+            if (!data.contains(rule.groupTag())) {{
+                data.putInt(rule.groupTag(), 0);
+                dataChanged = true;
+            }}
+            int selected = Math.floorMod(data.getInt(rule.groupTag()), rule.patterns().size());
+            if (data.getInt(rule.groupTag()) != selected) {{
+                data.putInt(rule.groupTag(), selected);
+                dataChanged = true;
+            }}
+
+            boolean advanced = data.getBoolean(rule.cyclingTag())
+                && player.tickCount % rule.cycleIntervalTicks() == 0;
+            if (advanced) {{
+                selected = Math.floorMod(selected + 1, rule.patterns().size());
+                data.putInt(rule.groupTag(), selected);
+                dataChanged = true;
+            }}
+
+            int model = selected + 1;
+            if (!stack.has(DataComponents.CUSTOM_MODEL_DATA)
+                    || !data.contains("modport_name_selection_model")
+                    || data.getInt("modport_name_selection_model") != model) {{
+                stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(model));
+                data.putInt("modport_name_selection_model", model);
+                dataChanged = true;
+            }}
+            if (dataChanged) stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
+
+            if (advanced && rule.cycleSound() != null) {{
                 SoundCue cue = rule.cycleSound();
                 BuiltInRegistries.SOUND_EVENT.getOptional(cue.id()).ifPresent(sound ->
                     player.level().playSound(null, player.blockPosition(), sound, cue.category(),
