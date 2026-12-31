@@ -602,7 +602,7 @@ pub(super) fn generate_entity_java(
     deviant_input: Option<&LegacyDeviantEntityInput>,
 ) -> String {
     let mod_id = entity.registry_name.split_once(':').map(|(namespace, _)| namespace).unwrap_or("modport");
-    generate_entity_java_with_mutation(package, mod_id, mod_id, entity, raw_cube_pickup, deviant_input, false, false, false, None, None, None, None, None, &[])
+    generate_entity_java_with_mutation(package, mod_id, mod_id, entity, raw_cube_pickup, deviant_input, false, false, false, None, None, None, None, None, None, &[])
 }
 
 pub(super) fn generate_entity_java_with_mutation(
@@ -620,6 +620,7 @@ pub(super) fn generate_entity_java_with_mutation(
     supermutation_ai: Option<&crate::conversion::entities::legacy_interactions::LegacySupermutationAiBehavior>,
     ranged_projectile: Option<&ProjectileRecord>,
     entity_loot_tables: Option<&crate::conversion::entities::legacy_interactions::LegacyEntityLootTables>,
+    maximum_mutation_stage: Option<u32>,
     registered_entities: &[EntityMetadata],
 ) -> String {
     if let Some(pickup) = raw_cube_pickup {
@@ -816,10 +817,11 @@ pub(super) fn generate_entity_java_with_mutation(
         let (default_namespace, default_path) = table_location(&tables.default_table);
         if let Some(max_mutation_table) = tables.max_mutation_table.as_deref() {
             let (max_namespace, max_path) = table_location(max_mutation_table);
+            let maximum_mutation_stage = maximum_mutation_stage.unwrap_or(3).max(1);
             format!(r#"
     @Override
     protected net.minecraft.resources.ResourceKey<net.minecraft.world.level.storage.loot.LootTable> getDefaultLootTable() {{
-        net.minecraft.resources.ResourceLocation table = this.getLegacyMutation() == 3
+        net.minecraft.resources.ResourceLocation table = this.getLegacyMutation() == {maximum_mutation_stage}
             ? net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("{max_namespace}", "{max_path}")
             : net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("{default_namespace}", "{default_path}");
         return net.minecraft.resources.ResourceKey.create(
