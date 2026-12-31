@@ -217,6 +217,13 @@ mod tests{
     }
 "#.into()}
   ];
+  let dusk_methods = source_method_bodies(&inputs[1].source_text);
+  let dusk_hit = method(&dusk_methods, "func_77644_a").expect("Dusk hit source method should be found");
+  assert!(dusk_hit.contains("switch") && dusk_hit.contains("OFF_HAND") && dusk_hit.contains("isPaired"));
+  assert!(true_damage_multipliers(dusk_hit).len() >= 3, "Dusk's 0.5, 0.75 and 0.33 damage branches should be parsed");
+  assert!(Regex::new(r"(?is)func_72314_b\\s*\\(\\s*(?:\\(double\\)\\s*)?([0-9]+(?:\\.[0-9]+)?)F?\\s*,\\s*(?:\\(double\\)\\s*)?([0-9]+(?:\\.[0-9]+)?)F?\\s*,\\s*(?:\\(double\\)\\s*)?([0-9]+(?:\\.[0-9]+)?)F?").unwrap().is_match(dusk_hit), "Dusk sweep bounds should be recoverable");
+  assert!(Regex::new(r"(?is)\\bdif\\s*>\\s*([0-9]+(?:\\.[0-9]+)?)").unwrap().is_match(dusk_hit), "Dusk half-angle should be recoverable");
+  assert!(Regex::new(r"(?is)func_186678_a\\s*\\(\\s*\\(double\\)\\s*([0-9]+(?:\\.[0-9]+)?)F?").unwrap().is_match(dusk_hit), "Dusk knockback should be recoverable");
   let rules=discover_paired_weapon_rules(&inputs);assert_eq!(rules.len(),1);assert_eq!(rules[0].paired_item_registry_name,"dusk_of_eternity");
   assert_eq!(rules[0].grounded_target_divisor,2);assert_eq!(rules[0].grounded_target_multiplier,3.0);
   assert_eq!(rules[0].airborne_target_multiplier,1.5);assert_eq!(rules[0].restoring_target_multiplier,0.5);
