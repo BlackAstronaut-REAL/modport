@@ -100,6 +100,19 @@ pub(crate) struct ProjectileHomingProfile {
 }
 
 #[derive(Debug, Clone)]
+pub(crate) struct ProjectileTickFieldProfile {
+    pub(crate) radius_x: f32,
+    pub(crate) radius_y: f32,
+    pub(crate) radius_z: f32,
+    pub(crate) pull_x: f32,
+    pub(crate) pull_y: f32,
+    pub(crate) pull_z: f32,
+    pub(crate) damage_interval_ticks: u32,
+    pub(crate) damage_distance: f32,
+    pub(crate) damage_divisor: u32,
+}
+
+#[derive(Debug, Clone)]
 pub(crate) struct ProjectileImpactProfile {
     pub(crate) area_radius: Option<f32>,
     pub(crate) area_effects: Vec<ProjectileAreaEffect>,
@@ -122,6 +135,8 @@ pub(crate) struct ProjectileImpactProfile {
     /// Exact literal gravity returned by the legacy projectile class, when recoverable.
     pub(crate) gravity: Option<f32>,
     pub(crate) homing_behavior: Option<ProjectileHomingProfile>,
+    /// Repeating in-flight entity field (pull and periodic close-range damage).
+    pub(crate) tick_field_behavior: Option<ProjectileTickFieldProfile>,
     pub(crate) split_behavior: Option<ProjectileSplitProfile>,
 }
 
@@ -1137,6 +1152,113 @@ fn source_projectile_chain_behavior(
     (true, exclusion)
 }
 
+
+/// Recover a repeating projectile field only when source explicitly couples
+/// owner-excluded living-entity queries, signed axis impulses, a tick cadence,
+/// and a max-health damage call to the same entity variable.
+pub(crate) fn source_projectile_tick_field_profile(
+    source_text: &str,
+) -> Option<ProjectileTickFieldProfile> {
+    let source = crate::source::java::strip_java_comments(source_text);
+    let tick_pattern = Regex::new(
+        r"(?is)\b(?:func_70071_h_|onUpdate|tick)\s*\([^)]*\)\s*\{"
+    ).ok()?;
+    let tick = tick_pattern.find(&source)?;
+    let open = tick.end().checked_sub(1)?;
+    let (body, _) = crate::source::java::extract_balanced(&source, open, '{', '}').ok()?;
+    if !(body.contains("func_72872_a") || body.contains("getEntitiesOfClass"))
+        || !body.contains("EntityLivingBase.class")
+        || !(body.contains("func_85052_h") || body.contains("getThrower"))
+        || !(body.contains("func_110124_au") || body.contains("getUUID"))
+        || !body.contains("Math.signum")
+    {
+        return None;
+    }
+
+    let radius_pattern = Regex::new(
+        r"(?is)(?:func_72314_b|inflate|grow)\s*\(\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*\)"
+    ).ok()?;
+    let radius = radius_pattern.captures(&body)?;
+    let radius_x = radius.get(1)?.as_str().parse::<f32>().ok()?;
+    let radius_y = radius.get(2)?.as_str().parse::<f32>().ok()?;
+    let radius_z = radius.get(3)?.as_str().parse::<f32>().ok()?;
+    if ![radius_x, radius_y, radius_z].iter()
+        .all(|value| value.is_finite() && *value > 0.0 && *value <= 128.0)
+    {
+        return None;
+    }
+
+    let axis_impulse = |axis: &str| -> Option<(String, f32)> {
+        let pattern = Regex::new(&format!(
+            r"(?is)Math\s*\.\s*signum\s*\(\s*this\s*\.\s*{axis}\s*-\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*{axis}\s*\)\s*\*\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?"
+        )).ok()?;
+        let capture = pattern.captures(&body)?;
+        let entity = capture.get(1)?.as_str().to_owned();
+        let impulse = capture.get(2)?.as_str().parse::<f32>().ok()?;
+        (impulse.is_finite() && impulse > 0.0 && impulse <= 4.0)
+            .then_some((entity, impulse))
+    };
+    let (entity_x, pull_x) = axis_impulse("field_70165_t")?;
+    let (entity_y, pull_y) = axis_impulse("field_70163_u")?;
+    let (entity_z, pull_z) = axis_impulse("field_70161_v")?;
+    if entity_x != entity_y || entity_x != entity_z {
+        return None;
+    }
+
+    // Owner filtering must compare the iterated entity's UUID with the thrower's.
+    let owner_filter = Regex::new(&format!(
+        r"(?is)!\s*{}\s*\.\s*(?:func_110124_au|getUUID)\s*\(\s*\)\s*\.equals\s*\(\s*this\s*\.\s*(?:func_85052_h|getThrower)\s*\(\s*\)\s*\.\s*(?:func_110124_au|getUUID)\s*\(\s*\)\s*\)",
+        regex::escape(&entity_x)
+    )).ok()?;
+    if !owner_filter.is_match(&body) {
+        return None;
+    }
+
+    let interval_pattern = Regex::new(
+        r"(?is)(?:field_70173_aa|ticksExisted|tickCount)\s*%\s*(\d+)\s*==\s*0"
+    ).ok()?;
+    let distance_pattern = Regex::new(&format!(
+        r"(?is)(?:func_70032_d|distanceTo)\s*\(\s*{}\s*\)\s*<\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?",
+        regex::escape(&entity_x)
+    )).ok()?;
+    let if_pattern = Regex::new(r"(?is)\bif\s*\(").ok()?;
+    let (damage_interval_ticks, damage_distance) = if_pattern.find_iter(&body).find_map(|found| {
+        let open = found.end().checked_sub(1)?;
+        let (condition, _) =
+            crate::source::java::extract_balanced(&body, open, '(', ')').ok()?;
+        let interval = interval_pattern.captures(&condition)
+            .and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<u32>().ok())
+            .filter(|value| (1..=1200).contains(value))?;
+        let distance = distance_pattern.captures(&condition)
+            .and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<f32>().ok())
+            .filter(|value| value.is_finite() && *value > 0.0 && *value <= 32.0)?;
+        Some((interval, distance))
+    })?;
+
+    let damage_call = Regex::new(r"(?is)\bIMaxAttack\s*\.\s*dealMaxHealth\s*\(").ok()?;
+    let call = damage_call.find(&body)?;
+    let call_open = call.end().checked_sub(1)?;
+    let (arguments, _) =
+        crate::source::java::extract_balanced(&body, call_open, '(', ')').ok()?;
+    let arguments = crate::source::java::split_top_level(&arguments, ',');
+    if arguments.len() < 3
+        || !arguments[0].contains("func_85052_h") && !arguments[0].contains("getThrower")
+        || arguments[1].trim() != entity_x
+    {
+        return None;
+    }
+    let damage_divisor = arguments[2].trim().parse::<u32>().ok()
+        .filter(|value| (1..=1000).contains(value))?;
+
+    Some(ProjectileTickFieldProfile {
+        radius_x, radius_y, radius_z,
+        pull_x, pull_y, pull_z,
+        damage_interval_ticks, damage_distance, damage_divisor,
+    })
+}
+
 pub(crate) fn projectile_impact_profile(source_text: &str) -> Option<ProjectileImpactProfile> {
     projectile_impact_profile_with_effects(source_text, &BTreeMap::new())
 }
@@ -1148,6 +1270,7 @@ pub(crate) fn projectile_impact_profile_with_effects(
     let source = crate::source::java::strip_java_comments(source_text);
     let return_behavior = projectile_return_profile(&source);
     let split_behavior = source_projectile_split_profile(&source);
+    let tick_field_behavior = source_projectile_tick_field_profile(&source);
     let hook = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bfunc_70184_a\s*\("
     ).ok()?.find(&source)?;
@@ -1568,6 +1691,7 @@ pub(crate) fn projectile_impact_profile_with_effects(
         zero_gravity,
         gravity,
         homing_behavior,
+        tick_field_behavior,
         split_behavior,
     })
 }
@@ -3294,6 +3418,7 @@ pub(crate) fn compiled_projectile_impact_profile_with_effects(
         zero_gravity: compiled_projectile_gravity(class)
             .is_some_and(|value| value.abs() < f32::EPSILON),
         homing_behavior: None,
+        tick_field_behavior: None,
         split_behavior,
     })
 }
@@ -3527,6 +3652,7 @@ pub(crate) fn recover_projectile_records(
                 zero_gravity: false,
                 gravity: None,
                 homing_behavior: None,
+                tick_field_behavior: None,
                 split_behavior: None,
             });
         }
@@ -3539,7 +3665,8 @@ pub(crate) fn recover_projectile_records(
                 boost_negative_effects_on_hit: false, return_behavior: None,
                 block_impact_only: false, accumulate_pierced_targets: false,
                 excluded_entity_class: None, selection_patterns: Vec::new(),
-                zero_gravity: false, gravity: None, homing_behavior: None, split_behavior: None,
+                zero_gravity: false, gravity: None, homing_behavior: None,
+                tick_field_behavior: None, split_behavior: None,
             });
             profile.return_behavior = Some(return_profile);
         }
@@ -3552,7 +3679,8 @@ pub(crate) fn recover_projectile_records(
                 boost_negative_effects_on_hit: false, return_behavior: None,
                 block_impact_only: false, accumulate_pierced_targets: false,
                 excluded_entity_class: None, selection_patterns: Vec::new(),
-                zero_gravity: false, gravity: None, homing_behavior: None, split_behavior: None,
+                zero_gravity: false, gravity: None, homing_behavior: None,
+                tick_field_behavior: None, split_behavior: None,
             });
             profile.child_spawns = child_spawns;
         }
@@ -4186,3 +4314,77 @@ mod sequential_projectile_chain_tests {
         assert_eq!(impact.excluded_entity_class.as_deref(), Some("EntityImmaterial"));
     }
 }
+
+
+#[cfg(test)]
+mod projectile_tick_field_tests {
+    use super::*;
+
+    #[test]
+    fn recovers_gravity_warper_owner_excluded_pull_and_periodic_max_health_damage() {
+        let source = r#"
+            public class EntityGravityWarper extends EntityBaseThrowable {
+                public void func_70071_h_() {
+                    super.func_70071_h_();
+                    if (this.field_70170_p.field_72995_K) {
+                        for (int i = 0; i < 3; ++i) {
+                            this.field_70170_p.func_175682_a(ParticleInit.GRAVITY_RING, true,
+                                this.field_70165_t, this.field_70163_u, this.field_70161_v,
+                                0.0F, 0.0F, 0.0F, new int[0]);
+                        }
+                    } else if (this.func_85052_h() != null) {
+                        for (EntityLivingBase entity : this.field_70170_p.func_72872_a(
+                                EntityLivingBase.class,
+                                this.func_174813_aQ().func_72314_b(
+                                    (double)15.0F, (double)15.0F, (double)15.0F))) {
+                            if (!entity.func_110124_au().equals(
+                                    this.func_85052_h().func_110124_au())) {
+                                entity.func_70024_g(
+                                    Math.signum(this.field_70165_t - entity.field_70165_t) * (double)0.5F,
+                                    Math.signum(this.field_70163_u - entity.field_70163_u) * 0.6,
+                                    Math.signum(this.field_70161_v - entity.field_70161_v) * (double)0.5F);
+                                entity.field_70133_I = true;
+                                if (this.field_70173_aa % 5 == 0
+                                        && this.func_70032_d(entity) < 3.0F) {
+                                    IMaxAttack.dealMaxHealth(this.func_85052_h(), entity, 6);
+                                }
+                            }
+                        }
+                    }
+                }
+                protected void func_70184_a(RayTraceResult result) {
+                    if (!this.field_70170_p.field_72995_K) this.func_70106_y();
+                }
+                protected float func_70185_h() { return 0.0F; }
+            }
+        "#;
+        let profile = source_projectile_tick_field_profile(source)
+            .expect("source-backed Gravitator tick field");
+        assert_eq!((profile.radius_x, profile.radius_y, profile.radius_z), (15.0, 15.0, 15.0));
+        assert_eq!((profile.pull_x, profile.pull_y, profile.pull_z), (0.5, 0.6, 0.5));
+        assert_eq!(profile.damage_interval_ticks, 5);
+        assert_eq!(profile.damage_distance, 3.0);
+        assert_eq!(profile.damage_divisor, 6);
+        let impact = projectile_impact_profile(source).expect("impact and tick profile");
+        assert_eq!(impact.tick_field_behavior.as_ref().map(|value| value.damage_divisor), Some(6));
+    }
+
+    #[test]
+    fn rejects_projectile_pull_fields_without_owner_exclusion_or_damage_gate() {
+        let source = r#"
+            public class UnsafeProjectile {
+                public void onUpdate() {
+                    for (EntityLivingBase entity : world.getEntitiesWithinAABB(
+                        EntityLivingBase.class, this.getBoundingBox().inflate(15.0, 15.0, 15.0))) {
+                        entity.addVelocity(Math.signum(this.posX - entity.posX) * 0.5,
+                            Math.signum(this.posY - entity.posY) * 0.6,
+                            Math.signum(this.posZ - entity.posZ) * 0.5);
+                    }
+                }
+                protected void onHit(RayTraceResult result) { this.remove(); }
+            }
+        "#;
+        assert!(source_projectile_tick_field_profile(source).is_none());
+    }
+}
+
