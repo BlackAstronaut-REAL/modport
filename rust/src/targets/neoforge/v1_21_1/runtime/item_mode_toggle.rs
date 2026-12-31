@@ -57,7 +57,7 @@ public final class ItemModeToggle {{
                 boolean nextMode = !tag.getBoolean(rule.tag());
                 tag.putBoolean(rule.tag(), nextMode);
                 stack.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
-                stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(nextMode ? 1 : 0));
+                stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(nextMode ? 2 : 1));
             }}
             event.setCanceled(true);
             return;
