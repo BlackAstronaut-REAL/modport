@@ -193,6 +193,120 @@ fn loot_table_resource(data_root: &Path, table_name: &str, namespace: &str) -> O
     ))
 }
 
+fn item_tag_resource(data_root: &Path, tag_name: &str, namespace: &str) -> Option<(String, PathBuf)> {
+    let tag_name = tag_name.strip_prefix('#').unwrap_or(tag_name);
+    let tag_id = qualified_id(tag_name, namespace);
+    let (tag_namespace, tag_path) = tag_id.split_once(':')?;
+    let valid_segment = |segment: &str| {
+        !segment.is_empty()
+            && segment != "."
+            && segment != ".."
+            && segment.chars().all(|character| {
+                character.is_ascii_alphanumeric() || matches!(character, '_' | '-' | '.')
+            })
+    };
+    if !valid_segment(tag_namespace) || !tag_path.split('/').all(valid_segment) {
+        return None;
+    }
+    let tag_root = data_root.join(tag_namespace).join("tags");
+    let singular = tag_root.join("item").join(format!("{tag_path}.json"));
+    let plural = tag_root.join("items").join(format!("{tag_path}.json"));
+    let path = if singular.is_file() { singular } else { plural };
+    Some((tag_id, path))
+}
+
+fn add_loot_item(
+    item_name: &str,
+    namespace: &str,
+    kind: &str,
+    source_id: &str,
+    source_label: &str,
+    source_item_id: &str,
+    min_count: u32,
+    max_count: u32,
+    entries: &mut BTreeMap<(String, String, String, String), AcquisitionEntry>,
+) {
+    let item_id = qualified_id(item_name, namespace);
+    let id = safe_path(&format!("{kind}/{source_id}/{item_id}"));
+    merge_acquisition(entries, AcquisitionEntry {
+        id,
+        kind: kind.to_owned(),
+        source_id: source_id.to_owned(),
+        source_label: source_label.to_owned(),
+        source_item_id: source_item_id.to_owned(),
+        required_item_id: String::new(),
+        chance_description: String::new(),
+        item_id,
+        min_count,
+        max_count,
+        quantity_variable: true,
+    });
+}
+
+fn visit_item_tag_reference(
+    tag_name: &str,
+    data_root: &Path,
+    namespace: &str,
+    kind: &str,
+    source_id: &str,
+    source_label: &str,
+    source_item_id: &str,
+    min_count: u32,
+    max_count: u32,
+    visited_tags: &mut BTreeSet<String>,
+    entries: &mut BTreeMap<(String, String, String, String), AcquisitionEntry>,
+) {
+    let Some((tag_id, path)) = item_tag_resource(data_root, tag_name, namespace) else {
+        return;
+    };
+    if !visited_tags.insert(tag_id.clone()) {
+        return;
+    }
+
+    if let Ok(bytes) = fs::read(&path) {
+        if let Ok(tag) = serde_json::from_slice::<Value>(&bytes) {
+            let tag_namespace = tag_id.split_once(':').map(|(namespace, _)| namespace).unwrap_or(namespace);
+            if let Some(values) = tag.get("values").and_then(Value::as_array) {
+                for value in values {
+                    let value_name = value.as_str().or_else(|| {
+                        value.get("id").and_then(Value::as_str)
+                    });
+                    let Some(value_name) = value_name else { continue };
+                    if let Some(nested_tag) = value_name.strip_prefix('#') {
+                        visit_item_tag_reference(
+                            nested_tag,
+                            data_root,
+                            tag_namespace,
+                            kind,
+                            source_id,
+                            source_label,
+                            source_item_id,
+                            min_count,
+                            max_count,
+                            visited_tags,
+                            entries,
+                        );
+                    } else if !value_name.is_empty() {
+                        add_loot_item(
+                            value_name,
+                            tag_namespace,
+                            kind,
+                            source_id,
+                            source_label,
+                            source_item_id,
+                            min_count,
+                            max_count,
+                            entries,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    visited_tags.remove(&tag_id);
+}
+
 fn visit_loot_table_reference(
     table_name: &str,
     data_root: &Path,
@@ -202,6 +316,7 @@ fn visit_loot_table_reference(
     source_label: &str,
     source_item_id: &str,
     visited_tables: &mut BTreeSet<String>,
+    visited_tags: &mut BTreeSet<String>,
     entries: &mut BTreeMap<(String, String, String, String), AcquisitionEntry>,
 ) {
     let Some((table_id, path)) = loot_table_resource(data_root, table_name, namespace) else {
@@ -227,6 +342,7 @@ fn visit_loot_table_reference(
                                 source_label,
                                 source_item_id,
                                 visited_tables,
+                                visited_tags,
                                 entries,
                             );
                         }
@@ -248,27 +364,41 @@ fn visit_loot_entry(
     source_label: &str,
     source_item_id: &str,
     visited_tables: &mut BTreeSet<String>,
+    visited_tags: &mut BTreeSet<String>,
     entries: &mut BTreeMap<(String, String, String, String), AcquisitionEntry>,
 ) {
     let entry_type = entry.get("type").and_then(Value::as_str).unwrap_or_default();
     if entry_type.ends_with(":item") || entry_type == "item" {
         if let Some(item_name) = entry.get("name").and_then(Value::as_str) {
-            let item_id = qualified_id(item_name, namespace);
             let (min_count, max_count) = item_count_range(entry);
-            let id = safe_path(&format!("{kind}/{source_id}/{item_id}"));
-            merge_acquisition(entries, AcquisitionEntry {
-                id,
-                kind: kind.to_owned(),
-                source_id: source_id.to_owned(),
-                source_label: source_label.to_owned(),
-                source_item_id: source_item_id.to_owned(),
-                required_item_id: String::new(),
-                chance_description: String::new(),
-                item_id,
+            add_loot_item(
+                item_name,
+                namespace,
+                kind,
+                source_id,
+                source_label,
+                source_item_id,
                 min_count,
                 max_count,
-                quantity_variable: true,
-            });
+                entries,
+            );
+        }
+    } else if entry_type.ends_with(":tag") || entry_type == "tag" {
+        if let Some(tag_name) = entry.get("name").and_then(Value::as_str) {
+            let (min_count, max_count) = item_count_range(entry);
+            visit_item_tag_reference(
+                tag_name,
+                data_root,
+                namespace,
+                kind,
+                source_id,
+                source_label,
+                source_item_id,
+                min_count,
+                max_count,
+                visited_tags,
+                entries,
+            );
         }
     } else if entry_type.ends_with(":loot_table") || entry_type == "loot_table" {
         if let Some(table_name) = entry.get("name").and_then(Value::as_str) {
@@ -281,6 +411,7 @@ fn visit_loot_entry(
                 source_label,
                 source_item_id,
                 visited_tables,
+                visited_tags,
                 entries,
             );
         }
@@ -298,6 +429,7 @@ fn visit_loot_entry(
                     source_label,
                     source_item_id,
                     visited_tables,
+                    visited_tags,
                     entries,
                 );
             }
@@ -385,6 +517,7 @@ fn scan_loot_tables(
         let Ok(table) = serde_json::from_slice::<Value>(&bytes) else { continue };
         let Some(pools) = table.get("pools").and_then(Value::as_array) else { continue };
         let mut visited_tables = BTreeSet::new();
+        let mut visited_tags = BTreeSet::new();
         visited_tables.insert(source_id.clone());
         for pool in pools {
             if let Some(pool_entries) = pool.get("entries").and_then(Value::as_array) {
@@ -398,6 +531,7 @@ fn scan_loot_tables(
                         &source_label,
                         &source_item_id,
                         &mut visited_tables,
+                        &mut visited_tags,
                         entries,
                     );
                 }
@@ -1454,6 +1588,37 @@ mod tests {
         assert_eq!(nested.kind, "mob_drop");
         assert_eq!(nested.source_id, "lostinfinity:entities/void_stalker");
         assert_eq!(nested.source_item_id, "lostinfinity:entities/void_stalker_spawn_egg");
+    }
+
+    #[test]
+    fn loot_table_item_tags_expand_nested_cross_namespace_values_without_recursing_forever() {
+        let temp = tempdir().unwrap();
+        let resources = temp.path().join("resources");
+        let write = |path: &str, body: &str| {
+            let path = resources.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, body).unwrap();
+        };
+        write(
+            "data/lostinfinity/loot_table/entities/void_stalker.json",
+            r#"{"pools":[{"entries":[{"type":"minecraft:tag","name":"sharedtags:mob_drops"}]}]}"#,
+        );
+        write(
+            "data/sharedtags/tags/item/mob_drops.json",
+            r#"{"values":["sharedtags:shard_a","#lostinfinity:rare_drops"]}"#,
+        );
+        write(
+            "data/lostinfinity/tags/item/rare_drops.json",
+            r#"{"values":["lostinfinity:shard_b","#sharedtags:mob_drops"]}"#,
+        );
+
+        let mut entries = BTreeMap::new();
+        scan_loot_tables(&resources, &BTreeMap::new(), &mut entries).unwrap();
+        let values = entries.into_values().collect::<Vec<_>>();
+        assert_eq!(values.len(), 2);
+        assert!(values.iter().any(|entry| entry.item_id == "sharedtags:shard_a"));
+        assert!(values.iter().any(|entry| entry.item_id == "lostinfinity:shard_b"));
+        assert!(values.iter().all(|entry| entry.source_id == "lostinfinity:entities/void_stalker"));
     }
 
     #[test]
