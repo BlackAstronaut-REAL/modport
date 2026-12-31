@@ -442,6 +442,22 @@ mod tests {
                 paired_tooltip_lines: Vec::new(),
             },
         ];
+        for (registry_name, limit) in [
+            ("elementium_bow_mk1", 4),
+            ("elementium_bow_mk2", 5),
+        ] {
+            plans.push(LegacyItemModeUpdatePlan {
+                registry_name: registry_name.to_owned(),
+                tag: "elements_data".to_owned(),
+                integer_mode: true,
+                cycle_limit_tag: Some("elements_stored".to_owned()),
+                cycle_limit: Some(limit),
+                mode_tooltip_lines: Vec::new(),
+                paired_item_registry_name: None,
+                unpaired_tooltip_lines: Vec::new(),
+                paired_tooltip_lines: Vec::new(),
+            });
+        }
         plans.push(LegacyItemModeUpdatePlan {
             registry_name: "elementium_bow_mk3".to_owned(),
             tag: "elements_data".to_owned(),
@@ -468,8 +484,15 @@ mod tests {
         assert!(payload.contains("new Rule(ResourceLocation.fromNamespaceAndPath(\"lostinfinity\", \"comet_cannon\"), \"firemode_data\", true, \"\", 0)"));
         assert!(payload.contains("new Rule(ResourceLocation.fromNamespaceAndPath(\"lostinfinity\", \"cane_of_venoms\"), \"bane_mode\", false, \"\", 0)"));
         assert!(payload.contains("data.getInt(rule.tag()) == 0 ? 1 : 0"));
-        assert!(payload.contains("elementium_bow_mk3"));
-        assert!(payload.contains("\"elements_stored\", 7"));
+        for (registry_name, limit) in [
+            ("elementium_bow_mk1", 4),
+            ("elementium_bow_mk2", 5),
+            ("elementium_bow_mk3", 7),
+        ] {
+            assert!(payload.contains(&format!(
+                "\"{registry_name}\"), \"elements_data\", true, \"elements_stored\", {limit})"
+            )));
+        }
         assert!(payload.contains("int nextMode = data.getInt(rule.tag()) + 1"));
         assert!(payload.contains("if (nextMode >= limit) nextMode = 0;"));
         assert!(payload.contains("data.putInt(rule.cycleLimitTag(), limit);"));
