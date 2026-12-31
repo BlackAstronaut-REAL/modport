@@ -779,6 +779,41 @@ fn source_paired_tooltip_state(source: &str) -> (Option<String>, Vec<String>, Ve
     (None, Vec::new(), Vec::new())
 }
 
+fn source_modulo_mode_cycle(bodies: &[String]) -> Option<(String, u32)> {
+    let setters = Regex::new(
+        r"(?is)\\b(?:func_74768_a|putInt|setInteger)\\s*\\("
+    ).ok()?;
+    let mut recovered = BTreeSet::<(String, u32)>::new();
+    for body in bodies {
+        for matched in setters.find_iter(body) {
+            let open = matched.end().saturating_sub(1);
+            let Ok((arguments, _)) = crate::source::java::extract_balanced(body, open, '(', ')') else {
+                continue;
+            };
+            let arguments = crate::source::java::split_top_level(&arguments, ',');
+            if arguments.len() < 2 { continue; }
+            let Some(tag) = Regex::new(r#"(?is)^\\s*"([^"]+)"\\s*$"#).ok()?
+                .captures(arguments[0].trim()).and_then(|capture| capture.get(1))
+                .map(|value| value.as_str().to_owned()) else { continue; };
+            let expression = arguments[1].trim();
+            if !expression.contains("+ 1") && !expression.contains("+1") { continue; }
+            let modulus = Regex::new(r"(?is)%\\s*(\\d+)\\s*$").ok()?
+                .captures(expression).and_then(|capture| capture.get(1))
+                .and_then(|value| value.as_str().parse::<u32>().ok())
+                .filter(|value| (2..=64).contains(value));
+            let Some(modulus) = modulus else { continue; };
+            let getter = Regex::new(&format!(
+                r#"(?is)(?:func_74762_e|getInt|getInteger)\\s*\\(\\s*"{}"\\s*\\)"#,
+                regex::escape(&tag)
+            )).ok()?;
+            if getter.is_match(expression) {
+                recovered.insert((tag, modulus));
+            }
+        }
+    }
+    (recovered.len() == 1).then(|| recovered.into_iter().next()).flatten()
+}
+
 fn source_item_mode_update_plan(
     registry_name: &str, source: &str,
 ) -> Option<LegacyItemModeUpdatePlan> {
@@ -824,6 +859,20 @@ fn source_item_mode_update_plan(
             integer_mode: true,
             cycle_limit_tag: Some(limit_tag.clone()),
             cycle_limit: None,
+            mode_tooltip_lines: mode_tooltip_lines.clone(),
+            paired_item_registry_name: paired_item_registry_name.clone(),
+            unpaired_tooltip_lines: unpaired_tooltip_lines.clone(),
+            paired_tooltip_lines: paired_tooltip_lines.clone(),
+        });
+    }
+
+    if let Some((state_tag, limit)) = source_modulo_mode_cycle(&bodies) {
+        return Some(LegacyItemModeUpdatePlan {
+            registry_name: registry_name.rsplit(':').next().unwrap_or(registry_name).to_owned(),
+            tag: state_tag,
+            integer_mode: true,
+            cycle_limit_tag: None,
+            cycle_limit: Some(limit),
             mode_tooltip_lines: mode_tooltip_lines.clone(),
             paired_item_registry_name: paired_item_registry_name.clone(),
             unpaired_tooltip_lines: unpaired_tooltip_lines.clone(),
