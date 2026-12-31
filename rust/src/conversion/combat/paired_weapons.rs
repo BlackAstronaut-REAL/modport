@@ -35,6 +35,66 @@ fn guard_chance(body:&str)->Option<f32>{
  let threshold=Regex::new(r"(?is)nextFloat\s*\(\s*\)\s*>\s*([0-9]+(?:\.[0-9]+)?)").ok()?.captures(body)?.get(1)?.as_str().parse::<f32>().ok()?;
  let chance=1.0-threshold;(chance>0.0&&chance<=1.0).then_some(chance)
 }
+fn discover_dusk_behavior(source: &str) -> Option<crate::conversion::combat::plan::NativePairedDuskBehavior> {
+    use crate::conversion::combat::plan::NativePairedDuskBehavior;
+    let source = crate::source::java::strip_java_comments(source);
+    if !source.contains("IMaxAttack") || !source.contains("IModeSelect") || !source.contains("isPaired") {
+        return None;
+    }
+    let methods = source_method_bodies(&source);
+    let hit = ["func_77644_a", "hitEntity", "hurtEnemy"].iter()
+        .find_map(|name| method(&methods, name))?;
+    if !hit.contains("isPaired") || !hit.contains("OFF_HAND") || !hit.contains("switch") {
+        return None;
+    }
+    let multipliers = true_damage_multipliers(hit);
+    if multipliers.len() < 3 { return None; }
+    let sweep_box = Regex::new(
+        r"(?is)func_72314_b\\s*\\(\\s*(?:\\(double\\)\\s*)?([0-9]+(?:\\.[0-9]+)?)F?\\s*,\\s*(?:\\(double\\)\\s*)?([0-9]+(?:\\.[0-9]+)?)F?\\s*,\\s*(?:\\(double\\)\\s*)?([0-9]+(?:\\.[0-9]+)?)F?"
+    ).ok()?.captures(hit)?;
+    let range = sweep_box.get(1)?.as_str().parse::<f32>().ok()?;
+    let vertical = sweep_box.get(2)?.as_str().parse::<f32>().ok()?;
+    let range_z = sweep_box.get(3)?.as_str().parse::<f32>().ok()?;
+    if (range - range_z).abs() > f32::EPSILON || range <= 0.0 || vertical <= 0.0 {
+        return None;
+    }
+    let half_angle = Regex::new(r"(?is)degreeDifference\\s*\\([^;]*?\\)\\s*;?[^;]*?dif\\s*>\\s*([0-9]+(?:\\.[0-9]+)?)")
+        .ok()?.captures(hit)?.get(1)?.as_str().parse::<f32>().ok()?;
+    let knockback = Regex::new(r"(?is)func_186678_a\\s*\\(\\s*\\(double\\)\\s*([0-9]+(?:\\.[0-9]+)?)F?")
+        .ok()?.captures(hit)?.get(1)?.as_str().parse::<f32>().ok()?;
+    let hit_reaction = method(&methods, "hitReaction").unwrap_or("");
+    let destroys_projectiles_mode = if hit_reaction.contains("isProjectile")
+        && hit_reaction.contains("func_70106_y")
+        && hit_reaction.contains("OFF_HAND")
+        && hit_reaction.contains("MAIN_HAND")
+    {
+        mode_value(hit_reaction)
+    } else {
+        None
+    };
+    let copies_negative_effects = method(&methods, "isBadPotion").is_some()
+        && hit.contains("func_70651_bq")
+        && hit.contains("func_70690_d");
+    let swaps_hands_after_hit = hit.contains("func_184611_a")
+        && hit.contains("func_184592_cb")
+        && hit.contains("EnumHand.MAIN_HAND")
+        && hit.contains("EnumHand.OFF_HAND");
+    Some(NativePairedDuskBehavior {
+        hex_mode: 0,
+        sentinum_mode: 1,
+        hex_damage_multiplier: multipliers[0],
+        sentinum_damage_multiplier: multipliers[1],
+        sweep_damage_multiplier: multipliers[2],
+        sweep_range: range,
+        sweep_vertical_range: vertical,
+        sweep_half_angle_degrees: half_angle,
+        sweep_knockback: knockback,
+        copies_negative_effects,
+        destroys_projectiles_mode,
+        swaps_hands_after_hit: swaps_hands_after_hit,
+    })
+}
+
 pub fn discover_paired_weapon_rules(items:&[NativeHeldItemReductionInput])->Vec<NativePairedWeaponRule>{
  let implements=Regex::new(r"(?is)\bimplements\b[^;{]*\bIMaxAttack\b[^;{]*\bIMaxNullable\b[^;{]*\bIModeSelect\b").unwrap();
  let instance=Regex::new(r"(?is)\binstanceof\s+([A-Za-z_$][A-Za-z0-9_$.]*)").unwrap();
@@ -48,6 +108,9 @@ pub fn discover_paired_weapon_rules(items:&[NativeHeldItemReductionInput])->Vec<
   let Some(pair_body)=method(&methods,"isPaired")else{continue;};
   let Some(pair_class)=instance.captures(pair_body).and_then(|c|c.get(1)).map(|v|simple_class_name(v.as_str()).to_owned())else{continue;};
   let Some(paired_item_registry_name)=paired_id(&pair_class,items).map(str::to_ascii_lowercase)else{continue;};
+  let dusk_behavior = items.iter()
+   .find(|candidate| simple_class_name(&candidate.class_name) == pair_class)
+   .and_then(|candidate| discover_dusk_behavior(&candidate.source_text));
   let Some(tag)=method(&methods,"getMode").and_then(mode_tag)else{continue;};
   let modulo_two=Regex::new(r"(?is)%\s*2\b").unwrap();
   if !["toggleMode","modeUpdate"].iter().filter_map(|n|method(&methods,n)).any(|b|b.contains(&tag)&&modulo_two.is_match(b)){continue;}
@@ -68,7 +131,8 @@ pub fn discover_paired_weapon_rules(items:&[NativeHeldItemReductionInput])->Vec<
    paired_item_registry_name,mode_tag:tag,grounded_mode:0,restoring_mode:1,grounded_target_divisor:divisor,
    grounded_target_multiplier:multiplier,airborne_target_multiplier:damage_modes[0],restoring_target_multiplier:damage_modes[1],
    normal_guard_mode:normal_mode,normal_guard_chance:normal_chance,normal_guard_heals_full:normal_heals,
-   true_guard_mode:true_mode,true_guard_chance:true_chance,true_guard_requires_airborne_attacker:true_airborne
+   true_guard_mode:true_mode,true_guard_chance:true_chance,true_guard_requires_airborne_attacker:true_airborne,
+   dusk_behavior
   });
  }
  rules.sort_by(|a,b|a.registry_name.cmp(&b.registry_name));rules.dedup_by(|a,b|a.registry_name==b.registry_name);rules
