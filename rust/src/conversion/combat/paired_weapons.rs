@@ -84,6 +84,25 @@ fn discover_dusk_behavior(source: &str) -> Option<crate::conversion::combat::pla
         && hit.contains("func_184592_cb")
         && hit.contains("EnumHand.MAIN_HAND")
         && hit.contains("EnumHand.OFF_HAND");
+    let particle_field = |body: &str| {
+        Regex::new(r"(?is)setParticle\\s*\\(\\s*ParticleInit\\s*\\.\\s*([A-Za-z_$][A-Za-z0-9_$]*)")
+            .ok()?.captures(body)?.get(1).map(|value| value.as_str().to_ascii_lowercase())
+    };
+    let particle_spread = |body: &str| {
+        let pattern = Regex::new(
+            r"(?is)setSpread\\s*\\(\\s*(?:\\(double\\)\\s*)?([0-9]+(?:\\.[0-9]+)?)[fFdD]?\\s*,\\s*(?:\\(double\\)\\s*)?([0-9]+(?:\\.[0-9]+)?)[fFdD]?\\s*,\\s*(?:\\(double\\)\\s*)?([0-9]+(?:\\.[0-9]+)?)[fFdD]?"
+        ).ok()?;
+        let capture = pattern.captures(body)?;
+        Some([
+            capture.get(1)?.as_str().parse::<f64>().ok()?,
+            capture.get(2)?.as_str().parse::<f64>().ok()?,
+            capture.get(3)?.as_str().parse::<f64>().ok()?,
+        ])
+    };
+    let ignores_particle_range = |body: &str| {
+        Regex::new(r"(?is)setIgnoreRange\\s*\\(\\s*true\\s*\\)")
+            .is_ok_and(|pattern| pattern.is_match(body))
+    };
     Some(NativePairedDuskBehavior {
         hex_mode: 0,
         sentinum_mode: 1,
@@ -97,6 +116,11 @@ fn discover_dusk_behavior(source: &str) -> Option<crate::conversion::combat::pla
         copies_negative_effects,
         destroys_projectiles_mode,
         swaps_hands_after_hit: swaps_hands_after_hit,
+        sweep_particle_registry_name: particle_field(hit),
+        sweep_particle_spread: particle_spread(hit).unwrap_or([0.0, 0.0, 0.0]),
+        sweep_particle_ignore_range: ignores_particle_range(hit),
+        ward_particle_registry_name: particle_field(hit_reaction),
+        ward_particle_ignore_range: ignores_particle_range(hit_reaction),
     })
 }
 
