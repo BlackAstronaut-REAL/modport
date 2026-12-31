@@ -207,11 +207,6 @@ public final class ModMenus {{
             }}
         }}
 
-        @Override
-        public void broadcastChanges() {{
-            modportRefreshChargeOutput();
-            super.broadcastChanges();
-        }}
 "#,
                 tool_literal = tool_literal,
                 per_crystal = plan.charges_per_crystal,
@@ -219,6 +214,25 @@ public final class ModMenus {{
                 crystal_cases = crystal_cases
             )
         }).unwrap_or_default();
+        let machine_recipe_refresh = if charging_plan.is_none() {
+            format!(
+                "            ModMachineRecipes.refreshMenu({}, this.backing);\\n",
+                serde_json::to_string(&gui.key).unwrap()
+            )
+        } else {
+            String::new()
+        };
+        let charging_refresh = if charging_plan.is_some() {
+            "            modportRefreshChargeOutput();\\n"
+        } else {
+            ""
+        };
+        let refresh_override = format!(r#"
+        @Override
+        public void broadcastChanges() {{
+{machine_recipe_refresh}{charging_refresh}            super.broadcastChanges();
+        }}
+"#);
         // GUIs no block opens (recovered from the handler alone) stay open for
         // anyone who reaches them through the generated recovery command.
         let still_valid = match gui.associated_blocks.first() {
@@ -245,6 +259,8 @@ public final class ModMenus {{
             this.backing = backing;
             this.access = access;
 "#, key = gui.key));
+        body.push_str(&refresh_override);
+        body.push_str(&refresh_override);
         for slot in &gui.slots {
             if charging_plan.is_some() && slot.index == 0 {
                 body.push_str(&format!(
@@ -282,18 +298,28 @@ public final class ModMenus {{
 "#,
                     slot.x, slot.y, menu_class = menu_class
                 ));
+            } else if charging_plan.is_none() && slot.index == slot_count.saturating_sub(1) {
+                body.push_str(&format!(
+                    r#"            this.addSlot(new Slot(backing, {index}, {x}, {y}) {{
+                @Override public boolean mayPlace(ItemStack stack) {{ return false; }}
+                @Override public void onTake(Player player, ItemStack stack) {{
+                    ModMachineRecipes.consumeMenuOutput({machine_id}, {menu_class}.this.backing);
+                    ModMachineRecipes.refreshMenu({machine_id}, {menu_class}.this.backing);
+                    super.onTake(player, stack);
+                }}
+            }});
+"#,
+                    index = slot.index, x = slot.x, y = slot.y,
+                    machine_id = serde_json::to_string(&gui.key).unwrap(),
+                    menu_class = menu_class
+                ));
             } else {
                 body.push_str(&format!(
                     "            this.addSlot(new Slot(backing, {}, {}, {}) {{\n                @Override public boolean mayPlace(ItemStack stack) {{ return {} != backing.getContainerSize() - 1; }}\n            }});\n",
                     slot.index, slot.x, slot.y, slot.index
                 ));
             }
-        }
-        let charging_on_take = if charging_plan.is_some() {
-            "            if (index == 2) slot.onTake(player, original);\n"
-        } else {
-            ""
-        };
+        let charging_on_take = "            if (index == backingSize - 1) slot.onTake(player, original);\\n";
         let player_inventory_slots = r#"            for (int row = 0; row < 3; row++) {
                 for (int column = 0; column < 9; column++) {
                     this.addSlot(new Slot(playerInventory, column + row * 9 + 9, 8 + column * 18, 84 + row * 18));
