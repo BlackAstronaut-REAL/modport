@@ -1965,7 +1965,8 @@ fn compiled_item_entity_interaction(
             }
             "addPotionEffect" | "func_70690_d"
                 if descriptor.ends_with("(Lnet/minecraft/potion/PotionEffect;)V") => {}
-            "<init>" if simple_owner == "PotionEffect" && descriptor.ends_with("II)V") => {}
+            "<init>" if simple_owner == "PotionEffect"
+                && (descriptor.ends_with("II)V") || descriptor.ends_with("I)V") => {}
             "damageItem" | "func_77972_a"
                 if simple_owner == "ItemStack" && descriptor.contains("EntityPlayer;") => {
                 damage_calls += 1;
@@ -2929,7 +2930,7 @@ fn source_held_plan_with_blocks(
         });
     let (effect_duration_ticks, effect_amplifier) = if effect_field.is_some() {
         let values = Regex::new(
-            r"(?is)new\s+PotionEffect\s*\(\s*PotionInit\s*\.\s*[A-Z0-9_]+\s*,\s*(\d+)\s*,\s*(\d+)"
+            r"(?is)new\s+PotionEffect\s*\(\s*PotionInit\s*\.\s*[A-Z0-9_]+\s*,\s*(\d+)(?:\s*,\s*(\d+))?"
         ).ok()?.captures(&use_body);
         values.map(|capture| (
             capture.get(1).and_then(|v| v.as_str().parse().ok()).unwrap_or(0),
@@ -4149,13 +4150,17 @@ fn compiled_direct_potion_use_callback(
                 let values = instructions[field_index + 1..index].iter()
                     .filter_map(|candidate| int_constant(class, candidate))
                     .collect::<Vec<_>>();
-                if values.len() != 2 {
+                let expects_amplifier = descriptor.ends_with("II)V");
+                if values.len() != if expects_amplifier { 2 } else { 1 } {
                     return None;
                 }
                 let duration_ticks = u32::try_from(values[0]).ok()
                     .filter(|value| (1..=72_000).contains(value))?;
-                let amplifier = u32::try_from(values[1]).ok()
-                    .filter(|value| *value <= 255)?;
+                let amplifier = if expects_amplifier {
+                    u32::try_from(values[1]).ok().filter(|value| *value <= 255)?
+                } else {
+                    0
+                };
                 effects.push(LegacyUseEffect {
                     effect_field,
                     duration_ticks,
