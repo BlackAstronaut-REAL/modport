@@ -1257,17 +1257,17 @@ pub(crate) fn source_projectile_tick_field_profile(
         .filter(|value| (1..=1000).contains(value))?;
 
     let particle_registry_name = Regex::new(
-        r"(?is)ParticleInit\\s*\\.\\s*([A-Za-z_$][A-Za-z0-9_$]*)"
+        r"(?is)ParticleInit\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)"
     ).ok()?.captures(&body).and_then(|capture| capture.get(1))
         .map(|value| value.as_str().to_ascii_lowercase());
     let mut particle_count_per_tick = 0u32;
     let mut particle_offset_scale = 0.0f32;
     if let Some(particle_name) = particle_registry_name.as_deref() {
-        let for_pattern = Regex::new(r"(?is)\\bfor\\s*\\(").ok()?;
+        let for_pattern = Regex::new(r"(?is)\bfor\s*\(").ok()?;
         let count_pattern = Regex::new(
-            r"(?is)\\b[A-Za-z_$][A-Za-z0-9_$]*\\s*=\\s*0\\s*;\\s*[A-Za-z_$][A-Za-z0-9_$]*\\s*<\\s*(\\d+)"
+            r"(?is)\b[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*0\s*;\s*[A-Za-z_$][A-Za-z0-9_$]*\s*<\s*(\d+)"
         ).ok()?;
-        let offset_pattern = Regex::new(r"(?is)\\bgetROD\\s*\\(\\s*(\\d+)\\s*\\)").ok()?;
+        let offset_pattern = Regex::new(r"(?is)\bgetROD\s*\(\s*(\d+)\s*\)).ok()?;
         for found in for_pattern.find_iter(&body) {
             let open = found.end().checked_sub(1)?;
             let (condition, condition_end) =
