@@ -4,24 +4,6 @@ use std::path::Path;
 
 use crate::conversion::entities::multilife::NativeMultiLifePlan;
 
-fn generated_entity_class(source_class: &str) -> String {
-    let simple = source_class.rsplit('.').next().unwrap_or(source_class);
-    let simple = simple.rsplit('/').next().unwrap_or(simple);
-    let simple = simple.rsplit('$').next().unwrap_or(simple);
-    let mut identifier = String::new();
-    let mut capitalize = true;
-    for ch in simple.chars() {
-        if ch.is_ascii_alphanumeric() {
-            identifier.push(if capitalize { ch.to_ascii_uppercase() } else { ch });
-            capitalize = false;
-        } else {
-            capitalize = true;
-        }
-    }
-    if identifier.is_empty() { identifier = "ConvertedEntity".to_owned(); }
-    if identifier.as_bytes()[0].is_ascii_digit() { identifier.insert_str(0, "Entity"); }
-    format!("Converted{identifier}")
-}
 fn entity_field(registry_name: &str) -> String {
     let id = registry_name.rsplit(':').next().unwrap_or(registry_name);
     let mut field = String::from("ENTITY_");
@@ -56,17 +38,12 @@ fn item_field(registry_name: &str) -> String {
 }
 
 pub fn generate_multi_life_events_java(package: &str, plan: &NativeMultiLifePlan) -> String {
-    let mutation_import = if plan.entities.iter().any(|entry| entry.mutation_progression.is_some()) {
-        format!("import {package}.entity.*;\n")
-    } else {
-        String::new()
-    };
     let mut java = format!(r#"package {package}.combat;
 
 import {package}.NeoForgeMod;
 import {package}.registry.ModEntities;
 import {package}.registry.ModItems;
-{mutation_import}import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.entity.Entity;
@@ -116,13 +93,6 @@ public final class MultiLifeEvents {{
         let ozor_life_hook = if plan.ozor_boss.is_some() {
             "            OzorBossEvents.onLifeConsumed(entity, nextUsed, maxLives);\n".to_owned()
         } else { String::new() };
-        let mutation_promotion = entry.mutation_progression.as_ref().map(|progression| {
-            let class_name = generated_entity_class(&progression.entity_class);
-            format!(
-                "            if (nextUsed >= maxLives && entity instanceof {} deviant) {{\n                int mutation = deviant.getLegacyMutation();\n                if (mutation > 0 && mutation < {}) {{\n                    deviant.setLegacyMutation(Math.min({}, mutation + {}));\n                    deviant.getPersistentData().putInt(LIVES_USED_KEY, 0);\n                    deviant.setHealth(deviant.getMaxHealth());\n                    event.setCanceled(true);\n                    return;\n                }}\n            }}\n",
-                class_name, progression.maximum_stage, progression.maximum_stage, progression.increment
-            )
-        }).unwrap_or_default();
         java.push_str(&format!(r#"        if (entity.getType() == ModEntities.{field}.get()) {{
             int used = entity.getPersistentData().getInt(LIVES_USED_KEY);
             int nextUsed = used + 1;
@@ -133,11 +103,10 @@ public final class MultiLifeEvents {{
                 entity.setHealth(entity.getMaxHealth());
                 event.setCanceled(true);
             }}
-{mutation_promotion}{final_death_action}{final_death_items}            return;
+{final_death_action}{final_death_items}            return;
         }}
 "#, max_lives_expression=entry.max_lives_expression,
     ozor_life_hook=ozor_life_hook,
-    mutation_promotion=mutation_promotion,
     final_death_items=if entry.final_death_item_drops.is_empty() {
         String::new()
     } else {
