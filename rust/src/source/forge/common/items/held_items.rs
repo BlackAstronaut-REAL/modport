@@ -5333,7 +5333,7 @@ pub fn generate_held_item_java_with_projectile(
                         )).unwrap_or_default();
                         format!(
                             "                        projectile.setReturnItem({});\n                        projectile.setReturnStackId(stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().getString(\"modport_return_id\"));\n{}",
-                            java_string_literal(&returning.return_item_id), essence
+                            java_string(&returning.return_item_id), essence
                         )
                     }).unwrap_or_default(),
                     pitch_offset=format!("{:?}", pitch_offset),
