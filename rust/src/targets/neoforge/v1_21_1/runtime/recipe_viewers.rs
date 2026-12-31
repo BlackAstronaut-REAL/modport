@@ -438,7 +438,7 @@ fn machine_definitions(
     recipes: &[NativeMachineRecipePlan],
 ) -> Vec<MachineDefinition> {
     let mut definitions = BTreeMap::<String, MachineDefinition>::new();
-    for recipe in recipes.iter().filter(|recipe| recipe.runtime_supported) {
+    for recipe in recipes {
         let id = safe_path(&recipe.machine_id);
         let block_items = if recipe.associated_blocks.is_empty() {
             vec![qualified_id(&recipe.machine_id, mod_id)]
@@ -505,7 +505,7 @@ fn machine_definitions_java(definitions: &[MachineDefinition]) -> String {
 }
 
 fn machine_recipes_java(mod_id: &str, recipes: &[NativeMachineRecipePlan]) -> String {
-    let entries = recipes.iter().filter(|recipe| recipe.runtime_supported).map(|recipe| {
+    let entries = recipes.iter().map(|recipe| {
         let ingredients = recipe.ingredients.iter()
             .map(|ingredient| ingredient.item.as_deref().map(|item| qualified_id(item, mod_id)).unwrap_or_default())
             .map(|item| java_quote(&item))
@@ -522,7 +522,7 @@ fn machine_recipes_java(mod_id: &str, recipes: &[NativeMachineRecipePlan]) -> St
             .map(|item| qualified_id(item, mod_id))
             .unwrap_or_default();
         format!(
-            "new MachineRecipe({}, {}, new String[]{{{}}}, new int[]{{{}}}, {}, {}, {}, {}, {}, {}, {})",
+            "new MachineRecipe({}, {}, new String[]{{{}}}, new int[]{{{}}}, {}, {}, {}, {}, {}, {}, {}, {})",
             java_quote(&safe_path(&recipe.machine_id)),
             java_quote(&safe_path(&recipe.recipe_id)),
             ingredients,
@@ -534,6 +534,7 @@ fn machine_recipes_java(mod_id: &str, recipes: &[NativeMachineRecipePlan]) -> St
             java_quote(&recipe.matching_mode),
             recipe.cook_ticks,
             recipe.fuel_burn_ticks,
+            recipe.runtime_supported,
         )
     }).collect::<Vec<_>>();
     java_list_builder("createMachineRecipes", "MachineRecipe", &entries)
@@ -664,7 +665,7 @@ public final class ModportJeiPlugin implements IModPlugin {
     private record MachineDefinition(String id, String title, String iconItem, String[] blockItems) {}
     private record MachineRecipe(String machineId, String id, String[] ingredients, int[] counts,
                                  String catalyst, String fuel, String result, int resultCount,
-                                 String matching, int cookTicks, int fuelTicks) {}
+                                 String matching, int cookTicks, int fuelTicks, boolean runtimeSupported) {}
     private record ObtainingRecipe(String id, String kind, String sourceId, String sourceLabel,
                                    String sourceItemId, String requiredItemId, String chanceDescription,
                                    String itemId, int minCount, int maxCount, boolean quantityVariable) {}
@@ -743,6 +744,10 @@ public final class ModportJeiPlugin implements IModPlugin {
                     Component.literal("Fuel burn: " + recipe.fuelTicks + " ticks"), 8, 85, 0x404040, false);
             }
             graphics.drawString(Minecraft.getInstance().font, Component.literal("Mode: " + recipe.matching), 8, 96, 0x404040, false);
+            if (!recipe.runtimeSupported) {
+                graphics.drawString(Minecraft.getInstance().font,
+                    Component.literal("Recovered only — runtime adapter incomplete"), 8, 72, 0xAA5500, false);
+            }
             if (recipe.cookTicks > 0) {
                 graphics.drawString(Minecraft.getInstance().font, Component.literal("Time: " + recipe.cookTicks + " ticks"), 8, 107, 0x404040, false);
             }
@@ -921,7 +926,7 @@ public final class ModportEmiPlugin implements EmiPlugin {
 
     private record MachineRecipe(String machineId, String id, String[] ingredients, int[] counts,
                                  String catalyst, String fuel, String result, int resultCount,
-                                 String matching, int cookTicks, int fuelTicks) {}
+                                 String matching, int cookTicks, int fuelTicks, boolean runtimeSupported) {}
 
     private record ObtainingRecipe(String id, String kind, String sourceId, String sourceLabel,
                                    String sourceItemId, String requiredItemId, String chanceDescription,
@@ -1019,6 +1024,9 @@ public final class ModportEmiPlugin implements EmiPlugin {
             int outputY = sequence ? 42 : 30;
             if (!output.isEmpty()) widgets.addSlot(EmiStack.of(output), 156, outputY).drawBack(true).recipeContext(this);
             widgets.addText(Component.literal("Mode: " + recipe.matching), 8, 96, 0x404040, false);
+            if (!recipe.runtimeSupported) {
+                widgets.addText(Component.literal("Recovered only — runtime adapter incomplete"), 8, 72, 0xAA5500, false);
+            }
             if (recipe.cookTicks > 0) widgets.addText(Component.literal("Time: " + recipe.cookTicks + " ticks"), 8, 107, 0x404040, false);
         }
     }
@@ -1124,7 +1132,7 @@ pub fn write_recipe_viewer_plugins(
         },
         "notes": [
             "Standard crafting, cooking, brewing, smithing, and stonecutting JSON recipes remain native datapack recipes and are displayed by viewer built-ins.",
-            "Only machine recipes marked runtime_supported are exposed as craftable custom machine recipes.",
+            "All recovered machine recipes are listed in JEI/EMI; entries marked runtime_supported=false are informational until their machine runtime adapter is complete.",
             "Loot-table conditions and roll probabilities are retained by their original loot tables; the catalog lists possible item outputs and count ranges without inventing drop chances."
         ]
     });
@@ -1144,7 +1152,7 @@ pub fn write_recipe_viewer_plugins(
             jei_categories: machine_categories + acquisition_categories,
             emi_categories: machine_categories + acquisition_categories,
             machine_categories,
-            machine_recipes_registered: supported_machine_recipes,
+            machine_recipes_registered: machine_recipes.len(),
             unsupported_machine_recipes,
             mob_drop_entries,
             block_drop_entries,
@@ -1247,7 +1255,7 @@ mod tests {
     }
 
     #[test]
-    fn writer_emits_both_optional_plugins_and_catalog_with_unsupported_recipes_excluded_from_viewers() {
+    fn writer_lists_recovered_recipes_and_marks_unsupported_runtime_adapters() {
         let temp = tempdir().unwrap();
         let output = temp.path().join("port");
         let resources = output.join("src/main/resources");
@@ -1295,7 +1303,7 @@ mod tests {
         ).unwrap();
 
         assert_eq!(result.report.machine_categories, 1);
-        assert_eq!(result.report.machine_recipes_registered, 1);
+        assert_eq!(result.report.machine_recipes_registered, 2);
         assert_eq!(result.report.unsupported_machine_recipes, 1);
         let jei = fs::read_to_string(output.join("src/main/java/example/ported/client/compat/jei/ModportJeiPlugin.java")).unwrap();
         let emi = fs::read_to_string(output.join("src/main/java/example/ported/client/compat/emi/ModportEmiPlugin.java")).unwrap();
@@ -1304,7 +1312,10 @@ mod tests {
         assert!(emi.contains("@EmiEntrypoint"));
         assert!(jei.contains("void_shard"));
         assert!(emi.contains("void_shard"));
-        assert!(!jei.contains("UnsupportedRecipe"));
+        assert!(jei.contains("\"unknown\""));
+        assert!(emi.contains("\"unknown\""));
+        assert!(jei.contains("runtimeSupported"));
+        assert!(emi.contains("runtime adapter incomplete"));
         assert!(catalog.contains("\"runtime_supported\": false"));
     }
 
