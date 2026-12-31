@@ -13,6 +13,7 @@ pub(super) struct ContentLocalizationContext<'a> {
     pub(super) creative_tab_catalog: &'a CreativeTabCatalog,
     pub(super) native_guis: &'a [NativeGuiPlan],
     pub(super) legacy_potion_effects: &'a [crate::conversion::combat::plan::NativeLegacyPotionEffect],
+    pub(super) legacy_held_items: &'a [crate::source::forge::common::items::held_items::LegacyHeldItemPlan],
     pub(super) native_combat: &'a Option<crate::conversion::combat::plan::NativeCombatPlan>,
     pub(super) item_records: &'a [ItemRecord],
     pub(super) tool_records: &'a [ToolRecord],
@@ -23,7 +24,7 @@ pub(super) struct ContentLocalizationContext<'a> {
 pub(super) fn complete_content_localization(context: ContentLocalizationContext<'_>) -> Result<()> {
     let ContentLocalizationContext {
         roots, source_mod_id, target_mod_id, resources_root, creative_tab_catalog,
-        native_guis, legacy_potion_effects, native_combat, item_records, tool_records,
+        native_guis, legacy_potion_effects, legacy_held_items, native_combat, item_records, tool_records,
         health_overlay_texture, generated_resource_files,
     } = context;
 
@@ -59,6 +60,17 @@ if !migrated_language.is_empty() {
     fs::write(&lang_path, format!("{}\n", serde_json::to_string_pretty(&Value::Object(entries))?))?;
 }
 let mut mode_model_variants = BTreeMap::<String, usize>::new();
+// Item-level IModeSelect plans also own model variants. This covers the
+// Elementium bow tier limits and the Dawn/Dusk paired mode models even when
+// no combat-only plan happened to classify the item's attack hook.
+for item in legacy_held_items {
+    let Some(mode) = item.mode_update.as_ref() else { continue; };
+    let count = mode.cycle_limit
+        .or_else(|| (!mode.mode_tooltip_lines.is_empty()).then_some(mode.mode_tooltip_lines.len() as u32))
+        .unwrap_or(if mode.integer_mode { 2 } else { 2 })
+        .max(2) as usize;
+    mode_model_variants.insert(normalized_id(&mode.registry_name), count);
+}
 if let Some(combat) = native_combat.as_ref() {
     for rule in &combat.mode_switch_melee_items {
         mode_model_variants.insert(normalized_id(&rule.registry_name), 2);
