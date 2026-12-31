@@ -77,6 +77,7 @@ pub struct LegacyHeldProjectileVariant {
     /// Comparison used when a launch branch is selected by a numeric NBT condition.
     /// "==" is used for switch cases; relational operators preserve threshold branches.
     pub mode_operator: String,
+    pub upgraded: bool,
     pub projectile_registry_name: String,
     pub generated_projectile_class: String,
     pub shot_count: u32,
@@ -5314,7 +5315,7 @@ pub fn generate_held_item_java_with_projectile(
         let projectile_use_call = projectile_use.map(|projectile| {
             let launch_body = |projectile_class: &str, projectile_id: &str,
                                shot_count: u32, pitch_offset: f32,
-                               velocity: f32, inaccuracy: f32,
+                               velocity: f32, inaccuracy: f32, upgraded: bool,
                                returning: Option<&LegacyHeldProjectileReturn>| {
                 let projectile_field = projectile_field_name(projectile_id);
                 let mut code = String::new();
@@ -5324,11 +5325,13 @@ pub fn generate_held_item_java_with_projectile(
                         tag=java_string(&returning.item_lock_tag)
                     ));
                 }
+                let upgrade_setup = if upgraded { "                        projectile.setUpgraded();\\n" } else { "" };
                 code.push_str(&format!(
                     "                    for (int shotIndex = 0; shotIndex < {shot_count}; shotIndex++) {{\n                        {projectile_class} projectile = new {projectile_class}(\n                            ModEntities.{projectile_field}.get(), player, level\n                        );\n{return_setup}                        projectile.shootFromRotation(\n                            player, player.getXRot(), player.getYRot(), {pitch_offset}F, {velocity}F, {inaccuracy}F\n                        );\n                        projectile.setDeltaMovement(projectile.getDeltaMovement().add(player.getDeltaMovement()));\n                        projectile.hasImpulse = true;\n                        level.addFreshEntity(projectile);\n                    }}\n",
                     shot_count=shot_count.max(1),
                     projectile_class=projectile_class,
                     projectile_field=projectile_field,
+                    upgrade_setup=upgrade_setup,
                     return_setup=returning.map(|returning| {
                         let essence = returning.essence_tag.as_deref().map(|tag| format!(
                             "                        projectile.setEssence(stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().getInt({}));\n",
@@ -5363,6 +5366,7 @@ pub fn generate_held_item_java_with_projectile(
                             variant.pitch_offset,
                             variant.velocity,
                             variant.inaccuracy,
+                            variant.upgraded,
                             variant.return_behavior.as_ref()
                         );
                         format!(
@@ -5386,6 +5390,7 @@ pub fn generate_held_item_java_with_projectile(
                                 variant.pitch_offset,
                                 variant.velocity,
                                 variant.inaccuracy,
+                                variant.upgraded,
                                 variant.return_behavior.as_ref()
                             )
                         )
@@ -5403,6 +5408,7 @@ pub fn generate_held_item_java_with_projectile(
                     projectile.pitch_offset,
                     projectile.velocity,
                     projectile.inaccuracy,
+                    false,
                     projectile.return_behavior.as_ref()
                 ).replace("                    for (", "            for (")
                     .replace("                        ", "                ")
@@ -6502,6 +6508,7 @@ mod tests {
                 LegacyHeldProjectileVariant {
                     mode_value: 0,
                     mode_operator: "==".to_owned(),
+                    upgraded: false,
                     projectile_registry_name: "elementium_air".to_owned(),
                     generated_projectile_class: "ConvertedProjectileEntityElementiumAir".to_owned(),
                     shot_count: 1,
