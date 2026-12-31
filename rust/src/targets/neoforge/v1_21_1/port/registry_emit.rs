@@ -1146,7 +1146,7 @@ mod held_projectile_use_tests {
         ).expect("held trident must retain its return behavior");
         let returning = resolved.return_behavior.expect("return metadata must be retained");
         assert_eq!(returning.item_lock_tag, "empty_data");
-        assert_eq!(returning.return_item_field, "INFINITY_TRIDENT_MK1");
+        assert_eq!(returning.return_item_id, "lostinfinity:infinity_trident_mk1");
         assert_eq!(returning.essence_tag.as_deref(), Some("essence"));
         assert_eq!(returning.flight_timeout_ticks, Some(1200));
     }
