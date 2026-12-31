@@ -4540,6 +4540,9 @@ mod hotbar_death_save_regression_tests {
         assert!(java.contains("rule.particleSpreadX(), rule.particleSpreadY()"));
         assert!(java.contains("candidate.getY() + candidate.getBbHeight() / 2.0D"));
         assert!(java.contains("SoundSource.PLAYERS, 0.7F, 0.7F, 0.6F"));
+        assert!(java.contains("if (event.isCanceled()) return;"));
+        assert!(!java.contains("PlayerInteractEvent.RightClickItem"));
+        assert!(!java.contains("CustomModelData"));
         assert!(!java.contains("SoundSource.0.7F"));
     }
 
