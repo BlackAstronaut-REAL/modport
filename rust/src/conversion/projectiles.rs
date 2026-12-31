@@ -4415,6 +4415,8 @@ mod projectile_tick_field_tests {
         assert_eq!(profile.particle_registry_name.as_deref(), Some("gravity_ring"));
         assert_eq!(profile.particle_count_per_tick, 3);
         assert_eq!(profile.particle_offset_scale, 1.0);
+        let client_tick = profile;
+        assert_eq!(client_tick.particle_count_per_tick, 3);
         let impact = projectile_impact_profile(source).expect("impact and tick profile");
         assert_eq!(impact.tick_field_behavior.as_ref().map(|value| value.damage_divisor), Some(6));
     }
