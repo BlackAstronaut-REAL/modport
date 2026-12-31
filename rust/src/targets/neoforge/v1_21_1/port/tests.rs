@@ -3257,7 +3257,7 @@ use crate::conversion::blocks::gui::NativeGuiSlot;
             warnings: Vec::new(),
         };
         assert!(crate::conversion::blocks::gui::has_selection_sequence_buttons(&gui));
-        let menu = generate_menu_registry_java("com.example", "example", &[gui.clone()], &[]);
+        let menu = generate_menu_registry_java("com.example", "example", &[gui.clone()], &[], &[]);
         assert!(menu.contains("target.addSequenceValue(id)"));
         let button_method = menu.find("public boolean clickMenuButton").unwrap();
         let menu_class_end = menu[button_method..].find("\n    }").unwrap() + button_method;
@@ -3315,7 +3315,7 @@ use crate::conversion::blocks::gui::NativeGuiSlot;
                 ore_chunk_registry_name: None,
             }],
         };
-        let menu = generate_menu_registry_java("com.example", "ported", &[gui], &[charge_plan]);
+        let menu = generate_menu_registry_java("com.example", "ported", &[gui], &[charge_plan], &[]);
         assert!(menu.contains("MODPORT_CHARGE_TOOL = \"ported:forgefirepickaxe\""));
         assert!(menu.contains("return \"emberium\""));
         assert!(menu.contains("modportRefreshChargeOutput()"));
