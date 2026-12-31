@@ -147,7 +147,7 @@ public final class ModMenus {{
             let crystal_cases = plan.materials.iter().map(|material| {
                 let id = serde_json::to_string(&format!("{mod_id}:{}", material.crystal_registry_name)).unwrap();
                 let key = serde_json::to_string(&material.material).unwrap();
-                format!("            if ({id}.equals(id)) return {key};\\n")
+                format!("            if ({id}.equals(id)) return {key};\n")
             }).collect::<String>();
             format!(r#"
         private static final String MODPORT_CHARGE_TOOL = {tool_literal};
@@ -248,12 +248,12 @@ public final class ModMenus {{
         for slot in &gui.slots {
             if charging_plan.is_some() && slot.index == 0 {
                 body.push_str(&format!(
-                    "            this.addSlot(new Slot(backing, 0, {}, {}) {{\\n                @Override public boolean mayPlace(ItemStack stack) {{ return {menu_class}.this.modportIsChargeTool(stack); }}\\n            }});\\n",
+                    "            this.addSlot(new Slot(backing, 0, {}, {}) {{\n                @Override public boolean mayPlace(ItemStack stack) {{ return {menu_class}.this.modportIsChargeTool(stack); }}\n            }});\n",
                     slot.x, slot.y, menu_class = menu_class
                 ));
             } else if charging_plan.is_some() && slot.index == 1 {
                 body.push_str(&format!(
-                    "            this.addSlot(new Slot(backing, 1, {}, {}) {{\\n                @Override public boolean mayPlace(ItemStack stack) {{ return {menu_class}.this.modportCrystalMaterial(stack) != null; }}\\n            }});\\n",
+                    "            this.addSlot(new Slot(backing, 1, {}, {}) {{\n                @Override public boolean mayPlace(ItemStack stack) {{ return {menu_class}.this.modportCrystalMaterial(stack) != null; }}\n            }});\n",
                     slot.x, slot.y, menu_class = menu_class
                 ));
             } else if charging_plan.is_some() && slot.index == 2 {
@@ -319,6 +319,7 @@ public final class ModMenus {{
             }
             if (stack.isEmpty()) slot.set(ItemStack.EMPTY);
             else slot.setChanged();
+            if ( && index == 2) slot.onTake(player, original);
             return original;
         }
 "#.replace("STILL_VALID_REPLACE", &still_valid);
