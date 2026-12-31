@@ -6022,6 +6022,46 @@ mod tests {
     }
 
     #[test]
+    fn recovers_dusk_of_eternity_mode_state_and_dawn_pair() {
+        let source = r#"
+            class ItemDuskOfEternity extends ItemSword implements IModeSelect {
+                private int getMode(ItemStack stack) {
+                    if (!stack.hasTagCompound()) stack.setTagCompound(new NBTTagCompound());
+                    return stack.getTagCompound().getInteger("mode_data");
+                }
+                private void toggleMode(ItemStack stack) {
+                    NBTTagCompound data = stack.getTagCompound();
+                    data.putInt("mode_data", (getMode(stack) + 1) % 2);
+                }
+                public void modeUpdate(ItemStack stack, EntityPlayer player) { toggleMode(stack); }
+                private boolean isPaired(EntityLivingBase player, EnumHand hand) {
+                    return player.getHeldItem(hand).getItem() instanceof ItemDawnOfEternity;
+                }
+                public void addInformation(ItemStack stack, World world, List<String> tooltip, ITooltipFlag flag) {
+                    if (this.isPaired(Minecraft.getMinecraft().player, EnumHand.OFF_HAND)) {
+                        tooltip.add("The twin blades resonate.");
+                    } else {
+                        tooltip.add("The blade is alone.");
+                    }
+                    switch (this.getMode(stack)) {
+                        case 0: tooltip.add("Mode: Harmonic"); break;
+                        case 1: tooltip.add("Mode: Null"); break;
+                    }
+                }
+            }
+        "#;
+        let plan = source_item_mode_update_plan("lostinfinity:dusk_of_eternity", source)
+            .expect("Dusk mode update should be recovered independently");
+        assert_eq!(plan.registry_name, "dusk_of_eternity");
+        assert_eq!(plan.tag, "mode_data");
+        assert_eq!(plan.cycle_limit, Some(2));
+        assert_eq!(plan.mode_tooltip_lines.len(), 2);
+        assert_eq!(plan.paired_item_registry_name.as_deref(), Some("dawn_of_eternity"));
+        assert!(plan.unpaired_tooltip_lines.iter().any(|line| line.contains("blade is alone")));
+        assert!(plan.paired_tooltip_lines.iter().any(|line| line.contains("twin blades resonate")));
+    }
+
+    #[test]
     fn discovers_energetic_heart_held_sound_use_and_cooldown() {
         let source = r#"
             class ItemEnergeticHeart extends ItemCooldown implements IHeldTick {
