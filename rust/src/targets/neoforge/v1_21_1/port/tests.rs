@@ -4410,6 +4410,7 @@ mod projectile_launcher_profile_tests {
         assert!(java.contains("getPersistentData().getString(\"modport_return_item\")"));
         assert!(java.contains("getPersistentData().getString(\"modport_return_stack_id\")"));
         assert!(java.contains("returnStackId.equals(existingReturnId)"));
+        assert!(java.contains("if (!restored && !returnStackId.isEmpty())"));
         assert!(java.contains("data.remove(\"modport_return_id\")"));
         assert!(java.contains("if (this.isRemoved()) return;"));
     }
