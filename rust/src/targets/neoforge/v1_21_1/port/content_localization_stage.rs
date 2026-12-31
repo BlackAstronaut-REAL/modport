@@ -14,6 +14,7 @@ pub(super) struct ContentLocalizationContext<'a> {
     pub(super) native_guis: &'a [NativeGuiPlan],
     pub(super) legacy_potion_effects: &'a [crate::conversion::combat::plan::NativeLegacyPotionEffect],
     pub(super) legacy_held_items: &'a [crate::source::forge::common::items::held_items::LegacyHeldItemPlan],
+    pub(super) native_projectiles: &'a [NativeProjectilePlan],
     pub(super) native_combat: &'a Option<crate::conversion::combat::plan::NativeCombatPlan>,
     pub(super) item_records: &'a [ItemRecord],
     pub(super) tool_records: &'a [ToolRecord],
@@ -28,10 +29,23 @@ fn mode_model_variant_count(
     mode.cycle_limit.unwrap_or(tooltip_count).max(2) as usize
 }
 
+fn include_returning_projectile_models(
+    mode_model_variants: &mut BTreeMap<String, usize>,
+    projectiles: &[NativeProjectilePlan],
+) {
+    for projectile in projectiles.iter().filter(|projectile| projectile.return_behavior_recovered) {
+        for item in projectile.bound_item.iter().chain(projectile.bound_items.iter()) {
+            mode_model_variants.entry(normalized_id(item))
+                .and_modify(|count| *count = (*count).max(2))
+                .or_insert(2);
+        }
+    }
+}
+
 pub(super) fn complete_content_localization(context: ContentLocalizationContext<'_>) -> Result<()> {
     let ContentLocalizationContext {
         roots, source_mod_id, target_mod_id, resources_root, creative_tab_catalog,
-        native_guis, legacy_potion_effects, legacy_held_items, native_combat, item_records, tool_records,
+        native_guis, legacy_potion_effects, legacy_held_items, native_projectiles, native_combat, item_records, tool_records,
         health_overlay_texture, generated_resource_files,
     } = context;
 
@@ -75,6 +89,7 @@ for item in legacy_held_items {
     let count = mode_model_variant_count(mode);
     mode_model_variants.insert(normalized_id(&mode.registry_name), count);
 }
+include_returning_projectile_models(&mut mode_model_variants, native_projectiles);
 if let Some(combat) = native_combat.as_ref() {
     for rule in &combat.mode_switch_melee_items {
         mode_model_variants.insert(normalized_id(&rule.registry_name), 2);
