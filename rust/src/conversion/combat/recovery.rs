@@ -3208,7 +3208,7 @@ fn compiled_right_click_true_damage_rule(
         }
     }
     let (max_health_multiplier, fallback_tolerance) = selected?;
-    let mut range_squared = instructions.iter().filter_map(|instruction| {
+    let range_squared = instructions.iter().filter_map(|instruction| {
         compiled_attack_double(&class, instruction)
     }).filter(|value| value.is_finite() && *value > 16.0 * 16.0 && *value <= 4096.0 * 4096.0)
         .max_by(|left, right| left.partial_cmp(right).unwrap_or(std::cmp::Ordering::Equal))?;
@@ -3221,9 +3221,20 @@ fn compiled_right_click_true_damage_rule(
     }).find(|value| (*value - 0.3).abs() < 0.0001)
         .map(|value| value as f32).unwrap_or(fallback_tolerance);
 
-    let mut parent_name = Some(class.super_name()?.to_owned());
+    let mut cooldown_millis = class.methods.iter()
+        .find(|method| method.name.eq_ignore_ascii_case("getCooldown"))
+        .and_then(|method| method.code.as_ref())
+        .and_then(|code| decode_instructions(&code.code).ok())
+        .and_then(|instructions| instructions.iter().rev()
+            .find_map(|instruction| compiled_attack_integer(&class, instruction)))
+        .filter(|value| *value > 0)
+        .map(|value| value as u32);
+    let mut parent_name = if cooldown_millis.is_none() {
+        class.super_name().map(str::to_owned)
+    } else {
+        None
+    };
     let mut visited = BTreeSet::new();
-    let mut cooldown_millis = None::<u32>;
     for _ in 0..12 {
         let Some(name) = parent_name.take() else { break; };
         if !visited.insert(name.clone()) { break; }
