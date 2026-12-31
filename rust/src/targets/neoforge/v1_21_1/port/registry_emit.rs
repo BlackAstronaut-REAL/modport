@@ -148,9 +148,15 @@ fn source_mode_projectile_variants(
                 unsupported_branch = true;
                 break;
             }
+            let upgraded_pattern = regex::Regex::new(&format!(
+                r"(?is)\b{}\s*\.\s*setUpgraded\s*\(",
+                regex::escape(&variable)
+            )).ok()?;
+            let upgraded = upgraded_pattern.is_match(branch);
             variants.push(LegacyHeldProjectileVariant {
                 mode_value: *mode_value,
                 mode_operator: "==".to_owned(),
+                upgraded,
                 projectile_registry_name: projectile.id.clone(),
                 generated_projectile_class: super::projectile_emit::generated_projectile_class(projectile),
                 shot_count,
@@ -220,6 +226,11 @@ fn source_projectile_variant(
     )).ok()?;
     let shoot_matches = shoot_pattern.find_iter(source).collect::<Vec<_>>();
     if shoot_matches.len() != 1 { return None; }
+    let upgraded_pattern = regex::Regex::new(&format!(
+        r"(?is)\b{}\s*\.\s*setUpgraded\s*\(",
+        regex::escape(&variable)
+    )).ok()?;
+    let upgraded = upgraded_pattern.is_match(source);
     let shoot_open = shoot_matches[0].end().checked_sub(1)?;
     let (arguments, _) =
         crate::source::java::extract_balanced(source, shoot_open, '(', ')').ok()?;
@@ -249,6 +260,7 @@ fn source_projectile_variant(
     Some(LegacyHeldProjectileVariant {
         mode_value,
         mode_operator: mode_operator.to_owned(),
+        upgraded,
         projectile_registry_name: projectile.id.clone(),
         generated_projectile_class: super::projectile_emit::generated_projectile_class(projectile),
         shot_count,
