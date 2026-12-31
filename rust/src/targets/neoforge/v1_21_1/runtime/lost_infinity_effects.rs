@@ -33,5 +33,9 @@ mod tests {
         assert!(java.contains("getHolder(ResourceKey.create("));
         assert!(java.contains("private static void addEffect(LivingEntity entity, String path, int duration, int amplifier)"));
         assert!(!java.contains("ModEffects.EFFECT_"));
+        assert!(java.contains("shouldBlockInteraction(Player player, ItemStack heldStack)"));
+        assert!(java.contains("event.setCancellationResult(InteractionResult.FAIL);"));
+        assert!(java.contains("event.setCanceled(true);"));
+        assert!(!java.contains("event.isCancelable()"));
     }
 }
