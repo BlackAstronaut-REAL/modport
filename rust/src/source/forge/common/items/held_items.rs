@@ -19,6 +19,13 @@ pub struct LegacyItemModeUpdatePlan {
     pub cycle_limit_tag: Option<String>,
     /// Recovered constructor registration value used to initialize the per-stack limit.
     pub cycle_limit: Option<u32>,
+    /// Mode-indexed tooltip lines extracted from legacy getInformation switches.
+    pub mode_tooltip_lines: Vec<Vec<String>>,
+    /// Opposite-hand item required for the source's paired-state tooltip, when present.
+    pub paired_item_registry_name: Option<String>,
+    /// Tooltip lines shown when the matching twin is absent or present.
+    pub unpaired_tooltip_lines: Vec<String>,
+    pub paired_tooltip_lines: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -660,10 +667,125 @@ fn source_mode_cycle_limit(
     source_registered_integer_constructor_argument(roots, class_name, registry_name, index)
 }
 
+fn source_mode_tooltip_lines(source: &str) -> Vec<Vec<String>> {
+    let source = crate::source::java::strip_java_comments(source);
+    let Some(body) = declared_method_body(&source, "func_77624_a")
+        .or_else(|| declared_method_body(&source, "addInformation"))
+        .or_else(|| declared_method_body(&source, "appendHoverText")) else {
+            return Vec::new();
+        };
+    let Ok(switch_pattern) = Regex::new(r"(?is)\\bswitch\\s*\\(") else { return Vec::new(); };
+    for matched in switch_pattern.find_iter(&body) {
+        let open = matched.end().saturating_sub(1);
+        let Ok((condition, after_condition)) =
+            crate::source::java::extract_balanced(&body, open, '(', ')') else { continue; };
+        if !condition.contains("getMode") { continue; }
+        let mut brace = after_condition;
+        while body.as_bytes().get(brace).is_some_and(|value| value.is_ascii_whitespace()) {
+            brace += 1;
+        }
+        if body.as_bytes().get(brace) != Some(&b'{') { continue; }
+        let Ok((switch_body, _)) = crate::source::java::extract_balanced(&body, brace, '{', '}') else {
+            continue;
+        };
+        let Ok(case_pattern) = Regex::new(r"(?m)\\bcase\\s+(\\d+)\\s*:") else { return Vec::new(); };
+        let cases = case_pattern.captures_iter(&switch_body).filter_map(|capture| {
+            Some((
+                capture.get(0)?.start(),
+                capture.get(0)?.end(),
+                capture.get(1)?.as_str().parse::<usize>().ok()?,
+            ))
+        }).collect::<Vec<_>>();
+        if cases.is_empty() { continue; }
+        let maximum = cases.iter().map(|case| case.2).max().unwrap_or(0);
+        if maximum > 64 { continue; }
+        let mut result = vec![Vec::<String>::new(); maximum + 1];
+        for (index, (_, end, mode)) in cases.iter().enumerate() {
+            let branch_end = cases.get(index + 1).map(|next| next.0).unwrap_or(switch_body.len());
+            result[*mode] = crate::conversion::items::lore::extract_legacy_lore(
+                &switch_body[*end..branch_end]
+            );
+        }
+        return result;
+    }
+    Vec::new()
+}
+
+fn source_paired_tooltip_state(source: &str) -> (Option<String>, Vec<String>, Vec<String>) {
+    let source = crate::source::java::strip_java_comments(source);
+    let Some(tooltip_body) = declared_method_body(&source, "func_77624_a")
+        .or_else(|| declared_method_body(&source, "addInformation"))
+        .or_else(|| declared_method_body(&source, "appendHoverText")) else {
+            return (None, Vec::new(), Vec::new());
+        };
+    let paired_class = declared_method_body(&source, "isPaired")
+        .and_then(|body| {
+            Regex::new(r"(?is)\\binstanceof\\s+([A-Za-z_$][A-Za-z0-9_$.]*)").ok()?
+                .captures(&body)?.get(1).map(|value| value.as_str().rsplit('.').next().unwrap_or(value.as_str()).to_owned())
+        });
+    let Some(paired_class) = paired_class else { return (None, Vec::new(), Vec::new()); };
+    let Ok(if_pattern) = Regex::new(r"(?is)\\bif\\s*\\(") else {
+        return (None, Vec::new(), Vec::new());
+    };
+    for matched in if_pattern.find_iter(&tooltip_body) {
+        let open = matched.end().saturating_sub(1);
+        let Ok((condition, after_condition)) =
+            crate::source::java::extract_balanced(&tooltip_body, open, '(', ')') else { continue; };
+        if !condition.contains("isPaired") { continue; }
+        let mut body_open = after_condition;
+        while tooltip_body.as_bytes().get(body_open).is_some_and(|value| value.is_ascii_whitespace()) {
+            body_open += 1;
+        }
+        if tooltip_body.as_bytes().get(body_open) != Some(&b'{') { continue; }
+        let Ok((unpaired_body, body_end)) =
+            crate::source::java::extract_balanced(&tooltip_body, body_open, '{', '}') else { continue; };
+        let mut cursor = body_end;
+        while tooltip_body.as_bytes().get(cursor).is_some_and(|value| value.is_ascii_whitespace()) {
+            cursor += 1;
+        }
+        if !tooltip_body.get(cursor..).is_some_and(|tail| tail.starts_with("else")) { continue; }
+        cursor += 4;
+        while tooltip_body.as_bytes().get(cursor).is_some_and(|value| value.is_ascii_whitespace()) {
+            cursor += 1;
+        }
+        if tooltip_body.as_bytes().get(cursor) != Some(&b'{') { continue; }
+        let Ok((paired_body, _)) =
+            crate::source::java::extract_balanced(&tooltip_body, cursor, '{', '}') else { continue; };
+        let snake = |value: &str| {
+            let value = value.strip_prefix("Item").unwrap_or(value);
+            let mut output = String::new();
+            let mut previous_lower_or_digit = false;
+            for character in value.chars() {
+                if character.is_ascii_alphanumeric() {
+                    if character.is_ascii_uppercase() && previous_lower_or_digit {
+                        output.push('_');
+                    }
+                    output.push(character.to_ascii_lowercase());
+                    previous_lower_or_digit = character.is_ascii_lowercase() || character.is_ascii_digit();
+                } else {
+                    if !output.is_empty() && !output.ends_with('_') { output.push('_'); }
+                    previous_lower_or_digit = false;
+                }
+            }
+            output.trim_matches('_').to_owned()
+        };
+        let mate_id = snake(&paired_class);
+        return (
+            (!mate_id.is_empty()).then_some(mate_id),
+            crate::conversion::items::lore::extract_legacy_lore(&unpaired_body),
+            crate::conversion::items::lore::extract_legacy_lore(&paired_body),
+        );
+    }
+    (None, Vec::new(), Vec::new())
+}
+
 fn source_item_mode_update_plan(
     registry_name: &str, source: &str,
 ) -> Option<LegacyItemModeUpdatePlan> {
     if !source.contains("IModeSelect") { return None; }
+    let mode_tooltip_lines = source_mode_tooltip_lines(source);
+    let (paired_item_registry_name, unpaired_tooltip_lines, paired_tooltip_lines) =
+        source_paired_tooltip_state(source);
     let root_body = declared_method_body(source, "modeUpdate")?;
     let bodies = source_mode_update_helper_bodies(source, &root_body);
     let joined_bodies = bodies.join("\n");
@@ -702,6 +824,10 @@ fn source_item_mode_update_plan(
             integer_mode: true,
             cycle_limit_tag: Some(limit_tag.clone()),
             cycle_limit: None,
+            mode_tooltip_lines: mode_tooltip_lines.clone(),
+            paired_item_registry_name: paired_item_registry_name.clone(),
+            unpaired_tooltip_lines: unpaired_tooltip_lines.clone(),
+            paired_tooltip_lines: paired_tooltip_lines.clone(),
         });
     }
 
@@ -750,10 +876,18 @@ fn source_item_mode_update_plan(
         ([tag], []) => Some(LegacyItemModeUpdatePlan {
             registry_name: registry_name.rsplit(':').next().unwrap_or(registry_name).to_owned(),
             tag: tag.clone(), integer_mode: false, cycle_limit_tag: None, cycle_limit: None,
+            mode_tooltip_lines: mode_tooltip_lines.clone(),
+            paired_item_registry_name: paired_item_registry_name.clone(),
+            unpaired_tooltip_lines: unpaired_tooltip_lines.clone(),
+            paired_tooltip_lines: paired_tooltip_lines.clone(),
         }),
         ([], [tag]) => Some(LegacyItemModeUpdatePlan {
             registry_name: registry_name.rsplit(':').next().unwrap_or(registry_name).to_owned(),
             tag: tag.clone(), integer_mode: true, cycle_limit_tag: None, cycle_limit: None,
+            mode_tooltip_lines: mode_tooltip_lines.clone(),
+            paired_item_registry_name: paired_item_registry_name.clone(),
+            unpaired_tooltip_lines: unpaired_tooltip_lines.clone(),
+            paired_tooltip_lines: paired_tooltip_lines.clone(),
         }),
         _ => None,
     }
