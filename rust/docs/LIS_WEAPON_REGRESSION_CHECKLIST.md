@@ -6,8 +6,8 @@ Priority is ordered by exclamation count: `!!!` is highest, then `!!`, then `!`;
 
 ### !!! Critical
 
-- [ ] **Puppet Master (`puppet_master`):** the camera now switches to the controlled player, but the controlled player's movement remains locked and mouse-look rotates the controller's own body instead of the remote camera/target. Route controller movement and look input to the controlled player's authoritative movement state, suppress local-body rotation, and retain two-client session/cleanup validation.
-- [ ] **Infinity Stone entities (`infinitystone` / `EntityInfinityStone`):** entities still have no gravity and retain a tall, oversized hitbox relative to the small cube model. Ensure gravity is active throughout the entity lifecycle and make physical dimensions match the rendered scale; verify dropped/spawned cubes fall, collide, and remain easy to pick up.
+- [~] **Puppet Master (`puppet_master`):** camera handoff is working. The client runtime now accumulates mouse deltas into a separate remote-camera angle, restores the controller body's rotation, and relays movement/look input each tick; generated compile and two-client gameplay verification are pending.
+- [~] **Infinity Stone entities (`infinitystone` / `EntityInfinityStone`):** generator now explicitly overrides `isNoGravity()` to false and scales the registered entity dimensions by the pickup model's visual scale. CI and in-game checks must confirm falling, collision, and pickup behavior.
 - [ ] **JEI/EMI recipes and obtaining methods:** a large number of items still have no viewer recipe/obtaining entry, including Incarnation of the Knife, Catenation Pouch, mob drops, and some block drops. Celestial Miner's Pick currently displays as a working baseline. Audit missing recipe/loot extraction, generated viewer data, and item identity resolution across crafting, mob drops, block drops, and other obtaining paths.
 
 ### !! High
@@ -52,7 +52,7 @@ These reports override any earlier source-backed or compile-backed status below.
 
 ### Multiplayer control and returning projectiles
 
-- [ ] **Puppet Master (`puppet_master`):** see the 2026-12-31 critical update above: camera handoff now works, but target movement remains locked and mouse-look rotates the controller body. Fix input routing and local rotation suppression.
+- [~] **Puppet Master (`puppet_master`):** see the 2026-12-31 critical update above; client movement/look routing has been revised and awaits generated-build and two-client acceptance testing.
 - [ ] **Infinity Trident MK1 (`infinity_trident`):** while the trident is away the held item does not show its locked/empty model state; the item can launch additional tridents and can be spammed after return. Enforce one outstanding projectile per exact stack and synchronize/reset the visual lock only when that projectile returns or is discarded.
 - [ ] **Infinity Trident MK2 (`infinity_trident_mk2`):** launch/return behavior is broken. Verify both full-essence chained launch and low-essence upgraded fallback, along with state, visuals, target chaining, and return.
 
