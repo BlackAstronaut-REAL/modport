@@ -434,6 +434,16 @@ public final class LegacyStatusEffects {
                 if (dist < min) { min = dist; nearest = near; }
             }
             mob.setTarget(nearest);
+            if (entity.level() instanceof ServerLevel server) {
+                server.sendParticles(LegacyParticleRegistry.MIASMA.get(),
+                    mob.getX(), mob.getY() + mob.getBbHeight() * 0.5D, mob.getZ(),
+                    5, 4.0D, 1.0D, 4.0D, 0.0D);
+                var mindControlSound = BuiltInRegistries.SOUND_EVENT.get(
+                    ResourceLocation.fromNamespaceAndPath(MOD_ID, "mind_control_potion"));
+                server.playSound(null, mob.blockPosition(), mindControlSound,
+                    net.minecraft.sounds.SoundSource.PLAYERS, 1.5F,
+                    0.7F + entity.getRandom().nextFloat() * 0.6F);
+            }
         }
     }
 }
