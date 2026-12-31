@@ -500,20 +500,22 @@ fn scan_loot_tables(
         if table_name.is_empty() {
             continue;
         }
-        let source_id = format!("{namespace}:{table_name}");
+        // Keep the loot-table group in the acquisition source key, but use
+        // the registry-backed id (without the group prefix) for the item
+        // that represents the acquisition source.
+        let source_id = format!("{namespace}:{group}/{table_name}");
+        let source_registry_id = format!("{namespace}:{table_name}");
         let (source_item_id, source_label) = if group == "entities" {
-            // The loot-table path is <namespace>:entities/<mob>, while the
-            // registry-backed entity/spawn-egg id is <namespace>:<mob>.
-            let entity_id = format!("{namespace}:{table_name}");
-            let entity_name = entity_names.get(&entity_id)
+            let entity_name = entity_names.get(&source_registry_id)
                 .cloned()
                 .unwrap_or_else(|| title_case(&table_name));
             (
-                format!("{entity_id}_spawn_egg"),
+                format!("{source_registry_id}_spawn_egg"),
                 format!("Mob drops · {entity_name}"),
             )
         } else {
-            let (source_item_id, fallback_label) = source_item_for_loot_group(group, &source_id);
+            let (source_item_id, fallback_label) =
+                source_item_for_loot_group(group, &source_registry_id);
             let label = if group == "blocks" {
                 fallback_label
             } else {
@@ -1600,7 +1602,7 @@ mod tests {
         let nested = values.iter().find(|entry| entry.item_id == "sharedloot:fragment").unwrap();
         assert_eq!(nested.kind, "mob_drop");
         assert_eq!(nested.source_id, "lostinfinity:entities/void_stalker");
-        assert_eq!(nested.source_item_id, "lostinfinity:entities/void_stalker_spawn_egg");
+        assert_eq!(nested.source_item_id, "lostinfinity:void_stalker_spawn_egg");
     }
 
     #[test]
