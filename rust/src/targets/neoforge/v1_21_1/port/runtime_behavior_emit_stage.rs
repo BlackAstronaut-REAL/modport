@@ -77,6 +77,11 @@ if lost_infinity_adapter_active {
             output_root, &target_package, &target_mod_id
         )?
     );
+    generated_java_files.extend(
+        crate::targets::neoforge::v1_21_1::runtime::lost_infinity_effects::write_lost_infinity_effects_java(
+            output_root, &target_package, &target_mod_id
+        )?
+    );
 }
 if !pickle_man_buff_items.is_empty() {
     generated_java_files.extend(

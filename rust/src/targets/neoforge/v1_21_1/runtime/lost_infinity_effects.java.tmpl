@@ -1,0 +1,259 @@
+package @@PACKAGE@@.combat;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.effect.MobEffect;
+import net.minecraft.world.effect.MobEffectCategory;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.monster.Monster;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.projectile.Projectile;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+import @@PACKAGE@@.registry.ModEffects;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.entity.living.LivingDropsEvent;
+import net.neoforged.neoforge.event.entity.living.LivingHealEvent;
+import net.neoforged.neoforge.event.tick.EntityTickEvent;
+
+/** Lost Infinity status-effect behaviours (EventsCreatureAction): the effects themselves are inert metadata. */
+@EventBusSubscriber(modid = "@@MODID@@")
+public final class LegacyStatusEffects {
+    private static final String MOD_ID = "@@MODID@@";
+    private static final Set<String> TETHERABLE = Set.of(
+        "logs_nitro", "leaves_nitro", "logs_archlum", "logs_archlum_wrapped", "leaves_archlum", "cosmic_fracture", "weaver_web");
+
+    private LegacyStatusEffects() {}
+
+    private static void announce(LivingEntity entity, String text) {
+        if (entity instanceof Player player && player.getServer() != null) {
+            player.getServer().getPlayerList().broadcastSystemMessage(Component.literal(text), false);
+        }
+    }
+
+    private static boolean dead(LivingEntity entity) {
+        return entity.getHealth() <= 0.0F || entity.isDeadOrDying() || entity.isRemoved();
+    }
+
+    @SubscribeEvent
+    public static void onHeal(LivingHealEvent event) {
+        LivingEntity entity = event.getEntity();
+        if (entity.level().isClientSide) return;
+        MobEffectInstance toxin = entity.getEffect(ModEffects.EFFECT_BLOOD_TOXIN);
+        if (toxin != null) {
+            if (entity.getHealth() > 0.0F && !entity.isRemoved()) {
+                CombatDamage.dealPotionDamage(entity, event.getAmount() * 0.2F * toxin.getAmplifier());
+                if (entity.getHealth() <= 0.0F) announce(entity, "\u00a7c" + entity.getName().getString() + " died of toxins.");
+            }
+            event.setCanceled(true);
+            return;
+        }
+        MobEffectInstance split = entity.getEffect(ModEffects.EFFECT_PLANESPLIT);
+        if (split != null) {
+            float cap = entity.getMaxHealth() * (0.9F - 0.1F * split.getAmplifier());
+            if (entity.getHealth() + event.getAmount() > cap) event.setAmount(cap - entity.getHealth());
+        }
+    }
+
+    @SubscribeEvent
+    public static void onDrops(LivingDropsEvent event) {
+        LivingEntity entity = event.getEntity();
+        String type = entity.getClass().getSimpleName();
+        if ((type.startsWith("ConvertedEntityDeviant") || type.startsWith("ConvertedEntityFloatingDeviant"))
+            && entity.level().dimension().location().equals(ResourceLocation.fromNamespaceAndPath(MOD_ID, "celestial_void"))) {
+            event.setCanceled(true);
+        }
+    }
+
+    @SubscribeEvent
+    public static void onTick(EntityTickEvent.Post event) {
+        if (!(event.getEntity() instanceof LivingEntity entity)) return;
+        boolean server = !entity.level().isClientSide;
+        int age = entity.tickCount;
+
+        MobEffectInstance e;
+        if (server && (e = entity.getEffect(ModEffects.EFFECT_LAST_BREATH)) != null && age % 10 == 0) {
+            CombatDamage.dealPotionDamage(entity, entity.getMaxHealth() / (20 - 2 * e.getAmplifier()));
+            if (entity.getHealth() <= 0.0F) announce(entity, "\u00a7c" + entity.getName().getString() + " took their final breath.");
+        }
+        if (server && (e = entity.getEffect(ModEffects.EFFECT_TRANSFUSION)) != null) transfuse(entity, e.getAmplifier());
+        if (server && (e = entity.getEffect(ModEffects.EFFECT_NITROUS)) != null && age % 20 == 0) nitrous(entity, e.getAmplifier());
+        if (server && (e = entity.getEffect(ModEffects.EFFECT_PLANESPLIT)) != null) {
+            float cap = entity.getMaxHealth() * (0.9F - 0.1F * e.getAmplifier());
+            if (entity.getHealth() > cap + 0.1F) entity.setHealth(cap);
+        }
+        if (server && entity.hasEffect(ModEffects.EFFECT_INTANGIBLE)) {
+            ItemStack off = entity.getOffhandItem();
+            if (!off.isEmpty()) {
+                ItemEntity drop = new ItemEntity(entity.level(), entity.getX(), entity.getY() + 1.0, entity.getZ(), off.copy());
+                drop.setDeltaMovement(Vec3.ZERO);
+                entity.level().addFreshEntity(drop);
+                entity.setItemInHand(net.minecraft.world.InteractionHand.OFF_HAND, ItemStack.EMPTY);
+            }
+        }
+        if ((e = entity.getEffect(ModEffects.EFFECT_GRAVITATIONAL)) != null) {
+            int level = e.getAmplifier();
+            double force = 0.05 + 0.05 * level;
+            double size = 3 + level * 5;
+            for (LivingEntity near : entity.level().getEntitiesOfClass(LivingEntity.class, entity.getBoundingBox().inflate(size))) {
+                if (near == entity) continue;
+                near.push(Math.signum(entity.getX() - near.getX()) * force,
+                    Math.signum(entity.getY() - near.getY()) * force,
+                    Math.signum(entity.getZ() - near.getZ()) * force);
+                near.hurtMarked = true;
+            }
+        }
+        if ((e = entity.getEffect(ModEffects.EFFECT_ULTRAHEAVY)) != null && entity.getDeltaMovement().y > 0.7) {
+            entity.push(0.0, -(0.5 + 0.2 * e.getAmplifier()), 0.0);
+        }
+        if (server && (e = entity.getEffect(ModEffects.EFFECT_UNLEASHING)) != null) unleashing(entity, e);
+        if (server && entity.hasEffect(ModEffects.EFFECT_CONTAGIOUS) && (e = entity.getEffect(ModEffects.EFFECT_PLAGUE)) != null
+            && e.getAmplifier() < 4 && age % 100 == 0) {
+            entity.addEffect(new MobEffectInstance(ModEffects.EFFECT_PLAGUE, e.getDuration(), e.getAmplifier() + 1));
+        }
+        if (server && (e = entity.getEffect(ModEffects.EFFECT_RACING_HEART)) != null) {
+            if (e.getDuration() <= 1) {
+                if (entity.getHealth() < entity.getMaxHealth() / 2.0F && !entity.isRemoved()) {
+                    entity.discard();
+                    announce(entity, "\u00a7c" + entity.getName().getString() + " had a heart attack.");
+                }
+            } else if (age % 5 == 0) {
+                entity.heal(entity.getMaxHealth() * 0.1F);
+            }
+        }
+        if (server && entity.hasEffect(ModEffects.EFFECT_SUPERCHARGED) && age % 5 == 0) entity.heal(entity.getMaxHealth() * 0.1F);
+        if (server && entity instanceof Mob && entity.hasEffect(ModEffects.EFFECT_TERRIFIED)) {
+            for (LivingEntity near : entity.level().getEntitiesOfClass(LivingEntity.class, entity.getBoundingBox().inflate(8.0))) {
+                if (near.hasEffect(ModEffects.EFFECT_FEARED)) {
+                    Vec3 dir = entity.position().subtract(near.position()).normalize();
+                    entity.push(dir.x / 10.0, dir.y / 10.0 + 0.1, dir.z / 10.0);
+                    entity.hurtMarked = true;
+                }
+            }
+        }
+        if (server && entity.hasEffect(ModEffects.EFFECT_TETHERED)) tether(entity);
+        if (server && (e = entity.getEffect(ModEffects.EFFECT_PLAGUE)) != null) {
+            int level = e.getAmplifier();
+            if (age % Math.max(2, 50 - 5 * level) == 0) {
+                CombatDamage.dealPotionDamage(entity, entity.getMaxHealth() / 3.0F);
+                if (entity.getHealth() <= 0.0F) {
+                    contagion(entity, level);
+                    announce(entity, "\u00a72" + entity.getName().getString() + " has succumbed to the plague.");
+                }
+            }
+        }
+        if (server && (e = entity.getEffect(ModEffects.EFFECT_MIASMA)) != null) miasma(entity, 5 + e.getAmplifier() * 3);
+    }
+
+    private static void transfuse(LivingEntity entity, int amplifier) {
+        double range = 2 + amplifier * 3;
+        for (LivingEntity near : entity.level().getEntitiesOfClass(LivingEntity.class, entity.getBoundingBox().inflate(range))) {
+            if (near == entity || near.hasEffect(ModEffects.EFFECT_TRANSFUSION) || near.getActiveEffects().isEmpty()) continue;
+            List<MobEffectInstance> stolen = new ArrayList<>();
+            for (MobEffectInstance effect : near.getActiveEffects()) {
+                MobEffect mob = effect.getEffect().value();
+                boolean modded = BuiltInRegistries.MOB_EFFECT.getKey(mob).getNamespace().equals(MOD_ID);
+                if (mob.isInstantenous()) continue;
+                if (modded && mob.getCategory() == MobEffectCategory.HARMFUL) continue;
+                stolen.add(effect);
+            }
+            for (MobEffectInstance effect : stolen) {
+                near.removeEffect(effect.getEffect());
+                entity.addEffect(new MobEffectInstance(effect));
+            }
+        }
+    }
+
+    private static void nitrous(LivingEntity entity, int level) {
+        for (LivingEntity near : entity.level().getEntitiesOfClass(LivingEntity.class, entity.getBoundingBox().inflate(7.0))) {
+            if (near == entity) continue;
+            if (level >= 1 && near.distanceTo(entity) < 3.0F) {
+                CombatDamage.dealTrueDamage(entity, near, near.getMaxHealth() * 0.75F);
+            } else {
+                CombatDamage.dealMaxHealthDamage(entity, near, 4, 3.0F);
+            }
+        }
+        if (entity.level() instanceof ServerLevel server) {
+            for (double angle = 0.0; angle <= Math.PI * 2; angle += Math.PI / 8) {
+                server.sendParticles(ParticleTypes.FLAME, entity.getX() + 5.0 * Math.cos(angle), entity.getY() + 1.0,
+                    entity.getZ() + 5.0 * Math.sin(angle), 2, 0.5, 0.0, 0.5, 0.02);
+            }
+        }
+    }
+
+    private static void unleashing(LivingEntity entity, MobEffectInstance effect) {
+        int level = effect.getAmplifier();
+        if (entity.tickCount % 60 == 0) {
+            entity.addEffect(new MobEffectInstance(ModEffects.EFFECT_UNLEASHING, effect.getDuration(), Math.min(level + 1, 9)));
+        }
+        if (entity.tickCount % Math.max(1, 21 - level * 2) == 0) {
+            EntityType<?> type = BuiltInRegistries.ENTITY_TYPE.get(ResourceLocation.fromNamespaceAndPath(MOD_ID, "energyburst"));
+            Entity shot = type.create(entity.level());
+            if (shot instanceof Projectile projectile) {
+                projectile.setOwner(entity);
+                projectile.setPos(entity.getX(), entity.getEyeY() - 0.1, entity.getZ());
+                projectile.shootFromRotation(entity, entity.getXRot(), entity.getYRot(), 0.0F, 2.0F, 0.0F);
+                entity.level().addFreshEntity(projectile);
+            }
+        }
+    }
+
+    private static void tether(LivingEntity entity) {
+        BlockPos origin = entity.blockPosition();
+        BlockPos nearest = null;
+        double best = 99.0;
+        for (BlockPos pos : BlockPos.betweenClosed(origin.offset(-7, -7, -7), origin.offset(7, 7, 7))) {
+            ResourceLocation id = BuiltInRegistries.BLOCK.getKey(entity.level().getBlockState(pos).getBlock());
+            if (!id.getNamespace().equals(MOD_ID) || !TETHERABLE.contains(id.getPath())) continue;
+            double dist = Math.sqrt(pos.distSqr(origin));
+            if (dist <= best) {
+                best = dist;
+                nearest = pos.immutable();
+            }
+        }
+        if (nearest != null) {
+            Vec3 dir = new Vec3(nearest.getX() - entity.getX(), nearest.getY() - entity.getY(), nearest.getZ() - entity.getZ()).normalize();
+            entity.setDeltaMovement(dir.scale(0.4));
+            entity.hurtMarked = true;
+        }
+    }
+
+    private static void contagion(LivingEntity entity, int level) {
+        if (!entity.hasEffect(ModEffects.EFFECT_CONTAGIOUS)) return;
+        for (LivingEntity near : entity.level().getEntitiesOfClass(LivingEntity.class, entity.getBoundingBox().inflate(10.0, 4.0, 10.0))) {
+            near.addEffect(new MobEffectInstance(ModEffects.EFFECT_PLAGUE, 300, level));
+            near.addEffect(new MobEffectInstance(ModEffects.EFFECT_CONTAGIOUS, 300, level));
+        }
+        entity.removeAllEffects();
+    }
+
+    private static void miasma(LivingEntity entity, double radius) {
+        AABB box = entity.getBoundingBox().inflate(radius);
+        for (Monster mob : entity.level().getEntitiesOfClass(Monster.class, box)) {
+            if (mob == entity || mob.getTarget() != entity) continue;
+            LivingEntity nearest = null;
+            double min = 99.0;
+            for (LivingEntity near : entity.level().getEntitiesOfClass(LivingEntity.class, mob.getBoundingBox().inflate(radius))) {
+                if (near == entity || near == mob) continue;
+                double dist = near.distanceTo(mob);
+                if (dist < min) { min = dist; nearest = near; }
+            }
+            mob.setTarget(nearest);
+        }
+    }
+}
