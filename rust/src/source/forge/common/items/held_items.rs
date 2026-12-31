@@ -1966,7 +1966,7 @@ fn compiled_item_entity_interaction(
             "addPotionEffect" | "func_70690_d"
                 if descriptor.ends_with("(Lnet/minecraft/potion/PotionEffect;)V") => {}
             "<init>" if simple_owner == "PotionEffect"
-                && (descriptor.ends_with("II)V") || descriptor.ends_with("I)V") => {}
+                && (descriptor.ends_with("II)V") || descriptor.ends_with("I)V")) => {}
             "damageItem" | "func_77972_a"
                 if simple_owner == "ItemStack" && descriptor.contains("EntityPlayer;") => {
                 damage_calls += 1;
