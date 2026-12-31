@@ -447,8 +447,8 @@ mod tests {
             .find(|(path, _)| path.ends_with("LegacyItemModeModelSync.java"))
             .map(|(_, source)| source)
             .expect("mode model synchronizer");
-        assert!(sync.contains("\\"dawn_of_eternity\\"), "Dawn needs an inventory mode rule");
-        assert!(sync.contains("\\"dusk_of_eternity\\"), "Dusk needs an inventory mode rule");
+        assert!(sync.contains(r#""dawn_of_eternity""#), "Dawn needs an inventory mode rule");
+        assert!(sync.contains(r#""dusk_of_eternity""#), "Dusk needs an inventory mode rule");
         assert!(sync.contains("for (int slot = 0; slot < inventory.getContainerSize(); slot++)"),
             "offhand and carried stacks must receive the same persisted mode-to-model synchronization");
         assert!(sync.contains("new CustomModelData(model)"));
