@@ -354,7 +354,7 @@ mod tests {
 
         for material in materials {
             assert!(java.contains(&format!(
-                "\"lostinfinity:reactive_crystal_{material}\".equals(itemId) return \"{material}\""
+                "if (\"lostinfinity:reactive_crystal_{material}\".equals(itemId)) return \"{material}\";"
             )), "missing crystal input mapping for {material}");
             let display = {
                 let mut chars = material.chars();
