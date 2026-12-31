@@ -14,7 +14,7 @@ pub(super) struct ContentLocalizationContext<'a> {
     pub(super) native_guis: &'a [NativeGuiPlan],
     pub(super) legacy_potion_effects: &'a [crate::conversion::combat::plan::NativeLegacyPotionEffect],
     pub(super) legacy_held_items: &'a [crate::source::forge::common::items::held_items::LegacyHeldItemPlan],
-    pub(super) native_projectiles: &'a [NativeProjectilePlan],
+    pub(super) returning_projectile_model_items: &'a [String],
     pub(super) native_combat: &'a Option<crate::conversion::combat::plan::NativeCombatPlan>,
     pub(super) item_records: &'a [ItemRecord],
     pub(super) tool_records: &'a [ToolRecord],
@@ -31,21 +31,19 @@ fn mode_model_variant_count(
 
 fn include_returning_projectile_models(
     mode_model_variants: &mut BTreeMap<String, usize>,
-    projectiles: &[NativeProjectilePlan],
+    returning_items: &[String],
 ) {
-    for projectile in projectiles.iter().filter(|projectile| projectile.return_behavior_recovered) {
-        for item in projectile.bound_item.iter().chain(projectile.bound_items.iter()) {
-            mode_model_variants.entry(normalized_id(item))
-                .and_modify(|count| *count = (*count).max(2))
-                .or_insert(2);
-        }
+    for item in returning_items {
+        mode_model_variants.entry(normalized_id(item))
+            .and_modify(|count| *count = (*count).max(2))
+            .or_insert(2);
     }
 }
 
 pub(super) fn complete_content_localization(context: ContentLocalizationContext<'_>) -> Result<()> {
     let ContentLocalizationContext {
         roots, source_mod_id, target_mod_id, resources_root, creative_tab_catalog,
-        native_guis, legacy_potion_effects, legacy_held_items, native_projectiles, native_combat, item_records, tool_records,
+        native_guis, legacy_potion_effects, legacy_held_items, returning_projectile_model_items, native_combat, item_records, tool_records,
         health_overlay_texture, generated_resource_files,
     } = context;
 
@@ -89,7 +87,7 @@ for item in legacy_held_items {
     let count = mode_model_variant_count(mode);
     mode_model_variants.insert(normalized_id(&mode.registry_name), count);
 }
-include_returning_projectile_models(&mut mode_model_variants, native_projectiles);
+include_returning_projectile_models(&mut mode_model_variants, returning_projectile_model_items);
 if let Some(combat) = native_combat.as_ref() {
     for rule in &combat.mode_switch_melee_items {
         mode_model_variants.insert(normalized_id(&rule.registry_name), 2);
@@ -145,19 +143,12 @@ mod tests {
 
     #[test]
     fn returning_projectiles_generate_active_item_model_states_for_all_launchers() {
-        let projectiles = vec![NativeProjectilePlan {
-            registry_name: "infinity_trident".to_owned(),
-            source_class: "EntityInfinityTrident".to_owned(),
-            bound_item: Some("infinity_trident_mk1".to_owned()),
-            bound_items: vec!["infinity_trident_mk2".to_owned()],
-            return_behavior_recovered: true,
-            impact_effects_recovered: true,
-            impact_behavior: "returning projectile".to_owned(),
-            generated_as: "returning throwable".to_owned(),
-            warnings: Vec::new(),
-        }];
+        let returning_items = vec![
+            "infinity_trident_mk1".to_owned(),
+            "infinity_trident_mk2".to_owned(),
+        ];
         let mut variants = BTreeMap::new();
-        include_returning_projectile_models(&mut variants, &projectiles);
+        include_returning_projectile_models(&mut variants, &returning_items);
         assert_eq!(variants.get("infinity_trident_mk1"), Some(&2));
         assert_eq!(variants.get("infinity_trident_mk2"), Some(&2));
     }
