@@ -1703,7 +1703,6 @@ mod tests {
                     ],
                     ..Default::default()
                 }),
-                attributes: Vec::new(),
             }],
             attributes: Vec::new(),
             bootstrap_methods: Vec::new(),
