@@ -418,7 +418,7 @@ mod tests {
             || java.contains("!ItemStack.isSameItem(output, new ItemStack(expectedResult))"));
         assert!(java.contains("public static boolean tickSequence"));
         assert!(java.contains("public static void refreshMenu(String machineId, Container inventory)"));
-        assert!(java.contains("public static void consumeMenuOutput(String machineId, Container inventory)"));
+        assert!(java.contains("public static void consumeMenuOutput(String machineId, Container inventory, ItemStack taken)"));
         assert!(java.contains("ItemStack.matches(inventory.getItem(outputIndex), output)"));
         assert!(java.contains("consume[sequence[step]]++"));
     }
