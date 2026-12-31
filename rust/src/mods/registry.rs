@@ -36,9 +36,9 @@ const ADAPTERS: &[ModAdapter] = &[ModAdapter {
 }, ModAdapter {
     id: "lost_infinity",
     matches: is_lost_infinity,
-    write: None,
-    success_message: "",
-    error_message: "",
+    write: Some(crate::mods::lost_infinity::spectre::write),
+    success_message: "Mod-specific: Spectros summons are owned, follow and defend their summoner, and Prime ones use their own texture.",
+    error_message: "Could not patch Spectre summons",
 }];
 
 /// Returns whether a known-mod adapter is active for this project identity.

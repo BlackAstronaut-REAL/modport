@@ -255,6 +255,13 @@ public final class LegacyArmorSets {
             event.setCanceled(true);
             return;
         }
+        if (source instanceof LivingEntity hostile && hostile != player && spectreOwner(hostile) == null
+            && player.level() instanceof ServerLevel serverLevel) {
+            // Owned spectres jump to their summoner's defence.
+            for (Mob mob : serverLevel.getEntitiesOfClass(Mob.class, new AABB(player.blockPosition()).inflate(32.0D))) {
+                if (player.getUUID().equals(spectreOwner(mob)) && mob.getTarget() == null) mob.setTarget(hostile);
+            }
+        }
         if (isNormalHit(event.getSource(), player) && wornSet(player) != null) {
             // EventsPlayerAction.onPlayerHurt: a fully-armored player cancels every ordinary hit;
             // only the mod's own max-health / true-damage channel gets through.
