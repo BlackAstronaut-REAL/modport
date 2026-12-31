@@ -144,6 +144,25 @@ mod tests {
     }
 
     #[test]
+    fn returning_projectiles_generate_active_item_model_states_for_all_launchers() {
+        let projectiles = vec![NativeProjectilePlan {
+            registry_name: "infinity_trident".to_owned(),
+            source_class: "EntityInfinityTrident".to_owned(),
+            bound_item: Some("infinity_trident_mk1".to_owned()),
+            bound_items: vec!["infinity_trident_mk2".to_owned()],
+            return_behavior_recovered: true,
+            impact_effects_recovered: true,
+            impact_behavior: "returning projectile".to_owned(),
+            generated_as: "returning throwable".to_owned(),
+            warnings: Vec::new(),
+        }];
+        let mut variants = BTreeMap::new();
+        include_returning_projectile_models(&mut variants, &projectiles);
+        assert_eq!(variants.get("infinity_trident_mk1"), Some(&2));
+        assert_eq!(variants.get("infinity_trident_mk2"), Some(&2));
+    }
+
+    #[test]
     fn paired_mode_item_models_use_both_dynamic_tooltip_variants() {
         assert_eq!(mode_model_variant_count(&mode_plan("dawn_of_eternity", Some(2), 2)), 2);
     }
