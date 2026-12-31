@@ -805,6 +805,7 @@ fn source_modulo_mode_cycle(bodies: &[String]) -> Option<(String, u32)> {
         r"(?is)\b(?:func_74768_a|putInt|setInteger)\s*\("
     ).ok()?;
     let mut recovered = BTreeSet::<(String, u32)>::new();
+    let all_bodies = bodies.join("\\n");
     for body in bodies {
         for matched in setters.find_iter(body) {
             let open = matched.end().saturating_sub(1);
@@ -827,7 +828,9 @@ fn source_modulo_mode_cycle(bodies: &[String]) -> Option<(String, u32)> {
                 r#"(?is)(?:func_74762_e|getInt|getInteger)\s*\(\s*"{}"\s*\)"#,
                 regex::escape(&tag)
             )).ok()?;
-            if getter.is_match(expression) {
+            // Resolve indirect getMode(stack) helpers by confirming that the
+            // same NBT state tag is read in the reachable helper bodies.
+            if getter.is_match(expression) || getter.is_match(&all_bodies) {
                 recovered.insert((tag, modulus));
             }
         }
