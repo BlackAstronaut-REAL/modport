@@ -178,6 +178,79 @@ public final class LegacyItemModeClient {{
         ("client/LegacyItemModeClient.java".to_owned(), client),
     ];
 
+    let sync_entries = plans.iter().map(|plan| {
+        let id = plan.registry_name.rsplit(':').next().unwrap_or(&plan.registry_name);
+        format!(
+            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), {}, {}, {})",
+            java_string(mod_id), java_string(id), java_string(&plan.tag),
+            plan.integer_mode, plan.cycle_limit.unwrap_or(0)
+        )
+    }).collect::<Vec<_>>().join(",\n");
+    let sync = format!(r#"package {package}.event;
+
+import java.util.List;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.CustomData;
+import net.minecraft.world.item.component.CustomModelData;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.tick.PlayerTickEvent;
+import {package}.NeoForgeMod;
+
+/** Initializes the modern model component from persisted legacy item-mode state. */
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID)
+public final class LegacyItemModeModelSync {{
+    private record Rule(ResourceLocation item, String tag, boolean integerMode, int cycleLimit) {{}}
+    private static final List<Rule> RULES = List.of(
+{sync_entries}
+    );
+
+    private LegacyItemModeModelSync() {{}}
+
+    @SubscribeEvent
+    public static void onPlayerTick(PlayerTickEvent.Post event) {{
+        Player player = event.getEntity();
+        if (player.level().isClientSide()) return;
+        var inventory = player.getInventory();
+        for (int slot = 0; slot < inventory.getContainerSize(); slot++) {{
+            sync(inventory.getItem(slot));
+        }}
+    }}
+
+    private static void sync(ItemStack stack) {{
+        if (stack.isEmpty()) return;
+        ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
+        if (id == null) return;
+        for (Rule rule : RULES) {{
+            if (!rule.item().equals(id)) continue;
+            CompoundTag data = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+            int model;
+            if (rule.integerMode()) {{
+                if (!data.contains(rule.tag())) data.putInt(rule.tag(), 0);
+                int mode = Math.max(0, data.getInt(rule.tag()));
+                if (rule.cycleLimit() > 0) mode = Math.min(mode, rule.cycleLimit() - 1);
+                model = mode + 1;
+            }} else {{
+                if (!data.contains(rule.tag())) data.putBoolean(rule.tag(), false);
+                model = data.contains("characters_data")
+                    ? Math.max(0, data.getInt("characters_data")) + 1
+                    : (data.getBoolean(rule.tag()) ? 2 : 1);
+            }}
+            if (!stack.has(DataComponents.CUSTOM_MODEL_DATA)) {{
+                stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(model));
+            }}
+            stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
+            return;
+        }}
+    }}
+}}
+"#, package=package, mod_id=java_string(mod_id), sync_entries=sync_entries);
+    generated.push(("event/LegacyItemModeModelSync.java".to_owned(), sync));
     let tooltip_entries = plans.iter().filter(|plan| {
         !plan.mode_tooltip_lines.is_empty()
             || !plan.unpaired_tooltip_lines.is_empty()
@@ -311,7 +384,14 @@ mod tests {
             paired_tooltip_lines: vec!["§5You can feel their power resonating!".to_owned()],
         };
         let generated = generate_item_mode_key_java("com.example", "lostinfinity", &[plan]);
-        assert_eq!(generated.len(), 4);
+        assert_eq!(generated.len(), 5);
+        let sync = generated.iter().find(|(path, _)| path.ends_with("LegacyItemModeModelSync.java"))
+            .map(|(_, source)| source).expect("model component initializer");
+        assert!(sync.contains("PlayerTickEvent.Post"));
+        assert!(sync.contains("!stack.has(DataComponents.CUSTOM_MODEL_DATA)"));
+        assert!(sync.contains("new CustomModelData(model)"));
+        assert!(sync.contains("data.getBoolean(rule.tag()) ? 2 : 1"));
+        assert!(sync.contains("Math.max(0, data.getInt(rule.tag()))"));
         let tooltip = generated.iter().find(|(path, _)| path.ends_with("LegacyItemModeTooltip.java"))
             .map(|(_, source)| source).expect("dynamic tooltip source");
         assert!(tooltip.contains("ResourceLocation.fromNamespaceAndPath(\"lostinfinity\", \"dusk_of_eternity\")"));
