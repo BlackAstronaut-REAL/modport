@@ -127,6 +127,8 @@ pub struct LegacyHeldItemPlan {
     pub held_sound_volume: f32,
     pub held_sound_pitch: f32,
     pub held_interval_ticks: u32,
+    /// The legacy heldTick only runs while this exact stack is being actively used.
+    pub held_requires_active_use: bool,
     /// Per-stack NBT state updated while this item is actively held.
     pub held_state_tick: Option<LegacyInventoryTickPlan>,
     pub use_sound_id: Option<String>,
@@ -2789,6 +2791,48 @@ fn source_sneaking_requirements(body: &str) -> (bool, bool) {
     (false, false)
 }
 
+
+fn source_held_tick_requires_active_use(body: &str) -> bool {
+    let active_stack = Regex::new(
+        r"(?is)\b(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)?(?:func_184607_cu|getItemInUse|getUseItem)\s*\(\s*\)\s*==\s*(?:stack|heldStack|itemStack)\b"
+    ).is_ok_and(|pattern| pattern.is_match(body));
+    let reverse_stack = Regex::new(
+        r"(?is)\b(?:stack|heldStack|itemStack)\s*==\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:func_184607_cu|getItemInUse|getUseItem)\s*\(\s*\)"
+    ).is_ok_and(|pattern| pattern.is_match(body));
+    active_stack || reverse_stack
+}
+
+fn source_enclosing_modulo_interval(source: &str, marker: &str) -> Option<u32> {
+    let marker_at = source.find(marker)?;
+    let if_pattern = Regex::new(r"(?is)\bif\s*\(").ok()?;
+    let modulo_pattern = Regex::new(
+        r"(?is)\b[A-Za-z_$][A-Za-z0-9_$]*\s*%\s*(\d+)\s*==\s*0"
+    ).ok()?;
+    let mut selected = None::<(usize, u32)>;
+    for found in if_pattern.find_iter(source) {
+        let open = source[found.start()..found.end()].rfind('(')? + found.start();
+        let (condition, condition_end) =
+            crate::source::java::extract_balanced(source, open, '(', ')').ok()?;
+        let after_condition = condition_end
+            + source[condition_end..].len()
+            - source[condition_end..].trim_start().len();
+        if !source.get(after_condition..)?.starts_with('{') { continue; }
+        let (_body, body_end) =
+            crate::source::java::extract_balanced(source, after_condition, '{', '}').ok()?;
+        let body_start = after_condition + 1;
+        if marker_at < body_start || marker_at >= body_end.saturating_sub(1) { continue; }
+        let Some(interval) = modulo_pattern.captures(&condition)
+            .and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<u32>().ok())
+            .filter(|value| *value > 0 && *value <= 72_000) else { continue; };
+        let body_size = body_end - after_condition;
+        if selected.map_or(true, |(previous_size, _)| body_size < previous_size) {
+            selected = Some((body_size, interval));
+        }
+    }
+    selected.map(|(_, interval)| interval)
+}
+
 fn source_held_plan_with_blocks(
     registry_name: &str,
     class_name: &str,
@@ -2805,13 +2849,29 @@ fn source_held_plan_with_blocks(
     let has_held_tick = source.contains("IHeldTick") || source.contains("heldTick");
     let held_body = expanded_method_body(&source, &["heldTick"]).unwrap_or_default();
     let held_state_tick = source_tick_state_plan_from_body(&held_body);
-    let held_sound = sound_call(&held_body);
+    let held_requires_active_use = source_held_tick_requires_active_use(&held_body);
+    let active_use_body = if held_requires_active_use {
+        expanded_method_body(&source, &["chargeTick"]).unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let held_sound_body = if active_use_body.contains("SoundInit") {
+        active_use_body.as_str()
+    } else {
+        held_body.as_str()
+    };
+    let held_sound = sound_call(held_sound_body);
     let interval_match = Regex::new(
         r"(?is)(?:field_70173_aa|ticksExisted|tickCount)\s*%\s*(\d+)"
     ).ok()?.captures(&held_body).and_then(|capture| {
         capture.get(1)?.as_str().parse::<u32>().ok()
     });
-    let interval = interval_match.unwrap_or(60);
+    let active_sound_interval = if held_requires_active_use {
+        source_enclosing_modulo_interval(&active_use_body, "SoundInit")
+    } else {
+        None
+    };
+    let interval = active_sound_interval.or(interval_match).unwrap_or(60);
 
     let use_animation = source_item_use_animation(&source);
     let use_duration_ticks = source_item_use_duration(&source);
@@ -2987,7 +3047,7 @@ fn source_held_plan_with_blocks(
     if has_held_tick && held_sound.is_none() {
         warnings.push("IHeldTick was detected, but its heldTick sound call was not recovered.".to_owned());
     }
-    if has_held_tick && interval_match.is_none() {
+    if has_held_tick && interval_match.is_none() && active_sound_interval.is_none() {
         warnings.push("The heldTick sound interval was not recovered; a conservative 60-tick interval is used.".to_owned());
     }
     if effect_field.is_some() && effect_duration_ticks == 0 {
@@ -3008,6 +3068,7 @@ fn source_held_plan_with_blocks(
         held_sound_volume: held_sound.as_ref().map(|sound| sound.2).unwrap_or(1.0),
         held_sound_pitch: held_sound.as_ref().map(|sound| sound.3).unwrap_or(1.0),
         held_interval_ticks: interval.max(1),
+        held_requires_active_use,
         held_state_tick,
         use_sound_id: use_sound.as_ref().map(|sound| sound.0.clone()),
         use_sound_category: use_sound.as_ref().map(|sound| sound.1.clone()).unwrap_or_else(|| "PLAYERS".to_owned()),
@@ -4546,6 +4607,7 @@ fn compiled_held_plan_with_blocks(
         held_sound_volume: held_sound.as_ref().map(|sound| sound.2).unwrap_or(1.0),
         held_sound_pitch: held_sound.as_ref().map(|sound| sound.3).unwrap_or(1.0),
         held_interval_ticks: interval.max(1),
+        held_requires_active_use: false,
         held_state_tick,
         use_sound_id: use_sound.as_ref().map(|sound| sound.0.clone()),
         use_sound_category: use_sound.as_ref().map(|sound| sound.1.clone()).unwrap_or_else(|| "PLAYERS".to_owned()),
@@ -4614,6 +4676,56 @@ pub fn scan_legacy_held_items(
     scan_legacy_held_items_with_blocks(roots, equipment, effect_fields, &[])
 }
 
+
+fn source_class_superclass(source: &str) -> Option<String> {
+    let source = crate::source::java::strip_java_comments(source);
+    let class_pattern = Regex::new(
+        r"(?is)\bclass\s+[A-Za-z_$][A-Za-z0-9_$]*(?:\s*<[^{}]+>)?[^{}]*?\bextends\s+([A-Za-z_$][A-Za-z0-9_$.]*)"
+    ).ok()?;
+    class_pattern.captures(&source)
+        .and_then(|capture| capture.get(1))
+        .map(|value| value.as_str().rsplit('.').next().unwrap_or(value.as_str()).to_owned())
+}
+
+fn index_legacy_java_sources(roots: &[PathBuf]) -> HashMap<String, String> {
+    let mut sources = HashMap::new();
+    for root in roots {
+        if !root.is_dir() { continue; }
+        for entry in WalkDir::new(root).follow_links(false).into_iter().filter_map(Result::ok) {
+            let path = entry.path();
+            if !entry.file_type().is_file()
+                || path.extension().and_then(|value| value.to_str()) != Some("java") {
+                continue;
+            }
+            let Some(name) = path.file_stem().and_then(|value| value.to_str()) else {
+                continue;
+            };
+            if let Ok(source) = fs::read_to_string(path) {
+                sources.entry(name.to_owned()).or_insert(source);
+            }
+        }
+    }
+    sources
+}
+
+fn expand_legacy_source_hierarchy(
+    source: &str,
+    source_index: &HashMap<String, String>,
+) -> String {
+    let mut expanded = source.to_owned();
+    let mut current = source.to_owned();
+    let mut seen = BTreeSet::new();
+    for _ in 0..8 {
+        let Some(parent) = source_class_superclass(&current) else { break; };
+        if !seen.insert(parent.clone()) { break; }
+        let Some(parent_source) = source_index.get(&parent) else { break; };
+        expanded.push_str("\n\n");
+        expanded.push_str(parent_source);
+        current = parent_source.clone();
+    }
+    expanded
+}
+
 fn resolve_offhand_item_registry_names(
     classes: &[String], equipment: &[EquipmentSource],
 ) -> Option<Vec<String>> {
@@ -4641,11 +4753,13 @@ pub fn scan_legacy_held_items_with_blocks(
 ) -> Vec<LegacyHeldItemPlan> {
     let compiled = crate::discovery::compiled_registry::scan_compiled_registrations(roots).ok();
     let classes = compiled.as_ref().map(|index| class_index(&index.parsed_classes)).unwrap_or_default();
+    let source_index = index_legacy_java_sources(roots);
     let mut found = BTreeMap::<String, LegacyHeldItemPlan>::new();
 
     for item in equipment.iter().filter(|source| source.element_type == "item") {
+        let inherited_source = expand_legacy_source_hierarchy(&item.source_text, &source_index);
         if let Some(mut plan) = source_held_plan_with_blocks(
-            &item.registry_name, &item.class_name, &item.source_text, effect_fields, blocks
+            &item.registry_name, &item.class_name, &inherited_source, effect_fields, blocks
         ) {
             if let Some(mode) = plan.mode_update.as_mut() {
                 if mode.cycle_limit.is_none() {
@@ -5279,13 +5393,24 @@ pub fn generate_held_item_java_with_projectile(
     }).unwrap_or_default();
 
     let held_method = if plan.held_sound_id.is_some() || !held_effect_call.is_empty()
-        || plan.held_state_tick.is_some() {
+        || plan.held_state_tick.is_some() || plan.held_requires_active_use {
+        let active_use_guard = if plan.held_requires_active_use {
+            "        if (!player.isUsingItem() || player.getUseItem() != stack) return;\n"
+        } else {
+            ""
+        };
+        let sound_tick_source = if plan.held_requires_active_use {
+            "player.getTicksUsingItem()"
+        } else {
+            "player.tickCount"
+        };
         let sound_call = plan.held_sound_id.as_ref().map(|sound| format!(r#"
-        if (player.tickCount % {interval} == 0) {{
+        if ({tick_source} % {interval} == 0) {{
             player.level().playSound(null, player.blockPosition(), ModEntities.{sound}.get(),
                 SoundSource.{category}, {volume}F, {pitch}F);
         }}
 "#,
+            tick_source=sound_tick_source,
             interval=plan.held_interval_ticks.max(1),
             sound=sound_field_name(sound),
             category=plan.held_sound_category,
@@ -5296,8 +5421,9 @@ pub fn generate_held_item_java_with_projectile(
     @Override
     public void heldTick(Player player, InteractionHand hand, ItemStack stack) {{
         if (player.level().isClientSide()) return;
-{sound_call}{held_effect_call}{held_state_call}    }}
+{active_use_guard}{sound_call}{held_effect_call}{held_state_call}    }}
 "#,
+            active_use_guard=active_use_guard,
             sound_call=sound_call,
             held_effect_call=held_effect_call,
             held_state_call=held_state_call
@@ -6074,6 +6200,74 @@ mod tests {
     use super::*;
     use tempfile::tempdir;
 
+
+    #[test]
+    fn recovers_inherited_item_channeling_lifecycle_and_active_stack_guard() {
+        let directory = tempdir().unwrap();
+        fs::write(directory.path().join("ItemChanneling.java"), r#"
+            public class ItemChanneling extends ItemCooldown implements IHeldTick {
+                public int func_77626_a(ItemStack stack) { return 72000; }
+                public EnumAction func_77661_b(ItemStack stack) { return EnumAction.BOW; }
+                public ActionResult<ItemStack> func_77659_a(World world, EntityPlayer player, EnumHand hand) {
+                    ItemStack stack = player.func_184586_b(hand);
+                    if (!this.showDurabilityBar(stack)) {
+                        player.func_184598_c(hand);
+                        return this.chargeStart(world, player, hand, stack);
+                    }
+                    return new ActionResult(EnumActionResult.FAIL, stack);
+                }
+                public ActionResult<ItemStack> chargeStart(World world, EntityPlayer player, EnumHand hand, ItemStack stack) {
+                    return new ActionResult(EnumActionResult.PASS, stack);
+                }
+                public void heldTick(EntityPlayer player, EnumHand hand, ItemStack stack) {
+                    if (player.func_184607_cu() == stack) {
+                        this.chargeTick(player.field_70170_p, player, hand, stack, player.func_184612_cw());
+                    }
+                }
+                protected int getCooldown() { return 0; }
+            }
+        "#).unwrap();
+
+        let item_source = r#"
+            public class ItemEtherealGrasp extends ItemChanneling {
+                public void chargeTick(World world, EntityPlayer player, EnumHand hand, ItemStack stack, int chargeTime) {
+                    if (chargeTime % 30 == 0) {
+                        world.func_184133_a((EntityPlayer)null, player.func_180425_c(),
+                            SoundInit.GENERIC_WEAPON_12, SoundCategory.PLAYERS, 0.7F, 0.5F);
+                    }
+                }
+            }
+        "#;
+        let equipment = vec![EquipmentSource {
+            class_name: "ItemEtherealGrasp".to_owned(),
+            superclass: "ItemChanneling".to_owned(),
+            registry_name: "lostinfinity:ethereal_grasp".to_owned(),
+            element_type: "item".to_owned(),
+            tool_type: None,
+            source_path: String::new(),
+            source_text: item_source.to_owned(),
+        }];
+        let plans = scan_legacy_held_items(
+            &[directory.path().to_path_buf()], &equipment, &BTreeSet::new()
+        );
+        assert_eq!(plans.len(), 1, "inherited source methods should make this a held-use item");
+        let plan = &plans[0];
+        assert_eq!(plan.use_animation.as_deref(), Some("BOW"));
+        assert_eq!(plan.use_duration_ticks, Some(72_000));
+        assert!(plan.use_starts_active_use);
+        assert!(plan.held_requires_active_use);
+        assert_eq!(plan.held_sound_id.as_deref(), Some("generic_weapon_12"));
+        assert_eq!(plan.held_interval_ticks, 30);
+
+        let generated = generate_held_item_java("com.example", "HeldEtherealGrasp", plan, &[]);
+        assert!(generated.contains("return UseAnim.BOW;"));
+        assert!(generated.contains("return 72000;"));
+        assert!(generated.contains("player.startUsingItem(hand);"));
+        assert!(generated.contains("if (!player.isUsingItem() || player.getUseItem() != stack) return;"));
+        assert!(generated.contains("player.getTicksUsingItem() % 30 == 0"));
+        assert!(generated.contains("ModEntities.SND_GENERIC_WEAPON_12.get()"));
+    }
+
     #[test]
     fn recovers_mode_and_paired_item_tooltip_branches() {
         let source = r#"
@@ -6199,6 +6393,7 @@ mod tests {
         let plan = source_held_plan("energetic_heart", "ItemEnergeticHeart", source, &fields).unwrap();
         assert_eq!(plan.held_sound_id.as_deref(), Some("heart_beat"));
         assert_eq!(plan.held_interval_ticks, 60);
+        assert!(!plan.held_requires_active_use);
         assert_eq!(plan.use_sound_id.as_deref(), Some("magic_weapon_20"));
         assert_eq!(plan.use_sound_category, "MASTER");
         assert_eq!(plan.cooldown_ticks, 600);
