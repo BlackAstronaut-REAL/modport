@@ -21,6 +21,13 @@ pub(super) struct ContentLocalizationContext<'a> {
     pub(super) generated_resource_files: &'a mut Vec<String>,
 }
 
+fn mode_model_variant_count(
+    mode: &crate::source::forge::common::items::held_items::LegacyItemModeUpdatePlan,
+) -> usize {
+    let tooltip_count = mode.mode_tooltip_lines.len().max(2) as u32;
+    mode.cycle_limit.unwrap_or(tooltip_count).max(2) as usize
+}
+
 pub(super) fn complete_content_localization(context: ContentLocalizationContext<'_>) -> Result<()> {
     let ContentLocalizationContext {
         roots, source_mod_id, target_mod_id, resources_root, creative_tab_catalog,
@@ -65,10 +72,7 @@ let mut mode_model_variants = BTreeMap::<String, usize>::new();
 // no combat-only plan happened to classify the item's attack hook.
 for item in legacy_held_items {
     let Some(mode) = item.mode_update.as_ref() else { continue; };
-    let count = mode.cycle_limit
-        .or_else(|| (!mode.mode_tooltip_lines.is_empty()).then_some(mode.mode_tooltip_lines.len() as u32))
-        .unwrap_or(if mode.integer_mode { 2 } else { 2 })
-        .max(2) as usize;
+    let count = mode_model_variant_count(mode);
     mode_model_variants.insert(normalized_id(&mode.registry_name), count);
 }
 if let Some(combat) = native_combat.as_ref() {
@@ -93,4 +97,39 @@ if let Some(path) = health_overlay_texture {
 }
 
     Ok(())
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source::forge::common::items::held_items::LegacyItemModeUpdatePlan;
+
+    fn mode_plan(id: &str, limit: Option<u32>, tooltip_modes: usize) -> LegacyItemModeUpdatePlan {
+        LegacyItemModeUpdatePlan {
+            registry_name: id.to_owned(),
+            tag: "elements_data".to_owned(),
+            integer_mode: true,
+            cycle_limit_tag: Some("elements_stored".to_owned()),
+            cycle_limit: limit,
+            mode_tooltip_lines: (0..tooltip_modes)
+                .map(|index| vec![format!("Mode {index}")])
+                .collect(),
+            paired_item_registry_name: None,
+            unpaired_tooltip_lines: Vec::new(),
+            paired_tooltip_lines: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn item_mode_resources_preserve_each_elementium_tier_limit() {
+        assert_eq!(mode_model_variant_count(&mode_plan("elementium_bow_mk1", Some(4), 0)), 4);
+        assert_eq!(mode_model_variant_count(&mode_plan("elementium_bow_mk2", Some(5), 0)), 5);
+        assert_eq!(mode_model_variant_count(&mode_plan("elementium_bow_mk3", Some(7), 0)), 7);
+    }
+
+    #[test]
+    fn paired_mode_item_models_use_both_dynamic_tooltip_variants() {
+        assert_eq!(mode_model_variant_count(&mode_plan("dawn_of_eternity", Some(2), 2)), 2);
+    }
 }
