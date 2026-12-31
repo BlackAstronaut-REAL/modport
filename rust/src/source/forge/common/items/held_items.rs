@@ -5324,7 +5324,7 @@ pub fn generate_held_item_java_with_projectile(
                 let mut code = String::new();
                 if let Some(returning) = returning {
                     code.push_str(&format!(
-                        "                    CompoundTag returnData = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();\n                    if (!returnData.contains({tag})) returnData.putInt({tag}, 0);\n                    if (returnData.getInt({tag}) != 0) return;\n                    returnData.putInt({tag}, 1);\n                    returnData.putString(\"modport_return_id\", java.util.UUID.randomUUID().toString());\n                    stack.set(DataComponents.CUSTOM_DATA, CustomData.of(returnData));\n                    stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(1));\n",
+                        "                    CompoundTag returnData = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();\n                    if (!returnData.contains({tag})) returnData.putInt({tag}, 0);\n                    if (returnData.getInt({tag}) != 0) return InteractionResultHolder.fail(stack);\n                    returnData.putInt({tag}, 1);\n                    returnData.putString(\"modport_return_id\", java.util.UUID.randomUUID().toString());\n                    stack.set(DataComponents.CUSTOM_DATA, CustomData.of(returnData));\n                    stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(1));\n",
                         tag=java_string(&returning.item_lock_tag)
                     ));
                 }
@@ -6386,6 +6386,7 @@ mod tests {
             pitch_offset: 0.0,
             velocity: 1.0,
             inaccuracy: 0.0,
+            return_behavior: None,
         };
         let generated = generate_held_item_java_with_projectile(
             "com.example", "HeldItemAstralBow", &plan, &[], Some(&projectile)
@@ -6429,6 +6430,7 @@ mod tests {
                     pitch_offset: 0.0,
                     velocity: 4.0,
                     inaccuracy: 0.0,
+                    return_behavior: None,
                 },
                 LegacyHeldProjectileVariant {
                     mode_value: 1,
@@ -6438,6 +6440,7 @@ mod tests {
                     pitch_offset: 0.0,
                     velocity: 2.0,
                     inaccuracy: 8.0,
+                    return_behavior: None,
                 },
             ],
             projectile_registry_name: "elementium_air".to_owned(),
@@ -6446,6 +6449,7 @@ mod tests {
             pitch_offset: 0.0,
             velocity: 4.0,
             inaccuracy: 0.0,
+            return_behavior: None,
         };
         let generated = generate_held_item_java_with_projectile(
             "com.example", "HeldItemModeBow", &plan, &[], Some(&projectile)
