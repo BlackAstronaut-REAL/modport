@@ -3046,7 +3046,7 @@ mod tests {
         assert!(java.contains("data.putInt(rule.groupTag(), selected)"));
         assert!(java.contains("event.setCanceled(true)"));
         assert!(java.contains("player.level().playSound(null, player.blockPosition()"));
-        assert!(java.contains("new CustomModelData(selected)"));
+        assert!(java.contains("new CustomModelData(selected + 1)"));
         // Attack filtering/damage is emitted by the max-health item adapter;
         // this listener owns one-step selection changes and their cycle sound.
         assert!(!java.contains("AttackEntityEvent"));
@@ -3276,7 +3276,7 @@ mod tests {
         assert!(java.contains("launch(directTarget, rule.launchY())"));
         assert!(java.contains("tag.putBoolean(rule.modeTag(), nextMode)"));
         assert!(java.contains("candidate != player && candidate != directTarget"));
-        assert!(java.contains("new CustomModelData(nextMode ? 1 : 0)"));
+        assert!(java.contains("new CustomModelData(nextMode ? 2 : 1)"));
     }
 
     #[test]
@@ -4690,7 +4690,7 @@ mod hotbar_death_save_regression_tests {
         assert!(!java.contains("cyclingTag"));
         assert!(!java.contains("rule.interval()"));
         assert!(java.contains("Math.floorMod(data.getInt(rule.groupTag()) + 1"));
-        assert!(java.contains("new CustomModelData(selected)"));
+        assert!(java.contains("new CustomModelData(selected + 1)"));
         assert!(java.contains("ResourceLocation.fromNamespaceAndPath(\"lostinfinity\", \"generic_weapon_3\")"));
         assert!(java.contains("SoundSource.MASTER"));
         assert!(java.contains("cue.pitchBase() + player.getRandom().nextFloat() * cue.pitchRandomRange()"));
