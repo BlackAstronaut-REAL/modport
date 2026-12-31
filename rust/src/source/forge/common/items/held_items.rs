@@ -6403,6 +6403,58 @@ mod tests {
     }
 
     #[test]
+    fn returning_held_projectiles_lock_and_restore_the_original_trident_stack() {
+        let source = r#"
+            public class ItemInfinityTridentMK1 extends ItemCooldown {
+                public ActionResult<ItemStack> onItemRightClick(World world, EntityPlayer player, EnumHand hand) {
+                    ItemStack stack = player.getHeldItem(hand);
+                    if (!this.showDurabilityBar(stack)) {
+                        EntityInfinityTrident trident = new EntityInfinityTrident(world, player);
+                        trident.func_184538_a(player, player.rotationPitch, player.rotationYaw, 0.0F, 2.5F, 0.0F);
+                        world.spawnEntity(trident);
+                        stack.getTagCompound().setLong("lastUse", System.currentTimeMillis());
+                    }
+                    return super.onItemRightClick(world, player, hand);
+                }
+                protected int getCooldown() { return 500; }
+            }
+        "#;
+        let plan = source_held_plan(
+            "infinity_trident_mk1", "ItemInfinityTridentMK1", source, &BTreeSet::new()
+        ).expect("trident use should produce a held-item plan");
+        let projectile = LegacyHeldProjectileUse {
+            mode_tag: None,
+            variants: Vec::new(),
+            projectile_registry_name: "infinity_trident".to_owned(),
+            generated_projectile_class: "ConvertedProjectileEntityInfinityTrident".to_owned(),
+            shot_count: 1,
+            pitch_offset: 0.0,
+            velocity: 2.5,
+            inaccuracy: 0.0,
+            return_behavior: Some(LegacyHeldProjectileReturn {
+                item_lock_tag: "empty_data".to_owned(),
+                return_item_field: "INFINITY_TRIDENT_MK1".to_owned(),
+                return_distance: 1.5,
+                initial_speed: 0.8,
+                maximum_speed: 1.8,
+                speed_increment: 0.05,
+                flight_timeout_ticks: Some(1200),
+                essence_tag: Some("essence".to_owned()),
+            }),
+        };
+        let generated = generate_held_item_java_with_projectile(
+            "com.example", "HeldItemInfinityTridentMk1", &plan, &[], Some(&projectile)
+        );
+        assert!(generated.contains("import com.example.registry.ModItems;"));
+        assert!(generated.contains("if (returnData.getInt(\"empty_data\") != 0) return InteractionResultHolder.fail(stack);"));
+        assert!(generated.contains("returnData.putString(\"modport_return_id\", java.util.UUID.randomUUID().toString());"));
+        assert!(generated.contains("stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(1));"));
+        assert!(generated.contains("projectile.setReturnItem(ModItems.INFINITY_TRIDENT_MK1.get());"));
+        assert!(generated.contains("projectile.setReturnStackId(stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().getString(\"modport_return_id\"));"));
+        assert!(generated.contains("projectile.setEssence(stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().getInt(\"essence\"));"));
+    }
+
+    #[test]
     fn generates_mode_selected_projectile_launches_with_variant_volley_counts() {
         let source = r#"
             public class ItemModeBow extends ItemCooldown {
