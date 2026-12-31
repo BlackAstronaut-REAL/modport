@@ -260,7 +260,7 @@ public final class ModMenus {{
                 body.push_str(&format!(
                     r#"            this.addSlot(new Slot(backing, 2, {}, {}) {{
                 @Override public boolean mayPlace(ItemStack stack) {{ return false; }}
-                @Override public ItemStack onTake(Player player, ItemStack stack) {{
+                @Override public void onTake(Player player, ItemStack stack) {{
                     if ({menu_class}.this.modportChargeCost > 0) {{
                         {menu_class}.this.modportRefreshingChargeOutput = true;
                         try {{
@@ -276,7 +276,7 @@ public final class ModMenus {{
                             {menu_class}.this.modportChargeCost = 0;
                         }}
                     }}
-                    return super.onTake(player, stack);
+                    super.onTake(player, stack);
                 }}
             }});
 "#,
