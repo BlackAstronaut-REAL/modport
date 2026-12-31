@@ -42,8 +42,10 @@ import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.world.SimpleContainer;
+import net.minecraft.world.Container;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 
 public final class ModMachineRecipes {{
     private record Entry(String machine, String[] ingredients, int[] counts, String result, int resultCount, String matching, String catalyst, String fuel, int fuelTicks, int cookTicks) {{}}
@@ -82,8 +84,8 @@ public final class ModMachineRecipes {{
         int fallbackFuelRecipeIndex = -1;
         int activeFuelRecipeIndex = -1;
         if (inventory.getContainerSize() == 3) {
-            for (int recipeIndex = 0; recipeIndex < RECIPES.length; recipeIndex++) {
-                Entry candidate = RECIPES[recipeIndex];
+            for (int recipeIndex = 0; recipeIndex < RECIPES.size(); recipeIndex++) {
+                Entry candidate = RECIPES.get(recipeIndex);
                 if (!candidate.machine().equals(machine) || !candidate.matching().equals("fuel_smelting")) continue;
                 if (fallbackFuelRecipe == null) {
                     fallbackFuelRecipe = candidate;
