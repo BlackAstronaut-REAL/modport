@@ -22,7 +22,7 @@ pub fn generate_paired_weapon_hooks_java(
             None => (-1, -1, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, false, -1, false),
         };
         format!(
-            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), ResourceLocation.fromNamespaceAndPath({}, {}), {}, {}, {}, {}, {}F, {}F, {}F, {}, {}, {}F, {}F, {}F, {}D, {}D, {}D, {}D, {}, {}, {})",
+            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), ResourceLocation.fromNamespaceAndPath({}, {}), {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})",
             java_string_literal(mod_id), java_string_literal(&rule.registry_name),
             java_string_literal(mod_id), java_string_literal(&rule.paired_item_registry_name),
             java_string_literal(&rule.mode_tag),
