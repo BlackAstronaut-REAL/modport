@@ -2315,6 +2315,101 @@ fn source_right_click_effect_level_profile(
     Some((effect_id, offset, initial_level, duration))
 }
 
+
+fn source_right_click_target_effect_rule(
+    item: &NativeHeldItemReductionInput,
+    effect_registry_names: &BTreeMap<String, String>,
+) -> Option<NativeRightClickTargetEffectRule> {
+    let variant_source = crate::conversion::items::lore::filter_legacy_registry_variant(
+        &item.source_text, &item.registry_name
+    ).unwrap_or_else(|| item.source_text.clone());
+    let source = crate::source::java::strip_java_comments(&variant_source);
+    let methods = source_method_bodies(&source);
+    let (_, use_body) = methods.iter()
+        .find(|(name, _)| is_legacy_item_use_hook(name))?;
+
+    let trace_binding = Regex::new(
+        r"(?is)(?:CustomRayTraceResult|RayTraceResult)\\s+([A-Za-z_$][A-Za-z0-9_$]*)\\s*=\\s*(?:this\\s*\\.\\s*)?(?:entityTrace|standardFXTrace)\\s*\\("
+    ).ok()?.captures(use_body)?;
+    let result_name = trace_binding.get(1)?.as_str();
+    let trace_pattern = Regex::new(r"(?is)\\b(?:entityTrace|standardFXTrace)\\s*\\(").ok()?;
+    let trace = trace_pattern.find(use_body)?;
+    let open = trace.end().checked_sub(1)?;
+    let (trace_args, _) = crate::source::java::extract_balanced(use_body, open, '(', ')').ok()?;
+    let trace_args = crate::source::java::split_top_level(&trace_args, ',');
+    let range = trace_args.get(2)?.trim().trim_end_matches(['f', 'F', 'd', 'D'])
+        .parse::<f32>().ok()?;
+    if !range.is_finite() || range <= 0.0 || range > 4096.0 {
+        return None;
+    }
+
+    let result_escaped = regex::escape(result_name);
+    let target_binding = Regex::new(&format!(
+        r"(?is)(?:EntityLivingBase|LivingEntity)\\s+([A-Za-z_$][A-Za-z0-9_$]*)\\s*=\\s*\\(\\s*(?:EntityLivingBase|LivingEntity)\\s*\\)\\s*{}\\s*\\.\\s*(?:getResultEntity|getEntity)\\s*\\(\\s*\\)",
+        result_escaped
+    )).ok()?.captures(use_body)?;
+    let target_name = target_binding.get(1)?.as_str();
+    let target = regex::escape(target_name);
+    let effect_pattern = Regex::new(&format!(
+        r"(?is)\\b{}\\s*\\.\\s*(?:func_70690_d|addPotionEffect|addEffect)\\s*\\(\\s*new\\s+(?:PotionEffect|MobEffectInstance)\\s*\\(\\s*(?:PotionInit\\s*\\.\\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\\s*,\\s*(\\d+)(?:\\s*,\\s*(\\d+))?",
+        target
+    )).ok()?;
+    let mut effects = Vec::new();
+    for capture in effect_pattern.captures_iter(use_body) {
+        let field = capture.get(1)?.as_str();
+        let effect_registry_name = effect_registry_names.get(field)?.clone();
+        let duration_ticks = capture.get(2)?.as_str().parse::<u32>().ok()
+            .filter(|duration| (1..=72_000).contains(duration))?;
+        let amplifier = capture.get(3).and_then(|value| value.as_str().parse::<u32>().ok())
+            .unwrap_or(0).min(255);
+        effects.push(NativeRightClickTargetEffect {
+            effect_registry_name,
+            duration_ticks,
+            amplifier,
+        });
+    }
+    if effects.is_empty() {
+        return None;
+    }
+
+    let cooldown_millis = Regex::new(
+        r"(?is)\\bprotected\\s+int\\s+getCooldown\\s*\\(\\s*\\)\\s*\\{"
+    ).ok()?.captures(&source).and_then(|capture| {
+        let full = capture.get(0)?;
+        let open = full.end().checked_sub(1)?;
+        let (body, _) = crate::source::java::extract_balanced(&source, open, '{', '}').ok()?;
+        Regex::new(r"(?is)\\breturn\\s+(\\d+)\\s*;").ok()?
+            .captures(&body)?.get(1)?.as_str().parse::<u32>().ok()
+    }).unwrap_or(0);
+    let cooldown_ticks = cooldown_millis.saturating_add(49) / 50;
+    let require_bar_hidden = Regex::new(
+        r"(?is)!\\s*(?:this\\s*\\.\\s*)?showDurabilityBar\\s*\\("
+    ).ok()?.is_match(use_body);
+
+    Some(NativeRightClickTargetEffectRule {
+        registry_name: item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name)
+            .trim().to_ascii_lowercase(),
+        range,
+        cooldown_ticks,
+        require_bar_hidden,
+        effects,
+    })
+}
+
+/// Recover potion applications which the legacy item explicitly applies to a
+/// ray-traced living target. These are separate from self-use consumable effects.
+pub fn discover_right_click_target_effect_items(
+    items: &[NativeHeldItemReductionInput],
+    effect_registry_names: &BTreeMap<String, String>,
+) -> Vec<NativeRightClickTargetEffectRule> {
+    let mut rules = items.iter()
+        .filter_map(|item| source_right_click_target_effect_rule(item, effect_registry_names))
+        .collect::<Vec<_>>();
+    rules.sort_by(|left, right| left.registry_name.cmp(&right.registry_name));
+    rules.dedup_by(|left, right| left.registry_name == right.registry_name);
+    rules
+}
+
 pub(crate) fn source_right_click_max_health_rule(
     item: &NativeHeldItemReductionInput,
     effect_registry_names: &BTreeMap<String, String>,
