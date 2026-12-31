@@ -1909,6 +1909,7 @@ mod tests {
                 zero_gravity: false,
                 gravity: Some(0.02),
                 homing_behavior: None,
+                tick_field_behavior: None,
                 split_behavior: None,
             }),
         };
@@ -1961,6 +1962,7 @@ mod tests {
                     flight_timeout_ticks: 100,
                     target_height_divisor: 1.5,
                 }),
+                tick_field_behavior: None,
                 split_behavior: None,
             }),
         };
@@ -2063,6 +2065,7 @@ mod tests {
                 zero_gravity: false,
                 gravity: None,
                 homing_behavior: None,
+                tick_field_behavior: None,
                 split_behavior: Some(ProjectileSplitProfile {
                     delay_ticks: 15,
                     child_count: 12,
@@ -2133,6 +2136,7 @@ mod tests {
                 zero_gravity: false,
                 gravity: None,
                 homing_behavior: None,
+                tick_field_behavior: None,
                 split_behavior: None,
             }),
         };
@@ -2180,6 +2184,7 @@ mod tests {
                 zero_gravity: false,
                 gravity: Some(0.02),
                 homing_behavior: None,
+                tick_field_behavior: None,
                 split_behavior: None,
             }),
         };
