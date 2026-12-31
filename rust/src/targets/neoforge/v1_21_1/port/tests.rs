@@ -5488,7 +5488,7 @@ mod legacy_mob_attack_event_regression_tests {
             ..Default::default()
         };
         let java = generate_legacy_item_events_java(
-            "com.example", "example", &[], &[], &interactions, &[]
+            "com.example", "example", &[], &[], &interactions, &[], None)
         );
         assert!(java.contains("player.getOffhandItem().is(ModItems.ITEM_NIGHTMARE_PICKAXE.get())"));
         assert!(java.contains("EquipmentSlot.OFFHAND"));
@@ -5522,7 +5522,7 @@ mod legacy_mob_attack_event_regression_tests {
             ..Default::default()
         };
         let java = generate_legacy_item_events_java(
-            "com.example", "example", &[], &[], &interactions, &[]
+            "com.example", "example", &[], &[], &interactions, &[], None)
         );
         assert!(java.contains("ItemStack reward_0_0 = new ItemStack(ModItems.ITEM_DARK_GIFT.get(), 4);"));
         assert!(java.contains("ItemStack reward_0_1 = new ItemStack(ModItems.ITEM_BONUS_DUST.get(), 2);"));
@@ -5555,7 +5555,7 @@ mod legacy_mob_attack_event_regression_tests {
             ..Default::default()
         };
         let java = generate_legacy_item_events_java(
-            "com.example", "example", &[], &[], &interactions, &[]
+            "com.example", "example", &[], &[], &interactions, &[], None)
         );
         assert!(java.contains("ItemStack reward_0_0 = new ItemStack(ModItems.ITEM_DARK_GIFT.get(), 4);"));
         assert!(java.contains("level.removeBlock(pos, false);"));
@@ -5595,7 +5595,7 @@ mod legacy_mob_attack_event_regression_tests {
             ..Default::default()
         };
         let java = generate_legacy_item_events_java(
-            "com.example", "lostinfinity", &[], &[], &interactions, &[]
+            "com.example", "lostinfinity", &[], &[], &interactions, &[], None)
         );
         assert_eq!(java.matches("onSpecialProjectileBlockDrop").count(), 4);
         assert!(java.contains("level.getBlockState(pos).is(Blocks.IRON_ORE)"));
@@ -5668,7 +5668,7 @@ mod legacy_mob_attack_event_regression_tests {
             },
         ];
         let java = generate_legacy_item_events_java(
-            "com.example", "example", &[], &[], &interactions, &entities
+            "com.example", "example", &[], &[], &interactions, &entities, None)
         );
         assert!(java.contains("onDeviantRelocatorUse"));
         assert!(java.contains("onDeviantRelocatorEntityUse"));
@@ -5695,7 +5695,7 @@ mod legacy_mob_attack_event_regression_tests {
             }],
             ..Default::default()
         };
-        let java = generate_legacy_mob_interaction_methods_java("com.example", &interactions, &[]);
+        let java = generate_legacy_mob_interaction_methods_java("com.example", &interactions, &[], None);
         assert!(java.contains("ItemStack held = player.getMainHandItem();"));
         assert!(!java.contains("event.getHand()"));
     }
