@@ -142,6 +142,83 @@ public final class ModMenus {{
             gui.associated_blocks.iter().any(|block| stations.contains(&compact_id(block)))
                 || stations.iter().any(|station| gui_key == *station || gui_key.contains(station) || station.contains(&gui_key))
         });
+        let charging_helpers = charging_plan.map(|plan| {
+            let tool_literal = serde_json::to_string(&format!("{mod_id}:{}", plan.tool_registry_name)).unwrap();
+            let crystal_cases = plan.materials.iter().map(|material| {
+                let id = serde_json::to_string(&format!("{mod_id}:{}", material.crystal_registry_name)).unwrap();
+                let key = serde_json::to_string(&material.material).unwrap();
+                format!("            if ({id}.equals(id)) return {key};\\n")
+            }).collect::<String>();
+            format!(r#"
+        private static final String MODPORT_CHARGE_TOOL = {tool_literal};
+        private static final String MODPORT_CHARGES_KEY = "modport_tool_charges";
+        private static final int MODPORT_CHARGE_PER_CRYSTAL = {per_crystal};
+        private static final int MODPORT_MAX_CHARGES = {maximum};
+        private int modportChargeCost;
+        private boolean modportRefreshingChargeOutput;
+
+        private boolean modportIsChargeTool(ItemStack stack) {{
+            if (stack.isEmpty()) return false;
+            net.minecraft.resources.ResourceLocation key = BuiltInRegistries.ITEM.getKey(stack.getItem());
+            return key != null && MODPORT_CHARGE_TOOL.equals(key.toString());
+        }}
+
+        private String modportCrystalMaterial(ItemStack stack) {{
+            if (stack.isEmpty()) return null;
+            net.minecraft.resources.ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
+            if (id == null) return null;
+{crystal_cases}            return null;
+        }}
+
+        private void modportRefreshChargeOutput() {{
+            if (modportRefreshingChargeOutput || this.backing.getContainerSize() < 3) return;
+            modportRefreshingChargeOutput = true;
+            try {{
+                ItemStack tool = this.backing.getItem(0);
+                ItemStack crystal = this.backing.getItem(1);
+                String material = modportCrystalMaterial(crystal);
+                modportChargeCost = 0;
+                if (!modportIsChargeTool(tool) || material == null) {{
+                    if (!this.backing.getItem(2).isEmpty()) this.backing.setItem(2, ItemStack.EMPTY);
+                    return;
+                }}
+
+                CompoundTag root = tool.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+                CompoundTag charges = root.getCompound(MODPORT_CHARGES_KEY);
+                int current = Math.max(0, charges.getInt(material));
+                int remaining = MODPORT_MAX_CHARGES - current;
+                int needed = remaining <= 0 ? 0 : (remaining + MODPORT_CHARGE_PER_CRYSTAL - 1) / MODPORT_CHARGE_PER_CRYSTAL;
+                int consume = Math.min(10, Math.min(crystal.getCount(), needed));
+                if (consume <= 0) {{
+                    if (!this.backing.getItem(2).isEmpty()) this.backing.setItem(2, ItemStack.EMPTY);
+                    return;
+                }}
+
+                ItemStack result = tool.copy();
+                CompoundTag resultRoot = result.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+                CompoundTag resultCharges = resultRoot.getCompound(MODPORT_CHARGES_KEY);
+                resultCharges.putInt(material, Math.min(MODPORT_MAX_CHARGES, current + consume * MODPORT_CHARGE_PER_CRYSTAL));
+                resultRoot.put(MODPORT_CHARGES_KEY, resultCharges);
+                result.set(DataComponents.CUSTOM_DATA, CustomData.of(resultRoot));
+                modportChargeCost = consume;
+                if (!ItemStack.matches(this.backing.getItem(2), result)) this.backing.setItem(2, result);
+            }} finally {{
+                modportRefreshingChargeOutput = false;
+            }}
+        }}
+
+        @Override
+        public void broadcastChanges() {{
+            modportRefreshChargeOutput();
+            super.broadcastChanges();
+        }}
+"#,
+                tool_literal = tool_literal,
+                per_crystal = plan.charges_per_crystal,
+                maximum = plan.maximum_charges_per_material,
+                crystal_cases = crystal_cases
+            )
+        }).unwrap_or_default();
         // GUIs no block opens (recovered from the handler alone) stay open for
         // anyone who reaches them through the generated recovery command.
         let still_valid = match gui.associated_blocks.first() {
@@ -158,7 +235,7 @@ public final class ModMenus {{
     public static final class {menu_class} extends AbstractContainerMenu {{
         private final Container backing;
         private final ContainerLevelAccess access;
-
+{charging_helpers}
         public {menu_class}(int containerId, Inventory playerInventory) {{
             this(containerId, playerInventory, new SimpleContainer({slot_count}), ContainerLevelAccess.NULL);
         }}
