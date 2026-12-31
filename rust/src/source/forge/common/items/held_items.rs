@@ -80,6 +80,20 @@ pub struct LegacyHeldProjectileVariant {
     pub pitch_offset: f32,
     pub velocity: f32,
     pub inaccuracy: f32,
+    pub return_behavior: Option<LegacyHeldProjectileReturn>,
+}
+
+/// Source-recovered return contract for a projectile launched by a held-item wrapper.
+#[derive(Debug, Clone)]
+pub struct LegacyHeldProjectileReturn {
+    pub item_lock_tag: String,
+    pub return_item_field: String,
+    pub return_distance: f32,
+    pub initial_speed: f32,
+    pub maximum_speed: f32,
+    pub speed_increment: f32,
+    pub flight_timeout_ticks: Option<u32>,
+    pub essence_tag: Option<String>,
 }
 
 /// Projectile launch behavior retained by a held-item wrapper.
@@ -95,6 +109,7 @@ pub struct LegacyHeldProjectileUse {
     pub pitch_offset: f32,
     pub velocity: f32,
     pub inaccuracy: f32,
+    pub return_behavior: Option<LegacyHeldProjectileReturn>,
 }
 
 #[derive(Debug, Clone, Serialize)]
