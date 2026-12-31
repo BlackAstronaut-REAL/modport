@@ -387,7 +387,8 @@ mod tests {
         assert!(java.contains("state[2] >= recipe.cookTicks()"));
         assert!(java.contains("String fuel, int fuelTicks, int cookTicks"));
         let tick_start = java.find("public static boolean tick(String machine").unwrap();
-        let tick_end = java.find("private static boolean tickFuel", tick_start).unwrap();
+        let tick_end = tick_start + java[tick_start..]
+            .find("private static boolean tickFuel").unwrap();
         let tick_body = &java[tick_start..tick_end];
         assert!(tick_body.contains("return tickFuel(activeFuelRecipe == null ? fallbackFuelRecipe : activeFuelRecipe"));
         assert!(tick_body.contains("return false;"));
