@@ -5285,6 +5285,41 @@ mod legacy_mob_attack_event_regression_tests {
     }
 
     #[test]
+    fn generated_deviant_trade_requires_stage_three_and_resets_to_stage_one() {
+        use crate::conversion::entities::legacy_interactions::LegacyDeviantEntityInput;
+        use crate::discovery::mod_graph::{EntityBehavior, EntityMetadata};
+
+        let entity = EntityMetadata {
+            class_name: "EntityDeviantPiglin".into(),
+            display_name: "Deviant Piglin".into(),
+            registry_name: "deviant_piglin".into(),
+            superclass: "EntityDeviantMob".into(),
+            width: 0.6, height: 1.95, health: 80.0,
+            movement_speed: 0.3, attack_damage: 1.0, armor: 0.0,
+            follow_range: 16.0, xp: 5, fire_immune: false,
+            water_mob: false, flying_mob: false, ai_classes: Vec::new(),
+            warnings: Vec::new(), behavior: EntityBehavior::default(),
+        };
+        let trade = LegacyDeviantEntityInput {
+            entity_class: "EntityDeviantPiglin".into(),
+            input_item: "lostinfinity:super_mutated_brew".into(),
+            output_item: "lostinfinity:dark_concoction".into(),
+        };
+        let java = generate_entity_java_with_mutation(
+            "com.example", "lostinfinity", "ported", &entity, None, Some(&trade),
+            true, false, false, None, None, None, None, None, &[],
+        );
+        assert!(java.contains("public net.minecraft.world.InteractionResult mobInteract("));
+        assert!(java.contains("this.getPersistentData().getInt(\"modport_legacy_mutation\") >= 3"));
+        assert!(java.contains("input.is(com.example.registry.ModItems.SUPER_MUTATED_BREW.get())"));
+        assert!(java.contains("new net.minecraft.world.item.ItemStack(com.example.registry.ModItems.DARK_CONCOCTION.get())"));
+        assert!(java.contains("this.setLegacyMutation(1)"));
+        assert!(java.contains("input.shrink(1)"));
+        assert!(!java.contains("healthRatio"));
+        assert!(!java.contains("nextStage"));
+    }
+
+    #[test]
     fn fixed_compiled_max_health_attack_does_not_require_mutation_state() {
         use crate::conversion::entities::legacy_interactions::LegacyMutationAttackBehavior;
         use crate::discovery::mod_graph::{EntityBehavior, EntityMetadata};
