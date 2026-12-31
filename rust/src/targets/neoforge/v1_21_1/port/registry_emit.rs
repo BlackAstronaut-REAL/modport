@@ -1430,12 +1430,14 @@ mod held_projectile_use_tests {
         assert_eq!(chain_variant.mode_operator, ">=");
         assert_eq!(chain_variant.mode_value, 10);
         assert!(!chain_variant.upgraded);
+        assert_eq!(chain_variant.stack_integer_updates, vec![("essence".to_owned(), 0)]);
         let fallback = resolved.variants.iter()
             .find(|variant| variant.projectile_registry_name == "infinity_trident")
             .expect("low essence must launch the upgraded base projectile");
         assert_eq!(fallback.mode_operator, "<");
         assert_eq!(fallback.mode_value, 10);
         assert!(fallback.upgraded);
+        assert!(fallback.stack_integer_updates.is_empty());
         assert_eq!(
             fallback.return_behavior.as_ref().and_then(|returning| returning.essence_tag.as_deref()),
             Some("essence")
