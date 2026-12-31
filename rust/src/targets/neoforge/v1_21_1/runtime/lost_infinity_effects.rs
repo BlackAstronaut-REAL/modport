@@ -37,5 +37,20 @@ mod tests {
         assert!(java.contains("event.setCancellationResult(InteractionResult.FAIL);"));
         assert!(java.contains("event.setCanceled(true);"));
         assert!(!java.contains("event.isCancelable()"));
+        let miasma_start = java.find("private static void miasma").unwrap();
+        let miasma_end = java[miasma_start..].find("\n    }").unwrap() + miasma_start;
+        let miasma = &java[miasma_start..miasma_end];
+        assert!(miasma.contains("mob.setTarget(nearest)"));
+        assert!(miasma.contains("LegacyParticleRegistry.MIASMA.get()"));
+        assert!(miasma.contains("5, 4.0D, 1.0D, 4.0D, 0.0D"));
+        assert!(miasma.contains("mind_control_potion"));
+        assert!(miasma.contains("SoundSource.PLAYERS, 1.5F"));
+        assert!(miasma.contains("0.7F + entity.getRandom().nextFloat() * 0.6F"));
+        assert!(miasma.contains("mob.getBoundingBox().inflate(radius)"));
+        let unleashing_start = java.find("private static void unleashing").unwrap();
+        let unleashing_end = java[unleashing_start..].find("\n    }").unwrap() + unleashing_start;
+        let unleashing = &java[unleashing_start..unleashing_end];
+        assert!(unleashing.contains("EntityEnergyBurst"));
+        assert!(!unleashing.contains("LegacyParticleRegistry.MIASMA"));
     }
 }
