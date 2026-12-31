@@ -2013,11 +2013,18 @@ mod tests {
                     damage_interval_ticks: 5,
                     damage_distance: 3.0,
                     damage_divisor: 6,
+                    particle_registry_name: Some("gravity_ring".into()),
+                    particle_count_per_tick: 3,
+                    particle_offset_scale: 1.0,
                 }),
                 split_behavior: None,
             }),
         };
         let java = generate_projectile_java("com.example", &projectile);
+        assert!(java.contains("LegacyParticleRegistry.GRAVITY_RING.get()"));
+        assert!(java.contains("particleIndex < 3"));
+        assert!(java.contains("(this.getRandom().nextDouble() - 0.5D) * 1D"));
+        assert!(java.contains("if (this.level().isClientSide())"));
         assert!(java.contains("this.getBoundingBox().inflate(15D, 15D, 15D)"));
         assert!(java.contains("candidate -> candidate != fieldOwner"));
         assert!(java.contains("Math.signum(this.getX() - fieldTarget.getX()) * 0.5D"));
