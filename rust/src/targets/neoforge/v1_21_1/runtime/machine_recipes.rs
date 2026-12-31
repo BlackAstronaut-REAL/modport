@@ -70,7 +70,7 @@ public final class ModMachineRecipes {{
         return BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
     }
 
-    public static boolean tick(String machine, SimpleContainer inventory, int[] machineState) {
+    public static boolean tick(String machine, Container inventory, int[] machineState) {
         if (inventory.getContainerSize() < 2) return false;
         int outputIndex = inventory.getContainerSize() - 1;
 
@@ -124,7 +124,7 @@ public final class ModMachineRecipes {{
         return false;
     }
 
-    private static boolean tickFuel(Entry recipe, SimpleContainer inventory, int[] state) {
+    private static boolean tickFuel(Entry recipe, Container inventory, int[] state) {
         if (inventory.getContainerSize() != 3 || state == null || state.length < 4) return false;
         ItemStack input = inventory.getItem(0);
         ItemStack fuel = inventory.getItem(1);
@@ -188,7 +188,7 @@ public final class ModMachineRecipes {{
         return changed;
     }
 
-    public static boolean tickSequence(String machine, SimpleContainer inventory, int[] sequence, int sequenceSize) {
+    public static boolean tickSequence(String machine, Container inventory, int[] sequence, int sequenceSize) {
         if (sequenceSize != 9 || inventory.getContainerSize() != 4) return false;
         int outputIndex = inventory.getContainerSize() - 1;
         for (Entry recipe : RECIPES) {
@@ -232,7 +232,50 @@ public final class ModMachineRecipes {{
         return false;
     }
 
-    private static int[] match(Entry recipe, SimpleContainer inventory, int inputCount) {
+    /** Refreshes menu-owned input/output inventories without consuming ingredients. */
+    public static void refreshMenu(String machineId, Container inventory) {
+        if (inventory == null || inventory.getContainerSize() < 2) return;
+        int outputIndex = inventory.getContainerSize() - 1;
+        Entry selected = null;
+        for (Entry recipe : RECIPES) {
+            if (!recipe.runtimeSupported() || !recipe.machine().equals(machineId)) continue;
+            if (match(recipe, inventory, outputIndex) != null) {
+                selected = recipe;
+                break;
+            }
+        }
+        ItemStack output = ItemStack.EMPTY;
+        if (selected != null) {
+            Item item = resolve(selected.result());
+            if (item != Items.AIR) output = new ItemStack(item, Math.max(1, selected.resultCount()));
+        }
+        if (!ItemStack.matches(inventory.getItem(outputIndex), output)) {
+            inventory.setItem(outputIndex, output);
+        }
+    }
+
+    /** Consumes the exact inputs for a menu result only after the result is taken. */
+    public static void consumeMenuOutput(String machineId, Container inventory) {
+        if (inventory == null || inventory.getContainerSize() < 2) return;
+        int outputIndex = inventory.getContainerSize() - 1;
+        for (Entry recipe : RECIPES) {
+            if (!recipe.runtimeSupported() || !recipe.machine().equals(machineId)) continue;
+            int[] consumed = match(recipe, inventory, outputIndex);
+            if (consumed == null) continue;
+            for (int slot = 0; slot < consumed.length && slot < outputIndex; slot++) {
+                int amount = consumed[slot];
+                if (amount <= 0) continue;
+                ItemStack input = inventory.getItem(slot);
+                if (!input.isEmpty()) {
+                    input.shrink(amount);
+                    inventory.setItem(slot, input.isEmpty() ? ItemStack.EMPTY : input);
+                }
+            }
+            return;
+        }
+    }
+
+    private static int[] match(Entry recipe, Container inventory, int inputCount) {
         String[] expected = recipe.ingredients();
         int[] required = recipe.counts();
         int[] consumed = new int[inputCount];
@@ -271,7 +314,7 @@ public final class ModMachineRecipes {{
         return consumed;
     }
 
-    private static boolean consumeOne(String item, int required, SimpleContainer inventory, int[] consumed, int slot) {
+    private static boolean consumeOne(String item, int required, Container inventory, int[] consumed, int slot) {
         ItemStack stack = inventory.getItem(slot);
         if (item == null || item.isEmpty()) return stack.isEmpty();
         if (stack.isEmpty() || !key(stack).equals(item) || stack.getCount() < required) return false;
@@ -280,7 +323,7 @@ public final class ModMachineRecipes {{
     }
 
     private static boolean matchUnordered(
-            String[] expected, int[] required, SimpleContainer inventory, int[] consumed,
+            String[] expected, int[] required, Container inventory, int[] consumed,
             int firstIngredient, int endIngredient, int firstSlot, int endSlot
     ) {
         for (int ingredient = firstIngredient; ingredient < endIngredient; ingredient++) {
@@ -351,6 +394,9 @@ mod tests {
         assert!(java.contains("state[2] >= recipe.cookTicks()"));
         assert!(java.contains("String fuel, int fuelTicks, int cookTicks"));
         assert!(java.contains("public static boolean tickSequence"));
+        assert!(java.contains("public static void refreshMenu(String machineId, Container inventory)"));
+        assert!(java.contains("public static void consumeMenuOutput(String machineId, Container inventory)"));
+        assert!(java.contains("ItemStack.matches(inventory.getItem(outputIndex), output)"));
         assert!(java.contains("consume[sequence[step]]++"));
     }
 
