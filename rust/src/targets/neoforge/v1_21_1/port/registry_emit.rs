@@ -157,6 +157,7 @@ fn source_mode_projectile_variants(
                 mode_value: *mode_value,
                 mode_operator: "==".to_owned(),
                 upgraded,
+                stack_integer_updates: source_stack_integer_updates(branch),
                 projectile_registry_name: projectile.id.clone(),
                 generated_projectile_class: super::projectile_emit::generated_projectile_class(projectile),
                 shot_count,
@@ -324,7 +325,7 @@ fn source_conditional_projectile_variants(
     let comparison_pattern = regex::Regex::new(
         r"(?is)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*(>=|<=|==|!=|>|<)\s*(\d+)\b"
     ).ok()?;
-    let mut recovered = BTreeMap::<String, (String, String, i32)>::new();
+    let mut recovered = BTreeMap::<String, (String, String, i32, String)>::new();
     for matched_if in if_pattern.find_iter(&source) {
         let condition_open = matched_if.end().checked_sub(1)?;
         let (condition, condition_end) =
@@ -350,10 +351,10 @@ fn source_conditional_projectile_variants(
         }).collect::<Vec<_>>();
         if matches.len() != 1 { continue; }
         let projectile_id = matches[0].id.clone();
-        recovered.insert(projectile_id, (tag.clone(), operator, threshold));
+        recovered.insert(projectile_id, (tag.clone(), operator, threshold, body));
     }
     if recovered.len() != 1 { return None; }
-    let (matched_projectile_id, (mode_tag, operator, threshold)) =
+    let (matched_projectile_id, (mode_tag, operator, threshold, matched_branch)) =
         recovered.into_iter().next()?;
     let inverse = match operator.as_str() {
         ">=" => "<",
@@ -371,8 +372,13 @@ fn source_conditional_projectile_variants(
         } else {
             inverse
         };
+        let branch_source = if projectile.id == matched_projectile_id {
+            matched_branch.as_str()
+        } else {
+            ""
+        };
         variants.push(source_projectile_variant(
-            item_id, projectile, &source, if projectile.id == matched_projectile_id { &body_placeholder } else { "" }, threshold, condition
+            item_id, projectile, &source, branch_source, threshold, condition
         )?);
     }
     Some((mode_tag, variants))
