@@ -99,7 +99,13 @@ public interface ModSequenceMenuTarget {{
 "#)
 }
 
-pub(super) fn generate_menu_registry_java(package: &str, mod_id: &str, guis: &[NativeGuiPlan], tool_charge_systems: &[crate::conversion::items::tool_charges::NativeToolChargePlan]) -> String {
+pub(super) fn generate_menu_registry_java(
+    package: &str,
+    mod_id: &str,
+    guis: &[NativeGuiPlan],
+    tool_charge_systems: &[crate::conversion::items::tool_charges::NativeToolChargePlan],
+    machine_recipes: &[crate::conversion::recipes::machine_recipes::NativeMachineRecipePlan],
+) -> String {
     let mut body = format!(r#"package {package}.registry;
 
 import {package}.NeoForgeMod;
@@ -214,7 +220,12 @@ public final class ModMenus {{
                 crystal_cases = crystal_cases
             )
         }).unwrap_or_default();
-        let machine_recipe_refresh = if charging_plan.is_none() {
+        let machine_recipe_enabled = machine_recipes.iter().any(|recipe| {
+            recipe.machine_id == gui.key
+                && recipe.runtime_supported
+                && !matches!(recipe.matching_mode.as_str(), "fuel_smelting" | "sequence")
+        });
+        let machine_recipe_refresh = if machine_recipe_enabled && charging_plan.is_none() {
             format!(
                 "            ModMachineRecipes.refreshMenu({}, this.backing);\\n",
                 serde_json::to_string(&gui.key).unwrap()
@@ -227,12 +238,16 @@ public final class ModMenus {{
         } else {
             ""
         };
-        let refresh_override = format!(r#"
+        let refresh_override = if machine_recipe_enabled || charging_plan.is_some() {
+            format!(r#"
         @Override
         public void broadcastChanges() {{
 {machine_recipe_refresh}{charging_refresh}            super.broadcastChanges();
         }}
-"#);
+"#)
+        } else {
+            String::new()
+        };
         // GUIs no block opens (recovered from the handler alone) stay open for
         // anyone who reaches them through the generated recovery command.
         let still_valid = match gui.associated_blocks.first() {
@@ -259,7 +274,6 @@ public final class ModMenus {{
             this.backing = backing;
             this.access = access;
 "#, key = gui.key));
-        body.push_str(&refresh_override);
         body.push_str(&refresh_override);
         for slot in &gui.slots {
             if charging_plan.is_some() && slot.index == 0 {
@@ -298,7 +312,7 @@ public final class ModMenus {{
 "#,
                     slot.x, slot.y, menu_class = menu_class
                 ));
-            } else if charging_plan.is_none() && slot.index == slot_count.saturating_sub(1) {
+            } else if machine_recipe_enabled && charging_plan.is_none() && slot.index == slot_count.saturating_sub(1) {
                 body.push_str(&format!(
                     r#"            this.addSlot(new Slot(backing, {index}, {x}, {y}) {{
                 @Override public boolean mayPlace(ItemStack stack) {{ return false; }}
@@ -319,6 +333,7 @@ public final class ModMenus {{
                     slot.index, slot.x, slot.y, slot.index
                 ));
             }
+        }
         let charging_on_take = "            if (index == backingSize - 1) slot.onTake(player, original);\\n";
         let player_inventory_slots = r#"            for (int row = 0; row < 3; row++) {
                 for (int column = 0; column < 9; column++) {
