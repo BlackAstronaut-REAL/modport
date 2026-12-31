@@ -112,6 +112,8 @@ The existing candidate table is only a progress index, **not the complete weapon
 
 ### 5. Selection and multi-form items
 
+- [~] **Blade of the Forbidden:** both source-derived area modes are emitted (nearby-health equalization with Quantum Mark particles, and missing-health-scaled max-health damage). Its `IModeSelect` integer tag is handled by the shared Z-key payload; the area ability no longer installs a conflicting shift-right-click toggle. Verify actual key input, model variants, multiplayer damage, and particles in a generated world.
+
 - [~] Blades of Duality (bladesofduality) and its Convergence upgrade (bladesofconvergence) use the recovered per-hit mode toggle: Duality launches attacker/direct target at Y velocity 4 or deals max-health true damage above Y=100; Convergence applies the corresponding launch or execution to a 15-block area. Mode and model state are stored on the held stack, with server-player velocity synchronization and cancelled-attack protection. Generated-world combat, target filtering, model updates, and multiplayer parity remain open.
 
 - [~] Shared selection runtime restores the source five-tick held cycle for both items, gated by each stack's `cycling_style` flag. Sword of Selection toggles cycling on ordinary right-click; Sniper of Selection retains its `IModeSelect`/shared mode-toggle path. Each tick advances `characters_data`, updates CustomModelData, and plays its recovered cycle cue. Verify all four groups, pause/stop toggling, stack swaps, relog, and generated-world behavior.
@@ -164,7 +166,7 @@ The older `rust/docs/LIS_WEAPON_PARITY.md` inventory names the following source-
 | World Splitter | Summon and periodic aura | [ ] Re-test |
 | Sniper of Selection | Four prefix groups, IModeSelect cycling toggle, 100-block shot, 150% max-health damage, 4-life removal, 50-tick cooldown | [~] Re-test generated-world behavior |
 | Ray of Selection | Selection-filtered laser projectile | [ ] Re-test |
-| Blade of the Forbidden | Two-mode area health/damage behavior | [ ] Re-test |
+| Blade of the Forbidden | Two-mode area health/damage behavior | [~] Source/emit regression; generated-world verification pending |
 | Rapier of Revenge | Death-save and timed damage state | [ ] Re-test |
 | Abyssal Crabulon summon item | Summon and ground survival | [ ] Re-test |
 | Sonic Shield | Defensive effects and sonic-shriek immunity | [ ] Re-test |
