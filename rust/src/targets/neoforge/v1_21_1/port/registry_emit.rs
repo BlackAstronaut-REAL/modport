@@ -160,7 +160,7 @@ fn source_mode_projectile_variants(
                     .and_then(|impact| impact.return_behavior.as_ref())
                     .map(|returning| crate::source::forge::common::items::held_items::LegacyHeldProjectileReturn {
                         item_lock_tag: returning.item_lock_tag.clone(),
-                        return_item_field: java_field_name(item_id, "ITEM"),
+                        return_item_id: item_id.to_owned(),
                         return_distance: returning.return_distance,
                         initial_speed: returning.initial_speed,
                         maximum_speed: returning.maximum_speed,
@@ -260,7 +260,7 @@ fn held_projectile_use_for_item(
             .and_then(|impact| impact.return_behavior.as_ref())
             .map(|returning| crate::source::forge::common::items::held_items::LegacyHeldProjectileReturn {
                 item_lock_tag: returning.item_lock_tag.clone(),
-                return_item_field: java_field_name(item_id, "ITEM"),
+                return_item_id: item_id.to_owned(),
                 return_distance: returning.return_distance,
                 initial_speed: returning.initial_speed,
                 maximum_speed: returning.maximum_speed,
