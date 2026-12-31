@@ -5347,11 +5347,16 @@ pub fn generate_held_item_java_with_projectile(
             };
             if let Some(tag) = projectile.mode_tag.as_deref()
                 .filter(|_| !projectile.variants.is_empty()) {
-                let cases = projectile.variants.iter().map(|variant| {
-                    format!(
-                        "                case {} -> {{\n{}                }}\n",
-                        variant.mode_value,
-                        launch_body(
+                let uses_relational_conditions = projectile.variants.iter()
+                    .any(|variant| variant.mode_operator != "==");
+                if uses_relational_conditions {
+                    let branches = projectile.variants.iter().enumerate().map(|(index, variant)| {
+                        let operator = match variant.mode_operator.as_str() {
+                            "==" | "!=" | ">=" | ">" | "<=" | "<" => variant.mode_operator.as_str(),
+                            _ => "==",
+                        };
+                        let keyword = if index == 0 { "if" } else { "else if" };
+                        let launch = launch_body(
                             &variant.generated_projectile_class,
                             &variant.projectile_registry_name,
                             variant.shot_count,
@@ -5359,13 +5364,37 @@ pub fn generate_held_item_java_with_projectile(
                             variant.velocity,
                             variant.inaccuracy,
                             variant.return_behavior.as_ref()
+                        );
+                        format!(
+                            "            {keyword} (projectileModeData.getInt({tag}) {operator} {value}) {{\n{launch}            }}\n",
+                            tag=java_string(tag), value=variant.mode_value, launch=launch
                         )
+                    }).collect::<String>();
+                    format!(
+                        "            CompoundTag projectileModeData = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();\n{branches}",
+                        branches=branches
                     )
-                }).collect::<String>();
-                format!(
-                    "            CompoundTag projectileModeData = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();\n            switch (projectileModeData.getInt({})) {{\n{}                default -> {{}}\n            }}\n",
-                    java_string(tag), cases
-                )
+                } else {
+                    let cases = projectile.variants.iter().map(|variant| {
+                        format!(
+                            "                case {} -> {{\n{}                }}\n",
+                            variant.mode_value,
+                            launch_body(
+                                &variant.generated_projectile_class,
+                                &variant.projectile_registry_name,
+                                variant.shot_count,
+                                variant.pitch_offset,
+                                variant.velocity,
+                                variant.inaccuracy,
+                                variant.return_behavior.as_ref()
+                            )
+                        )
+                    }).collect::<String>();
+                    format!(
+                        "            CompoundTag projectileModeData = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();\n            switch (projectileModeData.getInt({})) {{\n{}                default -> {{}}\n            }}\n",
+                        java_string(tag), cases
+                    )
+                }
             } else {
                 launch_body(
                     &projectile.generated_projectile_class,
