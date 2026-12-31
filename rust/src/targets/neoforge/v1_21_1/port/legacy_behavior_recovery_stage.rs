@@ -102,6 +102,21 @@ let mut legacy_held_items = crate::source::forge::common::items::held_items::sca
     roots, &equipment, &legacy_effect_fields, &block_sources
 );
 legacy_held_items.retain(|plan| item_records.iter().any(|item| item.id == plan.registry_name));
+
+// Name-selection weapons are advanced by the dedicated selection runtime, which
+// also synchronizes CustomModelData and plays the source cycle cue. Do not emit
+// their generic heldTick adapter as well or the same characters_data state is
+// advanced twice every five ticks.
+let dedicated_selection_items = native_combat.as_ref()
+    .map(|combat| combat.name_selection_items.iter()
+        .map(|rule| rule.registry_name.clone())
+        .collect::<BTreeSet<_>>())
+    .unwrap_or_default();
+for plan in &mut legacy_held_items {
+    if dedicated_selection_items.contains(&plan.registry_name) {
+        plan.held_state_tick = None;
+    }
+}
 if !legacy_held_items.is_empty() {
     warnings.push(format!(
         "Recovered {} registered item interaction/lifecycle adapter(s), including {} held-tick sound(s), {} use-action adapter(s), {} block-placement hook(s), {} finish-use adapter(s), and {} inventory-state tick adapter(s).",
