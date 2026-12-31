@@ -56,6 +56,10 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.projectile.Projectile;
+import net.minecraft.world.entity.projectile.AbstractArrow;
+import net.minecraft.world.entity.projectile.ThrowableItemProjectile;
+import net.minecraft.world.entity.projectile.Fireball;
+import net.minecraft.world.entity.projectile.ShulkerBullet;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.CustomData;
@@ -188,7 +192,14 @@ public final class PairedWeaponHooks {{
         }}
     }}
 
-    /** Dusk in the offhand destroys nearby incoming projectiles only in Sentinum mode. */
+    private static boolean isLegacyWardProjectile(Projectile projectile) {
+        return projectile instanceof ThrowableItemProjectile
+            || projectile instanceof AbstractArrow
+            || projectile instanceof Fireball
+            || projectile instanceof ShulkerBullet;
+    }
+
+    /** Dusk in the offhand destroys the legacy throwable/arrow/fireball/shulker-bullet families. */
     @SubscribeEvent
     public static void onDuskOffhandProjectileWard(LivingIncomingDamageEvent event) {{
         if (processing || !(event.getEntity() instanceof Player player) || player.level().isClientSide()) return;
@@ -208,7 +219,7 @@ public final class PairedWeaponHooks {{
             Entity incoming = event.getSource().getDirectEntity();
             AABB bounds = player.getBoundingBox().inflate(10.0D, 5.0D, 10.0D);
             for (Projectile projectile : player.level().getEntitiesOfClass(
-                Projectile.class, bounds, candidate -> candidate != incoming)) {{
+                Projectile.class, bounds, candidate -> candidate != incoming && isLegacyWardProjectile(candidate))) {{
                 projectile.discard();
             }}
             return;
@@ -270,6 +281,10 @@ mod tests {
         assert!(java.contains("setItemInHand(InteractionHand.MAIN_HAND, currentOff)"));
         assert!(java.contains("LivingIncomingDamageEvent"));
         assert!(java.contains("projectile.discard()"));
+        assert!(java.contains("projectile instanceof ThrowableItemProjectile"));
+        assert!(java.contains("projectile instanceof AbstractArrow"));
+        assert!(java.contains("projectile instanceof Fireball"));
+        assert!(java.contains("projectile instanceof ShulkerBullet"));
         assert!(java.contains("rule.destroysProjectilesMode()"));
     }
 }
