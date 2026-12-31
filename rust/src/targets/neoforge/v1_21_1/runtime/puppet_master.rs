@@ -854,7 +854,11 @@ public final class ModItems {
         assert!(client.contains("MovementInputUpdateEvent"));
         assert!(client.contains("minecraft.getCameraEntity()"));
         assert!(!client.contains("cameraEntity.setYRot(previousYaw)"));
-        assert!(client.contains("previousPitch = cameraEntity.getXRot()"));
+        assert!(client.contains("float pitchDelta = localPitch - controllerBodyPitch"));
+        assert!(client.contains("controlledCameraPitch = net.minecraft.util.Mth.clamp("));
+        assert!(client.contains("controlledCameraPitch + pitchDelta, -90.0F, 90.0F"));
+        assert!(client.contains("previousPitch = controlledCameraPitch"));
+        assert!(client.contains("minecraft.player.setXRot(controllerBodyPitch)"));
         assert!(client.contains("minecraft.setCameraEntity(target)"));
         assert!(client.contains("Entity cameraEntity = minecraft.getCameraEntity()"));
         assert!(client.contains("cameraEntity.setXRot(controlledCameraPitch)"));
