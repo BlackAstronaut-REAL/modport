@@ -192,12 +192,12 @@ public final class PairedWeaponHooks {{
         }}
     }}
 
-    private static boolean isLegacyWardProjectile(Projectile projectile) {
+    private static boolean isLegacyWardProjectile(Projectile projectile) {{
         return projectile instanceof ThrowableItemProjectile
             || projectile instanceof AbstractArrow
             || projectile instanceof Fireball
             || projectile instanceof ShulkerBullet;
-    }
+    }}
 
     /** Dusk in the offhand destroys the legacy throwable/arrow/fireball/shulker-bullet families. */
     @SubscribeEvent
