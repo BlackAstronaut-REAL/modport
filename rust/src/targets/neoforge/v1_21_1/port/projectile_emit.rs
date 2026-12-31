@@ -1003,7 +1003,10 @@ pub(super) fn generate_projectile_return_methods(projectile: &ProjectileRecord) 
                 break;
             }}
         }}
-        if (!restored) {{
+        // A projectile without a recorded source-stack identity must never
+        // manufacture a second item; that would make a missing lock look like a
+        // successful return and allow repeated throws to duplicate the weapon.
+        if (!restored && !returnStackId.isEmpty()) {{
             ItemStack returned = new ItemStack(getReturnItem());
             restoreReturnedStack(returned);
             if (!player.getInventory().add(returned)) player.drop(returned, false);
