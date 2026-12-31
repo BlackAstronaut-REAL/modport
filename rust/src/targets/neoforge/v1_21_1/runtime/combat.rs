@@ -507,6 +507,9 @@ mod tests {
             &plan, false, false,
         ).unwrap();
         assert!(generated_java.iter().any(|path| path.ends_with("LegacyBloodDropParticle.java")));
+        assert!(generated_java.iter().any(|path| path.ends_with("LegacyMiasmaParticle.java")));
+        assert!(generated_resources.contains(&"assets/lostinfinity/particles/miasma.json".to_owned()));
+        assert!(resources.join("assets/lostinfinity/particles/miasma.json").is_file());
         assert!(generated_resources.contains(&"assets/lostinfinity/particles/claw_marks.json".to_owned()));
         assert!(generated_resources.contains(&"assets/lostinfinity/particles/blood_drop.json".to_owned()));
         assert!(resources.join("assets/lostinfinity/particles/claw_marks.json").is_file());
@@ -536,6 +539,8 @@ mod tests {
         assert!(!unrelated_compat.join("AvaritiaInfinitySwordMixin.java").exists());
         assert!(!unrelated_compat.join("AvaritiaToolUtilsMixin.java").exists());
         assert!(!unrelated_java.iter().any(|path| path.contains("Avaritia")));
+        assert!(!unrelated_java.iter().any(|path| path.ends_with("LegacyMiasmaParticle.java")));
+        assert!(!unrelated_resources.join("assets/example/particles/miasma.json").exists());
         assert_eq!(
             fs::read_to_string(unrelated_resources.join("example.mixins.json")).unwrap(),
             empty_config,
