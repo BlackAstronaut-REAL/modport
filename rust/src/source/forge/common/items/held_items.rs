@@ -74,6 +74,9 @@ pub struct LegacyUseTickPlan {
 #[derive(Debug, Clone)]
 pub struct LegacyHeldProjectileVariant {
     pub mode_value: i32,
+    /// Comparison used when a launch branch is selected by a numeric NBT condition.
+    /// "==" is used for switch cases; relational operators preserve threshold branches.
+    pub mode_operator: String,
     pub projectile_registry_name: String,
     pub generated_projectile_class: String,
     pub shot_count: u32,
@@ -6469,6 +6472,7 @@ mod tests {
             variants: vec![
                 LegacyHeldProjectileVariant {
                     mode_value: 0,
+                    mode_operator: "==".to_owned(),
                     projectile_registry_name: "elementium_air".to_owned(),
                     generated_projectile_class: "ConvertedProjectileEntityElementiumAir".to_owned(),
                     shot_count: 1,
@@ -6479,6 +6483,7 @@ mod tests {
                 },
                 LegacyHeldProjectileVariant {
                     mode_value: 1,
+                    mode_operator: "==".to_owned(),
                     projectile_registry_name: "elementium_water".to_owned(),
                     generated_projectile_class: "ConvertedProjectileEntityElementiumWater".to_owned(),
                     shot_count: 8,
