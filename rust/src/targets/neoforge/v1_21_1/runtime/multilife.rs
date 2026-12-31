@@ -56,13 +56,17 @@ fn item_field(registry_name: &str) -> String {
 }
 
 pub fn generate_multi_life_events_java(package: &str, plan: &NativeMultiLifePlan) -> String {
+    let mutation_import = if plan.entities.iter().any(|entry| entry.mutation_progression.is_some()) {
+        format!("import {package}.entity.*;\\n")
+    } else {
+        String::new()
+    };
     let mut java = format!(r#"package {package}.combat;
 
 import {package}.NeoForgeMod;
 import {package}.registry.ModEntities;
 import {package}.registry.ModItems;
-import {package}.entity.*;
-import net.minecraft.world.entity.LivingEntity;
+{mutation_import}import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.entity.Entity;
@@ -100,7 +104,7 @@ public final class MultiLifeEvents {{
     public static void onLivingDeath(LivingDeathEvent event) {{
         LivingEntity entity = event.getEntity();
         if (entity.level().isClientSide) return;
-"#, supported_entities=if plan.entities.is_empty() {
+"#, mutation_import=mutation_import, supported_entities=if plan.entities.is_empty() {
     "false".to_owned()
 } else {
     plan.entities.iter().map(|entry| format!(
