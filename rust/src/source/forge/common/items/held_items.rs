@@ -5380,8 +5380,11 @@ pub fn generate_held_item_java_with_projectile(
     if uses_registered_effects {
         imports.push_str(&format!("import {package}.registry.ModEffects;\n"));
     }
-    if uses_registered_effects || plan.held_effect_registry_id.is_some() {
+    if uses_registered_effects || plan.held_effect_registry_id.is_some() || plan.held_effect_list.is_some() {
         imports.push_str("import net.minecraft.world.effect.MobEffectInstance;\n");
+    }
+    if plan.held_effect_list.is_some() {
+        imports.push_str("import net.minecraft.nbt.ListTag;\nimport net.minecraft.nbt.Tag;\nimport net.minecraft.world.phys.AABB;\n");
     }
     if plan.held_effect_registry_id.is_some() {
         imports.push_str("import net.minecraft.world.effect.MobEffects;\n");
@@ -5418,6 +5421,7 @@ pub fn generate_held_item_java_with_projectile(
     }
     if dynamic_lore_tag.is_some() || plan.use_integer_mode_tag.is_some()
         || plan.inventory_tick.is_some() || plan.held_state_tick.is_some()
+        || plan.held_effect_list.is_some()
         || plan.stack_cooldown_millis.is_some() || plan.stack_cooldown_mode.is_some()
         || projectile_use.as_ref().is_some_and(|projectile| {
             projectile.mode_tag.is_some() || projectile.return_behavior.is_some()
@@ -5493,6 +5497,32 @@ pub fn generate_held_item_java_with_projectile(
             )
         }).unwrap_or_default();
 
+    let held_effect_list_call = plan.held_effect_list.as_ref().map(|effect_list| format!(r#"
+        if (player.tickCount % {interval} == 0 && hand == InteractionHand.OFF_HAND) {{
+            CompoundTag beaconData = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+            ListTag storedEffects = beaconData.getList({tag}, Tag.TAG_COMPOUND);
+            if (!storedEffects.isEmpty()) {{
+                AABB effectArea = player.getBoundingBox().inflate({radius}D, {radius}D, {radius}D);
+                for (LivingEntity affected : player.level().getEntitiesOfClass(LivingEntity.class, effectArea)) {{
+                    for (int index = 0; index < storedEffects.size(); index++) {{
+                        MobEffectInstance stored = MobEffectInstance.load(storedEffects.getCompound(index));
+                        if (stored != null) {{
+                            affected.addEffect(new MobEffectInstance(
+                                stored.getEffect(), {duration}, stored.getAmplifier(),
+                                stored.isAmbient(), stored.isVisible(), stored.showIcon()
+                            ));
+                        }}
+                    }}
+                }}
+            }}
+        }}
+"#,
+        interval=effect_list.interval_ticks.max(1),
+        tag=java_string(&effect_list.tag),
+        radius=effect_list.radius,
+        duration=effect_list.duration_ticks
+    )).unwrap_or_default();
+
     let held_state_call = plan.held_state_tick.as_ref().map(|tick| {
         let mut actions = String::new();
         if let Some(tag) = tick.boolean_tag.as_deref() {
@@ -5533,6 +5563,7 @@ pub fn generate_held_item_java_with_projectile(
     }).unwrap_or_default();
 
     let held_method = if plan.held_sound_id.is_some() || !held_effect_call.is_empty()
+        || !held_effect_list_call.is_empty()
         || plan.held_state_tick.is_some() || plan.held_requires_active_use {
         let active_use_guard = if plan.held_requires_active_use {
             "        if (!player.isUsingItem() || player.getUseItem() != stack) return;\n"
@@ -5561,11 +5592,12 @@ pub fn generate_held_item_java_with_projectile(
     @Override
     public void heldTick(Player player, InteractionHand hand, ItemStack stack) {{
         if (player.level().isClientSide()) return;
-{active_use_guard}{sound_call}{held_effect_call}{held_state_call}    }}
+{active_use_guard}{sound_call}{held_effect_call}{held_effect_list_call}{held_state_call}    }}
 "#,
             active_use_guard=active_use_guard,
             sound_call=sound_call,
             held_effect_call=held_effect_call,
+            held_effect_list_call=held_effect_list_call,
             held_state_call=held_state_call
         )
     } else { String::new() };
