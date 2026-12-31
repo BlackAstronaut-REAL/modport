@@ -229,22 +229,33 @@ public final class LegacyItemModeModelSync {{
         for (Rule rule : RULES) {{
             if (!rule.item().equals(id)) continue;
             CompoundTag data = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+            boolean dataChanged = false;
             int model;
             if (rule.integerMode()) {{
-                if (!data.contains(rule.tag())) data.putInt(rule.tag(), 0);
+                if (!data.contains(rule.tag())) {{
+                    data.putInt(rule.tag(), 0);
+                    dataChanged = true;
+                }}
                 int mode = Math.max(0, data.getInt(rule.tag()));
                 if (rule.cycleLimit() > 0) mode = Math.min(mode, rule.cycleLimit() - 1);
                 model = mode + 1;
             }} else {{
-                if (!data.contains(rule.tag())) data.putBoolean(rule.tag(), false);
+                if (!data.contains(rule.tag())) {{
+                    data.putBoolean(rule.tag(), false);
+                    dataChanged = true;
+                }}
                 model = data.contains("characters_data")
                     ? Math.max(0, data.getInt("characters_data")) + 1
                     : (data.getBoolean(rule.tag()) ? 2 : 1);
             }}
-            if (!stack.has(DataComponents.CUSTOM_MODEL_DATA)) {{
+            if (!stack.has(DataComponents.CUSTOM_MODEL_DATA)
+                    || !data.contains("modport_mode_model")
+                    || data.getInt("modport_mode_model") != model) {{
                 stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(model));
+                data.putInt("modport_mode_model", model);
+                dataChanged = true;
             }}
-            stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
+            if (dataChanged) stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
             return;
         }}
     }}
@@ -389,6 +400,8 @@ mod tests {
             .map(|(_, source)| source).expect("model component initializer");
         assert!(sync.contains("PlayerTickEvent.Post"));
         assert!(sync.contains("!stack.has(DataComponents.CUSTOM_MODEL_DATA)"));
+        assert!(sync.contains("data.getInt(\"modport_mode_model\") != model"));
+        assert!(sync.contains("if (dataChanged) stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data))"));
         assert!(sync.contains("new CustomModelData(model)"));
         assert!(sync.contains("data.getBoolean(rule.tag()) ? 2 : 1"));
         assert!(sync.contains("Math.max(0, data.getInt(rule.tag()))"));
