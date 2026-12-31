@@ -5311,8 +5311,8 @@ mod legacy_mob_attack_event_regression_tests {
         );
         assert!(java.contains("public net.minecraft.world.InteractionResult mobInteract("));
         assert!(java.contains("this.getPersistentData().getInt(\"modport_legacy_mutation\") >= 3"));
-        assert!(java.contains("input.is(com.example.registry.ModItems.SUPER_MUTATED_BREW.get())"));
-        assert!(java.contains("new net.minecraft.world.item.ItemStack(com.example.registry.ModItems.DARK_CONCOCTION.get())"));
+        assert!(java.contains("input.is(com.example.registry.ModItems.ITEM_SUPER_MUTATED_BREW.get())"));
+        assert!(java.contains("new net.minecraft.world.item.ItemStack(com.example.registry.ModItems.ITEM_DARK_CONCOCTION.get())"));
         assert!(java.contains("this.setLegacyMutation(1)"));
         assert!(java.contains("input.shrink(1)"));
         assert!(!java.contains("healthRatio"));
