@@ -2923,15 +2923,30 @@ fn source_held_plan_with_blocks(
     let (use_requires_sneaking, use_requires_not_sneaking) =
         source_sneaking_requirements(&use_body);
     let use_requires_main_hand = source_requires_main_hand(&use_body);
-    let effect_field = Regex::new(r"(?is)\bPotionInit\s*\.\s*([A-Z0-9_]+)")
-        .ok()?.captures(&use_body).and_then(|capture| {
+    // Right-click potion effects are self effects only when the receiver is
+    // the player parameter. Ray-traced target applications are recovered by
+    // the combat target-effect planner and must never be copied onto the user.
+    let player_parameter = Regex::new(
+        r"(?is)\\b(?:func_77659_a|onItemRightClick|use)\\s*\\(\\s*[^,]+,\\s*(?:EntityPlayer(?:MP)?|Player|PlayerEntity)\\s+([A-Za-z_$][A-Za-z0-9_$]*)"
+    ).ok()?.captures(&source).and_then(|capture| capture.get(1))
+        .map(|capture| capture.as_str().to_owned());
+    let effect_field = player_parameter.as_deref().and_then(|player| {
+        let player = regex::escape(player);
+        let pattern = Regex::new(&format!(
+            r"(?is)\\b{}\\s*\\.\\s*(?:func_70690_d|addPotionEffect|addEffect)\\s*\\(\\s*new\\s+(?:PotionEffect|MobEffectInstance)\\s*\\(\\s*(?:PotionInit\\s*\\.\\s*)?([A-Z0-9_]+)",
+            player
+        )).ok()?;
+        pattern.captures(&use_body).and_then(|capture| {
             let field = capture.get(1)?.as_str().to_owned();
             effect_fields.contains(&field).then_some(field)
-        });
+        })
+    });
     let (effect_duration_ticks, effect_amplifier) = if effect_field.is_some() {
-        let values = Regex::new(
-            r"(?is)new\s+PotionEffect\s*\(\s*PotionInit\s*\.\s*[A-Z0-9_]+\s*,\s*(\d+)(?:\s*,\s*(\d+))?"
-        ).ok()?.captures(&use_body);
+        let player = regex::escape(player_parameter.as_deref()?);
+        let values = Regex::new(&format!(
+            r"(?is)\\b{}\\s*\\.\\s*(?:func_70690_d|addPotionEffect|addEffect)\\s*\\(\\s*new\\s+(?:PotionEffect|MobEffectInstance)\\s*\\(\\s*(?:PotionInit\\s*\\.\\s*)?[A-Z0-9_]+\\s*,\\s*(\\d+)(?:\\s*,\\s*(\\d+))?",
+            player
+        )).ok()?.captures(&use_body);
         values.map(|capture| (
             capture.get(1).and_then(|v| v.as_str().parse().ok()).unwrap_or(0),
             capture.get(2).and_then(|v| v.as_str().parse().ok()).unwrap_or(0),
@@ -9796,6 +9811,42 @@ mod tests {
         ).is_none());
     }
 
+
+
+    #[test]
+    fn ray_traced_target_potion_effects_are_not_emitted_as_self_effects() {
+        let source = r#"
+            public class ItemContagionater extends ItemCooldown {
+                public ActionResult<ItemStack> func_77659_a(
+                    World worldIn, EntityPlayer playerIn, EnumHand handIn
+                ) {
+                    ItemStack stack = playerIn.func_184586_b(handIn);
+                    if (!this.showDurabilityBar(stack)) {
+                        CustomRayTraceResult trace_result = this.entityTrace(
+                            worldIn, playerIn, 45, EntityLivingBase.class
+                        );
+                        if (trace_result != null && trace_result.getResultEntity() != null) {
+                            EntityLivingBase hit_entity =
+                                (EntityLivingBase)trace_result.getResultEntity();
+                            hit_entity.func_70690_d(new PotionEffect(PotionInit.PLAGUE, 500, 5));
+                            hit_entity.func_70690_d(new PotionEffect(PotionInit.CONTAGIOUS, 500));
+                        }
+                    }
+                    return super.func_77659_a(worldIn, playerIn, handIn);
+                }
+                protected int getCooldown() { return 100; }
+            }
+        "#;
+        let effects = BTreeSet::from(["PLAGUE".to_owned(), "CONTAGIOUS".to_owned()]);
+        let plan = source_held_plan(
+            "contagionater", "ItemContagionater", source, &effects
+        ).expect("ray-traced effect item should still have a held use plan");
+        assert!(plan.effect_field.is_none());
+        let generated = generate_held_item_java(
+            "com.example", "HeldContagionater", &plan, &[]
+        );
+        assert!(!generated.contains("player.addEffect(new MobEffectInstance"));
+    }
 
     #[test]
     fn recovers_two_argument_right_click_potion_effect_with_default_amplifier() {
