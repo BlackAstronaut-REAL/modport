@@ -9796,6 +9796,41 @@ mod tests {
         ).is_none());
     }
 
+
+    #[test]
+    fn recovers_two_argument_right_click_potion_effect_with_default_amplifier() {
+        let source = r#"
+            public class ItemIronheartElixir extends ItemCooldown {
+                public ActionResult<ItemStack> func_77659_a(
+                    World worldIn, EntityPlayer playerIn, EnumHand handIn
+                ) {
+                    if (!this.showDurabilityBar(playerIn.func_184586_b(handIn))) {
+                        playerIn.func_70690_d(new PotionEffect(PotionInit.IRONHEART, 300));
+                        playerIn.func_184586_b(handIn).func_77978_p().func_74772_a(
+                            "lastUse", System.currentTimeMillis()
+                        );
+                    }
+                    return super.func_77659_a(worldIn, playerIn, handIn);
+                }
+                protected int getCooldown() { return 45000; }
+            }
+        "#;
+        let effects = BTreeSet::from(["IRONHEART".to_owned()]);
+        let plan = source_held_plan(
+            "ironheart_elixir", "ItemIronheartElixir", source, &effects
+        ).expect("simple right-click consumable must be recovered");
+        assert_eq!(plan.effect_field.as_deref(), Some("IRONHEART"));
+        assert_eq!(plan.effect_duration_ticks, 300);
+        assert_eq!(plan.effect_amplifier, 0);
+        assert!(plan.use_requires_bar_hidden);
+        let generated = generate_held_item_java(
+            "com.example", "HeldIronheartElixir", &plan, &[]
+        );
+        assert!(generated.contains(
+            "player.addEffect(new MobEffectInstance(ModEffects.EFFECT_IRONHEART, 300, 0))"
+        ));
+    }
+
     #[test]
     fn recovers_finish_using_item_effect_and_explicit_consumption() {
         let source = r#"
