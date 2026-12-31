@@ -55,13 +55,11 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.CustomData;
-import net.minecraft.world.item.component.CustomModelData;
 import net.minecraft.world.phys.AABB;
 import {package}.NeoForgeMod;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
-import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 
 /** Source-derived two-mode area health equalization and missing-health damage. */
 @EventBusSubscriber(modid = NeoForgeMod.MOD_ID)
@@ -89,23 +87,8 @@ public final class ForbiddenBladeAreaAbility {{
     }}
 
     @SubscribeEvent
-    public static void onModeToggle(PlayerInteractEvent.RightClickItem event) {{
-        if (event.isCanceled()) return;
-        Player player = event.getEntity();
-        if (player.level().isClientSide() || !player.isShiftKeyDown()) return;
-        ItemStack stack = player.getItemInHand(event.getHand());
-        Rule rule = matchingRule(stack);
-        if (rule == null) return;
-        CompoundTag data = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
-        int nextMode = Math.floorMod(data.getInt(rule.modeTag()) + 1, 2);
-        data.putInt(rule.modeTag(), nextMode);
-        stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
-        stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(nextMode + 1));
-        event.setCanceled(true);
-    }}
-
-    @SubscribeEvent
     public static void onAttack(AttackEntityEvent event) {{
+        if (event.isCanceled()) return;
         Player attacker = event.getEntity();
         if (attacker.level().isClientSide()) return;
         ItemStack stack = attacker.getMainHandItem();
