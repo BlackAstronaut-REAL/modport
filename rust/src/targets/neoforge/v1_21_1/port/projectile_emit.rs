@@ -994,41 +994,39 @@ pub(super) fn generate_projectile_return_methods(projectile: &ProjectileRecord) 
         // A thrown stack may only be restored once. If overlapping or duplicated
         // projectiles share an identity, the first return wins and later ones
         // must not manufacture fallback copies after the original is unlocked.
-        if (!returnStackId.isEmpty()) {{
-            CompoundTag receipts = player.getPersistentData().getCompound("modport_return_receipts");
-            long now = this.level().getGameTime();
-            java.util.ArrayList<String> expiredReceipts = new java.util.ArrayList<>();
-            for (String receiptId : receipts.getAllKeys()) {{
-                if (now - receipts.getLong(receiptId) > 1200L) expiredReceipts.add(receiptId);
-            }}
-            for (String receiptId : expiredReceipts) receipts.remove(receiptId);
-            if (receipts.contains(returnStackId)) {{
-                player.getPersistentData().put("modport_return_receipts", receipts);
-                this.discard();
-                return;
-            }}
-            receipts.putLong(returnStackId, now);
+        if (returnStackId.isEmpty()) {{
+            this.discard();
+            return;
+        }}
+        CompoundTag receipts = player.getPersistentData().getCompound("modport_return_receipts");
+        long now = this.level().getGameTime();
+        java.util.ArrayList<String> expiredReceipts = new java.util.ArrayList<>();
+        for (String receiptId : receipts.getAllKeys()) {{
+            if (now - receipts.getLong(receiptId) > 1200L) expiredReceipts.add(receiptId);
+        }}
+        for (String receiptId : expiredReceipts) receipts.remove(receiptId);
+        if (receipts.contains(returnStackId)) {{
             player.getPersistentData().put("modport_return_receipts", receipts);
+            this.discard();
+            return;
         }}
         for (int slot = 0; slot < player.getInventory().getContainerSize(); slot++) {{
             ItemStack existing = player.getInventory().getItem(slot);
             String existingReturnId = existing.isEmpty() ? ""
                 : existing.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY)
                     .copyTag().getString("modport_return_id");
-            if (existing.is(getReturnItem()) && !returnStackId.isEmpty()
-                    && returnStackId.equals(existingReturnId)) {{
+            if (existing.is(getReturnItem()) && returnStackId.equals(existingReturnId)) {{
                 restoreReturnedStack(existing);
                 restored = true;
                 break;
             }}
         }}
-        // A projectile without a recorded source-stack identity must never
-        // manufacture a second item; that would make a missing lock look like a
-        // successful return and allow repeated throws to duplicate the weapon.
-        if (!restored && !returnStackId.isEmpty()) {{
-            ItemStack returned = new ItemStack(getReturnItem());
-            restoreReturnedStack(returned);
-            if (!player.getInventory().add(returned)) player.drop(returned, false);
+        // Commit the receipt only after locating and unlocking the original stack.
+        // Never manufacture a replacement: its enchantments, upgrades and custom
+        // data belong to that original ItemStack.
+        if (restored) {{
+            receipts.putLong(returnStackId, now);
+            player.getPersistentData().put("modport_return_receipts", receipts);
         }}
         this.discard();
     }}
