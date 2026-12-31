@@ -5968,7 +5968,8 @@ mod tests {
                 public void modeUpdate(ItemStack stack, EntityPlayer player) { this.toggleMode(stack); }
                 private int getMode(ItemStack stack) { return stack.getTagCompound().getInteger("mode_data"); }
                 private void toggleMode(ItemStack stack) {
-                    stack.getTagCompound().setInteger("mode_data", this.getMode(stack) == 0 ? 1 : 0);
+                    NBTTagCompound compound = stack.getTagCompound();
+                    compound.setInteger("mode_data", (compound.getInteger("mode_data") + 1) % 2);
                 }
                 private boolean isPaired(EntityLivingBase player, EnumHand other) {
                     return player.getHeldItem(other).getItem() instanceof ItemDuskOfEternity;
@@ -6008,6 +6009,16 @@ mod tests {
         assert_eq!(paired_item.as_deref(), Some("dusk_of_eternity"));
         assert!(unpaired.iter().any(|line| line.contains("Without its twins")));
         assert!(paired.iter().any(|line| line.contains("power resonating")));
+
+        let plan = source_item_mode_update_plan("lostinfinity:dawn_of_eternity", source)
+            .expect("paired integer mode should be recovered");
+        assert_eq!(plan.tag, "mode_data");
+        assert!(plan.integer_mode);
+        assert_eq!(plan.cycle_limit, Some(2));
+        assert_eq!(plan.mode_tooltip_lines.len(), 2);
+        assert_eq!(plan.paired_item_registry_name.as_deref(), Some("dusk_of_eternity"));
+        assert!(!plan.unpaired_tooltip_lines.is_empty());
+        assert!(!plan.paired_tooltip_lines.is_empty());
     }
 
     #[test]
