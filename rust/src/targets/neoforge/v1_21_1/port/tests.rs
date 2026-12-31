@@ -3178,6 +3178,7 @@ mod tests {
         assert!(entity_java.contains("mobInteract(Player player, InteractionHand hand)"));
         assert!(entity_java.contains("this.setNoAi(true)"));
         assert!(entity_java.contains("this.setNoGravity(false)"));
+        assert!(entity_java.contains("public boolean isNoGravity() { return false; }"));
         assert!(!entity_java.contains("setNoGravity(true)"));
         assert!(entity_java.contains("player.getInventory().add(stack)"));
         assert!(entity_java.contains("case \"cube_duality\""));
@@ -3200,6 +3201,9 @@ mod tests {
 
         let entities_java = generate_entities_java("com.example", "example", &[entity], &[], &[pickup], &BTreeSet::new());
         assert!(entities_java.contains("MobCategory.MISC"));
+        // A 0.5 × 0.5 source entity rendered at 0.25 scale must use the same
+        // scale for its hitbox, rather than retaining a full-size humanoid box.
+        assert!(entities_java.contains(".sized(0.125F, 0.125F)"));
     }
 
 }
