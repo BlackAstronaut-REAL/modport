@@ -469,13 +469,130 @@ fn loot_table_from_method(
     registry_fields.get(field).cloned()
 }
 
+fn compiled_string_constant(
+    class: &ClassFile,
+    instruction: &crate::bytecode::Instruction,
+) -> Option<String> {
+    let index = match instruction.opcode {
+        0x12 => *instruction.operands.first()? as u16,
+        0x13 if instruction.operands.len() >= 2 =>
+            u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]),
+        _ => return None,
+    };
+    match class.constant(index)? {
+        ConstantValue::String(value) => Some(value),
+        _ => None,
+    }
+}
+
+fn compiled_resource_location_fields(
+    compiled: &HashMap<String, ClassFile>,
+) -> BTreeMap<String, String> {
+    let mut fields = BTreeMap::new();
+    for class in compiled.values() {
+        let Some(initializer) = class.methods.iter().find(|method| method.name == "<clinit>") else {
+            continue;
+        };
+        let Some(code) = initializer.code.as_ref() else { continue };
+        let Ok(instructions) = decode_instructions(&code.code) else { continue };
+
+        for (constructor_index, instruction) in instructions.iter().enumerate() {
+            if instruction.opcode != 0xb7 || instruction.operands.len() < 2 {
+                continue;
+            }
+            let reference = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+            let Some((owner, name, descriptor)) = class.member_reference(reference) else {
+                continue;
+            };
+            if simple_class_name(&owner) != "ResourceLocation"
+                || name != "<init>"
+                || !descriptor.contains("(Ljava/lang/String;Ljava/lang/String;)V")
+            {
+                continue;
+            }
+
+            let strings = instructions[..constructor_index].iter()
+                .rev()
+                .take(10)
+                .filter_map(|candidate| compiled_string_constant(class, candidate))
+                .collect::<Vec<_>>();
+            if strings.len() < 2 {
+                continue;
+            }
+            // ResourceLocation(String namespace, String path) receives the path
+            // last, immediately before the constructor call.
+            let namespace = &strings[1];
+            let path = &strings[0];
+            if namespace.is_empty() || path.is_empty() {
+                continue;
+            }
+
+            let field = instructions.iter()
+                .skip(constructor_index + 1)
+                .take(8)
+                .find(|candidate| candidate.opcode == 0xb3 && candidate.operands.len() >= 2)
+                .and_then(|candidate| {
+                    let index = u16::from_be_bytes([candidate.operands[0], candidate.operands[1]]);
+                    class.member_reference(index)
+                });
+            let Some((field_owner, field_name, field_descriptor)) = field else { continue };
+            if !field_descriptor.contains("ResourceLocation") {
+                continue;
+            }
+            fields.insert(
+                format!("{field_owner}#{field_name}"),
+                format!("{namespace}:{path}"),
+            );
+        }
+    }
+    fields
+}
+
+fn compiled_loot_table_from_method(
+    class_name: &str,
+    method_names: &[&str],
+    compiled: &HashMap<String, ClassFile>,
+    registry_fields: &BTreeMap<String, String>,
+) -> Option<String> {
+    let mut current = simple_class_name(class_name).to_owned();
+    let mut visited = BTreeSet::new();
+    for _ in 0..32 {
+        if !visited.insert(current.clone()) {
+            return None;
+        }
+        let class = compiled.get(&current)?;
+        for method in class.methods.iter().filter(|method| method_names.contains(&method.name.as_str())) {
+            let Some(code) = method.code.as_ref() else { continue };
+            let Ok(instructions) = decode_instructions(&code.code) else { continue };
+            let field = instructions.iter().rev().find_map(|instruction| {
+                if instruction.opcode != 0xb2 || instruction.operands.len() < 2 {
+                    return None;
+                }
+                let reference = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+                let (owner, name, descriptor) = class.member_reference(reference)?;
+                if !descriptor.contains("ResourceLocation") {
+                    return None;
+                }
+                registry_fields.get(&format!("{owner}#{name}")).cloned()
+            });
+            if field.is_some() {
+                return field;
+            }
+        }
+        current = simple_class_name(class.super_name()?).to_owned();
+    }
+    None
+}
+
 fn discover_entity_loot_tables(
     entities: &[EntityMetadata],
     classes: &BTreeMap<String, JavaClassSource>,
     parents: &BTreeMap<String, String>,
     deviant_classes: &[String],
+    compiled: &HashMap<String, ClassFile>,
 ) -> Vec<LegacyEntityLootTables> {
     let registry_fields = source_loot_table_registry_fields(classes);
+    let compiled_registry_fields = compiled_resource_location_fields(compiled);
     let deviant_set = deviant_classes.iter().map(|name| simple_class_name(name).to_owned())
         .collect::<BTreeSet<_>>();
     let mut output = Vec::new();
@@ -485,17 +602,26 @@ fn discover_entity_loot_tables(
         let (default_table, max_mutation_table) = if is_deviant {
             let normal = loot_table_from_method(
                 &entity.class_name, &["deviantDrop"], classes, parents, &registry_fields
-            );
+            ).or_else(|| compiled_loot_table_from_method(
+                &entity.class_name, &["deviantDrop"], compiled, &compiled_registry_fields
+            ));
             let supermutant = loot_table_from_method(
                 &entity.class_name, &["superMutatedDrop"], classes, parents, &registry_fields
-            );
+            ).or_else(|| compiled_loot_table_from_method(
+                &entity.class_name, &["superMutatedDrop"], compiled, &compiled_registry_fields
+            ));
             (normal, supermutant)
         } else {
             let explicit = loot_table_from_method(
                 &entity.class_name,
                 &["func_184647_J", "getDefaultLootTable", "getLootTable"],
                 classes, parents, &registry_fields
-            );
+            ).or_else(|| compiled_loot_table_from_method(
+                &entity.class_name,
+                &["func_184647_J", "getDefaultLootTable", "getLootTable"],
+                compiled,
+                &compiled_registry_fields,
+            ));
             let registry_id = entity.registry_name.rsplit(':').next().unwrap_or(&entity.registry_name);
             let registry_match = registry_fields.values()
                 .filter(|id| id.rsplit(':').next().is_some_and(|path| path.eq_ignore_ascii_case(registry_id)))
@@ -992,7 +1118,7 @@ pub fn scan_legacy_mob_interactions_with_compiled(
     report.deviant_entity_classes.sort();
     report.prime_entity_classes.sort();
     report.entity_loot_tables = discover_entity_loot_tables(
-        entities, &classes, &parents, &report.deviant_entity_classes
+        entities, &classes, &parents, &report.deviant_entity_classes, &compiled
     );
     report.projectile_block_drops.sort_by(|left, right| {
         (
@@ -1507,7 +1633,7 @@ mod tests {
             ("EntityStarfiend".to_owned(), "EntityMob".to_owned()),
         ]);
         let rules = discover_entity_loot_tables(
-            &entities, &classes, &parents, &["EntityDeviantBear".to_owned()],
+            &entities, &classes, &parents, &["EntityDeviantBear".to_owned()], &HashMap::new(),
         );
         assert_eq!(rules.len(), 2);
         let bear = rules.iter().find(|rule| rule.entity_class == "EntityDeviantBear").unwrap();
@@ -1516,6 +1642,142 @@ mod tests {
         let starfiend = rules.iter().find(|rule| rule.entity_class == "EntityStarfiend").unwrap();
         assert_eq!(starfiend.default_table, "lostinfinity:starfiend");
         assert!(starfiend.max_mutation_table.is_none());
+    }
+
+    #[test]
+    fn resolves_compiled_deviant_and_supermutant_loot_table_fields() {
+        use crate::bytecode::{CodeAttribute, ConstantPoolEntry, MemberInfo};
+
+        let registry = ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 0,
+            this_class: 2,
+            super_class: 4,
+            interfaces: Vec::new(),
+            constant_pool: vec![
+                None,
+                Some(ConstantPoolEntry::Utf8("test/LootTableRegistry".into())), // 1
+                Some(ConstantPoolEntry::Class { name_index: 1 }), // 2
+                Some(ConstantPoolEntry::Utf8("java/lang/Object".into())), // 3
+                Some(ConstantPoolEntry::Class { name_index: 3 }), // 4
+                Some(ConstantPoolEntry::Utf8("net/minecraft/util/ResourceLocation".into())), // 5
+                Some(ConstantPoolEntry::Class { name_index: 5 }), // 6
+                Some(ConstantPoolEntry::Utf8("<init>".into())), // 7
+                Some(ConstantPoolEntry::Utf8("(Ljava/lang/String;Ljava/lang/String;)V".into())), // 8
+                Some(ConstantPoolEntry::NameAndType { name_index: 7, descriptor_index: 8 }), // 9
+                Some(ConstantPoolEntry::Methodref { class_index: 6, name_and_type_index: 9 }), // 10
+                Some(ConstantPoolEntry::Utf8("net/minecraft/world/storage/loot/LootTableList".into())), // 11
+                Some(ConstantPoolEntry::Class { name_index: 11 }), // 12
+                Some(ConstantPoolEntry::Utf8("func_186375_a".into())), // 13
+                Some(ConstantPoolEntry::Utf8("(Lnet/minecraft/util/ResourceLocation;)Lnet/minecraft/util/ResourceLocation;".into())), // 14
+                Some(ConstantPoolEntry::NameAndType { name_index: 13, descriptor_index: 14 }), // 15
+                Some(ConstantPoolEntry::Methodref { class_index: 12, name_and_type_index: 15 }), // 16
+                Some(ConstantPoolEntry::Utf8("ENTITIES_DEVIANTBEAR".into())), // 17
+                Some(ConstantPoolEntry::Utf8("Lnet/minecraft/util/ResourceLocation;".into())), // 18
+                Some(ConstantPoolEntry::NameAndType { name_index: 17, descriptor_index: 18 }), // 19
+                Some(ConstantPoolEntry::Fieldref { class_index: 2, name_and_type_index: 19 }), // 20
+                Some(ConstantPoolEntry::Utf8("lostinfinity".into())), // 21
+                Some(ConstantPoolEntry::String { string_index: 21 }), // 22
+                Some(ConstantPoolEntry::Utf8("deviantbear".into())), // 23
+                Some(ConstantPoolEntry::String { string_index: 23 }), // 24
+                Some(ConstantPoolEntry::Utf8("ENTITIES_SUPERMUTANT_BEAR".into())), // 25
+                Some(ConstantPoolEntry::NameAndType { name_index: 25, descriptor_index: 18 }), // 26
+                Some(ConstantPoolEntry::Fieldref { class_index: 2, name_and_type_index: 26 }), // 27
+                Some(ConstantPoolEntry::Utf8("supermutantbear".into())), // 28
+                Some(ConstantPoolEntry::String { string_index: 28 }), // 29
+            ],
+            fields: Vec::new(),
+            methods: vec![MemberInfo {
+                access_flags: 0x0008,
+                name: "<clinit>".into(),
+                descriptor: "()V".into(),
+                attributes: Vec::new(),
+                code: Some(CodeAttribute {
+                    code: vec![
+                        0xbb, 0x00, 0x06, 0x59, 0x12, 0x16, 0x12, 0x18,
+                        0xb7, 0x00, 0x0a, 0xb8, 0x00, 0x10, 0xb3, 0x00, 0x14,
+                        0xbb, 0x00, 0x06, 0x59, 0x12, 0x16, 0x12, 0x1d,
+                        0xb7, 0x00, 0x0a, 0xb8, 0x00, 0x10, 0xb3, 0x00, 0x1b,
+                        0xb1,
+                    ],
+                    ..Default::default()
+                }),
+                attributes: Vec::new(),
+            }],
+            attributes: Vec::new(),
+            bootstrap_methods: Vec::new(),
+        };
+
+        let entity = ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 0,
+            this_class: 2,
+            super_class: 4,
+            interfaces: Vec::new(),
+            constant_pool: vec![
+                None,
+                Some(ConstantPoolEntry::Utf8("test/EntityDeviantBear".into())), // 1
+                Some(ConstantPoolEntry::Class { name_index: 1 }), // 2
+                Some(ConstantPoolEntry::Utf8("java/lang/Object".into())), // 3
+                Some(ConstantPoolEntry::Class { name_index: 3 }), // 4
+                Some(ConstantPoolEntry::Utf8("test/LootTableRegistry".into())), // 5
+                Some(ConstantPoolEntry::Class { name_index: 5 }), // 6
+                Some(ConstantPoolEntry::Utf8("ENTITIES_DEVIANTBEAR".into())), // 7
+                Some(ConstantPoolEntry::Utf8("Lnet/minecraft/util/ResourceLocation;".into())), // 8
+                Some(ConstantPoolEntry::NameAndType { name_index: 7, descriptor_index: 8 }), // 9
+                Some(ConstantPoolEntry::Fieldref { class_index: 6, name_and_type_index: 9 }), // 10
+                Some(ConstantPoolEntry::Utf8("ENTITIES_SUPERMUTANT_BEAR".into())), // 11
+                Some(ConstantPoolEntry::NameAndType { name_index: 11, descriptor_index: 8 }), // 12
+                Some(ConstantPoolEntry::Fieldref { class_index: 6, name_and_type_index: 12 }), // 13
+            ],
+            fields: Vec::new(),
+            methods: vec![
+                MemberInfo {
+                    access_flags: 0x0004,
+                    name: "deviantDrop".into(),
+                    descriptor: "()Lnet/minecraft/util/ResourceLocation;".into(),
+                    attributes: Vec::new(),
+                    code: Some(CodeAttribute { code: vec![0xb2, 0x00, 0x0a, 0xb0], ..Default::default() }),
+                },
+                MemberInfo {
+                    access_flags: 0x0004,
+                    name: "superMutatedDrop".into(),
+                    descriptor: "()Lnet/minecraft/util/ResourceLocation;".into(),
+                    attributes: Vec::new(),
+                    code: Some(CodeAttribute { code: vec![0xb2, 0x00, 0x0d, 0xb0], ..Default::default() }),
+                },
+            ],
+            attributes: Vec::new(),
+            bootstrap_methods: Vec::new(),
+        };
+
+        let compiled = HashMap::from([
+            ("LootTableRegistry".to_owned(), registry),
+            ("EntityDeviantBear".to_owned(), entity),
+        ]);
+        let fields = compiled_resource_location_fields(&compiled);
+        assert_eq!(
+            fields.get("test/LootTableRegistry#ENTITIES_DEVIANTBEAR").map(String::as_str),
+            Some("lostinfinity:deviantbear")
+        );
+        assert_eq!(
+            fields.get("test/LootTableRegistry#ENTITIES_SUPERMUTANT_BEAR").map(String::as_str),
+            Some("lostinfinity:supermutantbear")
+        );
+        assert_eq!(
+            compiled_loot_table_from_method(
+                "EntityDeviantBear", &["deviantDrop"], &compiled, &fields
+            ).as_deref(),
+            Some("lostinfinity:deviantbear")
+        );
+        assert_eq!(
+            compiled_loot_table_from_method(
+                "EntityDeviantBear", &["superMutatedDrop"], &compiled, &fields
+            ).as_deref(),
+            Some("lostinfinity:supermutantbear")
+        );
     }
 
     #[test]
