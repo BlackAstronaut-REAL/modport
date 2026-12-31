@@ -30,7 +30,7 @@ mod tests {
         assert!(java.contains("package com.example.combat;"));
         assert!(java.contains("effectInstance(entity, \"blood_toxin\")"));
         assert!(java.contains("effectInstance(entity, \"planesplit\")"));
-        assert!(java.contains("effectHolder(ResourceKey.create("));
+        assert!(java.contains("getHolder(ResourceKey.create("));
         assert!(java.contains("private static void addEffect(LivingEntity entity, String path, int duration, int amplifier)"));
         assert!(!java.contains("ModEffects.EFFECT_"));
     }
