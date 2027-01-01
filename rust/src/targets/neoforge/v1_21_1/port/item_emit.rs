@@ -817,6 +817,17 @@ pub(super) fn armor_item_type(part: &str) -> &'static str {
 
 
 
+fn item_gui_uses_block_interaction(source: &str) -> bool {
+    let source = crate::source::java::strip_java_comments(source);
+    let has_block_callback = crate::parsing::regex_cache::cached_regex(
+        r"(?is)\bonItemUse(?:First)?\s*\("
+    ).expect("static item GUI block-use callback regex").is_match(&source);
+    let opens_gui = crate::parsing::regex_cache::cached_regex(
+        r"(?is)\bopenGui\s*\("
+    ).expect("static item GUI openGui regex").is_match(&source);
+    has_block_callback && opens_gui
+}
+
 pub(super) fn generate_items_java(
     package: &str,
     _mod_id: &str,
@@ -886,6 +897,8 @@ import net.neoforged.neoforge.registries.DeferredRegister;
     if !item_gui_plans.is_empty() {
         body.push_str("import net.minecraft.world.InteractionHand;\n");
         body.push_str("import net.minecraft.world.InteractionResultHolder;\n");
+        body.push_str("import net.minecraft.world.InteractionResult;\n");
+        body.push_str("import net.minecraft.world.item.context.UseOnContext;\n");
         body.push_str("import net.minecraft.world.entity.player.Player;\n");
         body.push_str("import net.minecraft.server.level.ServerPlayer;\n");
         body.push_str("import net.minecraft.world.item.ItemStack;\n");
@@ -1002,13 +1015,49 @@ public final class ModItems {
             let lore = item.lore.iter()
                 .flat_map(|line| lore_component_expressions(line))
                 .collect::<Vec<_>>();
+            let block_use_override = if item_gui_uses_block_interaction(&item.source_text) {
+                let guard = if gui.requires_sneaking {
+                    "        if (!player.isCrouching()) return InteractionResult.PASS;\n"
+                } else if gui.requires_not_sneaking {
+                    "        if (player.isCrouching()) return InteractionResult.PASS;\n"
+                } else {
+                    ""
+                };
+                let backing = if let Some(potion_plan) = gui.item_potion_effects.as_ref() {
+                    format!(
+                        "new ModMenus.ItemPotionEffectContainer(stack, player.getInventory(), {}, {}, {}, {}, net.minecraft.resources.ResourceLocation.fromNamespaceAndPath({}, {}))",
+                        serde_json::to_string(&potion_plan.effect_list_tag).unwrap(),
+                        serde_json::to_string(&potion_plan.capacity_tag).unwrap(),
+                        potion_plan.default_capacity,
+                        potion_plan.upgraded_capacity,
+                        serde_json::to_string(_mod_id).unwrap(),
+                        serde_json::to_string(&potion_plan.capacity_upgrade_item_id).unwrap()
+                    )
+                } else {
+                    format!(
+                        "new ModMenus.ItemBackedContainer(stack, player.getInventory(), {slot_count}, level.registryAccess(), {data_key})",
+                        slot_count = slot_count,
+                        data_key = serde_json::to_string(&format!("modport_gui_{}", gui.key)).unwrap()
+                    )
+                };
+                format!(
+                    "\n        @Override\n        public InteractionResult useOn(UseOnContext context) {{\n            Player player = context.getPlayer();\n            if (player == null) return InteractionResult.PASS;\n            Level level = context.getLevel();\n            ItemStack stack = context.getItemInHand();\n{guard}            if (!level.isClientSide() && player instanceof ServerPlayer serverPlayer) {{\n                serverPlayer.openMenu(new SimpleMenuProvider((menuId, inventory, ignored) -> new ModMenus.{menu_class}(menuId, player.getInventory(), {backing}, ContainerLevelAccess.NULL), Component.translatable(\"container.{mod_id}.{key}\")));\n            }}\n            return InteractionResult.sidedSuccess(level.isClientSide());\n        }}\n",
+                    guard = guard,
+                    menu_class = menu_class,
+                    backing = backing,
+                    mod_id = _mod_id,
+                    key = gui.key
+                )
+            } else {
+                String::new()
+            };
             let tooltip_override = if lore.is_empty() {
                 String::new()
             } else {
                 format!("\n    @Override\n    public void appendHoverText(ItemStack stack, Item.TooltipContext context, List<Component> tooltipComponents, net.minecraft.world.item.TooltipFlag tooltipFlag) {{\n        super.appendHoverText(stack, context, tooltipComponents, tooltipFlag);\n        tooltipComponents.addAll(List.of({}));\n    }}\n", lore.join(", "))
             };
             body.push_str(&format!(
-                "    public static final DeferredItem<Item> {field} = ITEMS.register(\"{id}\", () -> new Item({properties}) {{\n        @Override\n        public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {{\n            ItemStack stack = player.getItemInHand(hand);\n{activation_guard}            if (!level.isClientSide() && player instanceof ServerPlayer serverPlayer) {{\n                serverPlayer.openMenu(new SimpleMenuProvider((menuId, inventory, ignored) -> new ModMenus.{menu_class}(menuId, inventory, {backing}, ContainerLevelAccess.NULL), Component.translatable(\"container.{mod_id}.{key}\")));\n            }}\n            return InteractionResultHolder.sidedSuccess(stack, level.isClientSide());\n        }}{tooltip_override}    }});\n",
+                "    public static final DeferredItem<Item> {field} = ITEMS.register(\"{id}\", () -> new Item({properties}) {{\n        @Override\n        public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {{\n            ItemStack stack = player.getItemInHand(hand);\n{activation_guard}            if (!level.isClientSide() && player instanceof ServerPlayer serverPlayer) {{\n                serverPlayer.openMenu(new SimpleMenuProvider((menuId, inventory, ignored) -> new ModMenus.{menu_class}(menuId, inventory, {backing}, ContainerLevelAccess.NULL), Component.translatable(\"container.{mod_id}.{key}\")));\n            }}\n            return InteractionResultHolder.sidedSuccess(stack, level.isClientSide());\n        }}{block_use_override}{tooltip_override}    }});\n",
                 field = field,
                 id = item.id,
                 properties = properties,
@@ -1017,6 +1066,7 @@ public final class ModItems {
                 backing = backing,
                 mod_id = _mod_id,
                 key = gui.key,
+                block_use_override = block_use_override,
                 tooltip_override = tooltip_override
             ));
             continue;

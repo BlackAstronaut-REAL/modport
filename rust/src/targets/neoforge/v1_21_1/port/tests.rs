@@ -122,6 +122,7 @@ mod tests {
         assert!(generated.contains("if (player.isCrouching()) return InteractionResultHolder.pass(stack);"));
         assert!(generated.contains(&format!("new ModMenus.{menu_class}(menuId, inventory")));
         assert!(generated.contains("container.example.item_portable_beacon_85"));
+        assert!(!generated.contains("useOn(UseOnContext context)"));
         assert!(generated.contains("new ModMenus.ItemBackedContainer(stack, inventory, 1, level.registryAccess(), \"modport_gui_item_portable_beacon_85\")"));
         let menu = generate_menu_registry_java("com.example", "example", &[gui.clone()], &[], &[]);
         assert!(menu.contains("public static final class ItemBackedContainer extends SimpleContainer"));
@@ -161,6 +162,63 @@ mod tests {
         assert!(potion_menu.contains("PotionContents.EMPTY"));
         assert!(potion_menu.contains("root.putInt(this.capacityTag, this.upgradedCapacity)"));
     }
+    #[test]
+    fn item_gui_adds_use_on_when_legacy_item_use_opens_the_gui() {
+        let mut item = ItemRecord {
+            id: "portable_beacon".to_owned(),
+            class_name: "ItemPortableBeacon".to_owned(),
+            source_path: "ItemPortableBeacon.java".to_owned(),
+            source_text: r#"
+                public boolean onItemUse(ItemStack stack, EntityPlayer player, World world) {
+                    player.openGui(Mod.instance, 85, world, 0, 0, 0);
+                    return true;
+                }
+            "#.to_owned(),
+            stack_size: 1,
+            kind: "item".to_owned(),
+            lore: Vec::new(),
+            projectile_entity: None,
+            food: None,
+            durability: None,
+            rarity: None,
+            fire_resistant: false,
+            craft_remainder: None,
+            no_repair: false,
+            warnings: Vec::new(),
+        };
+        let gui = NativeGuiPlan {
+            key: "item_portable_beacon_85".to_owned(),
+            source_gui_id: "85".to_owned(),
+            source_handler_class: "GuiHandler".to_owned(),
+            source_screen_class: "GuiPortableBeacon".to_owned(),
+            source_menu_class: "ContainerPortableBeacon".to_owned(),
+            source_path: "GuiPortableBeacon.java".to_owned(),
+            texture_path: None,
+            image_width: 176,
+            image_height: 166,
+            slots: vec![crate::conversion::blocks::gui::NativeGuiSlot {
+                index: 0, x: 18, y: 12, is_output: false, is_fuel: false
+            }],
+            buttons: Vec::new(),
+            associated_blocks: Vec::new(),
+            associated_items: vec!["portable_beacon".to_owned()],
+            requires_sneaking: false,
+            requires_not_sneaking: true,
+            item_potion_effects: None,
+            warnings: Vec::new(),
+        };
+
+        let generated = generate_items_java(
+            "com.example", "example", std::slice::from_ref(&item),
+            &[], &[], &[], &[], &[], &[], &[], &[gui]
+        );
+
+        assert!(generated.contains("public InteractionResult useOn(UseOnContext context)"));
+        assert!(generated.contains("ItemStack stack = context.getItemInHand()"));
+        assert!(generated.contains("if (player.isCrouching()) return InteractionResult.PASS"));
+        assert!(generated.contains("new ModMenus.ItemBackedContainer(stack, player.getInventory(), 1"));
+    }
+
     #[test]
     fn registers_dynamic_stack_limit_tool_wrapper_over_native_tiered_parent() {
         let source = r#"
