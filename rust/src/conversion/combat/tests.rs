@@ -3713,7 +3713,7 @@ mod tests {
             class RegisteredHarvestHooks {
                 void onHarvestBlock(BlockEvent.HarvestDropsEvent event) {
                     if (event.getState().getBlock() == BlockInit.emberleaf_ore) {
-                        if (held.getItem() == ToolInit.starforgePickaxe && world.rand.nextInt(9) == 0) {
+                        if (event.getHarvester().getHeldItemMainhand().getItem() == ToolInit.starforgePickaxe && world.rand.nextInt(9) == 0) {
                             event.getDrops().add(new ItemStack(ItemInit.emberleaf_shard, 2));
                         }
                     } else if (event.getState().getBlock() == BlockInit.radion_ore) {

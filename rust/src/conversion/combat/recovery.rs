@@ -2588,7 +2588,7 @@ pub fn discover_mining_bonus_drops(
         r"(?is)\bgetDrops\s*\(\s*\)\s*\.add\s*\(\s*new\s+ItemStack\s*\(\s*(ItemInit|BlockInit)\.([A-Za-z_$][A-Za-z0-9_$]*)(?:\s*,\s*(\d+))?"
     ) else { return Vec::new(); };
     let Ok(tool_pattern) = Regex::new(
-        r"(?is)\b[A-Za-z_$][A-Za-z0-9_$.]*\s*(?:\.\s*getItem\s*\(\s*\))?\s*==\s*(?:ItemInit|ToolInit)\.([A-Za-z_$][A-Za-z0-9_$]*)"
+        r"(?is)\b[A-Za-z_$][A-Za-z0-9_$]*(?:\s*\.\s*[A-Za-z_$][A-Za-z0-9_$]*\s*(?:\([^()]*\))?)*\s*==\s*(?:ItemInit|ToolInit)\.([A-Za-z_$][A-Za-z0-9_$]*)"
     ) else { return Vec::new(); };
     let Ok(chance_pattern) = Regex::new(
         r"(?is)\bnextInt\s*\(\s*(\d+)\s*\)\s*==\s*(\d+)"
