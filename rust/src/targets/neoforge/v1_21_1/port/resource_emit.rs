@@ -125,10 +125,15 @@ pub(super) fn write_one_mode_item_model(
         let legacy_keys = predicate.keys()
             .filter(|key| key.contains(':') && !key.starts_with("minecraft:"))
             .cloned().collect::<Vec<_>>();
-        if legacy_keys.is_empty() { continue; }
-        if let Some(model_id) = first_model {
-            legacy_override_models.push(model_id);
+        // The pre-pass rewrites source properties to CMD before this writer.
+        // Retain those alternate models as fallback candidates, but do not
+        // capture unrelated vanilla predicates such as minecraft:pull.
+        if predicate.contains_key("custom_model_data") || !legacy_keys.is_empty() {
+            if let Some(model_id) = first_model {
+                legacy_override_models.push(model_id);
+            }
         }
+        if legacy_keys.is_empty() { continue; }
         for key in legacy_keys {
             predicate.remove(&key);
             if !predicate.contains_key("custom_model_data") {
