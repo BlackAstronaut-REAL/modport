@@ -210,7 +210,7 @@ mod tests {
 
         let generated = generate_items_java(
             "com.example", "example", std::slice::from_ref(&item),
-            &[], &[], &[], &[], &[], &[], &[], &[gui]
+            &[], &[], &[], &[], &[], &[], &[], &[gui.clone()]
         );
 
         assert!(generated.contains("public InteractionResult useOn(UseOnContext context)"));
