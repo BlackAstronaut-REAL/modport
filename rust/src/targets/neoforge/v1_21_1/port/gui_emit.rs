@@ -753,7 +753,7 @@ public final class ModScreens {{
                         x = x, right = x + sync.cell_width,
                         y = y, bottom = y + sync.cell_height,
                         field = sync.board_field_start + index,
-                        shape_check = if shape_check.is_empty() { "false" } else { &shape_check },
+                        shape_check = if shape_check.is_empty() { "false" } else { shape_check.as_str() },
                         index = index
                     ));
                 }
