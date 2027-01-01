@@ -51,7 +51,7 @@ pub struct NativeGuiGridCompletionPlan {
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct NativeGuiIntegerGridSyncPlan {
-    pub data_count: usize;
+    pub data_count: usize,
     pub completion: Option<NativeGuiGridCompletionPlan>,
 
     pub board_rows: usize,
@@ -608,6 +608,63 @@ pub fn discover_gui_integer_grid_sync(
     let data_count = board_size.max(next_piece_fields[0] + 1)
         .max(next_piece_fields[1] + 1).max(progress_field + 1);
 
+    let compact_id = |value: &str| -> String {
+        value.rsplit_once(':').map(|(_, path)| path).unwrap_or(value)
+            .chars().filter(|ch| ch.is_ascii_alphanumeric())
+            .map(|ch| ch.to_ascii_lowercase()).collect()
+    };
+    let completion = (|| {
+        let method_pattern = crate::parsing::regex_cache::cached_regex(
+            r"(?s)\bfuseCraft\s*\(\s*\)\s*\{"
+        ).ok()?;
+        let method_match = method_pattern.find(&tile_source)?;
+        let method_open = method_match.end().checked_sub(1)?;
+        let (method_body, _) = extract_balanced(&tile_source, method_open, '{', '}').ok()?;
+
+        let input_slot_pattern = crate::parsing::regex_cache::cached_regex(
+            r"\binput([12])\s*=\s*\(ItemStack\)\s*this\.inventory\.get\(\s*(\d+)\s*\)"
+        ).ok()?;
+        let mut input_slots = [None, None];
+        for capture in input_slot_pattern.captures_iter(&method_body) {
+            let ordinal = capture.get(1)?.as_str().parse::<usize>().ok()?.saturating_sub(1);
+            if ordinal < 2 { input_slots[ordinal] = Some(capture.get(2)?.as_str().parse::<usize>().ok()?); }
+        }
+        let input_slots = [input_slots[0]?, input_slots[1]?];
+
+        let output_slot_pattern = crate::parsing::regex_cache::cached_regex(
+            r"\bthis\.inventory\.set\(\s*(\d+)\s*,\s*output\s*\)"
+        ).ok()?;
+        let output_slot = output_slot_pattern.captures(&method_body)?.get(1)?.as_str().parse::<usize>().ok()?;
+
+        let output_item_pattern = crate::parsing::regex_cache::cached_regex(
+            r"\bnew\s+ItemStack\s*\(\s*ItemInit\.([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*1\s*\)"
+        ).ok()?;
+        let output_field = output_item_pattern.captures(&method_body)?.get(1)?.as_str();
+        let output_item_id = item_registry_ids.iter().find(|id| compact_id(id) == compact_id(output_field))?.clone();
+
+        let input_item_pattern = crate::parsing::regex_cache::cached_regex(
+            r"(?s)inventory\s*\.\s*get\(\s*(\d+)\s*\)[\s\S]{0,220}?\.equals\(\s*ItemInit\.([A-Za-z_$][A-Za-z0-9_$]*)\s*\)"
+        ).ok()?;
+        let mut accepted_input_item_ids = BTreeSet::new();
+        for capture in input_item_pattern.captures_iter(&tile_source) {
+            let slot = capture.get(1)?.as_str().parse::<usize>().ok()?;
+            if !input_slots.contains(&slot) { continue; }
+            let field = capture.get(2)?.as_str();
+            if let Some(id) = item_registry_ids.iter().find(|id| compact_id(id) == compact_id(field)) {
+                accepted_input_item_ids.insert(id.clone());
+            }
+        }
+        if accepted_input_item_ids.is_empty() { return None; }
+
+        Some(NativeGuiGridCompletionPlan {
+            progress_goal,
+            input_slots,
+            output_slot,
+            accepted_input_item_ids: accepted_input_item_ids.into_iter().collect(),
+            output_item_id,
+        })
+    })();
+
     let board_x = gui_coordinate_constant(&screen_source, "boardX")?;
     let board_y = gui_coordinate_constant(&screen_source, "boardY")?;
     let gap_x = gui_integer_constant(&screen_source, "gap")? as i32;
@@ -665,6 +722,7 @@ pub fn discover_gui_integer_grid_sync(
 
     Some(NativeGuiIntegerGridSyncPlan {
         data_count,
+        completion,
         board_rows: rows,
         board_columns: columns,
         board_field_start,
