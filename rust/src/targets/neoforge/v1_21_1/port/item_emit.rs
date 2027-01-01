@@ -974,9 +974,9 @@ public final class ModItems {
             let slot_count = super::gui_emit::generated_gui_slot_count(gui);
             let mut activation_guard = String::new();
             if gui.requires_sneaking {
-                activation_guard.push_str("        if (!player.isCrouching()) return InteractionResultHolder.pass(stack);\\n");
+                activation_guard.push_str("        if (!player.isCrouching()) return InteractionResultHolder.pass(stack);\n");
             } else if gui.requires_not_sneaking {
-                activation_guard.push_str("        if (player.isCrouching()) return InteractionResultHolder.pass(stack);\\n");
+                activation_guard.push_str("        if (player.isCrouching()) return InteractionResultHolder.pass(stack);\n");
             }
             let lore = item.lore.iter()
                 .flat_map(|line| lore_component_expressions(line))
@@ -984,10 +984,10 @@ public final class ModItems {
             let tooltip_override = if lore.is_empty() {
                 String::new()
             } else {
-                format!("\\n    @Override\\n    public void appendHoverText(ItemStack stack, Item.TooltipContext context, List<Component> tooltipComponents, net.minecraft.world.item.TooltipFlag tooltipFlag) {{\\n        super.appendHoverText(stack, context, tooltipComponents, tooltipFlag);\\n        tooltipComponents.addAll(List.of({}));\\n    }}\\n", lore.join(", "))
+                format!("\n    @Override\n    public void appendHoverText(ItemStack stack, Item.TooltipContext context, List<Component> tooltipComponents, net.minecraft.world.item.TooltipFlag tooltipFlag) {{\n        super.appendHoverText(stack, context, tooltipComponents, tooltipFlag);\n        tooltipComponents.addAll(List.of({}));\n    }}\n", lore.join(", "))
             };
             body.push_str(&format!(
-                "    public static final DeferredItem<Item> {field} = ITEMS.register(\\\"{id}\\\", () -> new Item({properties}) {{\\n        @Override\\n        public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {{\\n            ItemStack stack = player.getItemInHand(hand);\\n{activation_guard}            if (!level.isClientSide() && player instanceof ServerPlayer serverPlayer) {{\\n                serverPlayer.openMenu(new SimpleMenuProvider((menuId, inventory, ignored) -> new ModMenus.{menu_class}(menuId, inventory, new SimpleContainer({slot_count}), ContainerLevelAccess.NULL), Component.translatable(\\\"container.{mod_id}.{key}\\\")));\\n            }}\\n            return InteractionResultHolder.sidedSuccess(stack, level.isClientSide());\\n        }}{tooltip_override}    }});\\n",
+                "    public static final DeferredItem<Item> {field} = ITEMS.register(\"{id}\", () -> new Item({properties}) {{\n        @Override\n        public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {{\n            ItemStack stack = player.getItemInHand(hand);\n{activation_guard}            if (!level.isClientSide() && player instanceof ServerPlayer serverPlayer) {{\n                serverPlayer.openMenu(new SimpleMenuProvider((menuId, inventory, ignored) -> new ModMenus.{menu_class}(menuId, inventory, new SimpleContainer({slot_count}), ContainerLevelAccess.NULL), Component.translatable(\"container.{mod_id}.{key}\")));\n            }}\n            return InteractionResultHolder.sidedSuccess(stack, level.isClientSide());\n        }}{tooltip_override}    }});\n",
                 field = field,
                 id = item.id,
                 properties = properties,
