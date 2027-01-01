@@ -69,7 +69,7 @@ mod tests {
             &[],
             &[],
             &[],
-        );
+        , &[]);
         assert!(registration.contains("DeferredItem<com.example.item.StackLimitConditionalStackItem>"));
         assert!(registration.contains("new com.example.item.StackLimitConditionalStackItem(new Item.Properties().stacksTo(64))"));
     }
@@ -725,7 +725,7 @@ mod tests {
         }];
         let registry = generate_items_java(
             "com.example", "example", &[item], &[], &[], &[], &[], &[], &[], &rules
-        );
+        , &[]);
         assert!(registry.contains("DeferredItem<com.example.item.MaxHealthAttackEchoBlade>"));
         assert!(registry.contains("new com.example.item.MaxHealthAttackEchoBlade("));
         assert!(!registry.contains("\\n"), "generated registry must not contain escaped newline text");
@@ -3192,7 +3192,7 @@ mod tests {
 
         let items_java = generate_items_java(
             "com.example", "example", &items, &[], &[], &[], &[], &[], &[pickup.clone()], &[]
-        );
+        , &[]);
         assert!(items_java.contains("RawCubeItem"));
         assert!(items_java.contains("cube_duality"));
         assert!(items_java.contains("cube_aspiration"));
@@ -3263,6 +3263,7 @@ use crate::conversion::blocks::gui::NativeGuiSlot;
                 NativeGuiButton { id: 2, x: 43, y: 55, width: 14, height: 17, packet_class: "PacketChemistryTable".into() },
             ],
             associated_blocks: vec!["chemistry_table".into()],
+            associated_items: Vec::new(),
             requires_sneaking: false,
             requires_not_sneaking: false,
             warnings: Vec::new(),
@@ -3313,6 +3314,7 @@ use crate::conversion::blocks::gui::NativeGuiSlot;
             ],
             buttons: Vec::new(),
             associated_blocks: vec!["module_creator".into()],
+            associated_items: Vec::new(),
             requires_sneaking: false,
             requires_not_sneaking: false,
             warnings: Vec::new(),
@@ -3368,6 +3370,7 @@ use crate::conversion::blocks::gui::NativeGuiSlot;
             ],
             buttons: Vec::new(),
             associated_blocks: vec!["nicronium_infuser".into()],
+            associated_items: Vec::new(),
             requires_sneaking: false,
             requires_not_sneaking: false,
             warnings: Vec::new(),
@@ -3397,6 +3400,7 @@ use crate::conversion::blocks::gui::NativeGuiSlot;
             ],
             buttons: Vec::new(),
             associated_blocks: vec!["pickchargingtable".into()],
+            associated_items: Vec::new(),
             requires_sneaking: false,
             requires_not_sneaking: false,
             warnings: Vec::new(),
@@ -4843,7 +4847,7 @@ mod projectile_launcher_profile_tests {
             &[],
             &[],
             &[],
-        );
+        , &[]);
         assert!(registration.contains("DeferredItem<com.example.item.ProjectileLauncherInfinityTrident>"));
         assert!(registration.contains("new com.example.item.ProjectileLauncherInfinityTrident(new Item.Properties().stacksTo(1))"));
 
@@ -4963,7 +4967,7 @@ mod projectile_launcher_profile_tests {
             &[],
             &[],
             &[],
-        );
+        , &[]);
         assert!(mk1_registration.contains(
             "DeferredItem<com.example.item.ProjectileLauncherInfinityTrident>"
         ));
