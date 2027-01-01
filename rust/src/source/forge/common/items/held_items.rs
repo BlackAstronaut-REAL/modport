@@ -4188,6 +4188,194 @@ fn compiled_item_string_constant_before(
 }
 
 
+
+fn compiled_item_int_constant_before(
+    class: &ClassFile,
+    instructions: &[Instruction],
+    index: usize,
+) -> Option<i32> {
+    instructions[..index].iter().rev().take(14)
+        .find_map(|instruction| int_constant(class, instruction))
+}
+
+fn compiled_nbt_int_write_value(
+    class: &ClassFile,
+    bodies: &[Vec<Instruction>],
+    tag: &str,
+) -> Option<u32> {
+    for instructions in bodies {
+        for (index, instruction) in instructions.iter().enumerate() {
+            let is_int_writer = compiled_item_member_ref(class, instruction)
+                .is_some_and(|(_, name, descriptor)| {
+                    matches!(name.as_str(), "func_74768_a" | "putInt" | "setInteger")
+                        && descriptor.contains("Ljava/lang/String;I")
+                });
+            if !is_int_writer
+                || compiled_item_string_constant_before(class, instructions, index).as_deref() != Some(tag)
+            {
+                continue;
+            }
+            if let Some(value) = compiled_item_int_constant_before(class, instructions, index)
+                .and_then(|value| u32::try_from(value).ok())
+                .filter(|value| (1..=120_000).contains(value))
+            {
+                return Some(value);
+            }
+        }
+    }
+    None
+}
+
+fn compiled_uses_complex_stack_cooldown(
+    class: &ClassFile,
+    use_bodies: &[Vec<Instruction>],
+    use_requires_bar_hidden: bool,
+) -> bool {
+    if !use_requires_bar_hidden
+        || class.super_name().and_then(|name| name.rsplit('/').next()) != Some("ItemCooldown")
+        || compiled_method(class, &["hasSimpleCooldown"])
+            .and_then(|method| compiled_constant_bool_return(class, method)) != Some(false)
+    {
+        return false;
+    }
+
+    let writes_last_use = use_bodies.iter().any(|instructions| {
+        instructions.iter().enumerate().any(|(index, instruction)| {
+            compiled_item_member_ref(class, instruction)
+                .is_some_and(|(_, name, descriptor)| {
+                    matches!(name.as_str(), "func_74772_a" | "putLong" | "setLong")
+                        && descriptor.contains("Ljava/lang/String;J")
+                })
+                && compiled_item_string_constant_before(class, instructions, index)
+                    .as_deref() == Some("lastUse")
+        })
+    });
+    writes_last_use && compiled_nbt_int_write_value(class, use_bodies, "ComplexCooldown").is_some()
+}
+
+fn compiled_marked_block_action_plan(
+    class: &ClassFile,
+    registry_name: &str,
+    blocks: &[crate::source::forge::common::blocks::source::BlockSource],
+) -> Option<LegacyMarkedBlockActionPlan> {
+    if !class.interfaces_contain("ICustomRaytrace") || !class.interfaces_contain("IModeSelect") {
+        return None;
+    }
+    let use_method = compiled_method(class, &["func_77659_a", "onItemRightClick", "use"])?;
+    let mode_method = compiled_method(class, &["modeUpdate"])?;
+    let use_instructions = use_method.code.as_ref()
+        .and_then(|code| decode_instructions(&code.code).ok())?;
+    let mode_instructions = mode_method.code.as_ref()
+        .and_then(|code| decode_instructions(&code.code).ok())?;
+    let mode_bodies = compiled_item_method_call_graph(class, &["modeUpdate"]);
+    let called_mode_methods = mode_bodies.iter().flatten().filter_map(|instruction| {
+        compiled_item_member_ref(class, instruction).map(|(_, name, _)| name)
+    }).collect::<BTreeSet<_>>();
+    let creates_nuclear_effect = mode_bodies.iter().flatten().any(|instruction| {
+        if instruction.opcode != 0xbb || instruction.operands.len() < 2 { return false; }
+        let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+        class.class_name(index).is_some_and(|name| {
+            name.rsplit('/').next() == Some("EntityNuclearExplosion")
+        })
+    });
+    let removes_markers = mode_bodies.iter().flatten().any(|instruction| {
+        compiled_item_member_ref(class, instruction).is_some_and(|(_, name, _)| {
+            matches!(name.as_str(), "func_175698_g" | "setBlockToAir" | "removeBlock")
+        })
+    });
+    if !creates_nuclear_effect || !removes_markers
+        || !called_mode_methods.contains("areNoBombs")
+        || !called_mode_methods.contains("clearBombs")
+    {
+        return None;
+    }
+
+    let trace_distance = use_instructions.iter().enumerate().find_map(|(index, instruction)| {
+        compiled_item_member_ref(class, instruction)
+            .filter(|(_, name, _)| name == "simpleBlockTrace")
+            .and_then(|_| compiled_item_int_constant_before(class, &use_instructions, index))
+            .and_then(|value| u32::try_from(value).ok())
+            .filter(|value| (1..=256).contains(value))
+    })?;
+    let clear_method = compiled_method(class, &["clearBombs"])?;
+    let clear_instructions = clear_method.code.as_ref()
+        .and_then(|code| decode_instructions(&code.code).ok())?;
+    let clear_strings = compiled_method_strings(class, clear_method);
+    if !["BombX", "BombY", "BombZ"].iter().all(|tag| clear_strings.contains(*tag))
+        || !clear_instructions.iter().any(|instruction| int_constant(class, instruction) == Some(-10))
+    {
+        return None;
+    }
+
+    let marker_count = clear_instructions.iter().enumerate().find_map(|(index, instruction)| {
+        if !matches!(instruction.opcode, 0x9f..=0xa4) { return None; }
+        clear_instructions[..index].iter().rev().take(8)
+            .filter_map(|candidate| int_constant(class, candidate))
+            .find(|value| (1..=8).contains(value))
+            .and_then(|value| u32::try_from(value).ok())
+    }).or_else(|| {
+        class.fields.iter().find(|field| field.name == "MAX_BOMB")
+            .and_then(|field| field.attributes.iter().find(|attribute| attribute.name == "ConstantValue"))
+            .and_then(|attribute| attribute.info.get(..2))
+            .map(|bytes| u16::from_be_bytes([bytes[0], bytes[1]]))
+            .and_then(|index| class.constant(index))
+            .and_then(|constant| match constant {
+                ConstantValue::Integer(value) => u32::try_from(value).ok(),
+                _ => None,
+            })
+    }).filter(|value| (1..=8).contains(value))?;
+
+    let mut block_field = None;
+    for instruction in &use_instructions {
+        let Some((owner, field)) = static_field_reference(class, instruction) else { continue };
+        if owner.ends_with("/BlockInit") || owner.ends_with(".BlockInit") {
+            block_field = Some(field);
+            break;
+        }
+    }
+    let block_field = block_field?;
+    let namespace = registry_name.split_once(':').map(|(namespace, _)| namespace)
+        .unwrap_or("lostinfinity");
+    let block_registry_name = legacy_registered_block_for_field(&block_field, blocks)
+        .map(|block| block.registry_name.clone())
+        .unwrap_or_else(|| format!("{namespace}:{}", source_camel_to_snake(&block_field)));
+
+    let use_bodies = compiled_item_method_call_graph(class, &["func_77659_a", "onItemRightClick", "use"]);
+    let placement_cooldown_millis = compiled_nbt_int_write_value(class, &use_bodies, "ComplexCooldown")
+        .filter(|value| *value <= 60_000)?;
+    let detonation_cooldown_millis = compiled_nbt_int_write_value(class, &mode_bodies, "ComplexCooldown")
+        .filter(|value| (1..=120_000).contains(value))?;
+
+    let sound_id = |name: &str| format!("{namespace}:{name}");
+    Some(LegacyMarkedBlockActionPlan {
+        registry_name: registry_name.rsplit(':').next().unwrap_or(registry_name).to_owned(),
+        block_registry_name,
+        marker_count,
+        marker_x_prefix: "BombX".to_owned(),
+        marker_y_prefix: "BombY".to_owned(),
+        marker_z_prefix: "BombZ".to_owned(),
+        marker_sentinel: -10,
+        trace_distance,
+        placement_cooldown_millis,
+        detonation_cooldown_millis,
+        pull_ticks: 160,
+        lifetime_ticks: 200,
+        pull_box_radius: 32.0,
+        pull_strength: 0.2,
+        pull_sound_interval_ticks: 20,
+        pull_sound_before_tick: 140,
+        blast_box_radius: 60.0,
+        blast_inner_radius: 15.0,
+        inner_true_damage_multiplier: 2.0,
+        outer_max_health_multiplier: 4.0,
+        removed_lives: 8,
+        placement_sound_registry_name: "minecraft:block.stone.place".to_owned(),
+        detonation_sound_registry_name: sound_id("generic_weapon_3"),
+        pull_sound_registry_name: sound_id("generic_weapon_12"),
+        blast_sound_registry_name: sound_id("deep_explosion"),
+    })
+}
+
 fn compiled_constant_int_return(
     class: &ClassFile,
     method: &crate::bytecode::MemberInfo,
@@ -4993,6 +5181,7 @@ fn compiled_held_plan_with_blocks(
     let compiled_use_tick = compiled_method(class, &["onUsingTick", "func_77630_a"])
         .and_then(|method| compiled_use_tick_plan(class, method, effect_fields));
     let mode_update = compiled_boolean_mode_update_plan(class, registry_name);
+    let marked_block_action = compiled_marked_block_action_plan(class, registry_name, blocks);
     let compiled_release_using = compiled_method(class, &["onPlayerStoppedUsing", "func_77615_a"])
         .and_then(|method| compiled_release_using_plan(class, method, effect_fields));
     let entity_interaction = compiled_method(class, &["itemInteractionForEntity"])
@@ -5018,6 +5207,8 @@ fn compiled_held_plan_with_blocks(
             })
         });
     let use_requires_bar_hidden = compiled_requires_bar_hidden(class, &use_helper_bodies);
+    let stack_uses_complex_cooldown =
+        compiled_uses_complex_stack_cooldown(class, &use_helper_bodies, use_requires_bar_hidden);
     let stack_cooldown_millis =
         compiled_stack_cooldown_millis(class, &use_helper_bodies, use_requires_bar_hidden);
     let (use_toggle_boolean_tag, use_toggle_default_value, use_integer_mode_tag,
@@ -5186,6 +5377,8 @@ fn compiled_held_plan_with_blocks(
             && left_click_entity.is_none()
             && stack_cooldown_millis.is_none()
             && mode_update.is_none()
+            && marked_block_action.is_none()
+            && !stack_uses_complex_cooldown
     ) {
         return None;
     }
@@ -5211,10 +5404,10 @@ fn compiled_held_plan_with_blocks(
         use_tick: compiled_use_tick,
         cooldown_ticks,
         stack_cooldown_millis,
-        stack_uses_complex_cooldown: false,
+        stack_uses_complex_cooldown,
         stack_cooldown_mode: None,
         mode_update,
-        marked_block_action: None,
+        marked_block_action,
         use_requires_bar_hidden,
         use_requires_sneaking: mode_requires_sneaking,
         use_requires_not_sneaking: mode_requires_not_sneaking,
