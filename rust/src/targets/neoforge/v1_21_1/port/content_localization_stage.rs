@@ -40,6 +40,30 @@ fn include_returning_projectile_models(
     }
 }
 
+fn gui_display_name(
+    gui: &NativeGuiPlan,
+    language: &BTreeMap<String, String>,
+    target_mod_id: &str,
+) -> String {
+    for (category, ids) in [("block", &gui.associated_blocks), ("item", &gui.associated_items)] {
+        for id in ids {
+            let path = id.rsplit(':').next().unwrap_or(id);
+            let key = format!("{category}.{target_mod_id}.{path}");
+            if let Some(name) = language.get(&key).filter(|name| !name.trim().is_empty()) {
+                return name.clone();
+            }
+        }
+    }
+
+    let fallback_id = gui.associated_blocks.first()
+        .or_else(|| gui.associated_items.first())
+        .map(|id| id.rsplit(':').next().unwrap_or(id))
+        .unwrap_or_else(|| {
+            gui.key.strip_prefix("item_").unwrap_or(&gui.key)
+        });
+    display_name_from_id(fallback_id)
+}
+
 pub(super) fn complete_content_localization(context: ContentLocalizationContext<'_>) -> Result<()> {
     let ContentLocalizationContext {
         roots, source_mod_id, target_mod_id, resources_root, creative_tab_catalog,
@@ -59,8 +83,9 @@ for (tab_id, tab) in &creative_tab_catalog.custom_tabs {
     }
 }
 for gui in native_guis {
+    let title = gui_display_name(gui, &migrated_language, target_mod_id);
     migrated_language.entry(format!("container.{target_mod_id}.{}", gui.key))
-        .or_insert_with(|| display_name_from_id(&gui.key));
+        .or_insert(title);
 }
 for effect in legacy_potion_effects {
     migrated_language.entry(format!("effect.{target_mod_id}.{}", effect.registry_name))
@@ -133,6 +158,59 @@ mod tests {
             unpaired_tooltip_lines: Vec::new(),
             paired_tooltip_lines: Vec::new(),
         }
+    }
+
+    fn gui_plan(key: &str, blocks: Vec<String>, items: Vec<String>) -> NativeGuiPlan {
+        NativeGuiPlan {
+            key: key.to_owned(),
+            source_gui_id: "74".to_owned(),
+            source_handler_class: "GuiHandler".to_owned(),
+            source_screen_class: "GuiPortableBeacon".to_owned(),
+            source_menu_class: "ContainerPortableBeacon".to_owned(),
+            source_path: String::new(),
+            texture_path: None,
+            image_width: 176,
+            image_height: 166,
+            slots: Vec::new(),
+            buttons: Vec::new(),
+            associated_blocks: blocks,
+            associated_items: items,
+            requires_sneaking: false,
+            requires_not_sneaking: false,
+            item_potion_effects: None,
+            warnings: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn gui_titles_use_associated_block_and_item_translations() {
+        let block_gui = gui_plan(
+            "fabrication_station_fabrication_station",
+            vec!["lostinfinity:fabrication_station".to_owned()],
+            Vec::new(),
+        );
+        let item_gui = gui_plan(
+            "item_portable_beacon_74",
+            Vec::new(),
+            vec!["lostinfinity:portable_beacon".to_owned()],
+        );
+        let language = BTreeMap::from([
+            ("block.ported.fabrication_station".to_owned(), "Fabrication Station".to_owned()),
+            ("item.ported.portable_beacon".to_owned(), "Portable Beacon".to_owned()),
+        ]);
+
+        assert_eq!(gui_display_name(&block_gui, &language, "ported"), "Fabrication Station");
+        assert_eq!(gui_display_name(&item_gui, &language, "ported"), "Portable Beacon");
+    }
+
+    #[test]
+    fn gui_title_fallback_uses_content_id_not_generated_item_gui_key() {
+        let item_gui = gui_plan(
+            "item_portable_beacon_74",
+            Vec::new(),
+            vec!["lostinfinity:portable_beacon".to_owned()],
+        );
+        assert_eq!(gui_display_name(&item_gui, &BTreeMap::new(), "ported"), "Portable Beacon");
     }
 
     #[test]

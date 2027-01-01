@@ -777,6 +777,12 @@ fn resolve_jei_description_items(
     vec![id]
 }
 
+fn is_placeholder_jei_overview(value: &str) -> bool {
+    let value = value.to_ascii_lowercase();
+    ["(minigame)", "(item used)", "(block used)", "(tool used)", "(item)", "(block)"]
+        .iter().any(|placeholder| value.contains(placeholder))
+}
+
 /// Turns the source mod's own description.<namespace>.jei.* keys into obtaining recipes.
 fn scan_legacy_jei_descriptions(
     resources_root: &Path,
@@ -885,7 +891,7 @@ fn scan_legacy_jei_descriptions(
         for depth in 1..=category_tokens.len() {
             let category_prefix = category_tokens[..depth].join(".");
             if let Some(overview) = category_overviews.get(&(source_namespace.clone(), category_prefix)) {
-                if !overview.is_empty() && !description.contains(overview) {
+                if !overview.is_empty() && !description.contains(overview) && !is_placeholder_jei_overview(overview) {
                     overview_parts.push(overview.clone());
                 }
             }
@@ -1030,7 +1036,6 @@ fn add_mining_bonus_drops(
         for block in &rule.block_registry_names {
             let block_id = qualified_id(block, mod_id);
             let source_name = title_case(block_id.rsplit(':').next().unwrap_or(&block_id));
-            let tool_name = title_case(tool_id.rsplit(':').next().unwrap_or(&tool_id));
             merge_acquisition(entries, AcquisitionEntry {
                 id: safe_path(&format!("mining_bonus/{block_id}/{tool_id}/{drop_id}")),
                 kind: "block_drop".to_owned(),
@@ -1038,7 +1043,7 @@ fn add_mining_bonus_drops(
                 source_label: format!("Bonus mining drop · {source_name}"),
                 source_item_id: block_id,
                 required_item_id: tool_id.clone(),
-                chance_description: format!("{chance_description} with {tool_name}"),
+                chance_description: chance_description.clone(),
                 item_id: drop_id.clone(),
                 min_count: rule.quantity.max(1),
                 max_count: rule.quantity.max(1),
@@ -1417,6 +1422,25 @@ public final class ModportJeiPlugin implements IModPlugin {
         return stack(recipe.sourceItemId, 1);
     }
 
+    private static String obtainingSourceLabel(ObtainingRecipe recipe) {
+        if (!recipe.kind.equals("block_drop")) return recipe.sourceLabel;
+        ResourceLocation location = ResourceLocation.tryParse(recipe.sourceId);
+        if (location == null || !BuiltInRegistries.BLOCK.containsKey(location)) return recipe.sourceLabel;
+        String display = BuiltInRegistries.BLOCK.get(location).getName().getString();
+        if (display.isBlank()) return recipe.sourceLabel;
+        int separator = recipe.sourceLabel.indexOf("·");
+        return separator < 0 ? display : recipe.sourceLabel.substring(0, separator + 1) + " " + display;
+    }
+
+    private static String obtainingDetails(ObtainingRecipe recipe) {
+        String details = recipe.chanceDescription == null ? "" : recipe.chanceDescription;
+        if (!recipe.kind.equals("block_drop") || recipe.requiredItemId.isBlank()) return details;
+        ItemStack required = stack(recipe.requiredItemId, 1);
+        if (required.isEmpty()) return details;
+        String requirement = "Required tool: " + required.getHoverName().getString();
+        return details.isBlank() ? requirement : details + " · " + requirement;
+    }
+
     private record MachineDefinition(String id, String title, String iconItem, String[] blockItems) {}
     private record MachineRecipe(String machineId, String id, String[] ingredients, int[] counts,
                                  String catalyst, String fuel, String result, int resultCount,
@@ -1542,7 +1566,7 @@ public final class ModportJeiPlugin implements IModPlugin {
         @Override
         public void draw(ObtainingRecipe recipe, mezz.jei.api.gui.ingredient.IRecipeSlotsView slots,
                          net.minecraft.client.gui.GuiGraphics graphics, double mouseX, double mouseY) {
-            List<String> titleLines = wrapDescription(recipe.sourceLabel, 168);
+            List<String> titleLines = wrapDescription(obtainingSourceLabel(recipe), 168);
             for (int index = 0; index < titleLines.size() && index < 2; index++) {
                 graphics.drawString(Minecraft.getInstance().font, Component.literal(titleLines.get(index)), 8, 7 + index * 10, 0x404040, false);
             }
@@ -1560,8 +1584,9 @@ public final class ModportJeiPlugin implements IModPlugin {
                         ? "Quantity: " + recipe.minCount
                         : "Quantity: " + recipe.minCount + "–" + recipe.maxCount);
                 graphics.drawString(Minecraft.getInstance().font, Component.literal(count), 8, 57, 0x404040, false);
-                if (!recipe.chanceDescription.isBlank()) {
-                    List<String> details = wrapDescription(recipe.chanceDescription, 168);
+                String detailsText = obtainingDetails(recipe);
+                if (!detailsText.isBlank()) {
+                    List<String> details = wrapDescription(detailsText, 168);
                     for (int index = 0; index < details.size() && index < 4; index++) {
                         graphics.drawString(Minecraft.getInstance().font, Component.literal(details.get(index)), 8, 68 + index * 10, 0x404040, false);
                     }
@@ -1714,6 +1739,25 @@ public final class ModportEmiPlugin implements EmiPlugin {
 
     private static ItemStack sourceStack(ObtainingRecipe recipe) {
         return stack(recipe.sourceItemId, 1);
+    }
+
+    private static String obtainingSourceLabel(ObtainingRecipe recipe) {
+        if (!recipe.kind.equals("block_drop")) return recipe.sourceLabel;
+        ResourceLocation location = ResourceLocation.tryParse(recipe.sourceId);
+        if (location == null || !BuiltInRegistries.BLOCK.containsKey(location)) return recipe.sourceLabel;
+        String display = BuiltInRegistries.BLOCK.get(location).getName().getString();
+        if (display.isBlank()) return recipe.sourceLabel;
+        int separator = recipe.sourceLabel.indexOf("·");
+        return separator < 0 ? display : recipe.sourceLabel.substring(0, separator + 1) + " " + display;
+    }
+
+    private static String obtainingDetails(ObtainingRecipe recipe) {
+        String details = recipe.chanceDescription == null ? "" : recipe.chanceDescription;
+        if (!recipe.kind.equals("block_drop") || recipe.requiredItemId.isBlank()) return details;
+        ItemStack required = stack(recipe.requiredItemId, 1);
+        if (required.isEmpty()) return details;
+        String requirement = "Required tool: " + required.getHoverName().getString();
+        return details.isBlank() ? requirement : details + " · " + requirement;
     }
 
     private record MachineDefinition(String id, String title, String iconItem, String[] blockItems, EmiRecipeCategory category) {
@@ -1870,7 +1914,7 @@ public final class ModportEmiPlugin implements EmiPlugin {
             }
             ItemStack output = stack(recipe.itemId, recipe.maxCount);
             if (!output.isEmpty()) widgets.addSlot(EmiStack.of(output), 132, 32).recipeContext(this);
-            List<String> titleLines = wrapDescription(recipe.sourceLabel, 168);
+            List<String> titleLines = wrapDescription(obtainingSourceLabel(recipe), 168);
             for (int index = 0; index < titleLines.size() && index < 2; index++) {
                 widgets.addText(Component.literal(titleLines.get(index)), 8, 7 + index * 10, 0x404040, false);
             }
@@ -1888,8 +1932,9 @@ public final class ModportEmiPlugin implements EmiPlugin {
                         ? "Quantity: " + recipe.minCount
                         : "Quantity: " + recipe.minCount + "–" + recipe.maxCount);
                 widgets.addText(Component.literal(count), 8, 57, 0x404040, false);
-                if (!recipe.chanceDescription.isBlank()) {
-                    List<String> details = wrapDescription(recipe.chanceDescription, 168);
+                String detailsText = obtainingDetails(recipe);
+                if (!detailsText.isBlank()) {
+                    List<String> details = wrapDescription(detailsText, 168);
                     for (int index = 0; index < details.size() && index < 4; index++) {
                         widgets.addText(Component.literal(details.get(index)), 8, 68 + index * 10, 0x404040, false);
                     }
@@ -2150,7 +2195,8 @@ mod tests {
         assert_eq!(recovered, 21);
         assert!(ids.contains("lostinfinity:map_ingenuity"));
         let map_entry = values.iter().find(|entry| entry.item_id == "lostinfinity:map_ingenuity").unwrap();
-        assert!(map_entry.chance_description.contains("Obtained by right-clicking the (minigame) starter block"));
+        assert_eq!(map_entry.chance_description, "Win the Blue Labyrinth.");
+        assert!(!map_entry.chance_description.contains("(minigame)"));
         let ingot_entry = values.iter().find(|entry| entry.item_id == "lostinfinity:kyvorium_ingot").unwrap();
         assert!(ingot_entry.chance_description.contains("Ingots can be forged through the Ingot refinery"));
         assert!(ids.contains("lostinfinity:watchful_eye_blue"));
@@ -2395,7 +2441,13 @@ mod tests {
         assert_eq!(entry.item_id, "lostinfinity:star_fragment");
         assert_eq!((entry.min_count, entry.max_count), (2, 2));
         assert!(entry.chance_description.contains("1 in 7"));
-        assert!(entry.chance_description.contains("Starforge Pickaxe"));
+        assert!(!entry.chance_description.contains("Starforge Pickaxe"));
+        let generated_jei = generate_jei_plugin("com.example", "example", &[], &[], &[entry.clone()]);
+        let generated_emi = generate_emi_plugin("com.example", "example", &[], &[], &[entry]);
+        for generated in [generated_jei, generated_emi] {
+            assert!(generated.contains("obtainingSourceLabel(ObtainingRecipe recipe)"));
+            assert!(generated.contains("required.getHoverName().getString()"));
+        }
     }
 
     #[test]
@@ -2463,8 +2515,8 @@ mod tests {
         assert!(emi.contains("runtime adapter incomplete"));
         assert!(jei.contains(r#"font.width(line.toString() + " " + word) > maximumWidth"#));
         assert!(emi.contains(r#"font.width(line.toString() + " " + word) > maximumWidth"#));
-        assert!(jei.contains("wrapDescription(recipe.sourceLabel, 168)"));
-        assert!(emi.contains("wrapDescription(recipe.sourceLabel, 168)"));
+        assert!(jei.contains("wrapDescription(obtainingSourceLabel(recipe), 168)"));
+        assert!(emi.contains("wrapDescription(obtainingSourceLabel(recipe), 168)"));
         assert!(jei.contains("wrapDescription(recipe.chanceDescription, 168)"));
         assert!(emi.contains("wrapDescription(recipe.chanceDescription, 168)"));
         assert!(catalog.contains("\"runtime_supported\": false"));
