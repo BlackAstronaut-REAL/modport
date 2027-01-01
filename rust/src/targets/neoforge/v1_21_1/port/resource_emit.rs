@@ -1115,7 +1115,7 @@ mod tests {
 
         let make_block = |id: &str, shape: &str| BlockRecord {
             id: id.to_owned(),
-            class_name: format!("Block{}", title_case(id).replace(' ', "")),
+            class_name: format!("Block{id}"),
             source_path: String::new(),
             properties: Map::new(),
             plant_like: false,
