@@ -149,29 +149,16 @@ public final class LegacyMarkedBlockActions {{
         event.setCancellationResult(InteractionResult.SUCCESS);
     }}
 
-    private static void cancel(PlayerInteractEvent.RightClickBlock event) {{
-        event.setCanceled(true);
-        event.setCancellationResult(InteractionResult.SUCCESS);
-    }}
-
     @SubscribeEvent
     public static void onRightClickItem(PlayerInteractEvent.RightClickItem event) {{
         Player player = event.getEntity();
         if (!player.level().isClientSide() && handle(player, event.getItemStack())) cancel(event);
     }}
 
-    @SubscribeEvent
-    public static void onRightClickBlock(PlayerInteractEvent.RightClickBlock event) {{
-        Player player = event.getEntity();
-        if (!player.level().isClientSide() && handle(player, event.getItemStack())) cancel(event);
-    }}
-
     private static boolean handle(Player player, ItemStack stack) {{
         Rule rule = matching(stack);
-        if (rule == null) return false;
-        if (!(player.level() instanceof ServerLevel level)) return false;
-        placeMarker(level, player, stack, rule);
-        return true;
+        if (rule == null || !(player.level() instanceof ServerLevel level)) return false;
+        return placeMarker(level, player, stack, rule);
     }}
 
     private static CompoundTag readData(ItemStack stack) {{
@@ -201,9 +188,9 @@ public final class LegacyMarkedBlockActions {{
         }}
     }}
 
-    private static void placeMarker(ServerLevel level, Player player, ItemStack stack, Rule rule) {{
+    private static boolean placeMarker(ServerLevel level, Player player, ItemStack stack, Rule rule) {{
         CompoundTag data = readData(stack);
-        if (coolingDown(data)) return;
+        if (coolingDown(data)) return false;
         Block block = BuiltInRegistries.BLOCK.getOptional(rule.block()).orElse(null);
         BlockPos resultPos = tracePosition(level, player, rule.traceDistance());
         if (resultPos != null && block != null) {{
@@ -237,6 +224,7 @@ public final class LegacyMarkedBlockActions {{
             }}
         }}
         setCooldown(stack, data, rule.placementCooldown());
+        return true;
     }}
 
     private static BlockPos tracePosition(ServerLevel level, Player player, int distance) {{
@@ -474,8 +462,9 @@ mod tests {
     fn emits_three_marker_placement_and_delayed_nuclear_damage_runtime() {
         let java = generate_marked_block_actions_java("com.example", "lostinfinity", &[sample()], true, true);
         assert!(java.contains("PlayerInteractEvent.RightClickItem"));
-        assert!(java.contains("PlayerInteractEvent.RightClickBlock"));
+        assert!(!java.contains("RightClickBlock"));
         assert!(java.contains("!player.level().isClientSide()"));
+        assert!(java.contains("if (coolingDown(data)) return false;"));
         assert!(java.contains("simpleBlockTrace") == false);
         assert!(java.contains("tracePosition(level, player, rule.traceDistance())"));
         assert!(java.contains("if (slot < 0)"));
