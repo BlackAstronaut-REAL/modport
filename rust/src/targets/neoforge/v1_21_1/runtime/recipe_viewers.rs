@@ -946,7 +946,11 @@ fn scan_legacy_mob_drops(
     for entity in entities {
         // EntityMetadata may retain a fully-qualified source class name, while
         // generated entity Java uses only the simple class name.
-        let simple_class = entity.class_name.rsplit(['/', '.']).next().unwrap_or(&entity.class_name);
+        let simple_class = entity
+            .class_name
+            .rsplit(['/', '.'])
+            .next()
+            .unwrap_or(&entity.class_name);
         let path = entity_dir.join(format!("Converted{simple_class}.java"));
         let Ok(source) = fs::read_to_string(&path) else { continue };
         let source_id = qualified_id(&entity.registry_name, mod_id);
@@ -2113,10 +2117,24 @@ mod tests {
         assert_eq!(entry.min_count, 2);
         assert_eq!(entry.max_count, 2);
 
-        let jei = generate_jei_plugin("com.example", "lostinfinity", &[], &[], &[entry.clone()]);
-        let emi = generate_emi_plugin("com.example", "lostinfinity", &[], &[], &[entry.clone()]);
+        let jei = generate_jei_plugin(
+            "com.example",
+            "lostinfinity",
+            &[],
+            &[],
+            &[entry.clone()],
+        );
+        let emi = generate_emi_plugin(
+            "com.example",
+            "lostinfinity",
+            &[],
+            &[],
+            &[entry.clone()],
+        );
         for generated in [&jei, &emi] {
-            assert!(generated.contains(r#"if (source.isEmpty() && recipe.kind.equals("mob_drop"))"#));
+            assert!(
+                generated.contains(r#"if (source.isEmpty() && recipe.kind.equals("mob_drop"))"#)
+            );
             assert!(generated.contains("new ItemStack(Items.SPAWNER)"));
         }
     }
