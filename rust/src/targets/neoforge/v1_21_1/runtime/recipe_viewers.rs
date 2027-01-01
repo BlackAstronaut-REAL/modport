@@ -843,15 +843,45 @@ fn scan_legacy_jei_descriptions(
                 .or_insert_with(|| display.clone());
         }
     }
-    let mut recovered = 0usize;
+    let mut category_overviews = BTreeMap::<(String, String), String>::new();
+    let mut individual_descriptions = Vec::<(String, String, String, String, String)>::new();
     for (key, description) in descriptions {
         let Some(after) = key.strip_prefix("description.") else { continue };
         let Some((source_namespace, method)) = after.split_once(".jei.") else { continue };
+        if method.is_empty() { continue; }
+        if !method.contains('.') {
+            category_overviews.entry((source_namespace.to_owned(), method.to_owned()))
+                .or_insert(description);
+            continue;
+        }
         let mut parts = method.split('.').collect::<Vec<_>>();
         let Some(hint) = parts.pop() else { continue };
         if hint.is_empty() || parts.is_empty() { continue; }
-        let category = parts.join(".");
-        let item_ids = resolve_jei_description_items(source_namespace, hint, &category, &description, fluids, &candidates);
+        individual_descriptions.push((
+            key, source_namespace.to_owned(), parts.join("."), hint.to_owned(), description
+        ));
+    }
+
+    let mut recovered = 0usize;
+    for (key, source_namespace, category, hint, description) in individual_descriptions {
+        let item_ids = resolve_jei_description_items(
+            &source_namespace, &hint, &category, &description, fluids, &candidates
+        );
+        let category_tokens = category.split('.').collect::<Vec<_>>();
+        let mut overview_parts = Vec::new();
+        for depth in 1..=category_tokens.len() {
+            let category_prefix = category_tokens[..depth].join(".");
+            if let Some(overview) = category_overviews.get(&(source_namespace.clone(), category_prefix)) {
+                if !overview.is_empty() && !description.contains(overview) {
+                    overview_parts.push(overview.clone());
+                }
+            }
+        }
+        let full_description = if overview_parts.is_empty() {
+            description.clone()
+        } else {
+            format!("{}\n{}", overview_parts.join("\n"), description)
+        };
         for item_id in item_ids {
             let display = candidates.get(&item_id).cloned().unwrap_or_else(|| title_case(item_id.rsplit(':').next().unwrap_or(&item_id)));
             merge_acquisition(entries, AcquisitionEntry {
@@ -861,7 +891,7 @@ fn scan_legacy_jei_descriptions(
                 source_label: format!("Legacy JEI · {display}"),
                 source_item_id: String::new(),
                 required_item_id: String::new(),
-                chance_description: description.clone(),
+                chance_description: full_description.clone(),
                 item_id,
                 min_count: 1,
                 max_count: 1,
