@@ -68,6 +68,7 @@ pub(super) fn discover_target_content(
     mut resource_files_copied: usize,
     mut warnings: &mut Vec<String>,
 ) -> Result<PortContentStage> {
+        let compiled_registry = crate::discovery::compiled_registry::scan_compiled_registrations(roots);
         let language_lore = LegacyLanguageLoreIndex::load(roots, source_mod_id);
         let mut tool_materials = compiled_tool_materials(roots)?;
         tool_materials.extend(source_tool_materials(roots, source_mod_id));
@@ -89,7 +90,7 @@ pub(super) fn discover_target_content(
         }));
         // Registration chains such as `new BlockX(id).setLightLevel(1.0F).setBlockName("x")` carry per-instance light the
         // block class itself never states; fold just that into the source text before properties are read.
-        if let Ok(index) = crate::discovery::compiled_registry::scan_compiled_registrations(roots) {
+        if let Ok(index) = &compiled_registry {
             let fragments = crate::source::forge::common::blocks::compiled_properties::scan_block_instance_fragments(&index);
             let unloc: BTreeMap<String, &String> = index.registry_unlocalized.iter()
                 .map(|(registry, text)| (normalized_block_id(registry), text)).collect();
@@ -120,7 +121,7 @@ pub(super) fn discover_target_content(
             &source_mod_id,
             target_mod_id,
         );
-        if let Ok(index) = crate::discovery::compiled_registry::scan_compiled_registrations(roots) {
+        if let Ok(index) = &compiled_registry {
             for block in &mut block_records {
                 if block.properties.contains_key("custom_drop_resource")
                     || block.properties.get("custom_drop_empty").and_then(Value::as_bool).unwrap_or(false)
@@ -150,7 +151,7 @@ pub(super) fn discover_target_content(
         }
         // Legacy icons are built as "<modid>:" + unlocalizedName, so the per-registration
         // unlocalized name identifies the sprite for blocks and items alike.
-        if let Ok(index) = crate::discovery::compiled_registry::scan_compiled_registrations(roots) {
+        if let Ok(index) = &compiled_registry {
             let unloc: BTreeMap<String, &String> = index.registry_unlocalized.iter()
                 .map(|(registry, text)| (registry.to_ascii_lowercase(), text)).collect();
             let display: BTreeMap<String, &String> = index.registry_display_names.iter()
@@ -411,7 +412,7 @@ pub(super) fn discover_target_content(
         let item_gui_bindings: Vec<(String, String)> = item_records.iter()
             .map(|item| (item.id.clone(), item.class_name.clone())).collect();
         native_guis.extend(crate::conversion::blocks::gui::discover_item_guis(roots, &item_gui_bindings)?);
-        if let Ok(index) = crate::discovery::compiled_registry::scan_compiled_registrations(roots) {
+        if let Ok(index) = &compiled_registry {
             for block in &mut block_records {
                 // Blocks recovered only from a blockstate carry no class; the bytecode registrations still name it.
                 let class = index.registries.iter()
@@ -432,7 +433,7 @@ pub(super) fn discover_target_content(
                 }
             }
         }
-        if let Ok(index) = crate::discovery::compiled_registry::scan_compiled_registrations(roots) {
+        if let Ok(index) = &compiled_registry {
             let compiled_guis = crate::conversion::blocks::gui::discover_compiled_block_guis(&index, &block_entity_bindings);
             let compiled_item_guis = crate::conversion::blocks::gui::discover_compiled_item_guis(&index, &item_gui_bindings);
             for gui in compiled_guis.into_iter().chain(compiled_item_guis) {
@@ -518,10 +519,10 @@ pub(super) fn discover_target_content(
         let mut native_machine_recipes = discover_native_machine_recipes(
             roots, &source_mod_id, &target_mod_id, &machine_entity_bindings, &native_guis
         )?;
-        match crate::discovery::compiled_registry::scan_compiled_registrations(roots) {
+        match &compiled_registry {
             Ok(compiled_index) => {
                 let compiled_recipes = discover_compiled_native_machine_recipes(
-                    &compiled_index, &target_mod_id, &machine_entity_bindings, &native_guis
+                    compiled_index, &target_mod_id, &machine_entity_bindings, &native_guis
                 );
                 let mut seen: std::collections::BTreeSet<(String, String, String)> =
                     native_machine_recipes.iter().map(|recipe| (
