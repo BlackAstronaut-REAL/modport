@@ -358,13 +358,15 @@ public final class ModMenus {{
         }}
 "#, key = gui.key, grid_data_count = grid_data_count));
         let has_explicit_output_slot = gui.slots.iter().any(|slot| slot.is_output);
+        let grid_output_slot = grid_sync.and_then(|sync| sync.completion.as_ref()).map(|completion| completion.output_slot);
         let inferred_output_slot = if !has_explicit_output_slot && machine_recipe_enabled && slot_count > 0 {
             Some(slot_count - 1)
         } else { None };
-        let output_slot_limit = gui.slots.iter().filter(|slot| slot.is_output)
+        let output_slot_limit = gui.slots.iter().filter(|slot| slot.is_output || grid_output_slot == Some(slot.index))
             .map(|slot| slot.index).min().or(inferred_output_slot).unwrap_or(slot_count);
         for slot in &gui.slots {
-            let slot_is_output = slot.is_output || inferred_output_slot == Some(slot.index);
+            let slot_is_output = slot.is_output || inferred_output_slot == Some(slot.index)
+                || grid_output_slot == Some(slot.index);
             if charging_plan.is_some() && slot.index == 0 {
                 body.push_str(&format!(
                     "            this.addSlot(new Slot(backing, 0, {}, {}) {{\n                @Override public boolean mayPlace(ItemStack stack) {{ return {menu_class}.this.modportIsChargeTool(stack); }}\n            }});\n",
@@ -412,7 +414,7 @@ public final class ModMenus {{
                     y = slot.y,
                     machine_id = serde_json::to_string(&gui.key).unwrap()
                 ));
-            } else if slot_is_output && machine_recipe_enabled && charging_plan.is_none() {
+            } else if slot_is_output && (machine_recipe_enabled || grid_output_slot.is_some()) && charging_plan.is_none() {
                 body.push_str(&format!(
                     r#"            this.addSlot(new Slot(backing, {index}, {x}, {y}) {{
                 @Override public boolean mayPlace(ItemStack stack) {{ return false; }}
