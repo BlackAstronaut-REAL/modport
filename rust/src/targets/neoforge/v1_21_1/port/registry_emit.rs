@@ -476,6 +476,37 @@ fn held_projectile_use_for_item(
     })
 }
 
+fn rewrite_held_item_registration(
+    generated: &mut String,
+    field: &str,
+    package: &str,
+    class_name: &str,
+    item_id: &str,
+    properties: &str,
+    preserve_anonymous_gui_body: bool,
+) -> bool {
+    let Some(previous) = generated.lines()
+        .find(|line| line.contains(&format!(" {field} = ")))
+        .map(str::to_owned) else { return false; };
+
+    let replacement = if preserve_anonymous_gui_body {
+        // The GUI generator emits an anonymous Item subclass after the registration
+        // header. Rebase it onto the recovered held-item class without discarding
+        // its use/tooltip overrides or the anonymous-class closing delimiter.
+        let constructor = format!("new {package}.item.{class_name}(");
+        let adapted = previous.replacen("new Item(", &constructor, 1);
+        if adapted == previous { return false; }
+        adapted
+    } else {
+        format!(
+            r#"    public static final DeferredItem<{package}.item.{class_name}> {field} = ITEMS.register("{item_id}", () -> new {package}.item.{class_name}({properties}));"#
+        )
+    };
+
+    *generated = generated.replacen(&previous, &replacement, 1);
+    true
+}
+
 pub(super) fn write_native_registries(
     output_root: &Path,
     resources_root: &Path,
@@ -552,9 +583,6 @@ pub(super) fn write_native_registries(
     for plan in held_items {
         let Some(item) = items.iter().find(|item| item.id == plan.registry_name) else { continue };
         let field = java_field_name(&item.id, "ITEM");
-        let Some(previous) = mod_items_java.lines()
-            .find(|line| line.contains(&format!(" {field} = ")))
-            .map(str::to_owned) else { continue };
         let held_class = crate::source::forge::common::items::held_items::held_item_class_name(&item.id);
         let dynamic_stack_limit = recover_stack_limit_override(&item.source_text).is_some();
         let class_name = if dynamic_stack_limit {
@@ -562,12 +590,17 @@ pub(super) fn write_native_registries(
         } else {
             held_class.clone()
         };
-        let replacement = format!(
-            "    public static final DeferredItem<{package}.item.{class_name}> {field} = ITEMS.register(\"{id}\", () -> new {package}.item.{class_name}({properties}));",
-            id = item.id,
-            properties = item_properties_java(item)
+        let has_item_gui = guis.iter()
+            .any(|gui| gui.associated_items.iter().any(|item_id| item_id == &item.id));
+        rewrite_held_item_registration(
+            &mut mod_items_java,
+            &field,
+            package,
+            &class_name,
+            &item.id,
+            &item_properties_java(item),
+            has_item_gui,
         );
-        mod_items_java = mod_items_java.replacen(&previous, &replacement, 1);
     }
     fs::write(registry_root.join("ModItems.java"), mod_items_java)?;
 
@@ -1310,6 +1343,50 @@ mod held_projectile_use_tests {
             is_fireball: false,
             impact: None,
         }
+    }
+
+    #[test]
+    fn held_item_gui_registration_keeps_anonymous_body_on_held_item_subclass() {
+        let mut generated = String::from(r#"public final class ModItems {
+    public static final DeferredItem<Item> ITEM_PORTABLE_BEACON = ITEMS.register("portable_beacon", () -> new Item(new Item.Properties()) {
+        @Override
+        public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) { return InteractionResultHolder.sidedSuccess(player.getItemInHand(hand), level.isClientSide()); }
+    });
+    public static final DeferredItem<Item> ITEM_NEXT = ITEMS.registerSimpleItem("next", new Item.Properties());
+}
+"#);
+        assert!(rewrite_held_item_registration(
+            &mut generated,
+            "ITEM_PORTABLE_BEACON",
+            "com.example",
+            "HeldItemPortableBeacon",
+            "portable_beacon",
+            "new Item.Properties()",
+            true,
+        ));
+        assert!(generated.contains(
+            r#"DeferredItem<Item> ITEM_PORTABLE_BEACON = ITEMS.register("portable_beacon", () -> new com.example.item.HeldItemPortableBeacon(new Item.Properties()) {"#
+        ));
+        assert!(generated.contains("public InteractionResultHolder<ItemStack> use("));
+        assert!(generated.contains("    });\n    public static final DeferredItem<Item> ITEM_NEXT"));
+        assert!(!generated.contains(
+            r#"ITEM_PORTABLE_BEACON = ITEMS.register("portable_beacon", () -> new Item("#
+        ));
+    }
+
+    #[test]
+    fn held_item_without_gui_keeps_simple_wrapper_registration() {
+        let mut generated = String::from(r#"public final class ModItems {
+    public static final DeferredItem<Item> ITEM_TEST = ITEMS.registerSimpleItem("test", new Item.Properties());
+}
+"#);
+        assert!(rewrite_held_item_registration(
+            &mut generated, "ITEM_TEST", "com.example", "HeldItemTest", "test",
+            "new Item.Properties()", false,
+        ));
+        assert!(generated.contains(
+            r#"DeferredItem<com.example.item.HeldItemTest> ITEM_TEST = ITEMS.register("test", () -> new com.example.item.HeldItemTest(new Item.Properties()));"#
+        ));
     }
 
     #[test]
