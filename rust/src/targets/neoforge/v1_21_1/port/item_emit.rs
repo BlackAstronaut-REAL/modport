@@ -1014,7 +1014,6 @@ public final class ModItems {
                 properties = properties,
                 activation_guard = activation_guard,
                 menu_class = menu_class,
-                slot_count = slot_count,
                 backing = backing,
                 mod_id = _mod_id,
                 key = gui.key,
