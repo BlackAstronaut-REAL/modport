@@ -217,6 +217,21 @@ mod tests {
         assert!(generated.contains("ItemStack stack = context.getItemInHand()"));
         assert!(generated.contains("if (player.isCrouching()) return InteractionResult.PASS"));
         assert!(generated.contains("new ModMenus.ItemBackedContainer(stack, player.getInventory(), 1"));
+
+        item.source_text = r#"
+            public boolean onItemUseFirst(ItemStack stack, EntityPlayer player, World world) {
+                player.openGui(Mod.instance, 85, world, 0, 0, 0);
+                return true;
+            }
+        "#.to_owned();
+        let pre_block_generated = generate_items_java(
+            "com.example", "example", std::slice::from_ref(&item),
+            &[], &[], &[], &[], &[], &[], &[], &[gui]
+        );
+        assert!(pre_block_generated.contains(
+            "public InteractionResult onItemUseFirst(ItemStack stack, UseOnContext context)"
+        ));
+        assert!(!pre_block_generated.contains("public InteractionResult useOn(UseOnContext context)"));
     }
 
     #[test]

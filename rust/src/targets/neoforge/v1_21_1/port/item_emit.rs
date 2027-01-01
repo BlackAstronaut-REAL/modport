@@ -817,15 +817,21 @@ pub(super) fn armor_item_type(part: &str) -> &'static str {
 
 
 
-fn item_gui_uses_block_interaction(source: &str) -> bool {
+fn item_gui_block_use_callback(source: &str) -> Option<&'static str> {
     let source = crate::source::java::strip_java_comments(source);
-    let has_block_callback = crate::parsing::regex_cache::cached_regex(
-        r"(?is)\bonItemUse(?:First)?\s*\("
-    ).expect("static item GUI block-use callback regex").is_match(&source);
+    let on_item_use_first = crate::parsing::regex_cache::cached_regex(
+        r"(?is)\bonItemUseFirst\s*\("
+    ).expect("static item GUI pre-block callback regex").is_match(&source);
+    let on_item_use = crate::parsing::regex_cache::cached_regex(
+        r"(?is)\bonItemUse\s*\("
+    ).expect("static item GUI post-block callback regex").is_match(&source);
     let opens_gui = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bopenGui\s*\("
     ).expect("static item GUI openGui regex").is_match(&source);
-    has_block_callback && opens_gui
+    if !opens_gui || on_item_use == on_item_use_first {
+        return None;
+    }
+    if on_item_use_first { Some("onItemUseFirst") } else { Some("onItemUse") }
 }
 
 pub(super) fn generate_items_java(
@@ -1015,7 +1021,12 @@ public final class ModItems {
             let lore = item.lore.iter()
                 .flat_map(|line| lore_component_expressions(line))
                 .collect::<Vec<_>>();
-            let block_use_override = if item_gui_uses_block_interaction(&item.source_text) {
+            let block_use_override = if let Some(callback) = item_gui_block_use_callback(&item.source_text) {
+                let (callback_signature, stack_binding) = if callback == "onItemUseFirst" {
+                    ("onItemUseFirst(ItemStack stack, UseOnContext context)", "")
+                } else {
+                    ("useOn(UseOnContext context)", "            ItemStack stack = context.getItemInHand();\\n")
+                };
                 let guard = if gui.requires_sneaking {
                     "        if (!player.isCrouching()) return InteractionResult.PASS;\n"
                 } else if gui.requires_not_sneaking {
@@ -1041,7 +1052,9 @@ public final class ModItems {
                     )
                 };
                 format!(
-                    "\n        @Override\n        public InteractionResult useOn(UseOnContext context) {{\n            Player player = context.getPlayer();\n            if (player == null) return InteractionResult.PASS;\n            Level level = context.getLevel();\n            ItemStack stack = context.getItemInHand();\n{guard}            if (!level.isClientSide() && player instanceof ServerPlayer serverPlayer) {{\n                serverPlayer.openMenu(new SimpleMenuProvider((menuId, inventory, ignored) -> new ModMenus.{menu_class}(menuId, player.getInventory(), {backing}, ContainerLevelAccess.NULL), Component.translatable(\"container.{mod_id}.{key}\")));\n            }}\n            return InteractionResult.sidedSuccess(level.isClientSide());\n        }}\n",
+                    "\\n        @Override\\n        public InteractionResult {callback_signature} {{\\n            Player player = context.getPlayer();\\n            if (player == null) return InteractionResult.PASS;\\n            Level level = context.getLevel();\\n{stack_binding}{guard}            if (!level.isClientSide() && player instanceof ServerPlayer serverPlayer) {{\\n                serverPlayer.openMenu(new SimpleMenuProvider((menuId, inventory, ignored) -> new ModMenus.{menu_class}(menuId, player.getInventory(), {backing}, ContainerLevelAccess.NULL), Component.translatable(\\"container.{mod_id}.{key}\\")));\\n            }}\\n            return InteractionResult.sidedSuccess(level.isClientSide());\\n        }}\\n",
+                    callback_signature = callback_signature,
+                    stack_binding = stack_binding,
                     guard = guard,
                     menu_class = menu_class,
                     backing = backing,
