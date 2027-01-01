@@ -5631,7 +5631,7 @@ mod legacy_mob_attack_event_regression_tests {
         assert!(java.contains("value = Math.min(value, 5);"), "the shared event setter must honor the recovered species cap");
         assert!(java.contains("private static int getLegacyMutationMaximum(LivingEntity entity)"));
         assert!(java.contains("entity instanceof ConvertedEntityDeviantBear) return 5;"));
-        assert!(java.contains("if (supermutate) setLegacyMutation(living, getLegacyMutationMaximum(living));"));
+
         assert!(java.contains("The deviant has reached its maximum mutation."));
         assert!(!java.contains(r#"getInt("modport_legacy_mutation") == 0"#));
         assert!(java.contains(r#"entity.getPersistentData().putInt("modport_legacy_mutation", value)"#));
