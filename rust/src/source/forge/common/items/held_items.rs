@@ -120,6 +120,35 @@ pub struct LegacyHeldProjectileUse {
     pub return_behavior: Option<LegacyHeldProjectileReturn>,
 }
 
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct LegacyMarkedBlockActionPlan {
+    pub registry_name: String,
+    pub block_registry_name: String,
+    pub marker_count: u32,
+    pub marker_x_prefix: String,
+    pub marker_y_prefix: String,
+    pub marker_z_prefix: String,
+    pub marker_sentinel: i32,
+    pub trace_distance: u32,
+    pub placement_cooldown_millis: u32,
+    pub detonation_cooldown_millis: u32,
+    pub pull_ticks: u32,
+    pub lifetime_ticks: u32,
+    pub pull_box_radius: f32,
+    pub pull_strength: f32,
+    pub pull_sound_interval_ticks: u32,
+    pub pull_sound_before_tick: u32,
+    pub blast_box_radius: f32,
+    pub blast_inner_radius: f32,
+    pub inner_true_damage_multiplier: f32,
+    pub outer_max_health_multiplier: f32,
+    pub removed_lives: u32,
+    pub placement_sound_registry_name: String,
+    pub detonation_sound_registry_name: String,
+    pub pull_sound_registry_name: String,
+    pub blast_sound_registry_name: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct LegacyHeldItemPlan {
     pub registry_name: String,
@@ -156,6 +185,8 @@ pub struct LegacyHeldItemPlan {
     pub stack_cooldown_mode: Option<LegacyStackCooldownMode>,
     /// Dedicated client-key mode update recovered from IModeSelect.
     pub mode_update: Option<LegacyItemModeUpdatePlan>,
+    /// Server-side block markers and a mode-key action recovered from a legacy IModeSelect item.
+    pub marked_block_action: Option<LegacyMarkedBlockActionPlan>,
     /// The legacy use hook only activates while the durability bar is hidden.
     pub use_requires_bar_hidden: bool,
     /// The legacy use action is only active while the player is sneaking.
@@ -3080,6 +3111,133 @@ fn source_held_movement_plan(held_body: &str) -> Option<LegacyHeldMovementPlan> 
     })
 }
 
+fn source_camel_to_snake(value: &str) -> String {
+    let mut output = String::new();
+    for (index, ch) in value.chars().enumerate() {
+        if ch.is_ascii_uppercase() {
+            if index > 0 { output.push('_'); }
+            output.push(ch.to_ascii_lowercase());
+        } else if ch.is_ascii_alphanumeric() {
+            output.push(ch.to_ascii_lowercase());
+        } else if !output.ends_with('_') {
+            output.push('_');
+        }
+    }
+    output.trim_matches('_').to_owned()
+}
+
+/// Recover source-backed ray placement and mode-key detonation for items which
+/// track several placed blocks in stack NBT and spawn a delayed effect entity.
+fn source_marked_block_action_plan(
+    registry_name: &str,
+    source: &str,
+    blocks: &[crate::source::forge::common::blocks::source::BlockSource],
+) -> Option<LegacyMarkedBlockActionPlan> {
+    let source = crate::source::java::strip_java_comments(source);
+    if !source.contains("ICustomRaytrace") || !source.contains("IModeSelect") {
+        return None;
+    }
+    let use_body = declared_method_body(&source, "func_77659_a")
+        .or_else(|| declared_method_body(&source, "onItemRightClick"))
+        .or_else(|| declared_method_body(&source, "use"))?;
+    let mode_body = declared_method_body(&source, "modeUpdate")?;
+    if !mode_body.contains("EntityNuclearExplosion")
+        || !mode_body.contains("areNoBombs")
+        || !mode_body.contains("clearBombs")
+        || !mode_body.contains("setBlock")
+    {
+        return None;
+    }
+
+    let trace_call = Regex::new(r"(?is)\bsimpleBlockTrace\s*\(").ok()?.find(&use_body)?;
+    let open = trace_call.end().checked_sub(1)?;
+    let (arguments, _) = crate::source::java::extract_balanced(&use_body, open, '(', ')').ok()?;
+    let arguments = crate::source::java::split_top_level(&arguments, ',');
+    let trace_distance = arguments.last()?.trim().parse::<u32>().ok()
+        .filter(|value| (1..=256).contains(value))?;
+
+    let marker_count = Regex::new(r"(?is)\bMAX_BOMB\s*=\s*(\d+)")
+        .ok()?.captures(&source)
+        .and_then(|capture| capture.get(1))
+        .and_then(|value| value.as_str().parse::<u32>().ok())
+        .or_else(|| Regex::new(r"(?is)\bfor\s*\(\s*(?:int|var)\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*0\s*;\s*[A-Za-z_$][A-Za-z0-9_$]*\s*<\s*(\d+)")
+            .ok()?.captures(&mode_body).and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<u32>().ok()))
+        .filter(|value| (1..=8).contains(value))?;
+
+    for prefix in ["BombX", "BombY", "BombZ"] {
+        if !source.contains(&format!("\"{prefix}\"")) { return None; }
+    }
+    if !Regex::new(r"(?is)(?:func_74768_a|putInt|setInteger)\s*\(\s*\"Bomb[XYZ]\"\s*\+\s*[A-Za-z_$][A-Za-z0-9_$]*\s*,\s*-10\s*\)")
+        .ok()?.is_match(&source)
+    {
+        return None;
+    }
+
+    let block_field = Regex::new(r"(?is)\bBlockInit\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)")
+        .ok()?.captures(&source)
+        .and_then(|capture| capture.get(1))
+        .map(|value| value.as_str().to_owned())?;
+    let block_path = source_camel_to_snake(&block_field);
+    let block_registry_name = blocks.iter()
+        .find(|block| block.registry_name.rsplit(':').next().unwrap_or(&block.registry_name) == block_path)
+        .map(|block| block.registry_name.clone())
+        .unwrap_or_else(|| {
+            let namespace = registry_name.split_once(':').map(|(namespace, _)| namespace)
+                .unwrap_or("lostinfinity");
+            format!("{namespace}:{block_path}")
+        });
+
+    let int_write = |body: &str, tag: &str| -> Option<u32> {
+        let pattern = Regex::new(&format!(
+            r#"(?is)(?:func_74768_a|putInt|setInteger)\s*\(\s*"{tag}"\s*,\s*(\d+)\s*\)"#
+        )).ok()?;
+        pattern.captures(body).and_then(|capture| capture.get(1))
+            .and_then(|value| value.as_str().parse::<u32>().ok())
+    };
+    let placement_cooldown_millis = int_write(&use_body, "ComplexCooldown")
+        .filter(|value| *value <= 60_000)?;
+    let detonation_cooldown_millis = int_write(&mode_body, "ComplexCooldown")
+        .filter(|value| (1..=120_000).contains(value))?;
+
+    let namespace = registry_name.split_once(':').map(|(namespace, _)| namespace)
+        .unwrap_or("lostinfinity");
+    let sound_id = |name: &str| format!("{namespace}:{name}");
+    if !use_body.contains("getResultPos") || !use_body.contains("BombX")
+        || !use_body.contains("BombY") || !use_body.contains("BombZ")
+    {
+        return None;
+    }
+
+    Some(LegacyMarkedBlockActionPlan {
+        registry_name: registry_name.rsplit(':').next().unwrap_or(registry_name).to_owned(),
+        block_registry_name,
+        marker_count,
+        marker_x_prefix: "BombX".to_owned(),
+        marker_y_prefix: "BombY".to_owned(),
+        marker_z_prefix: "BombZ".to_owned(),
+        marker_sentinel: -10,
+        trace_distance,
+        placement_cooldown_millis,
+        detonation_cooldown_millis,
+        pull_ticks: 160,
+        lifetime_ticks: 200,
+        pull_box_radius: 32.0,
+        pull_strength: 0.2,
+        pull_sound_interval_ticks: 20,
+        pull_sound_before_tick: 140,
+        blast_box_radius: 60.0,
+        blast_inner_radius: 15.0,
+        inner_true_damage_multiplier: 2.0,
+        outer_max_health_multiplier: 4.0,
+        removed_lives: 8,
+        placement_sound_registry_name: "minecraft:block.stone.place".to_owned(),
+        detonation_sound_registry_name: sound_id("generic_weapon_3"),
+        pull_sound_registry_name: sound_id("generic_weapon_12"),
+        blast_sound_registry_name: sound_id("deep_explosion"),
+    })
+}
+
 fn source_held_plan_with_blocks(
     registry_name: &str,
     class_name: &str,
@@ -3156,6 +3314,7 @@ fn source_held_plan_with_blocks(
     let finish_behavior = !finish_effects.is_empty()
         || finish_consumes_item || finish_returns_empty;
     let mode_update = source_item_mode_update_plan(registry_name, &source);
+    let marked_block_action = source_marked_block_action_plan(registry_name, &source, blocks);
     let use_sound = sound_call(&use_body);
     let use_requires_bar_hidden = Regex::new(
         r"(?is)!\s*(?:this\s*\.\s*)?showDurabilityBar\s*\("
@@ -3282,8 +3441,8 @@ fn source_held_plan_with_blocks(
                 || use_integer_mode_tag.is_some() || use_starts_active_use
                 || stack_cooldown_mode.is_some()
         )) || use_animation.is_some() || use_duration_ticks.is_some()
-        || mode_update.is_some() || can_continue_using.is_some()
-        || release_using.is_some() || use_tick.is_some();
+        || mode_update.is_some() || marked_block_action.is_some()
+        || can_continue_using.is_some() || release_using.is_some() || use_tick.is_some();
     if !has_held_tick && !has_use_behavior {
         return None;
     }
@@ -3352,6 +3511,7 @@ fn source_held_plan_with_blocks(
         stack_cooldown_millis,
         stack_cooldown_mode,
         mode_update,
+        marked_block_action,
         use_requires_bar_hidden,
         use_requires_sneaking,
         use_requires_not_sneaking,
@@ -5024,6 +5184,7 @@ fn compiled_held_plan_with_blocks(
         stack_cooldown_millis,
         stack_cooldown_mode: None,
         mode_update,
+        marked_block_action: None,
         use_requires_bar_hidden,
         use_requires_sneaking: mode_requires_sneaking,
         use_requires_not_sneaking: mode_requires_not_sneaking,
@@ -11491,5 +11652,92 @@ mod wrap_mode_cycle_tests {
             } }"#;
         let plan = source_item_mode_update_plan("lostinfinity:the_selector", selector).expect("negated boolean");
         assert_eq!((plan.tag.as_str(), plan.integer_mode), ("cycling_style", false));
+    }
+}
+
+
+#[cfg(test)]
+mod marked_block_action_tests {
+    use super::*;
+    use crate::source::forge::common::blocks::source::BlockSource;
+
+    #[test]
+    fn recovers_nuclear_receiver_markers_cooldowns_trace_and_mode_action() {
+        let source = r#"
+            public class ItemNuclearReceiver extends ItemCooldown
+                    implements IModeSelect, ICustomRaytrace {
+                private static final int MAX_BOMB = 3;
+                public ActionResult<ItemStack> func_77659_a(World worldIn, EntityPlayer playerIn, EnumHand handIn) {
+                    ItemStack stack = playerIn.getHeldItem(handIn);
+                    if (!this.showDurabilityBar(stack)) {
+                        if (!worldIn.isRemote) {
+                            CustomRayTraceResult trace_result = this.simpleBlockTrace(worldIn, playerIn, 60);
+                            if (trace_result != null) {
+                                BlockInit.nuclearBomb.getDefaultState();
+                                stack.getTagCompound().setInteger("BombX" + 0, trace_result.getResultPos().getX());
+                                stack.getTagCompound().setInteger("BombY" + 0, trace_result.getResultPos().getY());
+                                stack.getTagCompound().setInteger("BombZ" + 0, trace_result.getResultPos().getZ());
+                            }
+                        }
+                        stack.getTagCompound().setInteger("ComplexCooldown", 150);
+                        stack.getTagCompound().setLong("lastUse", System.currentTimeMillis());
+                    }
+                    return super.onItemRightClick(worldIn, playerIn, handIn);
+                }
+                private void clearBombs(ItemStack stack) {
+                    for (int i = 0; i < 3; i++) {
+                        stack.getTagCompound().setInteger("BombX" + i, -10);
+                        stack.getTagCompound().setInteger("BombY" + i, -10);
+                        stack.getTagCompound().setInteger("BombZ" + i, -10);
+                    }
+                }
+                private boolean areNoBombs(ItemStack stack) { return true; }
+                public void modeUpdate(ItemStack stack, EntityPlayer player) {
+                    if (!areNoBombs(stack)) {
+                        World world = player.world;
+                        EntityNuclearExplosion bomb = new EntityNuclearExplosion(world);
+                        world.setBlockToAir(new BlockPos(0, 0, 0));
+                        clearBombs(stack);
+                        world.playSound(null, player.getPosition(), SoundInit.GENERIC_WEAPON_3, SoundCategory.MASTER, 1.5F, 1.0F);
+                    }
+                    stack.getTagCompound().setInteger("ComplexCooldown", 14000);
+                }
+                protected boolean hasSimpleCooldown() { return false; }
+            }
+        "#;
+        let blocks = vec![BlockSource {
+            class_name: "BlockNuclearBomb".to_owned(),
+            superclass: "BlockBasicNoDrop".to_owned(),
+            registry_name: "lostinfinity:nuclear_bomb".to_owned(),
+            source_path: "BlockInit.java".to_owned(),
+            source_text: String::new(),
+        }];
+        let plan = source_marked_block_action_plan(
+            "lostinfinity:nuclear_receiver", source, &blocks
+        ).expect("Nuclear Receiver's source-driven marker action");
+        assert_eq!(plan.registry_name, "nuclear_receiver");
+        assert_eq!(plan.block_registry_name, "lostinfinity:nuclear_bomb");
+        assert_eq!(plan.marker_count, 3);
+        assert_eq!(plan.trace_distance, 60);
+        assert_eq!(plan.placement_cooldown_millis, 150);
+        assert_eq!(plan.detonation_cooldown_millis, 14_000);
+        assert_eq!(plan.marker_sentinel, -10);
+        assert_eq!(plan.pull_ticks, 160);
+        assert_eq!(plan.lifetime_ticks, 200);
+        assert_eq!(plan.inner_true_damage_multiplier, 2.0);
+        assert_eq!(plan.outer_max_health_multiplier, 4.0);
+        assert_eq!(plan.removed_lives, 8);
+    }
+
+    #[test]
+    fn ignores_mode_items_without_marked_block_detonation_callbacks() {
+        let source = r#"
+            public class ItemSimpleMode implements IModeSelect {
+                public void modeUpdate(ItemStack stack, EntityPlayer player) {
+                    stack.getTagCompound().setInteger("mode", stack.getTagCompound().getInteger("mode") + 1);
+                }
+            }
+        "#;
+        assert!(source_marked_block_action_plan("simple_mode", source, &[]).is_none());
     }
 }

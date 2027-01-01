@@ -1,6 +1,6 @@
 //! NeoForge 1.21.1 client-key and serverbound payload runtime for legacy IModeSelect items.
 
-use crate::source::forge::common::items::held_items::LegacyItemModeUpdatePlan;
+use crate::source::forge::common::items::held_items::{LegacyItemModeUpdatePlan, LegacyMarkedBlockActionPlan};
 
 fn java_string(value: &str) -> String {
     format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
@@ -10,6 +10,15 @@ pub fn generate_item_mode_key_java(
     package: &str,
     mod_id: &str,
     plans: &[LegacyItemModeUpdatePlan],
+) -> Vec<(String, String)> {
+    generate_item_mode_key_java_with_actions(package, mod_id, plans, &[])
+}
+
+pub fn generate_item_mode_key_java_with_actions(
+    package: &str,
+    mod_id: &str,
+    plans: &[LegacyItemModeUpdatePlan],
+    actions: &[LegacyMarkedBlockActionPlan],
 ) -> Vec<(String, String)> {
     let entries = plans.iter().map(|plan| {
         let id = plan.registry_name.rsplit(':').next().unwrap_or(&plan.registry_name);
@@ -24,9 +33,35 @@ pub fn generate_item_mode_key_java(
             plan.model_data_offset
         )
     }).collect::<Vec<_>>().join(",\n");
-    if entries.is_empty() {
+    let action_entries = actions.iter().map(|action| {
+        let id = action.registry_name.rsplit(':').next().unwrap_or(&action.registry_name);
+        format!(
+            "        new ActionRule(ResourceLocation.fromNamespaceAndPath({}, {}))",
+            java_string(mod_id), java_string(id)
+        )
+    }).collect::<Vec<_>>().join(",\n");
+    if entries.is_empty() && action_entries.is_empty() {
         return Vec::new();
     }
+    let action_import = if actions.is_empty() {
+        String::new()
+    } else {
+        format!("import {package}.combat.LegacyMarkedBlockActions;\\n")
+    };
+    let action_declarations = if actions.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\\n    private record ActionRule(ResourceLocation item) {{}}\\n    private static final List<ActionRule> ACTION_RULES = List.of(\\n{action_entries}\\n    );\\n"
+        )
+    };
+    let action_dispatch = if actions.is_empty() {
+        String::new()
+    } else {
+        String::from(
+            "            for (ActionRule actionRule : ACTION_RULES) {\\n                if (!itemId.equals(actionRule.item())) continue;\\n                LegacyMarkedBlockActions.detonate(player, stack);\\n                return;\\n            }\\n"
+        )
+    };
 
     let payload = format!(r#"package {package}.network;
 
@@ -62,7 +97,7 @@ public record LegacyItemModePayload() implements CustomPacketPayload {{
     );
 
     private record Rule(ResourceLocation item, String tag, boolean integerMode, String cycleLimitTag,
-                        int cycleLimit, int modelDataOffset) {{}}
+                        int cycleLimit, int modelDataOffset) {{}}{action_declarations}
 
     @Override
     public Type<? extends CustomPacketPayload> type() {{
@@ -82,7 +117,7 @@ public record LegacyItemModePayload() implements CustomPacketPayload {{
             if (stack.isEmpty()) return;
             ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
             if (itemId == null) return;
-            for (Rule rule : RULES) {{
+{action_dispatch}            for (Rule rule : RULES) {{
                 if (!itemId.equals(rule.item())) continue;
                 CompoundTag data = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
                 if (rule.integerMode()) {{
@@ -119,7 +154,9 @@ public record LegacyItemModePayload() implements CustomPacketPayload {{
         }});
     }}
 }}
-"#, package=package, mod_id=java_string(mod_id), entries=entries);
+"#, package=package, mod_id=java_string(mod_id), entries=entries,
+        action_import=action_import, action_declarations=action_declarations,
+        action_dispatch=action_dispatch);
 
     let key = format!(r#"package {package}.client;
 
@@ -180,6 +217,7 @@ public final class LegacyItemModeClient {{
         ("client/LegacyItemModeClient.java".to_owned(), client),
     ];
 
+    if !plans.is_empty() {
     let sync_entries = plans.iter().map(|plan| {
         let id = plan.registry_name.rsplit(':').next().unwrap_or(&plan.registry_name);
         format!(
@@ -274,6 +312,7 @@ public final class LegacyItemModeModelSync {{
 }}
 "#, package=package, sync_entries=sync_entries);
     generated.push(("event/LegacyItemModeModelSync.java".to_owned(), sync));
+    }
     let tooltip_entries = plans.iter().filter(|plan| {
         !plan.mode_tooltip_lines.is_empty()
             || !plan.unpaired_tooltip_lines.is_empty()
@@ -578,4 +617,46 @@ mod tests {
         assert!(client.contains("while (LegacyItemModeKey.ITEM_MODE.consumeClick())"));
         assert!(client.contains("PacketDistributor.sendToServer(new LegacyItemModePayload())"));
     }
+    #[test]
+    fn emits_action_only_mode_key_dispatch_without_inventing_item_mode_state() {
+        let action = LegacyMarkedBlockActionPlan {
+            registry_name: "nuclear_receiver".to_owned(),
+            block_registry_name: "lostinfinity:nuclear_bomb".to_owned(),
+            marker_count: 3,
+            marker_x_prefix: "BombX".to_owned(),
+            marker_y_prefix: "BombY".to_owned(),
+            marker_z_prefix: "BombZ".to_owned(),
+            marker_sentinel: -10,
+            trace_distance: 60,
+            placement_cooldown_millis: 150,
+            detonation_cooldown_millis: 14_000,
+            pull_ticks: 160,
+            lifetime_ticks: 200,
+            pull_box_radius: 32.0,
+            pull_strength: 0.2,
+            pull_sound_interval_ticks: 20,
+            pull_sound_before_tick: 140,
+            blast_box_radius: 60.0,
+            blast_inner_radius: 15.0,
+            inner_true_damage_multiplier: 2.0,
+            outer_max_health_multiplier: 4.0,
+            removed_lives: 8,
+            placement_sound_registry_name: "minecraft:block.stone.place".to_owned(),
+            detonation_sound_registry_name: "lostinfinity:generic_weapon_3".to_owned(),
+            pull_sound_registry_name: "lostinfinity:generic_weapon_12".to_owned(),
+            blast_sound_registry_name: "lostinfinity:deep_explosion".to_owned(),
+        };
+        let generated = generate_item_mode_key_java_with_actions(
+            "com.example", "lostinfinity", &[], &[action]
+        );
+        assert_eq!(generated.len(), 3);
+        let payload = generated.iter().find(|(path, _)| path.ends_with("LegacyItemModePayload.java"))
+            .map(|(_, source)| source).unwrap();
+        assert!(payload.contains("import com.example.combat.LegacyMarkedBlockActions;"));
+        assert!(payload.contains("new ActionRule(ResourceLocation.fromNamespaceAndPath(\"lostinfinity\", \"nuclear_receiver\"))"));
+        assert!(payload.contains("LegacyMarkedBlockActions.detonate(player, stack);"));
+        assert!(payload.contains("private static final List<Rule> RULES = List.of("));
+        assert!(!generated.iter().any(|(path, _)| path.ends_with("LegacyItemModeModelSync.java")));
+    }
+
 }

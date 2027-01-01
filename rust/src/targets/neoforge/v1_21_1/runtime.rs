@@ -177,6 +177,9 @@ pub use self::puppet_master::{generate_puppet_master_events_java, generate_puppe
 /// NeoForge 1.21.1 client-key and serverbound payload support for legacy IModeSelect items.
 pub mod item_mode_key;
 
+/// NeoForge 1.21.1 runtime for source-recovered multi-marker block actions and delayed blast effects.
+pub mod marked_block_actions;
+
 
 /// NeoForge 1.21.1 runtime writer for pickle-man stack buff behavior.
 pub mod pickle_man_buff;

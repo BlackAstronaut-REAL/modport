@@ -958,9 +958,12 @@ pub(super) fn write_native_registries(
             let mode_update_plans = held_items.iter()
                 .filter_map(|plan| plan.mode_update.clone())
                 .collect::<Vec<_>>();
-            if !mode_update_plans.is_empty() {
-                for (relative_path, source) in crate::targets::neoforge::v1_21_1::runtime::item_mode_key::generate_item_mode_key_java(
-                    package, mod_id, &mode_update_plans
+            let marked_block_action_plans = held_items.iter()
+                .filter_map(|plan| plan.marked_block_action.clone())
+                .collect::<Vec<_>>();
+            if !mode_update_plans.is_empty() || !marked_block_action_plans.is_empty() {
+                for (relative_path, source) in crate::targets::neoforge::v1_21_1::runtime::item_mode_key::generate_item_mode_key_java_with_actions(
+                    package, mod_id, &mode_update_plans, &marked_block_action_plans
                 ) {
                     let path = java_base.join(&relative_path);
                     if let Some(parent) = path.parent() {
@@ -971,6 +974,21 @@ pub(super) fn write_native_registries(
                         "src/main/java/{}/{}",
                         package.replace('.', "/"),
                         relative_path.replace('\\', "/")
+                    ));
+                }
+
+                if !marked_block_action_plans.is_empty() {
+                    let relative_path = "combat/LegacyMarkedBlockActions.java";
+                    let helper = crate::targets::neoforge::v1_21_1::runtime::marked_block_actions::generate_marked_block_actions_java(
+                        package, mod_id, &marked_block_action_plans,
+                        native_combat.is_some(), multi_life.is_some()
+                    );
+                    let path = java_base.join(relative_path);
+                    if let Some(parent) = path.parent() { fs::create_dir_all(parent)?; }
+                    fs::write(&path, helper)?;
+                    generated.push(format!(
+                        "src/main/java/{}/{}",
+                        package.replace('.', "/"), relative_path
                     ));
                 }
 
