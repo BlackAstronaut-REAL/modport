@@ -72,6 +72,16 @@ public final class ModMachineRecipes {{
         return BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
     }
 
+    public static boolean isFuelItem(String machine, ItemStack stack) {
+        if (stack.isEmpty()) return false;
+        String itemId = key(stack);
+        for (Entry recipe : RECIPES) {
+            if (recipe.machine().equals(machine) && !recipe.fuel().isBlank()
+                    && recipe.fuel().equals(itemId)) return true;
+        }
+        return false;
+    }
+
     public static boolean tick(String machine, Container inventory, int[] machineState) {
         if (inventory.getContainerSize() < 2) return false;
         int outputIndex = inventory.getContainerSize() - 1;
@@ -531,7 +541,9 @@ mod tests {
         let java = generate_machine_recipe_runtime_java("com.example", &[recipe]);
         assert!(java.contains("\"fuel_smelting\", \"\", \"newmod:powerful_polarcronite\", 1000, 1500"));
         assert!(java.contains("fuel.shrink(1)"));
-        assert!(java.contains("fuel.is(fuelItem)"));
+        assert!(java.contains("public static boolean isFuelItem(String machine, ItemStack stack)"));
+        assert!(java.contains("recipe.machine().equals(machine) && !recipe.fuel().isBlank()"));
+        assert!(java.contains("recipe.fuel().equals(itemId)"));
         assert!(java.contains("recipe.machine().equals(machine) && !recipe.fuel().isBlank()"));
         assert!(java.contains("state[2] >= recipe.cookTicks()"));
     }
