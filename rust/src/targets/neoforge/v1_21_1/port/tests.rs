@@ -6099,6 +6099,8 @@ mod native_projectile_visual_tests {
         assert!(renderers.contains("ConvertedProjectileEntityCustomBoltModel.LAYER_LOCATION"));
         assert!(renderers.contains("this.model.renderToBuffer"));
         assert!(renderers.contains("custom_bolt.png"));
+        assert!(renderers.contains("Axis.YP.rotationDegrees(90.0F)"),
+            "model-backed projectiles need the shared 90-degree forward-axis correction");
         assert!(!renderers.contains("ThrownItemRenderer<ConvertedProjectileEntityCustomBolt>"));
     }
 
