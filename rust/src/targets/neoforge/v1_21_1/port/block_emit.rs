@@ -201,7 +201,7 @@ pub(super) fn generate_block_entity_java(package: &str, mod_id: &str, entity: &N
             columns = sync.board_columns,
         )
     }).unwrap_or_default();
-    let grid_completion_tick = grid_sync.and_then(|sync| sync.completion.as_ref()).map(|completion| {
+    let grid_completion_tick = grid_sync.and_then(|sync| sync.completion.as_ref().map(|completion| (sync, completion))).map(|(sync, completion)| {
         let accepted_first = completion.accepted_input_item_ids.iter()
             .map(|id| format!("inputA.is(ModItems.{}.get())", java_field_name(id, "ITEM")))
             .collect::<Vec<_>>().join(" || ");
