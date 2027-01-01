@@ -200,6 +200,53 @@ pub(super) fn generate_block_entity_java(package: &str, mod_id: &str, entity: &N
             columns = sync.board_columns,
         )
     }).unwrap_or_default();
+    let grid_completion_tick = grid_sync.and_then(|sync| sync.completion.as_ref()).map(|completion| {
+        let accepted_first = completion.accepted_input_item_ids.iter()
+            .map(|id| format!("inputA.is(ModItems.{}.get())", java_field_name(id, "ITEM")))
+            .collect::<Vec<_>>().join(" || ");
+        let accepted_second = completion.accepted_input_item_ids.iter()
+            .map(|id| format!("inputB.is(ModItems.{}.get())", java_field_name(id, "ITEM")))
+            .collect::<Vec<_>>().join(" || ");
+        let output_field = java_field_name(&completion.output_item_id, "ITEM");
+        let progress_mirror = entity.state_fields.iter()
+            .find(|field| field.name == sync.progress_field_name)
+            .map(|field| format!("                    this.legacy_{} = 0;\n", field.name))
+            .unwrap_or_default();
+        format!(
+            r#"
+            if (this.guiData[{progress_field}] >= {progress_goal}) {{
+                ItemStack inputA = this.guiInventory.getItem({input_a_slot});
+                ItemStack inputB = this.guiInventory.getItem({input_b_slot});
+                ItemStack output = this.guiInventory.getItem({output_slot});
+                boolean validInputs = ({accepted_first}) && ({accepted_second});
+                boolean outputHasRoom = output.isEmpty()
+                    || (output.is(ModItems.{output_field}.get()) && output.getCount() < output.getMaxStackSize());
+                if (validInputs && outputHasRoom) {{
+                    inputA.shrink(1);
+                    inputB.shrink(1);
+                    this.guiInventory.setItem({input_a_slot}, inputA.isEmpty() ? ItemStack.EMPTY : inputA);
+                    this.guiInventory.setItem({input_b_slot}, inputB.isEmpty() ? ItemStack.EMPTY : inputB);
+                    if (output.isEmpty()) this.guiInventory.setItem({output_slot}, new ItemStack(ModItems.{output_field}.get()));
+                    else {{
+                        output.grow(1);
+                        this.guiInventory.setItem({output_slot}, output);
+                    }}
+                    this.guiData[{progress_field}] = 0;
+{progress_mirror}                    this.setChanged();
+                }}
+            }}
+"#,
+            progress_field = sync.progress_field,
+            progress_goal = completion.progress_goal,
+            input_a_slot = completion.input_slots[0],
+            input_b_slot = completion.input_slots[1],
+            output_slot = completion.output_slot,
+            accepted_first = accepted_first,
+            accepted_second = accepted_second,
+            output_field = output_field,
+            progress_mirror = progress_mirror,
+        )
+    }).unwrap_or_default();
     let create_menu_call = if grid_sync.is_some() {
         format!("return new ModMenus.{menu_class}(containerId, playerInventory, this.guiInventory, access, this);", menu_class = menu_class)
     } else {
@@ -285,6 +332,7 @@ public final class {class_name} extends BlockEntity {{
 
 import {package}.registry.ModMenus;
 import {package}.registry.ModMachineRecipes;
+import {package}.registry.ModItems;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
@@ -296,6 +344,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ContainerData;
 import net.minecraft.world.inventory.ContainerLevelAccess;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
@@ -349,7 +398,7 @@ public final class {class_name} extends BlockEntity implements MenuProvider{sequ
 {sequence_methods}{grid_methods}
     public void serverTick() {{
         if (this.level != null && !this.level.isClientSide()) {{
-{sequence_tick}
+{sequence_tick}{grid_completion_tick}
             if (ModMachineRecipes.tick("{machine_id}", this.guiInventory, this.machineState)) this.setChanged();
         }}
     }}
@@ -363,6 +412,7 @@ public final class {class_name} extends BlockEntity implements MenuProvider{sequ
         grid_implements = grid_implements, grid_field_declaration = grid_field_declaration,
         grid_constructor_init = grid_constructor_init, grid_save = grid_save,
         grid_load = grid_load, grid_methods = grid_methods,
+        grid_completion_tick = grid_completion_tick,
         create_menu_call = create_menu_call)
 }
 
