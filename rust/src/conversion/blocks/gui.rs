@@ -497,7 +497,7 @@ pub fn discover_gui_integer_grid_sync(
         extract_balanced(&tile_source, open, '{', '}').ok().map(|(body, _)| body)
     })?;
     let field_branch = crate::parsing::regex_cache::cached_regex(
-        r"(?s)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*==\s*(\d+)\s*\)\s*\{?\s*return\s+(?:\([A-Za-z_$][A-Za-z0-9_$.]*\)\s*)?this\.upcomingPieces\.get\((0|1)\)"
+        r"(?s)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*==\s*(\d+)\s*\)\s*\{?\s*return\s+(?:\([A-Za-z_$][A-Za-z0-9_$.]*\)\s*)?(?:this\.)?upcomingPieces\.get\((0|1)\)"
     ).ok()?;
     let mut next_fields = [None, None];
     for capture in field_branch.captures_iter(&getter_body) {
