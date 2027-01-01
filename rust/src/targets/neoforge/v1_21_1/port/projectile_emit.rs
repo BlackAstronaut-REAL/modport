@@ -1052,6 +1052,10 @@ pub(super) fn generate_projectile_return_methods(projectile: &ProjectileRecord) 
 
     @Override
     public void tick() {{
+        if (!this.level().isClientSide() && this.modportLifetimeExpired()) {{
+            this.discard();
+            return;
+        }}
         if (!this.level().isClientSide() && this.modportReturning) {{
             tickReturning();
             if (this.isRemoved()) return;
@@ -1618,7 +1622,7 @@ pub(super) fn generate_projectile_split_methods(
     }).unwrap_or_default();
 
     format!(
-        "{split_setter}    @Override\n    public void tick() {{\n        super.tick();\n        if (this.isRemoved()) return;\n        if (this.level().isClientSide()) {{\n{tick_field_particle_call}            return;\n        }}\n{homing_tick_call}{chain_tick_call}{tick_field_call}{child_spawn_calls}{split_body}    }}\n\n",
+        "{split_setter}    @Override\n    public void tick() {{\n        super.tick();\n        if (this.isRemoved()) return;\n        if (!this.level().isClientSide() && this.modportLifetimeExpired()) {{\n            this.discard();\n            return;\n        }}\n        if (this.level().isClientSide()) {{\n{tick_field_particle_call}            return;\n        }}\n{homing_tick_call}{chain_tick_call}{tick_field_call}{child_spawn_calls}{split_body}    }}\n\n",
         split_setter=split_setter,
         homing_tick_call=if homing_tick {
             "        this.tickHoming();\n        if (this.isRemoved()) return;\n"
@@ -1821,6 +1825,20 @@ pub(super) fn generate_projectile_java(package: &str, projectile: &ProjectileRec
     } else {
         String::new()
     };
+    let has_return_tick = projectile.impact.as_ref()
+        .is_some_and(|impact| impact.return_behavior.is_some());
+    let has_split_tick = projectile.impact.as_ref().is_some_and(|impact| {
+        let sequential_chain = impact.accumulate_pierced_targets
+            && !impact.block_impact_only && impact.area_radius.is_some();
+        let homing_tick = impact.homing_behavior.is_some() && impact.return_behavior.is_none();
+        impact.split_behavior.is_some() || !impact.child_spawns.is_empty()
+            || sequential_chain || homing_tick || impact.tick_field_behavior.is_some()
+    });
+    let default_lifetime_tick = if has_return_tick || has_split_tick {
+        String::new()
+    } else {
+        "    @Override\\n    public void tick() {\\n        super.tick();\\n        if (!this.level().isClientSide() && this.modportLifetimeExpired()) {\\n            this.discard();\\n        }\\n    }\\n\\n".to_owned()
+    };
     format!(r#"package {package}.entity;
 
 {item_import}{impact_import}{split_imports}import net.minecraft.world.entity.EntityType;
@@ -1833,7 +1851,19 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.level.Level;
 
 {projectile_base}
-{gravity_override}    public void setWeaponForm(int form) {{
+{gravity_override}    private static final long MODPORT_MAX_LIFETIME_TICKS = 2400L;
+
+    private boolean modportLifetimeExpired() {{
+        var projectileData = this.getPersistentData();
+        if (!projectileData.contains("modport_projectile_fired_at")) {{
+            projectileData.putLong("modport_projectile_fired_at", this.level().getGameTime());
+            return false;
+        }}
+        return this.level().getGameTime() - projectileData.getLong("modport_projectile_fired_at")
+            >= MODPORT_MAX_LIFETIME_TICKS;
+    }}
+
+{default_lifetime_tick}    public void setWeaponForm(int form) {{
         this.getPersistentData().putInt("modport_weapon_form", form);
     }}
 
@@ -1857,7 +1887,8 @@ import net.minecraft.world.level.Level;
         split_methods=generate_projectile_split_methods(package, projectile),
         projectile_base_imports=projectile_base_imports,
         projectile_base=projectile_base,
-        gravity_override=gravity_override
+        gravity_override=gravity_override,
+        default_lifetime_tick=default_lifetime_tick
     )
 }
 
@@ -2269,5 +2300,33 @@ mod tests {
         assert!(java.contains("public void setItem(ItemStack stack)"));
         assert!(java.contains("this.setPickupItemStack(stack);"));
         assert!(java.contains("import net.minecraft.world.item.ItemStack;"));
+    }
+}
+
+
+#[cfg(test)]
+mod projectile_lifetime_tests {
+    use super::*;
+
+    #[test]
+    fn every_generated_projectile_gets_a_persisted_two_minute_lifetime() {
+        let projectile = ProjectileRecord {
+            id: "water_stuck_test".to_owned(),
+            class_name: "EntityWaterStuckTest".to_owned(),
+            source_path: "EntityWaterStuckTest.java".to_owned(),
+            bound_item: None,
+            bound_items: Vec::new(),
+            primary_bound_items: Vec::new(),
+            is_arrow: false,
+            is_fireball: false,
+            impact: None,
+        };
+        let generated = generate_projectile_java("com.example", &projectile);
+        assert!(generated.contains("MODPORT_MAX_LIFETIME_TICKS = 2400L"));
+        assert!(generated.contains("modport_projectile_fired_at"));
+        assert!(generated.contains("this.level().getGameTime()"));
+        assert!(generated.contains(">= MODPORT_MAX_LIFETIME_TICKS"));
+        assert_eq!(generated.matches("public void tick()").count(), 1);
+        assert!(generated.contains("this.modportLifetimeExpired()"));
     }
 }
