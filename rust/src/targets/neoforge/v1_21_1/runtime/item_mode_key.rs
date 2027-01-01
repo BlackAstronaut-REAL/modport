@@ -61,7 +61,8 @@ public record LegacyItemModePayload() implements CustomPacketPayload {{
 {entries}
     );
 
-    private record Rule(ResourceLocation item, String tag, boolean integerMode, String cycleLimitTag, int cycleLimit) {{}}
+    private record Rule(ResourceLocation item, String tag, boolean integerMode, String cycleLimitTag,
+                        int cycleLimit, int modelDataOffset) {{}}
 
     @Override
     public Type<? extends CustomPacketPayload> type() {{
@@ -210,7 +211,7 @@ import {package}.NeoForgeMod;
 @EventBusSubscriber(modid = NeoForgeMod.MOD_ID)
 public final class LegacyItemModeModelSync {{
     private record Rule(ResourceLocation item, String tag, boolean integerMode,
-                        String cycleLimitTag, int cycleLimit) {{}}
+                        String cycleLimitTag, int cycleLimit, int modelDataOffset) {{}}
     private static final List<Rule> RULES = List.of(
 {sync_entries}
     );
