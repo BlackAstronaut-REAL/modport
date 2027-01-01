@@ -1754,6 +1754,9 @@ public final class ModEntityRenderers {
             public void render({class_name} entity, float entityYaw, float partialTicks, PoseStack poseStack, net.minecraft.client.renderer.MultiBufferSource bufferSource, int packedLight) {{
                 poseStack.pushPose();
                 poseStack.mulPose(com.mojang.math.Axis.YP.rotationDegrees(net.minecraft.util.Mth.rotLerp(partialTicks, entity.yRotO, entity.getYRot()) - 90.0F));
+                // Legacy LIS projectile meshes are authored a quarter-turn off the
+                // NeoForge projectile forward axis. Correct the model, not its motion.
+                poseStack.mulPose(com.mojang.math.Axis.YP.rotationDegrees(90.0F));
                 poseStack.mulPose(com.mojang.math.Axis.ZP.rotationDegrees(net.minecraft.util.Mth.lerp(partialTicks, entity.xRotO, entity.getXRot())));
 {renderer_rotations}                this.model.setupAnim(entity, 0.0F, 0.0F, entity.tickCount + partialTicks, 0.0F, 0.0F);
                 this.model.renderToBuffer(poseStack, bufferSource.getBuffer(this.model.renderType(this.texture)), packedLight, net.minecraft.client.renderer.texture.OverlayTexture.NO_OVERLAY, -1);
