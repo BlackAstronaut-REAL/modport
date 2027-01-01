@@ -3004,7 +3004,7 @@ fn source_enclosing_modulo_interval(source: &str, marker: &str) -> Option<u32> {
 }
 
 fn source_held_movement_plan(held_body: &str) -> Option<LegacyHeldMovementPlan> {
-    if !Regex::new(r"(?is)\\b(?:func_70024_g|addVelocity)\\s*\\(").ok()?.is_match(held_body) || !held_body.contains("Math.signum")
+    if !Regex::new(r"(?is)\b(?:func_70024_g|addVelocity)\s*\(").ok()?.is_match(held_body) || !held_body.contains("Math.signum")
         || !held_body.contains("getDeltaMovement") && !held_body.contains("field_70159_w")
     {
         return None;
