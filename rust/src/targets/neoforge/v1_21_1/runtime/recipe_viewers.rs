@@ -2025,6 +2025,8 @@ mod tests {
         fs::create_dir_all(lang.parent().unwrap()).unwrap();
         fs::write(&lang, r#"
             description.lostinfinity.jei.minigames.map.ingenuity=Win the Blue Labyrinth.
+            description.lostinfinity.jei.minigames=Obtained by right-clicking the (minigame) starter block with (item used) and winning the mini-game.
+            description.lostinfinity.jei.ingots=Ingots can be forged through the Ingot refinery within Nonexistence.
             description.lostinfinity.jei.unknown.watchfuleye=Throw Spike Balls at the corresponding Colored Tentacle Eyes.
             description.lostinfinity.jei.unknown.droidlocation=Data of Droid death.
             description.lostinfinity.jei.unknown.fossils=Use a Fossil Finder to discover these fossils.
@@ -2062,6 +2064,10 @@ mod tests {
         let ids = values.iter().map(|entry| entry.item_id.as_str()).collect::<BTreeSet<_>>();
         assert_eq!(recovered, 21);
         assert!(ids.contains("lostinfinity:map_ingenuity"));
+        let map_entry = values.iter().find(|entry| entry.item_id == "lostinfinity:map_ingenuity").unwrap();
+        assert!(map_entry.chance_description.contains("Obtained by right-clicking the (minigame) starter block"));
+        let ingot_entry = values.iter().find(|entry| entry.item_id == "lostinfinity:kyvorium_ingot").unwrap();
+        assert!(ingot_entry.chance_description.contains("Ingots can be forged through the Ingot refinery"));
         assert!(ids.contains("lostinfinity:watchful_eye_blue"));
         assert!(ids.contains("lostinfinity:watchful_eye_pink"));
         assert!(ids.contains("lostinfinity:watchful_eye_purple"));
