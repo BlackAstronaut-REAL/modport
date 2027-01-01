@@ -126,7 +126,12 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.alchemy.PotionContents;
+import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.Container;
 import net.minecraft.world.SimpleContainer;
@@ -175,6 +180,140 @@ public final class ModMenus {{
                 root.put(this.dataKey, this.createTag(this.registries));
                 this.host.set(DataComponents.CUSTOM_DATA, CustomData.of(root));
                 if (this.ownerInventory != null) this.ownerInventory.setChanged();
+            }}
+        }}
+
+        public boolean stillValid(Player player) {{
+            for (ItemStack candidate : player.getInventory().items) {{
+                if (candidate == this.host) return true;
+            }}
+            for (ItemStack candidate : player.getInventory().offhand) {{
+                if (candidate == this.host) return true;
+            }}
+            return false;
+        }}
+    }}
+
+    public static final class ItemPotionEffectContainer extends SimpleContainer {{
+        private final ItemStack host;
+        private final Inventory ownerInventory;
+        private final String effectListTag;
+        private final String capacityTag;
+        private final int defaultCapacity;
+        private final int upgradedCapacity;
+        private final ResourceLocation capacityUpgradeItem;
+        private boolean processing;
+
+        public ItemPotionEffectContainer(ItemStack host, Inventory ownerInventory,
+                String effectListTag, String capacityTag, int defaultCapacity,
+                int upgradedCapacity, ResourceLocation capacityUpgradeItem) {{
+            super(2);
+            this.host = host;
+            this.ownerInventory = ownerInventory;
+            this.effectListTag = effectListTag;
+            this.capacityTag = capacityTag;
+            this.defaultCapacity = defaultCapacity;
+            this.upgradedCapacity = upgradedCapacity;
+            this.capacityUpgradeItem = capacityUpgradeItem;
+            CompoundTag root = this.host.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+            if (!root.contains(this.capacityTag, Tag.TAG_INT)) {{
+                root.putInt(this.capacityTag, this.defaultCapacity);
+                this.host.set(DataComponents.CUSTOM_DATA, CustomData.of(root));
+            }}
+        }}
+
+        private CompoundTag hostData() {{
+            return this.host.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+        }}
+
+        private int capacity() {{
+            return Math.max(0, this.hostData().getInt(this.capacityTag));
+        }}
+
+        private boolean isCapacityUpgrade(ItemStack stack) {{
+            if (stack.isEmpty()) return false;
+            ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
+            return this.capacityUpgradeItem.equals(id);
+        }}
+
+        private boolean containsEffect(ListTag stored, MobEffectInstance wanted) {{
+            for (int index = 0; index < stored.size(); index++) {{
+                MobEffectInstance existing = MobEffectInstance.load(stored.getCompound(index));
+                if (existing != null && existing.equals(wanted)) return true;
+            }}
+            return false;
+        }}
+
+        public boolean mayPlacePotion(ItemStack stack) {{
+            if (stack.isEmpty() || !stack.is(Items.POTION)) return false;
+            ListTag stored = this.hostData().getList(this.effectListTag, Tag.TAG_COMPOUND);
+            if (stored.size() >= this.capacity()) return false;
+            PotionContents contents = stack.getOrDefault(DataComponents.POTION_CONTENTS, PotionContents.EMPTY);
+            for (MobEffectInstance effect : contents.getAllEffects()) {{
+                if (!this.containsEffect(stored, effect)) return true;
+            }}
+            return false;
+        }}
+
+        public boolean mayPlaceUtility(ItemStack stack) {{
+            return !stack.isEmpty() && (stack.is(Items.MILK_BUCKET) || this.isCapacityUpgrade(stack));
+        }}
+
+        public boolean mayPickupUtility() {{
+            ItemStack stack = this.getItem(1);
+            return !stack.isEmpty() && (stack.is(Items.BUCKET) || this.isCapacityUpgrade(stack));
+        }}
+
+        private void saveRoot(CompoundTag root) {{
+            this.host.set(DataComponents.CUSTOM_DATA, CustomData.of(root));
+            if (this.ownerInventory != null) this.ownerInventory.setChanged();
+        }}
+
+        private void applyPotionInput() {{
+            ItemStack potion = this.getItem(0);
+            if (potion.isEmpty() || !this.mayPlacePotion(potion)) return;
+            CompoundTag root = this.hostData();
+            ListTag stored = root.getList(this.effectListTag, Tag.TAG_COMPOUND);
+            int limit = Math.max(0, root.getInt(this.capacityTag));
+            PotionContents contents = potion.getOrDefault(DataComponents.POTION_CONTENTS, PotionContents.EMPTY);
+            for (MobEffectInstance effect : contents.getAllEffects()) {{
+                if (stored.size() >= limit) break;
+                if (this.containsEffect(stored, effect)) continue;
+                Tag encoded = effect.save();
+                if (encoded instanceof CompoundTag compound) stored.add(compound);
+            }}
+            root.put(this.effectListTag, stored);
+            this.saveRoot(root);
+            this.setItem(0, ItemStack.EMPTY);
+        }}
+
+        private void applyUtilityInput() {{
+            ItemStack utility = this.getItem(1);
+            if (utility.isEmpty()) return;
+            if (utility.is(Items.MILK_BUCKET)) {{
+                CompoundTag root = this.hostData();
+                root.put(this.effectListTag, new ListTag());
+                this.saveRoot(root);
+                this.setItem(1, new ItemStack(Items.BUCKET));
+            }} else if (this.isCapacityUpgrade(utility)
+                    && this.capacity() == this.defaultCapacity) {{
+                CompoundTag root = this.hostData();
+                root.putInt(this.capacityTag, this.upgradedCapacity);
+                this.saveRoot(root);
+                this.setItem(1, ItemStack.EMPTY);
+            }}
+        }}
+
+        @Override
+        public void setChanged() {{
+            super.setChanged();
+            if (this.processing) return;
+            this.processing = true;
+            try {{
+                this.applyPotionInput();
+                this.applyUtilityInput();
+            }} finally {{
+                this.processing = false;
             }}
         }}
 
@@ -322,6 +461,8 @@ public final class ModMenus {{
                 "AbstractContainerMenu.stillValid(this.access, player, ModBlocks.{}.get())",
                 java_field_name(block, "BLOCK")
             )
+        } else if gui.item_potion_effects.is_some() {
+            "this.backing instanceof ItemPotionEffectContainer potionBacking && potionBacking.stillValid(player)".to_owned()
         } else if !gui.associated_items.is_empty() {
             "this.backing instanceof ItemBackedContainer itemBacking && itemBacking.stillValid(player)".to_owned()
         } else {
@@ -362,7 +503,25 @@ public final class ModMenus {{
         for slot in &gui.slots {
             let slot_is_output = slot.is_output || inferred_output_slot == Some(slot.index)
                 || grid_output_slot == Some(slot.index);
-            if charging_plan.is_some() && slot.index == 0 {
+            if gui.item_potion_effects.is_some() && slot.index == 0 {
+                body.push_str(&format!(
+                    r#"            this.addSlot(new Slot(backing, 0, {x}, {y}) {{
+                @Override public boolean mayPlace(ItemStack stack) {{ return backing instanceof ItemPotionEffectContainer potion && potion.mayPlacePotion(stack); }}
+                @Override public int getMaxStackSize() {{ return 1; }}
+            }});
+"#,
+                    x = slot.x, y = slot.y
+                ));
+            } else if gui.item_potion_effects.is_some() && slot.index == 1 {
+                body.push_str(&format!(
+                    r#"            this.addSlot(new Slot(backing, 1, {x}, {y}) {{
+                @Override public boolean mayPlace(ItemStack stack) {{ return backing instanceof ItemPotionEffectContainer potion && potion.mayPlaceUtility(stack); }}
+                @Override public boolean mayPickup(Player player) {{ return backing instanceof ItemPotionEffectContainer potion && potion.mayPickupUtility(); }}
+            }});
+"#,
+                    x = slot.x, y = slot.y
+                ));
+            } else if charging_plan.is_some() && slot.index == 0 {
                 body.push_str(&format!(
                     "            this.addSlot(new Slot(backing, 0, {}, {}) {{\n                @Override public boolean mayPlace(ItemStack stack) {{ return {menu_class}.this.modportIsChargeTool(stack); }}\n            }});\n",
                     slot.x, slot.y, menu_class = menu_class
