@@ -3263,6 +3263,8 @@ use crate::conversion::blocks::gui::NativeGuiSlot;
                 NativeGuiButton { id: 2, x: 43, y: 55, width: 14, height: 17, packet_class: "PacketChemistryTable".into() },
             ],
             associated_blocks: vec!["chemistry_table".into()],
+            requires_sneaking: false,
+            requires_not_sneaking: false,
             warnings: Vec::new(),
         };
         assert!(crate::conversion::blocks::gui::has_selection_sequence_buttons(&gui));
@@ -3311,6 +3313,8 @@ use crate::conversion::blocks::gui::NativeGuiSlot;
             ],
             buttons: Vec::new(),
             associated_blocks: vec!["module_creator".into()],
+            requires_sneaking: false,
+            requires_not_sneaking: false,
             warnings: Vec::new(),
         };
         let recipe = crate::conversion::recipes::machine_recipes::NativeMachineRecipePlan {
@@ -3364,6 +3368,8 @@ use crate::conversion::blocks::gui::NativeGuiSlot;
             ],
             buttons: Vec::new(),
             associated_blocks: vec!["nicronium_infuser".into()],
+            requires_sneaking: false,
+            requires_not_sneaking: false,
             warnings: Vec::new(),
         };
         let menu = generate_menu_registry_java("com.example", "ported", &[gui], &[], &[]);
@@ -3391,6 +3397,8 @@ use crate::conversion::blocks::gui::NativeGuiSlot;
             ],
             buttons: Vec::new(),
             associated_blocks: vec!["pickchargingtable".into()],
+            requires_sneaking: false,
+            requires_not_sneaking: false,
             warnings: Vec::new(),
         };
         let charge_plan = crate::conversion::items::tool_charges::NativeToolChargePlan {
