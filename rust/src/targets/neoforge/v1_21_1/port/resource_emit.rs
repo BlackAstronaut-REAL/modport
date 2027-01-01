@@ -85,30 +85,81 @@ pub(super) fn write_one_mode_item_model(
     // it with a flat texture-only model, and drive the same override through
     // the modern custom_model_data component written by the recovered ability.
     let mut legacy_predicate_counts = BTreeMap::<String, i64>::new();
+    let mut first_legacy_override_model = None::<String>;
     for entry in &mut overrides {
+        let first_model = entry.get("model").and_then(Value::as_str).map(str::to_owned);
         let Some(predicate) = entry.get_mut("predicate").and_then(Value::as_object_mut) else {
             continue;
         };
         let legacy_keys = predicate.keys()
             .filter(|key| key.contains(':') && !key.starts_with("minecraft:"))
             .cloned().collect::<Vec<_>>();
-        let Some(legacy_property) = legacy_keys.first().cloned() else { continue; };
+        if legacy_keys.is_empty() { continue; }
+        if first_legacy_override_model.is_none() {
+            first_legacy_override_model = first_model;
+        }
         for key in legacy_keys {
             predicate.remove(&key);
-        }
-        if !predicate.contains_key("custom_model_data") {
-            let value = legacy_predicate_counts.entry(legacy_property).or_default();
-            *value += 1;
-            predicate.insert("custom_model_data".to_owned(), json!(*value));
+            if !predicate.contains_key("custom_model_data") {
+                let value = legacy_predicate_counts.entry(key).or_default();
+                *value += 1;
+                predicate.insert("custom_model_data".to_owned(), json!(*value));
+            }
         }
     }
 
-    // Keep this fallback for source-backed mode switches that only change a
-    // texture and do not ship their own legacy model overrides.
+    let mut changed = false;
+    let root_texture = model.get("textures").and_then(|value| value.get("layer0"))
+        .and_then(Value::as_str).filter(|value| !value.trim().is_empty()).map(str::to_owned);
+
+    // Mode overrides are not necessarily present on stacks in chests or in the
+    // creative menu: the inventory synchronizer only updates player inventory
+    // stacks. If an override-only model has no default texture, use its first
+    // recovered mode as the parent so it remains visible without CUSTOM_MODEL_DATA.
+    if !legacy_predicate_counts.is_empty() && root_texture.is_none() {
+        let override_model_exists = |model_id: &str| {
+            let (namespace, path) = model_id.split_once(':').unwrap_or((mod_id, model_id));
+            if namespace == "minecraft" {
+                return true;
+            }
+            resources_root.join("assets").join(namespace).join("models")
+                .join(format!("{path}.json")).is_file()
+        };
+        if let Some(first_model) = first_legacy_override_model.as_deref()
+            .filter(|model_id| override_model_exists(model_id))
+        {
+            model["parent"] = json!(first_model);
+            changed = true;
+        } else if let Some(texture) = item_sprite_texture_references(
+            textures, mod_id, source_path, source_text
+        ).first().cloned() {
+            let texture_map = model["textures"].as_object_mut();
+            if let Some(texture_map) = texture_map {
+                texture_map.insert("layer0".to_owned(), json!(texture));
+            } else {
+                model["textures"] = json!({ "layer0": texture });
+            }
+            changed = true;
+        }
+    }
+
+    // Source-backed mode switches may only change a texture and ship no
+    // legacy override model. When no root texture exists, the first recovered
+    // sprite is the default (mode zero); later sprites become CMD overrides.
     if legacy_predicate_counts.is_empty() && mode_count >= 2 {
         let references = item_sprite_texture_references(textures, mod_id, source_path, source_text);
-        let base_texture = model.get("textures").and_then(|value| value.get("layer0"))
-            .and_then(Value::as_str).map(str::to_owned);
+        let base_texture = root_texture.clone().or_else(|| references.first().cloned());
+        if root_texture.is_none() {
+            if let Some(texture) = base_texture.as_ref() {
+                let texture_map = model["textures"].as_object_mut();
+                if let Some(texture_map) = texture_map {
+                    texture_map.insert("layer0".to_owned(), json!(texture));
+                } else {
+                    model["textures"] = json!({ "layer0": texture });
+                }
+                changed = true;
+            }
+        }
         let mut alternate = Vec::<String>::new();
         for reference in references {
             if base_texture.as_deref().is_some_and(|base| base.eq_ignore_ascii_case(&reference)) { continue; }
@@ -139,7 +190,16 @@ pub(super) fn write_one_mode_item_model(
     }
 
     if !overrides.is_empty() {
+        if model.get("parent").and_then(Value::as_str)
+            .is_none_or(|value| value.trim().is_empty())
+        {
+            model["parent"] = json!(parent);
+            changed = true;
+        }
         model["overrides"] = Value::Array(overrides);
+        changed = true;
+    }
+    if changed {
         write_json_file(&model_path, &model)?;
         written.push(relative_to(resources_root, &model_path));
     }
