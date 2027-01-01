@@ -189,9 +189,9 @@ public final class ModMenus {{
         }}
     }}
 
-    public interface IntegerGridState extends ContainerData {
+    public interface IntegerGridState extends ContainerData {{
         boolean clickGridCell(int index);
-    }
+    }}
 
     public static final DeferredRegister<MenuType<?>> MENUS = DeferredRegister.create(Registries.MENU, NeoForgeMod.MOD_ID);
 "#);
