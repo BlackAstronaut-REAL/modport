@@ -123,6 +123,7 @@ mod tests {
             registry_name: id.to_owned(),
             tag: "elements_data".to_owned(),
             integer_mode: true,
+            model_data_offset: 0,
             cycle_limit_tag: Some("elements_stored".to_owned()),
             cycle_limit: limit,
             mode_tooltip_lines: (0..tooltip_modes)

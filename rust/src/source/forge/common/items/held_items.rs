@@ -1068,7 +1068,8 @@ fn source_item_mode_update_plan(
     match (boolean_candidates.as_slice(), integer_candidates.as_slice()) {
         ([tag], []) => Some(LegacyItemModeUpdatePlan {
             registry_name: registry_name.rsplit(':').next().unwrap_or(registry_name).to_owned(),
-            tag: tag.clone(), integer_mode: false, cycle_limit_tag: None, cycle_limit: None,
+            tag: tag.clone(), integer_mode: false,
+            model_data_offset: 0, cycle_limit_tag: None, cycle_limit: None,
             mode_tooltip_lines: mode_tooltip_lines.clone(),
             paired_item_registry_name: paired_item_registry_name.clone(),
             unpaired_tooltip_lines: unpaired_tooltip_lines.clone(),
@@ -1076,7 +1077,8 @@ fn source_item_mode_update_plan(
         }),
         ([], [tag]) => Some(LegacyItemModeUpdatePlan {
             registry_name: registry_name.rsplit(':').next().unwrap_or(registry_name).to_owned(),
-            tag: tag.clone(), integer_mode: true, cycle_limit_tag: None, cycle_limit: None,
+            tag: tag.clone(), integer_mode: true,
+            model_data_offset: 0, cycle_limit_tag: None, cycle_limit: None,
             mode_tooltip_lines: mode_tooltip_lines.clone(),
             paired_item_registry_name: paired_item_registry_name.clone(),
             unpaired_tooltip_lines: unpaired_tooltip_lines.clone(),
