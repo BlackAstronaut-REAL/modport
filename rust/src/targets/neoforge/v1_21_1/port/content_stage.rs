@@ -632,7 +632,7 @@ pub(super) fn discover_target_content(
 #[cfg(test)]
 mod compiled_harvest_property_tests {
     use super::*;
-    use crate::targets::mcreator::block::source_block_properties_with_registry_map;
+    use crate::targets::mcreator::elements::block::source_block_properties_with_registry_map;
     use std::collections::BTreeMap;
 
     #[test]
