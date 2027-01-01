@@ -1127,6 +1127,86 @@ mod tests {
     use super::*;
     use tempfile::tempdir;
     #[test]
+    fn compiled_gui_activation_requirements_preserve_direct_sneaking_guards() {
+        fn compiled_block_class(branch_opcode: u8) -> Vec<u8> {
+            fn u16_bytes(bytes: &mut Vec<u8>, value: u16) {
+                bytes.extend_from_slice(&value.to_be_bytes());
+            }
+            fn u32_bytes(bytes: &mut Vec<u8>, value: u32) {
+                bytes.extend_from_slice(&value.to_be_bytes());
+            }
+            fn utf8(bytes: &mut Vec<u8>, value: &str) {
+                bytes.push(1);
+                u16_bytes(bytes, value.len() as u16);
+                bytes.extend_from_slice(value.as_bytes());
+            }
+
+            let mut bytes = Vec::new();
+            u32_bytes(&mut bytes, 0xCAFEBABE);
+            u16_bytes(&mut bytes, 0);
+            u16_bytes(&mut bytes, 52);
+            u16_bytes(&mut bytes, 16);
+            utf8(&mut bytes, "CompiledBlock"); // #1
+            bytes.push(7); u16_bytes(&mut bytes, 1); // #2 Class
+            utf8(&mut bytes, "java/lang/Object"); // #3
+            bytes.push(7); u16_bytes(&mut bytes, 3); // #4 Class
+            utf8(&mut bytes, "onBlockActivated"); // #5
+            utf8(&mut bytes, "()V"); // #6
+            utf8(&mut bytes, "Code"); // #7
+            utf8(&mut bytes, "isSneaking"); // #8
+            utf8(&mut bytes, "()Z"); // #9
+            bytes.push(12); u16_bytes(&mut bytes, 8); u16_bytes(&mut bytes, 9); // #10 NameAndType
+            bytes.push(10); u16_bytes(&mut bytes, 4); u16_bytes(&mut bytes, 10); // #11 Methodref
+            utf8(&mut bytes, "openGui"); // #12
+            utf8(&mut bytes, "()V"); // #13
+            bytes.push(12); u16_bytes(&mut bytes, 12); u16_bytes(&mut bytes, 13); // #14 NameAndType
+            bytes.push(10); u16_bytes(&mut bytes, 4); u16_bytes(&mut bytes, 14); // #15 Methodref
+
+            u16_bytes(&mut bytes, 0x0021);
+            u16_bytes(&mut bytes, 2);
+            u16_bytes(&mut bytes, 4);
+            u16_bytes(&mut bytes, 0); // interfaces
+            u16_bytes(&mut bytes, 0); // fields
+            u16_bytes(&mut bytes, 1); // methods
+            u16_bytes(&mut bytes, 0x0001);
+            u16_bytes(&mut bytes, 5);
+            u16_bytes(&mut bytes, 6);
+            u16_bytes(&mut bytes, 1); // method attributes
+            u16_bytes(&mut bytes, 7);
+            u32_bytes(&mut bytes, 31); // Code attribute length (12 + 19 byte code)
+            u16_bytes(&mut bytes, 6); // max stack
+            u16_bytes(&mut bytes, 2); // max locals
+            u32_bytes(&mut bytes, 19);
+            bytes.extend_from_slice(&[
+                0x2b,                   // aload_1 (player)
+                0xb6, 0x00, 0x0b,       // invokevirtual isSneaking
+                branch_opcode, 0x00, 0x0e, // conditional branch to return
+                0x01,                   // aconst_null
+                0x11, 0x00, 0x2a,       // sipush GUI id 42
+                0x01,                   // aconst_null
+                0x03, 0x03, 0x03,       // three int arguments
+                0xb6, 0x00, 0x0f,       // invokevirtual openGui
+                0xb1,                   // return
+            ]);
+            u16_bytes(&mut bytes, 0); // exception table
+            u16_bytes(&mut bytes, 0); // code attributes
+            u16_bytes(&mut bytes, 0); // class attributes
+            bytes
+        }
+
+        let sneaking_class = ClassFile::parse(&compiled_block_class(0x99)).unwrap();
+        let not_sneaking_class = ClassFile::parse(&compiled_block_class(0x9a)).unwrap();
+        assert_eq!(
+            compiled_gui_activation_requirements(&sneaking_class, 42),
+            (true, false)
+        );
+        assert_eq!(
+            compiled_gui_activation_requirements(&not_sneaking_class, 42),
+            (false, true)
+        );
+    }
+
+    #[test]
     fn recovers_packet_backed_integer_grid_gui_state_and_geometry() {
         let temp = tempdir().unwrap();
         let root = temp.path().join("src");
@@ -1725,6 +1805,72 @@ fn compiled_open_gui_ids(class: &ClassFile) -> BTreeSet<i32> {
     ids
 }
 
+fn compiled_gui_activation_requirements(class: &ClassFile, gui_id: i32) -> (bool, bool) {
+    let mut recovered = BTreeSet::<(bool, bool)>::new();
+    for method in &class.methods {
+        let Some(code) = method.code.as_ref() else { continue };
+        let Ok(instructions) = decode_instructions(&code.code) else { continue };
+        for (open_index, instruction) in instructions.iter().enumerate() {
+            if !matches!(instruction.opcode, 0xb6 | 0xb9) || instruction.operands.len() < 2
+                || open_index < 5
+            {
+                continue;
+            }
+            let constant_index = u16::from_be_bytes([
+                instruction.operands[0],
+                instruction.operands[1],
+            ]);
+            let Some((_, method_name, _)) = class.member_reference(constant_index) else {
+                continue;
+            };
+            if method_name != "openGui" || bc_int(class, &instructions[open_index - 5]) != Some(gui_id) {
+                continue;
+            }
+
+            // Legacy Block#onBlockActivated commonly gates openGui directly on
+            // EntityPlayer#isSneaking. Only trust the adjacent boolean branch;
+            // more complex conditions remain unresolved instead of being guessed.
+            let sneaking_call = instructions[..open_index].iter().enumerate()
+                .filter_map(|(index, candidate)| {
+                    if !matches!(candidate.opcode, 0xb6..=0xb9) || candidate.operands.len() < 2 {
+                        return None;
+                    }
+                    let reference = u16::from_be_bytes([
+                        candidate.operands[0],
+                        candidate.operands[1],
+                    ]);
+                    class.member_reference(reference)
+                        .filter(|(_, name, _)| matches!(name.as_str(), "isSneaking" | "func_70093_af"))
+                        .map(|_| index)
+                })
+                .last();
+            let Some(sneaking_call) = sneaking_call else { continue };
+            let Some(branch) = instructions.get(sneaking_call + 1) else { continue };
+            if !matches!(branch.opcode, 0x99 | 0x9a) || branch.operands.len() < 2 {
+                continue;
+            }
+            let relative = i16::from_be_bytes([branch.operands[0], branch.operands[1]]) as i64;
+            let target = branch.offset as i64 + relative;
+            let branch_skips_open_gui = target > instruction.offset as i64;
+            let opens_when_sneaking = match branch.opcode {
+                0x99 => branch_skips_open_gui,
+                0x9a => !branch_skips_open_gui,
+                _ => continue,
+            };
+            recovered.insert(if opens_when_sneaking {
+                (true, false)
+            } else {
+                (false, true)
+            });
+        }
+    }
+    if recovered.len() == 1 {
+        recovered.into_iter().next().unwrap_or((false, false))
+    } else {
+        (false, false)
+    }
+}
+
 fn compiled_slot_inventory_owner(
     class: &ClassFile,
     instruction: &Instruction,
@@ -1915,8 +2061,8 @@ pub fn discover_compiled_block_guis(
                 buttons: Vec::new(),
                 associated_blocks: vec![block_id.clone()],
                 associated_items: Vec::new(),
-                requires_sneaking: false,
-                requires_not_sneaking: false,
+                requires_sneaking: compiled_gui_activation_requirements(block, gui_id).0,
+                requires_not_sneaking: compiled_gui_activation_requirements(block, gui_id).1,
                 item_potion_effects: None,
                 warnings,
             });
