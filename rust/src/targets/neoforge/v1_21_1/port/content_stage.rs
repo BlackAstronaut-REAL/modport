@@ -341,6 +341,9 @@ pub(super) fn discover_target_content(
         let block_entity_bindings: Vec<(String, String)> = block_records.iter()
             .map(|block| (block.id.clone(), block.class_name.clone())).collect();
         let mut native_guis = discover_block_guis(roots, &block_entity_bindings)?;
+        let item_gui_bindings: Vec<(String, String)> = item_records.iter()
+            .map(|item| (item.id.clone(), item.class_name.clone())).collect();
+        native_guis.extend(crate::conversion::blocks::gui::discover_item_guis(roots, &item_gui_bindings)?);
         if let Ok(index) = crate::discovery::compiled_registry::scan_compiled_registrations(roots) {
             for block in &mut block_records {
                 // Blocks recovered only from a blockstate carry no class; the bytecode registrations still name it.
@@ -372,6 +375,7 @@ pub(super) fn discover_target_content(
         }
         native_guis.sort_by(|left, right| {
             left.associated_blocks.cmp(&right.associated_blocks)
+                .then(left.associated_items.cmp(&right.associated_items))
                 .then(left.source_gui_id.cmp(&right.source_gui_id))
                 .then(left.key.cmp(&right.key))
         });
