@@ -817,21 +817,72 @@ pub(super) fn armor_item_type(part: &str) -> &'static str {
 
 
 
-fn item_gui_block_use_callback(source: &str) -> Option<&'static str> {
-    let source = crate::source::java::strip_java_comments(source);
-    let on_item_use_first = crate::parsing::regex_cache::cached_regex(
-        r"(?is)\bonItemUseFirst\s*\("
-    ).expect("static item GUI pre-block callback regex").is_match(&source);
-    let on_item_use = crate::parsing::regex_cache::cached_regex(
-        r"(?is)\bonItemUse\s*\("
-    ).expect("static item GUI post-block callback regex").is_match(&source);
-    let opens_gui = crate::parsing::regex_cache::cached_regex(
+fn source_item_gui_callback_opens_gui(source: &str, method_name: &str) -> bool {
+    let method = crate::parsing::regex_cache::cached_regex(&format!(
+        r"(?is)\b{}\s*\([^)]*\)\s*\{{",
+        regex::escape(method_name)
+    )).expect("static item GUI callback declaration regex");
+    let open_gui = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bopenGui\s*\("
-    ).expect("static item GUI openGui regex").is_match(&source);
-    if !opens_gui || on_item_use == on_item_use_first {
-        return None;
+    ).expect("static item GUI openGui regex");
+    method.captures_iter(source).any(|capture| {
+        let Some(full) = capture.get(0) else { return false };
+        let Some(open) = full.end().checked_sub(1) else { return false };
+        crate::source::java::extract_balanced(source, open, '{', '}')
+            .is_ok_and(|(body, _)| open_gui.is_match(&body))
+    })
+}
+
+fn compiled_item_gui_callback(source_path: &str) -> Option<&'static str> {
+    let bytes = super::asset_recovery::read_compiled_source_bytes(source_path)?;
+    let class = crate::bytecode::ClassFile::parse(&bytes).ok()?;
+
+    let invokes_open_gui = |method_name: &str| {
+        class.methods.iter()
+            .filter(|method| method.name == method_name)
+            .any(|method| {
+                let Some(code) = method.code.as_ref() else { return false };
+                let Ok(instructions) = crate::bytecode::decode_instructions(&code.code) else {
+                    return false;
+                };
+                // A direct, branch-free call is safe to relocate. Do not turn a
+                // conditional legacy activation callback into an unconditional
+                // NeoForge interaction override.
+                if instructions.iter().any(|instruction| {
+                    matches!(instruction.opcode, 0x99..=0xab | 0xc6 | 0xc7)
+                }) {
+                    return false;
+                }
+                instructions.iter().any(|instruction| {
+                    if !matches!(instruction.opcode, 0xb6..=0xb9) || instruction.operands.len() < 2 {
+                        return false;
+                    }
+                    let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+                    class.member_reference(index)
+                        .is_some_and(|(_, name, _)| matches!(name.as_str(), "openGui" | "func_71030_a"))
+                })
+            })
+    };
+
+    let on_item_use_first = invokes_open_gui("onItemUseFirst");
+    let on_item_use = invokes_open_gui("onItemUse");
+    match (on_item_use_first, on_item_use) {
+        (true, false) => Some("onItemUseFirst"),
+        (false, true) => Some("onItemUse"),
+        _ => None,
     }
-    if on_item_use_first { Some("onItemUseFirst") } else { Some("onItemUse") }
+}
+
+fn item_gui_block_use_callback(item: &ItemRecord) -> Option<&'static str> {
+    let source = crate::source::java::strip_java_comments(&item.source_text);
+    let on_item_use_first = source_item_gui_callback_opens_gui(&source, "onItemUseFirst");
+    let on_item_use = source_item_gui_callback_opens_gui(&source, "onItemUse");
+    match (on_item_use_first, on_item_use) {
+        (true, false) => Some("onItemUseFirst"),
+        (false, true) => Some("onItemUse"),
+        (true, true) => None,
+        (false, false) => compiled_item_gui_callback(&item.source_path),
+    }
 }
 
 pub(super) fn generate_items_java(
@@ -1021,7 +1072,7 @@ public final class ModItems {
             let lore = item.lore.iter()
                 .flat_map(|line| lore_component_expressions(line))
                 .collect::<Vec<_>>();
-            let block_use_override = if let Some(callback) = item_gui_block_use_callback(&item.source_text) {
+            let block_use_override = if let Some(callback) = item_gui_block_use_callback(item) {
                 let (callback_signature, stack_binding) = if callback == "onItemUseFirst" {
                     ("onItemUseFirst(ItemStack stack, UseOnContext context)", "")
                 } else {

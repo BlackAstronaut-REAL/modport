@@ -164,6 +164,58 @@ mod tests {
     }
     #[test]
     fn item_gui_adds_use_on_when_legacy_item_use_opens_the_gui() {
+        fn compiled_item_class_with_gui_callback(method_name: &str) -> Vec<u8> {
+            fn push_u16(bytes: &mut Vec<u8>, value: u16) {
+                bytes.extend_from_slice(&value.to_be_bytes());
+            }
+            fn push_u32(bytes: &mut Vec<u8>, value: u32) {
+                bytes.extend_from_slice(&value.to_be_bytes());
+            }
+            fn utf8(bytes: &mut Vec<u8>, value: &str) {
+                bytes.push(1);
+                push_u16(bytes, value.len() as u16);
+                bytes.extend_from_slice(value.as_bytes());
+            }
+
+            let mut bytes = Vec::new();
+            push_u32(&mut bytes, 0xCAFEBABE);
+            push_u16(&mut bytes, 0);
+            push_u16(&mut bytes, 52);
+            push_u16(&mut bytes, 12);
+            utf8(&mut bytes, "CompiledGuiItem"); // #1
+            bytes.push(7); push_u16(&mut bytes, 1); // #2 Class
+            utf8(&mut bytes, "java/lang/Object"); // #3
+            bytes.push(7); push_u16(&mut bytes, 3); // #4 Class
+            utf8(&mut bytes, method_name); // #5
+            utf8(&mut bytes, "()V"); // #6
+            utf8(&mut bytes, "Code"); // #7
+            utf8(&mut bytes, "openGui"); // #8
+            utf8(&mut bytes, "()V"); // #9
+            bytes.push(12); push_u16(&mut bytes, 8); push_u16(&mut bytes, 9); // #10 NameAndType
+            bytes.push(10); push_u16(&mut bytes, 2); push_u16(&mut bytes, 10); // #11 Methodref
+
+            push_u16(&mut bytes, 0x0021);
+            push_u16(&mut bytes, 2);
+            push_u16(&mut bytes, 4);
+            push_u16(&mut bytes, 0); // interfaces
+            push_u16(&mut bytes, 0); // fields
+            push_u16(&mut bytes, 1); // methods
+            push_u16(&mut bytes, 0x0001);
+            push_u16(&mut bytes, 5);
+            push_u16(&mut bytes, 6);
+            push_u16(&mut bytes, 1); // method attributes
+            push_u16(&mut bytes, 7);
+            push_u32(&mut bytes, 17); // Code attribute length
+            push_u16(&mut bytes, 1); // max stack
+            push_u16(&mut bytes, 1); // max locals
+            push_u32(&mut bytes, 5);
+            bytes.extend_from_slice(&[0x2a, 0xb6, 0x00, 0x0b, 0xb1]);
+            push_u16(&mut bytes, 0); // exception table
+            push_u16(&mut bytes, 0); // code attributes
+            push_u16(&mut bytes, 0); // class attributes
+            bytes
+        }
+
         let mut item = ItemRecord {
             id: "portable_beacon".to_owned(),
             class_name: "ItemPortableBeacon".to_owned(),
@@ -232,6 +284,34 @@ mod tests {
             "public InteractionResult onItemUseFirst(ItemStack stack, UseOnContext context)"
         ));
         assert!(!pre_block_generated.contains("public InteractionResult useOn(UseOnContext context)"));
+
+        item.source_text = r#"
+            public boolean onItemUse(ItemStack stack, EntityPlayer player, World world) {
+                return true;
+            }
+            public void unrelatedCallback(EntityPlayer player) {
+                player.openGui(Mod.instance, 85, player.world, 0, 0, 0);
+            }
+        "#.to_owned();
+        let unrelated_gui_generated = generate_items_java(
+            "com.example", "example", std::slice::from_ref(&item),
+            &[], &[], &[], &[], &[], &[], &[], &[gui.clone()]
+        );
+        assert!(!unrelated_gui_generated.contains("public InteractionResult useOn(UseOnContext context)"));
+
+        let temp = tempfile::tempdir().unwrap();
+        let compiled_path = temp.path().join("CompiledPortableBeacon.class");
+        fs::write(&compiled_path, compiled_item_class_with_gui_callback("onItemUseFirst")).unwrap();
+        item.source_path = compiled_path.to_string_lossy().into_owned();
+        item.source_text.clear();
+        let compiled_generated = generate_items_java(
+            "com.example", "example", std::slice::from_ref(&item),
+            &[], &[], &[], &[], &[], &[], &[], &[gui]
+        );
+        assert!(compiled_generated.contains(
+            "public InteractionResult onItemUseFirst(ItemStack stack, UseOnContext context)"
+        ));
+        assert!(!compiled_generated.contains("public InteractionResult useOn(UseOnContext context)"));
     }
 
     #[test]
