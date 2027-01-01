@@ -69,7 +69,8 @@ mod tests {
             &[],
             &[],
             &[],
-        , &[]);
+        &[],
+        );
         assert!(registration.contains("DeferredItem<com.example.item.StackLimitConditionalStackItem>"));
         assert!(registration.contains("new com.example.item.StackLimitConditionalStackItem(new Item.Properties().stacksTo(64))"));
     }
@@ -725,7 +726,8 @@ mod tests {
         }];
         let registry = generate_items_java(
             "com.example", "example", &[item], &[], &[], &[], &[], &[], &[], &rules
-        , &[]);
+        &[],
+        );
         assert!(registry.contains("DeferredItem<com.example.item.MaxHealthAttackEchoBlade>"));
         assert!(registry.contains("new com.example.item.MaxHealthAttackEchoBlade("));
         assert!(!registry.contains("\\n"), "generated registry must not contain escaped newline text");
@@ -1946,7 +1948,8 @@ mod tests {
 
         let without_entity = generate_blocks_java(
             "com.example.machine", "machine", &[make_block()], &[]
-        , &[]);
+        &[],
+        );
         assert!(!without_entity.contains("blockentity"));
 
         let entity = NativeBlockEntityPlan {
@@ -1961,7 +1964,8 @@ mod tests {
         };
         let with_entity = generate_blocks_java(
             "com.example.machine", "machine", &[make_block()], &[entity]
-        , &[]);
+        &[],
+        );
         assert!(!with_entity.contains("import com.example.machine.blockentity.*;"));
         assert!(with_entity.contains(
             "new com.example.machine.blockentity.ConvertedRubyMachineBlockEntity"
@@ -3192,7 +3196,8 @@ mod tests {
 
         let items_java = generate_items_java(
             "com.example", "example", &items, &[], &[], &[], &[], &[], &[pickup.clone()], &[]
-        , &[]);
+        &[],
+        );
         assert!(items_java.contains("RawCubeItem"));
         assert!(items_java.contains("cube_duality"));
         assert!(items_java.contains("cube_aspiration"));
@@ -4847,7 +4852,8 @@ mod projectile_launcher_profile_tests {
             &[],
             &[],
             &[],
-        , &[]);
+        &[],
+        );
         assert!(registration.contains("DeferredItem<com.example.item.ProjectileLauncherInfinityTrident>"));
         assert!(registration.contains("new com.example.item.ProjectileLauncherInfinityTrident(new Item.Properties().stacksTo(1))"));
 
@@ -4967,7 +4973,8 @@ mod projectile_launcher_profile_tests {
             &[],
             &[],
             &[],
-        , &[]);
+        &[],
+        );
         assert!(mk1_registration.contains(
             "DeferredItem<com.example.item.ProjectileLauncherInfinityTrident>"
         ));
