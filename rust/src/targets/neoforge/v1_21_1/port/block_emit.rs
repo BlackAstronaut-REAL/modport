@@ -105,7 +105,7 @@ pub(super) fn generate_block_entity_java(package: &str, mod_id: &str, entity: &N
             .unwrap_or_default();
         let progress_mirror = entity.state_fields.iter()
             .find(|field| field.name == sync.progress_field_name)
-            .map(|field| format!("        this.legacy_{} = this.guiData[{}];\\n", field.name, sync.progress_field))
+            .map(|field| format!("        this.legacy_{} = this.guiData[{}];\n", field.name, sync.progress_field))
             .unwrap_or_default();
         format!(
             r#"
