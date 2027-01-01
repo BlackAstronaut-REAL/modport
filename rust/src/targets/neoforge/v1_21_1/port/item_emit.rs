@@ -825,12 +825,13 @@ fn source_item_gui_callback_opens_gui(source: &str, method_name: &str) -> bool {
     let open_gui = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bopenGui\s*\("
     ).expect("static item GUI openGui regex");
-    method.captures_iter(source).any(|capture| {
+    let opens_gui = method.captures_iter(source).any(|capture| {
         let Some(full) = capture.get(0) else { return false };
         let Some(open) = full.end().checked_sub(1) else { return false };
         crate::source::java::extract_balanced(source, open, '{', '}')
             .is_ok_and(|(body, _)| open_gui.is_match(&body))
-    })
+    });
+    opens_gui
 }
 
 fn compiled_item_gui_callback(source_path: &str) -> Option<&'static str> {

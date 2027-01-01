@@ -278,7 +278,7 @@ mod tests {
         "#.to_owned();
         let pre_block_generated = generate_items_java(
             "com.example", "example", std::slice::from_ref(&item),
-            &[], &[], &[], &[], &[], &[], &[], &[gui]
+            &[], &[], &[], &[], &[], &[], &[], &[gui.clone()]
         );
         assert!(pre_block_generated.contains(
             "public InteractionResult onItemUseFirst(ItemStack stack, UseOnContext context)"
