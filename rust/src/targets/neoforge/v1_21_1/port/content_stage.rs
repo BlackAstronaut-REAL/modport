@@ -6,12 +6,37 @@
 
 use super::*;
 
-fn merge_compiled_block_drop_properties(
+fn merge_compiled_block_properties(
     block: &mut BlockRecord,
     compiled: &Map<String, Value>,
     source_mod_id: &str,
     target_mod_id: &str,
 ) {
+    // Source-derived values remain authoritative. Fill only missing fields from
+    // bytecode so constructor/setter recovery survives into the native block
+    // tags, properties and loot table writers.
+    for key in [
+        "hardness",
+        "resistance",
+        "light_level",
+        "light_opacity",
+        "friction",
+        "shape_box",
+        "destroy_tool",
+        "harvest_level",
+        "requires_correct_tool",
+        "random_ticks",
+        "step_sound",
+        "unbreakable",
+        "drop_amount",
+    ] {
+        if !block.properties.contains_key(key) {
+            if let Some(value) = compiled.get(key) {
+                block.properties.insert(key.to_owned(), value.clone());
+            }
+        }
+    }
+
     if !block.properties.contains_key("custom_drop_resource")
         && !block.properties.get("custom_drop_empty").and_then(Value::as_bool).unwrap_or(false)
     {
@@ -27,14 +52,6 @@ fn merge_compiled_block_drop_properties(
                 format!("{target_mod_id}:{}", drop.rsplit(':').next().unwrap_or(drop))
             };
             block.properties.insert("custom_drop_resource".to_owned(), json!(resource));
-        }
-    }
-
-    // Quantity is independent of a custom item override. Legacy ores commonly
-    // inherit Block#getItemDropped (self-drop) while overriding only quantityDropped.
-    if !block.properties.contains_key("drop_amount") {
-        if let Some(amount) = compiled.get("drop_amount") {
-            block.properties.insert("drop_amount".to_owned(), amount.clone());
         }
     }
 }
@@ -159,7 +176,7 @@ pub(super) fn discover_target_content(
                 let compiled = crate::source::forge::common::blocks::compiled_properties::extract_block_properties(
                     &index, &block.class_name
                 );
-                merge_compiled_block_drop_properties(block, &compiled, &source_mod_id, target_mod_id);
+                merge_compiled_block_properties(block, &compiled, &source_mod_id, target_mod_id);
             }
         }
         // Legacy icons are built as "<modid>:" + unlocalizedName, so the per-registration
@@ -719,10 +736,85 @@ mod compiled_harvest_property_tests {
             ("drop_amount".to_owned(), json!(3)),
         ]);
 
-        merge_compiled_block_drop_properties(&mut block, &compiled, "lostinfinity", "lostinfinity");
+        merge_compiled_block_properties(&mut block, &compiled, "lostinfinity", "lostinfinity");
 
         assert_eq!(block.properties["drop_amount"], 3);
         assert!(!block.properties.contains_key("custom_drop_resource"));
+    }
+
+    #[test]
+    fn compiled_block_harvest_and_physical_properties_are_merged_when_source_is_dynamic() {
+        let mut block = BlockRecord {
+            id: "emberium_ore".to_owned(),
+            class_name: "BlockEmberiumOre".to_owned(),
+            source_path: "BlockEmberiumOre.class".to_owned(),
+            properties: Map::new(),
+            plant_like: false,
+            shape: "cube".to_owned(),
+            source_text: "setHarvestLevel(toolType, harvestLevel);".to_owned(),
+            warnings: Vec::new(),
+        };
+        let compiled = Map::from_iter([
+            ("destroy_tool".to_owned(), json!("Pickaxe")),
+            ("harvest_level".to_owned(), json!(3)),
+            ("requires_correct_tool".to_owned(), json!(true)),
+            ("hardness".to_owned(), json!(5.0)),
+            ("resistance".to_owned(), json!(12.0)),
+            ("light_level".to_owned(), json!(4)),
+            ("light_opacity".to_owned(), json!(0)),
+            ("friction".to_owned(), json!(0.6)),
+            ("drop_amount".to_owned(), json!(2)),
+            ("custom_drop".to_owned(), json!("emberium_gem")),
+        ]);
+
+        merge_compiled_block_properties(&mut block, &compiled, "lostinfinity", "lostinfinity");
+
+        assert_eq!(block.properties["destroy_tool"], "Pickaxe");
+        assert_eq!(block.properties["harvest_level"], 3);
+        assert_eq!(block.properties["requires_correct_tool"], true);
+        assert_eq!(block.properties["hardness"], 5.0);
+        assert_eq!(block.properties["resistance"], 12.0);
+        assert_eq!(block.properties["light_level"], 4);
+        assert_eq!(block.properties["drop_amount"], 2);
+        assert_eq!(block.properties["custom_drop_resource"], "lostinfinity:emberium_gem");
+    }
+
+    #[test]
+    fn explicit_source_block_properties_take_precedence_over_compiled_fallbacks() {
+        let mut block = BlockRecord {
+            id: "ruby_ore".to_owned(),
+            class_name: "BlockRubyOre".to_owned(),
+            source_path: "BlockRubyOre.java".to_owned(),
+            properties: Map::from_iter([
+                ("destroy_tool".to_owned(), json!("Axe")),
+                ("harvest_level".to_owned(), json!(2)),
+                ("requires_correct_tool".to_owned(), json!(false)),
+                ("hardness".to_owned(), json!(2.0)),
+                ("drop_amount".to_owned(), json!(1)),
+                ("custom_drop_resource".to_owned(), json!("lostinfinity:ruby_gem")),
+            ]),
+            plant_like: false,
+            shape: "cube".to_owned(),
+            source_text: String::new(),
+            warnings: Vec::new(),
+        };
+        let compiled = Map::from_iter([
+            ("destroy_tool".to_owned(), json!("Pickaxe")),
+            ("harvest_level".to_owned(), json!(3)),
+            ("requires_correct_tool".to_owned(), json!(true)),
+            ("hardness".to_owned(), json!(5.0)),
+            ("drop_amount".to_owned(), json!(3)),
+            ("custom_drop".to_owned(), json!("other:gem")),
+        ]);
+
+        merge_compiled_block_properties(&mut block, &compiled, "lostinfinity", "lostinfinity");
+
+        assert_eq!(block.properties["destroy_tool"], "Axe");
+        assert_eq!(block.properties["harvest_level"], 2);
+        assert_eq!(block.properties["requires_correct_tool"], false);
+        assert_eq!(block.properties["hardness"], 2.0);
+        assert_eq!(block.properties["drop_amount"], 1);
+        assert_eq!(block.properties["custom_drop_resource"], "lostinfinity:ruby_gem");
     }
 
     #[test]
@@ -745,7 +837,7 @@ mod compiled_harvest_property_tests {
             ("custom_drop".to_owned(), json!("other:gem")),
         ]);
 
-        merge_compiled_block_drop_properties(&mut block, &compiled, "lostinfinity", "lostinfinity");
+        merge_compiled_block_properties(&mut block, &compiled, "lostinfinity", "lostinfinity");
 
         assert_eq!(block.properties["drop_amount"], 2);
         assert_eq!(block.properties["custom_drop_resource"], "lostinfinity:ruby_gem");
