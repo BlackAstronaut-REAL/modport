@@ -1114,6 +1114,7 @@ fn discover_source_enum_registered_guis(
                 associated_items: Vec::new(),
                 requires_sneaking,
                 requires_not_sneaking,
+                item_potion_effects: None,
                 warnings,
             });
         }

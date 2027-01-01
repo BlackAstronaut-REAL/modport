@@ -123,7 +123,7 @@ mod tests {
         assert!(generated.contains(&format!("new ModMenus.{menu_class}(menuId, inventory")));
         assert!(generated.contains("container.example.item_portable_beacon_85"));
         assert!(generated.contains("new ModMenus.ItemBackedContainer(stack, inventory, 1, level.registryAccess(), \"modport_gui_item_portable_beacon_85\")"));
-        let menu = generate_menu_registry_java("com.example", "example", &[gui], &[], &[]);
+        let menu = generate_menu_registry_java("com.example", "example", &[gui.clone()], &[], &[]);
         assert!(menu.contains("public static final class ItemBackedContainer extends SimpleContainer"));
         assert!(menu.contains("this.fromTag(root.getList(dataKey, Tag.TAG_COMPOUND), registries)"));
         assert!(menu.contains("root.put(this.dataKey, this.createTag(this.registries))"));

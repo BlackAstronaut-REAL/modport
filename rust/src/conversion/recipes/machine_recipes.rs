@@ -1296,7 +1296,9 @@ mod tests {
             associated_blocks: vec!["module_creator".into()],
             associated_items: Vec::new(),
             requires_sneaking: false,
-            requires_not_sneaking: false, buttons: Vec::new(), warnings: Vec::new(),
+            requires_not_sneaking: false,
+            item_potion_effects: None,
+            buttons: Vec::new(), warnings: Vec::new(),
         };
         let plans = discover_native_machine_recipes(
             &[root.to_path_buf()], "oldmod", "newmod", &[], &[gui]
@@ -1633,6 +1635,7 @@ mod tests {
             associated_items: Vec::new(),
             requires_sneaking: false,
             requires_not_sneaking: false,
+            item_potion_effects: None,
             warnings: Vec::new(),
         };
         let plans = discover_native_machine_recipes(
