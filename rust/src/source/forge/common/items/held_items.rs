@@ -181,6 +181,8 @@ pub struct LegacyHeldItemPlan {
     pub cooldown_ticks: u32,
     /// Static per-stack ItemCooldown duration, in milliseconds, when use writes lastUse.
     pub stack_cooldown_millis: Option<u32>,
+    /// ItemCooldown uses the stack's ComplexCooldown integer instead of a fixed duration.
+    pub stack_uses_complex_cooldown: bool,
     /// Branch-selected ItemCooldown duration captured into the stack at use time.
     pub stack_cooldown_mode: Option<LegacyStackCooldownMode>,
     /// Dedicated client-key mode update recovered from IModeSelect.
@@ -1135,6 +1137,28 @@ fn source_constant_bool_return(source: &str) -> Option<bool> {
         selected = Some(value);
     }
     if found { selected } else { None }
+}
+
+
+fn source_uses_complex_stack_cooldown(source: &str, use_body: &str) -> bool {
+    let item_cooldown_base = Regex::new(
+        r"(?is)\bextends\s+(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)*ItemCooldown\b"
+    ).is_ok_and(|pattern| pattern.is_match(source));
+    if !item_cooldown_base {
+        return false;
+    }
+    let Some(simple_body) = declared_method_body(source, "hasSimpleCooldown") else {
+        return false;
+    };
+    let has_complex_cooldown = Regex::new(
+        r#"(?is)(?:func_74768_a|putInt|setInteger)\s*\(\s*"ComplexCooldown"\s*,"#
+    ).is_ok_and(|pattern| pattern.is_match(use_body));
+    let writes_last_use = Regex::new(
+        r#"(?is)(?:func_74772_a|putLong|setLong)\s*\(\s*"lastUse"\s*,"#
+    ).is_ok_and(|pattern| pattern.is_match(use_body));
+    let explicitly_complex = Regex::new(r"(?is)\breturn\s+false\s*;")
+        .is_ok_and(|pattern| pattern.is_match(&simple_body));
+    explicitly_complex && has_complex_cooldown && writes_last_use
 }
 
 fn source_stack_cooldown_millis(
@@ -3144,7 +3168,10 @@ fn source_marked_block_action_plan(
     if !mode_body.contains("EntityNuclearExplosion")
         || !mode_body.contains("areNoBombs")
         || !mode_body.contains("clearBombs")
-        || !mode_body.contains("setBlock")
+        || !(mode_body.contains("func_175698_g")
+            || mode_body.contains("setBlockToAir")
+            || mode_body.contains("removeBlock")
+            || mode_body.contains("setBlock"))
     {
         return None;
     }
@@ -3315,6 +3342,7 @@ fn source_held_plan_with_blocks(
         || finish_consumes_item || finish_returns_empty;
     let mode_update = source_item_mode_update_plan(registry_name, &source);
     let marked_block_action = source_marked_block_action_plan(registry_name, &source, blocks);
+    let stack_uses_complex_cooldown = source_uses_complex_stack_cooldown(&source, &use_body);
     let use_sound = sound_call(&use_body);
     let use_requires_bar_hidden = Regex::new(
         r"(?is)!\s*(?:this\s*\.\s*)?showDurabilityBar\s*\("
@@ -3509,6 +3537,7 @@ fn source_held_plan_with_blocks(
             ((cooldown_ms + 49) / 50).min(72_000)
         },
         stack_cooldown_millis,
+        stack_uses_complex_cooldown,
         stack_cooldown_mode,
         mode_update,
         marked_block_action,
@@ -5182,6 +5211,7 @@ fn compiled_held_plan_with_blocks(
         use_tick: compiled_use_tick,
         cooldown_ticks,
         stack_cooldown_millis,
+        stack_uses_complex_cooldown: false,
         stack_cooldown_mode: None,
         mode_update,
         marked_block_action: None,
@@ -5888,6 +5918,7 @@ pub fn generate_held_item_java_with_projectile(
         || plan.inventory_tick.is_some() || plan.held_state_tick.is_some()
         || plan.held_effect_list.is_some()
         || plan.stack_cooldown_millis.is_some() || plan.stack_cooldown_mode.is_some()
+        || plan.stack_uses_complex_cooldown
         || projectile_use.as_ref().is_some_and(|projectile| {
             projectile.mode_tag.is_some() || projectile.return_behavior.is_some()
                 || projectile.variants.iter().any(|variant| variant.return_behavior.is_some())
@@ -5899,7 +5930,28 @@ pub fn generate_held_item_java_with_projectile(
         || plan.held_state_tick.as_ref().is_some_and(|tick| tick.integer_tag.is_some()) {
         imports.push_str("import java.util.List;\nimport net.minecraft.ChatFormatting;\nimport net.minecraft.network.chat.Component;\nimport net.minecraft.world.item.TooltipFlag;\n");
     }
-    let stack_cooldown_methods = if plan.stack_cooldown_mode.is_some() {
+    let stack_cooldown_methods = if plan.stack_uses_complex_cooldown {
+        r#"
+    @Override
+    public boolean isBarVisible(ItemStack stack) {
+        CompoundTag cooldownData = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+        long elapsed = Math.max(0L, System.currentTimeMillis() - cooldownData.getLong("lastUse"));
+        int cooldown = cooldownData.getInt("ComplexCooldown");
+        return cooldown > 0 && elapsed <= cooldown;
+    }
+
+    @Override
+    public int getBarWidth(ItemStack stack) {
+        CompoundTag cooldownData = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+        long elapsed = Math.max(0L, System.currentTimeMillis() - cooldownData.getLong("lastUse"));
+        int cooldown = cooldownData.getInt("ComplexCooldown");
+        if (cooldown <= 0 || elapsed > cooldown) return 0;
+        return (int) Math.max(0L, Math.min(13L,
+            Math.round(13.0D * (double) elapsed / (double) cooldown)));
+    }
+"#
+        .to_owned()
+    } else if plan.stack_cooldown_mode.is_some() {
         r#"
     @Override
     public boolean isBarVisible(ItemStack stack) {
@@ -6104,7 +6156,8 @@ pub fn generate_held_item_java_with_projectile(
 
     let has_use = plan.use_sound_id.is_some() || plan.effect_field.is_some()
         || plan.use_starts_active_use || plan.cooldown_ticks > 0 || plan.stack_cooldown_millis.is_some()
-        || plan.stack_cooldown_mode.is_some() || plan.use_requires_bar_hidden
+        || plan.stack_cooldown_mode.is_some() || plan.stack_uses_complex_cooldown
+        || plan.use_requires_bar_hidden
         || plan.use_requires_sneaking || plan.use_requires_not_sneaking || plan.use_requires_main_hand
         || plan.use_toggle_boolean_tag.is_some() || plan.use_consumes_item
         || plan.use_damage_amount > 0 || plan.use_integer_mode_tag.is_some()
@@ -11696,7 +11749,7 @@ mod marked_block_action_tests {
                     if (!areNoBombs(stack)) {
                         World world = player.world;
                         EntityNuclearExplosion bomb = new EntityNuclearExplosion(world);
-                        world.setBlockToAir(new BlockPos(0, 0, 0));
+                        world.func_175698_g(new BlockPos(0, 0, 0));
                         clearBombs(stack);
                         world.playSound(null, player.getPosition(), SoundInit.GENERIC_WEAPON_3, SoundCategory.MASTER, 1.5F, 1.0F);
                     }
@@ -11721,6 +11774,14 @@ mod marked_block_action_tests {
         assert_eq!(plan.trace_distance, 60);
         assert_eq!(plan.placement_cooldown_millis, 150);
         assert_eq!(plan.detonation_cooldown_millis, 14_000);
+        assert!(plan.stack_uses_complex_cooldown);
+        let generated_item = generate_held_item_java(
+            "com.example", "HeldNuclearReceiver", &source_held_plan(
+                "lostinfinity:nuclear_receiver", "ItemNuclearReceiver", source, &BTreeSet::new()
+            ).expect("held cooldown plan"), &[]
+        );
+        assert!(generated_item.contains("public boolean isBarVisible(ItemStack stack)"));
+        assert!(generated_item.contains("cooldownData.getInt(\\"ComplexCooldown\\")"));
         assert_eq!(plan.marker_sentinel, -10);
         assert_eq!(plan.pull_ticks, 160);
         assert_eq!(plan.lifetime_ticks, 200);

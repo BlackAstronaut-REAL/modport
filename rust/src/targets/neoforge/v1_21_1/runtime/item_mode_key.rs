@@ -46,20 +46,20 @@ pub fn generate_item_mode_key_java_with_actions(
     let action_import = if actions.is_empty() {
         String::new()
     } else {
-        format!("import {package}.combat.LegacyMarkedBlockActions;\\n")
+        format!("import {package}.combat.LegacyMarkedBlockActions;\n")
     };
     let action_declarations = if actions.is_empty() {
         String::new()
     } else {
         format!(
-            "\\n    private record ActionRule(ResourceLocation item) {{}}\\n    private static final List<ActionRule> ACTION_RULES = List.of(\\n{action_entries}\\n    );\\n"
+            "\n    private record ActionRule(ResourceLocation item) {{}}\n    private static final List<ActionRule> ACTION_RULES = List.of(\n{action_entries}\n    );\n"
         )
     };
     let action_dispatch = if actions.is_empty() {
         String::new()
     } else {
         String::from(
-            "            for (ActionRule actionRule : ACTION_RULES) {\\n                if (!itemId.equals(actionRule.item())) continue;\\n                LegacyMarkedBlockActions.detonate(player, stack);\\n                return;\\n            }\\n"
+            "            for (ActionRule actionRule : ACTION_RULES) {\n                if (!itemId.equals(actionRule.item())) continue;\n                LegacyMarkedBlockActions.detonate(player, stack);\n                return;\n            }\n"
         )
     };
 
