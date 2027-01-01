@@ -1053,7 +1053,8 @@ pub(super) fn generate_projectile_return_methods(projectile: &ProjectileRecord) 
     @Override
     public void tick() {{
         if (!this.level().isClientSide() && this.modportLifetimeExpired()) {{
-            this.discard();
+            if (this.getOwner() instanceof Player player) finishReturn(player);
+            else this.discard();
             return;
         }}
         if (!this.level().isClientSide() && this.modportReturning) {{
@@ -2334,6 +2335,42 @@ mod projectile_lifetime_tests {
         assert!(generated.contains(">= MODPORT_MAX_LIFETIME_TICKS"));
         assert_eq!(generated.matches("public void tick()").count(), 1);
         assert!(generated.contains("this.modportLifetimeExpired()"));
+
+        let mut returning = projectile.clone();
+        returning.id = "returning_lifetime_test".to_owned();
+        returning.class_name = "EntityReturningLifetimeTest".to_owned();
+        returning.impact = Some(ProjectileImpactProfile {
+            area_radius: None,
+            area_effects: Vec::new(),
+            direct_hit_damage: None,
+            kill_target_on_direct_hit: false,
+            thrower_heal_max_health_fraction: None,
+            child_spawns: Vec::new(),
+            rules: Vec::new(),
+            boost_negative_effects_on_hit: false,
+            return_behavior: Some(ProjectileReturnProfile {
+                item_lock_tag: "empty_data".to_owned(),
+                return_distance: 3.5,
+                initial_speed: 0.1,
+                maximum_speed: 1.5,
+                speed_increment: 0.1,
+                flight_timeout_ticks: None,
+                essence_tag: None,
+            }),
+            block_impact_only: false,
+            accumulate_pierced_targets: false,
+            excluded_entity_class: None,
+            selection_patterns: Vec::new(),
+            zero_gravity: false,
+            gravity: None,
+            homing_behavior: None,
+            tick_field_behavior: None,
+            split_behavior: None,
+        });
+        let return_java = generate_projectile_java("com.example", &returning);
+        assert!(return_java.contains("if (this.getOwner() instanceof Player player) finishReturn(player)"),
+            "hard lifetime expiry must restore the locked launcher stack for returning projectiles");
+        assert_eq!(return_java.matches("public void tick()").count(), 1);
     }
 }
 
