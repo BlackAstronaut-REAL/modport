@@ -932,8 +932,7 @@ public final class ModItems {
             continue;
         }
 
-        if recover_stack_limit_override(&item.source_text).is_some()
-            && !item_gui_plans.iter().any(|gui| gui.associated_items.contains(&item.id)) {
+        if recover_stack_limit_override(&item.source_text).is_some() {
             let class_name = stack_limit_item_class_name(&item.id);
             body.push_str(&format!(
                 "    public static final DeferredItem<{package}.item.{class_name}> {field} = ITEMS.register(\"{id}\", () -> new {package}.item.{class_name}({properties}));\n",
