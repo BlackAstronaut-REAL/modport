@@ -1025,7 +1025,7 @@ public final class ModItems {
                 let (callback_signature, stack_binding) = if callback == "onItemUseFirst" {
                     ("onItemUseFirst(ItemStack stack, UseOnContext context)", "")
                 } else {
-                    ("useOn(UseOnContext context)", "            ItemStack stack = context.getItemInHand();\\n")
+                    ("useOn(UseOnContext context)", "            ItemStack stack = context.getItemInHand();\n")
                 };
                 let guard = if gui.requires_sneaking {
                     "        if (!player.isCrouching()) return InteractionResult.PASS;\n"
@@ -1052,7 +1052,7 @@ public final class ModItems {
                     )
                 };
                 format!(
-                    "\\n        @Override\\n        public InteractionResult {callback_signature} {{\\n            Player player = context.getPlayer();\\n            if (player == null) return InteractionResult.PASS;\\n            Level level = context.getLevel();\\n{stack_binding}{guard}            if (!level.isClientSide() && player instanceof ServerPlayer serverPlayer) {{\\n                serverPlayer.openMenu(new SimpleMenuProvider((menuId, inventory, ignored) -> new ModMenus.{menu_class}(menuId, player.getInventory(), {backing}, ContainerLevelAccess.NULL), Component.translatable(\\"container.{mod_id}.{key}\\")));\\n            }}\\n            return InteractionResult.sidedSuccess(level.isClientSide());\\n        }}\\n",
+                    "\n        @Override\n        public InteractionResult {callback_signature} {{\n            Player player = context.getPlayer();\n            if (player == null) return InteractionResult.PASS;\n            Level level = context.getLevel();\n{stack_binding}{guard}            if (!level.isClientSide() && player instanceof ServerPlayer serverPlayer) {{\n                serverPlayer.openMenu(new SimpleMenuProvider((menuId, inventory, ignored) -> new ModMenus.{menu_class}(menuId, player.getInventory(), {backing}, ContainerLevelAccess.NULL), Component.translatable(\"container.{mod_id}.{key}\")));\n            }}\n            return InteractionResult.sidedSuccess(level.isClientSide());\n        }}\n",
                     callback_signature = callback_signature,
                     stack_binding = stack_binding,
                     guard = guard,
