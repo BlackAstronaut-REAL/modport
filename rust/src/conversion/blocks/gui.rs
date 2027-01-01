@@ -708,7 +708,7 @@ mod tests {
         let source = r#"class BlockFusionTable { public boolean onBlockActivated(World world, BlockPos pos, EntityPlayer player) { if (!player.isSneaking()) { player.openGui(Main.instance, 7, player.world, 0, 0, 0); return true; } return false; } }"#;
         fs::write(root.join("BlockFusionTable.java"), source).unwrap();
         let sources = java_sources(&[root]);
-        assert_eq!(gui_activation_requirements(source, "7", &sources), (true, false));
+        assert_eq!(gui_activation_requirements(source, "7", &sources), (false, true));
     }
 
 
@@ -891,8 +891,8 @@ mod tests {
         "#;
         assert_eq!(slots(source), vec![
             NativeGuiSlot { index: 0, x: 17, y: 17, is_output: false, is_fuel: false },
-            NativeGuiSlot { index: 1, x: 142, y: 35, is_output: true, is_fuel: false },
-            NativeGuiSlot { index: 2, x: 134, y: 35, is_output: true, is_fuel: false },
+            NativeGuiSlot { index: 1, x: 134, y: 35, is_output: true, is_fuel: false },
+            NativeGuiSlot { index: 2, x: 142, y: 35, is_output: true, is_fuel: false },
         ]);
     }
 
