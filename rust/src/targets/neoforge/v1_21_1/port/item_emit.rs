@@ -828,6 +828,7 @@ pub(super) fn generate_items_java(
     item_actions: &[LegacyItemActionPlan],
     raw_cube_pickups: &[NativeRawCubePickupPlan],
     max_health_attack_items: &[crate::conversion::combat::plan::NativeMaxHealthAttackItemRule],
+    guis: &[NativeGuiPlan],
 ) -> String {
     let mut body = format!(r#"package {package}.registry;
 
@@ -880,6 +881,22 @@ import net.neoforged.neoforge.registries.DeferredRegister;
     }
     if tools.iter().any(|tool| tool.kind == "Shears") {
         body.push_str("import net.minecraft.world.item.ShearsItem;\n");
+    }
+    let item_gui_plans = guis.iter().filter(|gui| !gui.associated_items.is_empty()).collect::<Vec<_>>();
+    if !item_gui_plans.is_empty() {
+        body.push_str("import net.minecraft.world.InteractionHand;\n");
+        body.push_str("import net.minecraft.world.InteractionResultHolder;\n");
+        body.push_str("import net.minecraft.world.entity.player.Player;\n");
+        body.push_str("import net.minecraft.server.level.ServerPlayer;\n");
+        body.push_str("import net.minecraft.world.item.ItemStack;\n");
+        body.push_str("import net.minecraft.world.level.Level;\n");
+        body.push_str("import net.minecraft.world.SimpleContainer;\n");
+        body.push_str("import net.minecraft.world.SimpleMenuProvider;\n");
+        body.push_str("import net.minecraft.world.inventory.ContainerLevelAccess;\n");
+        body.push_str("import net.minecraft.network.chat.Component;\n");
+        if items.iter().any(|item| item_gui_plans.iter().any(|gui| gui.associated_items.contains(&item.id)) && !item.lore.is_empty()) {
+            body.push_str("import java.util.List;\n");
+        }
     }
     if tiered_tools {
         body.push_str(&format!("import {package}.registry.ModToolTiers;\n"));
@@ -951,6 +968,37 @@ public final class ModItems {
                 ));
                 continue;
             }
+        }
+        if let Some(gui) = item_gui_plans.iter().find(|gui| gui.associated_items.iter().any(|item_id| item_id == &item.id)) {
+            let menu_class = super::gui_emit::generated_gui_menu_class(gui);
+            let slot_count = super::gui_emit::generated_gui_slot_count(gui);
+            let mut activation_guard = String::new();
+            if gui.requires_sneaking {
+                activation_guard.push_str("        if (!player.isCrouching()) return InteractionResultHolder.pass(stack);\\n");
+            } else if gui.requires_not_sneaking {
+                activation_guard.push_str("        if (player.isCrouching()) return InteractionResultHolder.pass(stack);\\n");
+            }
+            let lore = item.lore.iter()
+                .flat_map(|line| lore_component_expressions(line))
+                .collect::<Vec<_>>();
+            let tooltip_override = if lore.is_empty() {
+                String::new()
+            } else {
+                format!("\\n    @Override\\n    public void appendHoverText(ItemStack stack, Item.TooltipContext context, List<Component> tooltipComponents, net.minecraft.world.item.TooltipFlag tooltipFlag) {{\\n        super.appendHoverText(stack, context, tooltipComponents, tooltipFlag);\\n        tooltipComponents.addAll(List.of({}));\\n    }}\\n", lore.join(", "))
+            };
+            body.push_str(&format!(
+                "    public static final DeferredItem<Item> {field} = ITEMS.register(\\\"{id}\\\", () -> new Item({properties}) {{\\n        @Override\\n        public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {{\\n            ItemStack stack = player.getItemInHand(hand);\\n{activation_guard}            if (!level.isClientSide() && player instanceof ServerPlayer serverPlayer) {{\\n                serverPlayer.openMenu(new SimpleMenuProvider((menuId, inventory, ignored) -> new ModMenus.{menu_class}(menuId, inventory, new SimpleContainer({slot_count}), ContainerLevelAccess.NULL), Component.translatable(\\\"container.{mod_id}.{key}\\\")));\\n            }}\\n            return InteractionResultHolder.sidedSuccess(stack, level.isClientSide());\\n        }}{tooltip_override}    }});\\n",
+                field = field,
+                id = item.id,
+                properties = properties,
+                activation_guard = activation_guard,
+                menu_class = menu_class,
+                slot_count = slot_count,
+                mod_id = _mod_id,
+                key = gui.key,
+                tooltip_override = tooltip_override
+            ));
+            continue;
         }
         if item.lore.is_empty() {
             body.push_str(&format!(
