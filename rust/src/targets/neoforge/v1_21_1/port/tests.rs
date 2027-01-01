@@ -104,7 +104,7 @@ mod tests {
             texture_path: None,
             image_width: 176,
             image_height: 166,
-            slots: vec![NativeGuiSlot { index: 0, x: 18, y: 12, is_output: false, is_fuel: false }],
+            slots: vec![crate::conversion::blocks::gui::NativeGuiSlot { index: 0, x: 18, y: 12, is_output: false, is_fuel: false }],
             buttons: Vec::new(),
             associated_blocks: Vec::new(),
             associated_items: vec!["portable_beacon".to_owned()],
