@@ -3718,7 +3718,7 @@ mod tests {
                         }
                     } else if (event.getState().getBlock() == BlockInit.radion_ore) {
                         if (held == ItemInit.celestialMinersPickaxe && world.rand.nextInt(5) == 0) {
-                            event.getDrops().add(new ItemStack(BlockInit.radion_fragment));
+                            event.getDrops().add(new ItemStack(BlockInit.radion_fragment, 4));
                         }
                     }
                 }
@@ -3750,6 +3750,7 @@ mod tests {
         let fragment = rules.iter().find(|rule| rule.drop_registry_name == "lostinfinity:radion_fragment").unwrap();
         assert_eq!(fragment.tool_registry_name, "celestial_miners_pickaxe");
         assert_eq!(fragment.block_registry_names, vec!["lostinfinity:radion_ore"]);
+        assert_eq!(fragment.quantity, 4);
     }
 
     #[test]

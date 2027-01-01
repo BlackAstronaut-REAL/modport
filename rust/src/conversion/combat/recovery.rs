@@ -2585,7 +2585,7 @@ pub fn discover_mining_bonus_drops(
     registered_blocks: &[(String, String)],
 ) -> Vec<NativeMiningBonusDropRule> {
     let Ok(drop_pattern) = Regex::new(
-        r"(?is)\bgetDrops\s*\(\s*\)\s*\.add\s*\(\s*new\s+ItemStack\s*\(\s*(ItemInit|BlockInit)\.([A-Za-z_$][A-Za-z0-9_$]*)"
+        r"(?is)\bgetDrops\s*\(\s*\)\s*\.add\s*\(\s*new\s+ItemStack\s*\(\s*(ItemInit|BlockInit)\.([A-Za-z_$][A-Za-z0-9_$]*)(?:\s*,\s*(\d+))?"
     ) else { return Vec::new(); };
     let Ok(tool_pattern) = Regex::new(
         r"(?is)\b[A-Za-z_$][A-Za-z0-9_$.]*\s*(?:\.\s*getItem\s*\(\s*\))?\s*==\s*(?:ItemInit|ToolInit)\.([A-Za-z_$][A-Za-z0-9_$]*)"
@@ -2597,7 +2597,7 @@ pub fn discover_mining_bonus_drops(
         r"(?is)\bgetState\s*\(\s*\)\s*\.\s*(?:func_177230_c|getBlock)\s*\(\s*\)\s*(==|!=)\s*(Blocks|BlockInit)\.([A-Za-z_$][A-Za-z0-9_$]*)"
     ) else { return Vec::new(); };
     let Ok(quantity_pattern) = Regex::new(
-        r"(?is)new\s+ItemStack\s*\(\s*ItemInit\.[A-Za-z_$][A-Za-z0-9_$]*\s*,\s*(\d+)"
+        r"(?is)new\s+ItemStack\s*\(\s*(?:ItemInit|BlockInit)\.[A-Za-z_$][A-Za-z0-9_$]*\s*,\s*(\d+)"
     ) else { return Vec::new(); };
 
     let resolve_item = |field: &str| -> Option<String> {
