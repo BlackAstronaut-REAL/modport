@@ -821,10 +821,10 @@ fn source_item_gui_callback_opens_gui(source: &str, method_name: &str) -> bool {
     let method = crate::parsing::regex_cache::cached_regex(&format!(
         r"(?is)\b{}\s*\([^)]*\)\s*\{{",
         regex::escape(method_name)
-    )).expect("static item GUI callback declaration regex");
-    let open_gui = crate::parsing::regex_cache::cached_regex(
-        r"(?is)\bopenGui\s*\("
-    ).expect("static item GUI openGui regex");
+    ))
+    .expect("static item GUI callback declaration regex");
+    let open_gui = crate::parsing::regex_cache::cached_regex(r"(?is)\bopenGui\s*\(")
+        .expect("static item GUI openGui regex");
     let opens_gui = method.captures_iter(source).any(|capture| {
         let Some(full) = capture.get(0) else { return false };
         let Some(open) = full.end().checked_sub(1) else { return false };
