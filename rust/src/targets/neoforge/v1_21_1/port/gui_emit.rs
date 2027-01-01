@@ -134,13 +134,15 @@ import net.neoforged.neoforge.registries.DeferredRegister;
 public final class ModMenus {{
     public static final class ItemBackedContainer extends SimpleContainer {{
         private final ItemStack host;
+        private final Inventory ownerInventory;
         private final HolderLookup.Provider registries;
         private final String dataKey;
         private boolean restoring;
 
-        public ItemBackedContainer(ItemStack host, int size, HolderLookup.Provider registries, String dataKey) {{
+        public ItemBackedContainer(ItemStack host, Inventory ownerInventory, int size, HolderLookup.Provider registries, String dataKey) {{
             super(size);
             this.host = host;
+            this.ownerInventory = ownerInventory;
             this.registries = registries;
             this.dataKey = dataKey;
             CompoundTag root = host.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
@@ -159,6 +161,7 @@ public final class ModMenus {{
                 CompoundTag root = this.host.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
                 root.put(this.dataKey, this.createTag(this.registries));
                 this.host.set(DataComponents.CUSTOM_DATA, CustomData.of(root));
+                if (this.ownerInventory != null) this.ownerInventory.setChanged();
             }}
         }}
 
