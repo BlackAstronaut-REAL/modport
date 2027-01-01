@@ -76,6 +76,52 @@ mod tests {
     }
 
     #[test]
+    fn item_gui_registration_opens_recovered_menu_and_keeps_sneak_gate() {
+        let item = ItemRecord {
+            id: "portable_beacon".to_owned(),
+            class_name: "ItemPortableBeacon".to_owned(),
+            source_path: "ItemPortableBeacon.java".to_owned(),
+            source_text: String::new(),
+            stack_size: 1,
+            kind: "item".to_owned(),
+            lore: Vec::new(),
+            projectile_entity: None,
+            food: None,
+            durability: None,
+            rarity: None,
+            fire_resistant: false,
+            craft_remainder: None,
+            no_repair: false,
+            warnings: Vec::new(),
+        };
+        let gui = NativeGuiPlan {
+            key: "item_portable_beacon_85".to_owned(),
+            source_gui_id: "85".to_owned(),
+            source_handler_class: "GuiHandler".to_owned(),
+            source_screen_class: "GuiPortableBeacon".to_owned(),
+            source_menu_class: "ContainerPortableBeacon".to_owned(),
+            source_path: "GuiPortableBeacon.java".to_owned(),
+            texture_path: None,
+            image_width: 176,
+            image_height: 166,
+            slots: vec![NativeGuiSlot { index: 0, x: 18, y: 12, is_output: false, is_fuel: false }],
+            buttons: Vec::new(),
+            associated_blocks: Vec::new(),
+            associated_items: vec!["portable_beacon".to_owned()],
+            requires_sneaking: false,
+            requires_not_sneaking: true,
+            warnings: Vec::new(),
+        };
+        let generated = generate_items_java(
+            "com.example", "example", &[item], &[], &[], &[], &[], &[], &[], &[], &[gui.clone()]
+        );
+        let menu_class = generated_gui_menu_class(&gui);
+        assert!(generated.contains("InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand)"));
+        assert!(generated.contains("if (player.isCrouching()) return InteractionResultHolder.pass(stack);"));
+        assert!(generated.contains(&format!("new ModMenus.{menu_class}(menuId, inventory")));
+        assert!(generated.contains("container.example.item_portable_beacon_85"));
+    }
+    #[test]
     fn registers_dynamic_stack_limit_tool_wrapper_over_native_tiered_parent() {
         let source = r#"
             public int getItemStackLimit(ItemStack stack) {
