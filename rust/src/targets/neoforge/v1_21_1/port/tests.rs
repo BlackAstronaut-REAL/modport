@@ -6660,6 +6660,54 @@ mod legacy_item_override_predicate_tests {
     }
 
     #[test]
+    fn normalized_model_state_keeps_an_available_override_as_last_resort() {
+        let temp = tempfile::tempdir().unwrap();
+        let resources = temp.path().join("resources");
+        let namespace = resources.join("assets/demo");
+        let models = namespace.join("models/item");
+        fs::create_dir_all(&models).unwrap();
+        fs::write(
+            models.join("avenger_empty.json"),
+            serde_json::to_vec_pretty(&json!({
+                "parent": "minecraft:item/generated",
+                "textures": { "layer0": "minecraft:item/iron_sword" }
+            })).unwrap(),
+        ).unwrap();
+        let model_path = models.join("avenger.json");
+        fs::write(
+            &model_path,
+            serde_json::to_vec_pretty(&json!({
+                "parent": "minecraft:item/generated",
+                "overrides": [{
+                    "predicate": { "custom_model_data": 1 },
+                    "model": "demo:item/avenger_empty"
+                }]
+            })).unwrap(),
+        ).unwrap();
+
+        let texture_index = TextureIndex::build(&namespace.join("textures"));
+        let mut written = Vec::new();
+        write_one_mode_item_model(
+            &resources,
+            &namespace,
+            &texture_index,
+            "demo",
+            "avenger",
+            "ItemAvenger",
+            "ItemAvenger.java",
+            "",
+            "minecraft:item/handheld",
+            1,
+            &mut written,
+        ).unwrap();
+
+        let generated: Value = serde_json::from_slice(&fs::read(&model_path).unwrap()).unwrap();
+        assert_eq!(generated["parent"], "demo:item/avenger_empty");
+        assert!(generated.get("textures").and_then(|value| value.get("layer0")).is_none());
+        assert_eq!(generated["overrides"][0]["predicate"]["custom_model_data"], json!(1));
+    }
+
+    #[test]
     fn recovers_full_health_true_damage_for_razor_of_infinity() {
         let source = r#"
             class EntityRecursor {
