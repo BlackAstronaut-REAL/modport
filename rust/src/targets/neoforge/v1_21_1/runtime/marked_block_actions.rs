@@ -34,7 +34,7 @@ pub fn generate_marked_block_actions_java(
     if plans.is_empty() { return String::new(); }
     let entries = plans.iter().map(|plan| format!(
         concat!(
-            "        new Rule({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}D, {}F, {}, {}, {}D, {}D, {}F, {}F, {}, {}, {}, {}, {})"
+            "        new Rule({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}D, {}F, {}, {}, {}D, {}D, {}F, {}F, {}, {}, {}, {}, {})"
         ),
         resource_location(&plan.registry_name, mod_id),
         resource_location(&plan.block_registry_name, mod_id),
@@ -47,6 +47,7 @@ pub fn generate_marked_block_actions_java(
         plan.placement_cooldown_millis,
         plan.detonation_cooldown_millis,
         plan.pull_ticks,
+        plan.lifetime_ticks,
         plan.pull_box_radius,
         plan.pull_strength,
         plan.pull_sound_interval_ticks,
@@ -128,7 +129,8 @@ public final class LegacyMarkedBlockActions {{
 
     private record Rule(ResourceLocation item, ResourceLocation block, int markerCount,
         String xPrefix, String yPrefix, String zPrefix, int sentinel, int traceDistance,
-        int placementCooldown, int detonationCooldown, int pullTicks, double pullBoxRadius,
+        int placementCooldown, int detonationCooldown, int pullTicks, int lifetimeTicks,
+        double pullBoxRadius,
         float pullStrength, int pullSoundInterval, int pullSoundBefore, double blastBoxRadius,
         double blastInnerRadius, float innerTrueDamageMultiplier, float outerMaxHealthMultiplier,
         int removedLives, ResourceLocation placementSound, ResourceLocation detonationSound,
@@ -478,6 +480,8 @@ mod tests {
         assert!(java.contains("CombatDamage.dealMaxHealthDamage(attacker, target, 1, rule.outerMaxHealthMultiplier())"));
         assert!(java.contains("MultiLifeEvents.removeLives(target, rule.removedLives())"));
         assert!(java.contains("new AreaEffectCloud(level, x, y, z)"));
+        assert!(java.contains("int lifetimeTicks"));
+        assert!(java.contains("cloud.setDuration(rule.lifetimeTicks() + 5)"));
         assert!(java.contains("age > rule.lifetimeTicks()"));
         assert!(java.contains("ParticleTypes.EXPLOSION_EMITTER"));
     }
