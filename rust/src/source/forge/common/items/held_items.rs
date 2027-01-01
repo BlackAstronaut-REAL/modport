@@ -15,6 +15,8 @@ pub struct LegacyItemModeUpdatePlan {
     pub tag: String,
     /// True for an integer mode; false for a boolean toggle.
     pub integer_mode: bool,
+    /// Modern CustomModelData offset needed when source overrides have no base layer.
+    pub model_data_offset: i32,
     /// Optional second NBT integer containing the number of available states.
     pub cycle_limit_tag: Option<String>,
     /// Recovered constructor registration value used to initialize the per-stack limit.
@@ -960,6 +962,7 @@ fn source_item_mode_update_plan(
             registry_name: registry_name.rsplit(':').next().unwrap_or(registry_name).to_owned(),
             tag: state_tag.clone(),
             integer_mode: true,
+            model_data_offset: 0,
             cycle_limit_tag: Some(limit_tag.clone()),
             cycle_limit: None,
             mode_tooltip_lines: mode_tooltip_lines.clone(),
@@ -974,6 +977,7 @@ fn source_item_mode_update_plan(
             registry_name: registry_name.rsplit(':').next().unwrap_or(registry_name).to_owned(),
             tag: state_tag,
             integer_mode: true,
+            model_data_offset: 0,
             cycle_limit_tag: None,
             cycle_limit: Some(limit),
             mode_tooltip_lines: mode_tooltip_lines.clone(),
@@ -988,6 +992,7 @@ fn source_item_mode_update_plan(
             registry_name: registry_name.rsplit(':').next().unwrap_or(registry_name).to_owned(),
             tag: state_tag,
             integer_mode: true,
+            model_data_offset: 0,
             cycle_limit_tag: None,
             cycle_limit: Some(limit),
             mode_tooltip_lines: mode_tooltip_lines.clone(),
@@ -1048,6 +1053,7 @@ fn source_item_mode_update_plan(
             registry_name: registry_name.rsplit(':').next().unwrap_or(registry_name).to_owned(),
             tag: state_tag.clone(),
             integer_mode: true,
+            model_data_offset: 0,
             cycle_limit_tag: None,
             cycle_limit: Some(*limit),
             mode_tooltip_lines: mode_tooltip_lines.clone(),
@@ -4659,6 +4665,7 @@ fn compiled_integer_mode_update_plan(
         registry_name: registry_name.rsplit(':').next().unwrap_or(registry_name).to_owned(),
         tag: state_tag,
         integer_mode: true,
+        model_data_offset: 0,
         cycle_limit_tag: Some(limit_tag),
         cycle_limit: Some(cycle_limit),
         mode_tooltip_lines: Vec::new(),
@@ -4691,6 +4698,7 @@ fn compiled_boolean_mode_update_plan(
         registry_name: registry_name.rsplit(':').next().unwrap_or(registry_name).to_owned(),
         tag,
         integer_mode: false,
+        model_data_offset: 0,
         cycle_limit_tag: None,
         cycle_limit: None,
         mode_tooltip_lines: Vec::new(),
@@ -5138,6 +5146,28 @@ fn resolve_offhand_item_registry_names(
     (resolved.len() == classes.len()).then_some(resolved)
 }
 
+fn source_item_mode_model_data_offset(roots: &[PathBuf], registry_name: &str) -> i32 {
+    let (namespace, item_id) = registry_name.split_once(':').unwrap_or(("", registry_name));
+    let wanted_file = format!("{}.json", item_id);
+    for root in roots {
+        for entry in WalkDir::new(root).follow_links(false).into_iter().filter_map(|entry| entry.ok()) {
+            if !entry.file_type().is_file() || !entry.file_name().to_string_lossy().eq_ignore_ascii_case(&wanted_file) { continue; }
+            let path = entry.path();
+            if path.parent().and_then(|p| p.file_name()).and_then(|v| v.to_str()) != Some("item")
+                || path.parent().and_then(|p| p.parent()).and_then(|p| p.file_name()).and_then(|v| v.to_str()) != Some("models") {
+                continue;
+            }
+            if !namespace.is_empty() && !path.components().any(|part| part.as_os_str().to_string_lossy().eq_ignore_ascii_case(namespace)) { continue; }
+            let Ok(bytes) = fs::read(path) else { continue; };
+            let Ok(model) = serde_json::from_slice::<serde_json::Value>(&bytes) else { continue; };
+            let has_base_texture = model.get("textures").and_then(|v| v.get("layer0")).and_then(serde_json::Value::as_str).is_some();
+            let has_legacy_overrides = model.get("overrides").and_then(serde_json::Value::as_array).is_some_and(|items| !items.is_empty());
+            if !has_base_texture && has_legacy_overrides { return 1; }
+            return 0;
+        }
+    }
+    0
+}
 pub fn scan_legacy_held_items_with_blocks(
     roots: &[PathBuf],
     equipment: &[EquipmentSource],
@@ -5158,6 +5188,7 @@ pub fn scan_legacy_held_items_with_blocks(
             // Tool-class weapons keep their own registration; only their IModeSelect key plan is recovered.
             if is_tool && plan.mode_update.is_none() { continue; }
             if let Some(mode) = plan.mode_update.as_mut() {
+                mode.model_data_offset = source_item_mode_model_data_offset(roots, &item.registry_name);
                 if mode.cycle_limit.is_none() {
                     mode.cycle_limit = mode.cycle_limit_tag.as_deref().and_then(|limit_tag| {
                         source_mode_cycle_limit(
@@ -5178,9 +5209,12 @@ pub fn scan_legacy_held_items_with_blocks(
         }
         if is_tool { continue; }
         let Some(class) = classes.get(&item.class_name) else { continue };
-        if let Some(plan) = compiled_held_plan_with_blocks(
+        if let Some(mut plan) = compiled_held_plan_with_blocks(
             class, &item.registry_name, &item.class_name, effect_fields, blocks
         ) {
+            if let Some(mode) = plan.mode_update.as_mut() {
+                mode.model_data_offset = source_item_mode_model_data_offset(roots, &item.registry_name);
+            }
             found.entry(item.registry_name.clone()).or_insert(plan);
         }
     }
