@@ -858,7 +858,7 @@ fn scan_legacy_jei_descriptions(
         let Some(hint) = parts.pop() else { continue };
         if hint.is_empty() || parts.is_empty() { continue; }
         individual_descriptions.push((
-            key, source_namespace.to_owned(), parts.join("."), hint.to_owned(), description
+            key.clone(), source_namespace.to_owned(), parts.join("."), hint.to_owned(), description
         ));
     }
 
