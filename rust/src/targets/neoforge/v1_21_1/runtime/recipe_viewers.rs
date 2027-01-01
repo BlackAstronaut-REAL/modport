@@ -2702,7 +2702,7 @@ mod tests {
         });
 
         let mut entries = BTreeMap::new();
-        add_legacy_block_acquisitions("lostinfinity", &interactions, &mut entries);
+        add_legacy_block_acquisitions("lostinfinity", &BTreeMap::new(), &interactions, &mut entries);
         let values = entries.into_values().collect::<Vec<_>>();
         assert_eq!(values.len(), 4);
 
@@ -2762,7 +2762,7 @@ mod tests {
             quantity: 2,
         };
         let mut entries = BTreeMap::new();
-        add_mining_bonus_drops("lostinfinity", &[rule], &mut entries);
+        add_mining_bonus_drops("lostinfinity", &BTreeMap::new(), &[rule], &mut entries);
         let entry = entries.into_values().next().unwrap();
         assert_eq!(entry.kind, "block_drop");
         assert_eq!(entry.source_item_id, "lostinfinity:ancient_ore");
