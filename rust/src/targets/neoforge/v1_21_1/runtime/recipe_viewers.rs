@@ -779,7 +779,7 @@ fn resolve_jei_description_items(
 
 fn is_placeholder_jei_overview(value: &str) -> bool {
     let value = value.to_ascii_lowercase();
-    ["(minigame)", "(item used)", "(block used)", "(tool used)", "(item)", "(block)"]
+    ["(minigame)", "(item used)", "(block used)", "(tool used)"]
         .iter().any(|placeholder| value.contains(placeholder))
 }
 
@@ -2083,6 +2083,22 @@ mod tests {
     use super::*;
     use crate::conversion::recipes::machine_recipes::NativeMachineIngredient;
     use tempfile::tempdir;
+
+    #[test]
+    fn placeholder_filter_keeps_ordinary_item_and_block_parentheticals() {
+        assert!(is_placeholder_jei_overview(
+            "Obtained by right-clicking the (minigame) starter block with (item used)."
+        ));
+        assert!(is_placeholder_jei_overview(
+            "Obtained by interacting with (block used) using (tool used)."
+        ));
+        assert!(!is_placeholder_jei_overview(
+            "Use the item (item) to activate the block (block) in the forge."
+        ));
+        assert!(!is_placeholder_jei_overview(
+            "Use a tool (item) to mine the ore block (block)."
+        ));
+    }
 
     #[test]
     fn direct_mob_drops_resolve_fully_qualified_entity_classes_and_keep_a_visible_source() {
