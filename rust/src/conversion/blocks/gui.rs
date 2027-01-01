@@ -48,6 +48,7 @@ pub struct NativeGuiIntegerGridSyncPlan {
     pub board_field_start: usize,
     pub next_piece_fields: [usize; 2],
     pub progress_field: usize,
+    pub progress_field_name: String,
     pub random_piece_min: i32,
     pub random_piece_max_exclusive: i32,
     pub board_x: i32,
@@ -494,9 +495,20 @@ pub fn discover_gui_integer_grid_sync(
     let progress_ternary = crate::parsing::regex_cache::cached_regex(
         r"\b[A-Za-z_$][A-Za-z0-9_$]*\s*==\s*(\d+)\s*\?\s*this\.progress\b"
     ).ok()?;
-    let progress_field = progress_pattern.captures(&getter_body).and_then(|capture| capture.get(2))
-        .or_else(|| progress_ternary.captures(&getter_body).and_then(|capture| capture.get(1)))?
+    let progress_capture = progress_pattern.captures(&getter_body);
+    let progress_ternary_capture = progress_ternary.captures(&getter_body);
+    let progress_field = progress_capture.as_ref().and_then(|capture| capture.get(2))
+        .or_else(|| progress_ternary_capture.as_ref().and_then(|capture| capture.get(1)))?
         .as_str().parse::<usize>().ok()?;
+    let progress_name_pattern = crate::parsing::regex_cache::cached_regex(
+        r"(?s)\b[A-Za-z_$][A-Za-z0-9_$]*\s*==\s*\d+\s*\)\s*\{\s*return\s+this\.([A-Za-z_$][A-Za-z0-9_$]*)"
+    ).ok()?;
+    let progress_ternary_name = crate::parsing::regex_cache::cached_regex(
+        r"\b[A-Za-z_$][A-Za-z0-9_$]*\s*==\s*\d+\s*\?\s*this\.([A-Za-z_$][A-Za-z0-9_$]*)"
+    ).ok()?;
+    let progress_field_name = progress_name_pattern.captures(&getter_body).and_then(|capture| capture.get(1))
+        .or_else(|| progress_ternary_name.captures(&getter_body).and_then(|capture| capture.get(1)))?
+        .as_str().to_owned();
     // Recover the client-side click payload and its subsequent preview rotation.
     let packet_pattern = crate::parsing::regex_cache::cached_regex(
         r"new\s+Packet[A-Za-z_$][A-Za-z0-9_$]*\s*\("
@@ -603,6 +615,7 @@ pub fn discover_gui_integer_grid_sync(
         board_field_start,
         next_piece_fields,
         progress_field,
+        progress_field_name,
         random_piece_min: random_bounds.0,
         random_piece_max_exclusive: random_bounds.1,
         board_x,
