@@ -367,7 +367,8 @@ pub(super) fn discover_target_content(
         }
         if let Ok(index) = crate::discovery::compiled_registry::scan_compiled_registrations(roots) {
             let compiled_guis = crate::conversion::blocks::gui::discover_compiled_block_guis(&index, &block_entity_bindings);
-            for gui in compiled_guis {
+            let compiled_item_guis = crate::conversion::blocks::gui::discover_compiled_item_guis(&index, &item_gui_bindings);
+            for gui in compiled_guis.into_iter().chain(compiled_item_guis) {
                 if !native_guis.iter().any(|existing| existing.key == gui.key) {
                     native_guis.push(gui);
                 }
