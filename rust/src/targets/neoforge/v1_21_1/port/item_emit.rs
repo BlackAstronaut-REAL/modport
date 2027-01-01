@@ -975,7 +975,7 @@ public final class ModItems {
             let mut activation_guard = String::new();
             let backing = if let Some(potion_plan) = gui.item_potion_effects.as_ref() {
                 activation_guard.push_str(&format!(
-                    "        if (!player.getMainHandItem().is(ModItems.{field}.get())) return InteractionResultHolder.pass(stack);\\n",
+                    "        if (!player.getMainHandItem().is(ModItems.{field}.get())) return InteractionResultHolder.pass(stack);\n",
                     field = field
                 ));
                 format!(
