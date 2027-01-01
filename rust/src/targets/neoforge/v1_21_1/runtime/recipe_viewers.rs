@@ -2027,7 +2027,7 @@ mod tests {
         fs::write(&resources.join("assets/lostinfinity/lang/en_us.lang"), lang).unwrap();
 
         let mut entries = BTreeMap::new();
-        let recovered = scan_legacy_jei_descriptions(&resources, &mut entries).unwrap();
+        let recovered = scan_legacy_jei_descriptions(&resources, &[], &mut entries).unwrap();
         let values = entries.into_values().collect::<Vec<_>>();
         let ids = values.iter().map(|entry| entry.item_id.as_str()).collect::<BTreeSet<_>>();
         assert_eq!(recovered, 21);
@@ -2322,7 +2322,7 @@ mod tests {
             },
         ];
         let result = write_recipe_viewer_plugins(
-            &output, &resources, "example.ported", "lostinfinity", &recipes, &[], &[],
+            &output, &resources, "example.ported", "lostinfinity", &recipes, &[], &[], &[],
             &LegacyMobInteractionReport::default(),
         ).unwrap();
 
