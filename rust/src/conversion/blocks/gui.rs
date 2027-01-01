@@ -713,6 +713,39 @@ mod tests {
 
 
     #[test]
+    fn recovers_item_backed_menu_opening_and_sneak_gate() {
+        let temp = tempdir().unwrap();
+        fs::write(temp.path().join("GuiHandler.java"), r#"
+            class GuiHandler implements IGuiHandler {
+                Object getServerGuiElement(int guiId, EntityPlayer player) { if (guiId == 85) return new ContainerPortableBeacon(); return null; }
+                Object getClientGuiElement(int guiId, EntityPlayer player) { if (guiId == 85) return new GuiPortableBeacon(); return null; }
+            }
+        "#).unwrap();
+        fs::write(temp.path().join("ContainerPortableBeacon.java"), r#"class ContainerPortableBeacon { void setup() { addSlotToContainer(new Slot(tile, 0, 18, 12)); } }"#).unwrap();
+        fs::write(temp.path().join("GuiPortableBeacon.java"), r#"class GuiPortableBeacon { int xSize = 176, ySize = 166; }"#).unwrap();
+        fs::write(temp.path().join("ItemPortableBeacon.java"), r#"
+            class ItemPortableBeacon {
+                ItemStack onItemRightClick(World world, EntityPlayer player, EnumHand hand) {
+                    if (player.isSneaking()) return ItemStack.EMPTY;
+                    player.openGui(Main.instance, 85, world, 0, 0, 0);
+                    return ItemStack.EMPTY;
+                }
+            }
+        "#).unwrap();
+        let guis = discover_item_guis(
+            &[temp.path().to_path_buf()],
+            &[("portable_beacon".to_owned(), "ItemPortableBeacon".to_owned())],
+        ).unwrap();
+        assert_eq!(guis.len(), 1);
+        assert_eq!(guis[0].associated_items, vec!["portable_beacon"]);
+        assert!(guis[0].associated_blocks.is_empty());
+        assert!(guis[0].key.starts_with("item_portable_beacon_"));
+        assert_eq!(guis[0].source_menu_class, "ContainerPortableBeacon");
+        assert_eq!(guis[0].source_screen_class, "GuiPortableBeacon");
+        assert!(guis[0].requires_not_sneaking);
+        assert_eq!(guis[0].slots.len(), 1);
+    }
+    #[test]
     fn decodes_lookupswitch_gui_handler_and_open_gui_ids_from_bytecode() {
         // lookupswitch at offset 0: 2 pairs; keys 0,1 -> offsets 40,65 (relative to the opcode).
         let mut code = vec![0xab, 0, 0, 0];
