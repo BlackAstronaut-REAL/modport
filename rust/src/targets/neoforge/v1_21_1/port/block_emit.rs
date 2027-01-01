@@ -103,6 +103,10 @@ pub(super) fn generate_block_entity_java(package: &str, mod_id: &str, entity: &N
             .find(|field| field.name == sync.progress_field_name)
             .map(|field| format!("        if (index == {}) this.legacy_{} = value;\n", sync.progress_field, field.name))
             .unwrap_or_default();
+        let progress_mirror = entity.state_fields.iter()
+            .find(|field| field.name == sync.progress_field_name)
+            .map(|field| format!("        this.legacy_{} = this.guiData[{}];\\n", field.name, sync.progress_field))
+            .unwrap_or_default();
         format!(
             r#"
     @Override
@@ -150,7 +154,7 @@ pub(super) fn generate_block_entity_java(package: &str, mod_id: &str, entity: &N
         this.guiData[{active_piece_field}] = java.util.concurrent.ThreadLocalRandom.current().nextInt({piece_min}, {piece_max});
         this.guiData[{next_piece_field}] = java.util.concurrent.ThreadLocalRandom.current().nextInt({piece_min}, {piece_max});
         this.guiData[{progress_field}] = 0;
-    }}
+{progress_mirror}    }}
 
     private void checkIntegerGridMatches() {{
         for (int row = 0; row < {rows} - 1; row++) {{
@@ -164,7 +168,7 @@ pub(super) fn generate_block_entity_java(package: &str, mod_id: &str, entity: &N
                     int nextProgress = this.guiData[{progress_field}] + 1;
                     this.shuffleIntegerGrid();
                     this.guiData[{progress_field}] = nextProgress;
-                    return;
+{progress_mirror}                    return;
                 }}
             }}
         }}
@@ -191,6 +195,7 @@ pub(super) fn generate_block_entity_java(package: &str, mod_id: &str, entity: &N
             board_max = sync.random_board_max_exclusive,
             target_weight = sync.target_board_weight,
             progress_field = sync.progress_field,
+            progress_mirror = progress_mirror,
             rows = sync.board_rows,
             columns = sync.board_columns,
         )
