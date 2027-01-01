@@ -1294,6 +1294,7 @@ mod tests {
                 index, x: (index as i32) * 18, y: 20, is_output: index == 4, is_fuel: false,
             }).collect(),
             associated_blocks: vec!["module_creator".into()],
+            associated_items: Vec::new(),
             requires_sneaking: false,
             requires_not_sneaking: false, buttons: Vec::new(), warnings: Vec::new(),
         };
@@ -1629,6 +1630,7 @@ mod tests {
             ],
             buttons: Vec::new(),
             associated_blocks: vec!["nicronium_infuser".into()],
+            associated_items: Vec::new(),
             requires_sneaking: false,
             requires_not_sneaking: false,
             warnings: Vec::new(),
