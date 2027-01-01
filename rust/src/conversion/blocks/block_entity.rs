@@ -18,7 +18,16 @@ pub struct BlockEntitySourceRecord {
     pub source_class: String,
     pub source_path: String,
     pub associated_blocks: Vec<String>,
+    pub state_fields: Vec<BlockEntityStateField>,
     pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct BlockEntityStateField {
+    pub name: String,
+    pub kind: String,
+    pub default_value: String,
+    pub nbt_key: String,
 }
 
 fn java_files(roots: &[PathBuf]) -> Vec<PathBuf> {
@@ -75,6 +84,103 @@ fn simple_class(value: &str) -> String {
     value.rsplit('.').next().unwrap_or(value).rsplit('$').next().unwrap_or(value).to_owned()
 }
 
+fn state_field_default(kind: &str, initializer: Option<&str>) -> String {
+    let value = initializer.map(str::trim).unwrap_or("");
+    match kind {
+        "String" if value == "null" || (value.starts_with('"') && value.ends_with('"')) => value.to_owned(),
+        "boolean" if matches!(value, "true" | "false") => value.to_owned(),
+        "int" | "long" | "float" | "double" => {
+            let number = crate::parsing::regex_cache::cached_regex(r"^-?\d+(?:\.\d+)?(?:[fFdDlL])?$")
+                .expect("static block-entity state initializer regex");
+            if number.is_match(value) { value.to_owned() } else {
+                match kind { "long" => "0L", "float" => "0.0F", "double" => "0.0D", _ => "0" }.to_owned()
+            }
+        }
+        "String" => "null".to_owned(),
+        "boolean" => "false".to_owned(),
+        "long" => "0L".to_owned(),
+        "float" => "0.0F".to_owned(),
+        "double" => "0.0D".to_owned(),
+        _ => "0".to_owned(),
+    }
+}
+
+fn nbt_accessors(kind: &str) -> (&'static str, &'static str) {
+    match kind {
+        "boolean" => ("putBoolean", "getBoolean"),
+        "long" => ("putLong", "getLong"),
+        "float" => ("putFloat", "getFloat"),
+        "double" => ("putDouble", "getDouble"),
+        "String" => ("putString", "getString"),
+        _ => ("putInt", "getInt"),
+    }
+}
+
+fn recover_block_entity_state_fields(source: &str, class_name: &str) -> Vec<BlockEntityStateField> {
+    let class_pattern = crate::parsing::regex_cache::cached_regex(&format!(
+        r"(?s)\bclass\s+{}\b[^{]*\{{",
+        regex::escape(class_name)
+    )).expect("static block-entity class regex");
+    let Some(class_match) = class_pattern.find(source) else { return Vec::new() };
+    let open = class_match.end().saturating_sub(1);
+    let Ok((class_body, _)) = crate::source::java::extract_balanced(source, open, '{', '}') else {
+        return Vec::new();
+    };
+    let declaration = crate::parsing::regex_cache::cached_regex(
+        r#"^\s*(?P<modifiers>(?:(?:public|protected|private|static|final|transient|volatile)\s+)*)?(?P<type>byte|short|int|long|float|double|boolean|String)\s+(?P<name>[A-Za-z_$][A-Za-z0-9_$]*)(?:\s*=\s*(?P<value>[^;]+))?\s*;\s*$"#
+    ).expect("static block-entity field regex");
+    let mut depth = 0i32;
+    let mut fields = Vec::new();
+    let clean = crate::source::java::strip_java_comments(&class_body);
+    for line in clean.lines() {
+        if depth == 0 {
+            if let Some(capture) = declaration.captures(line) {
+                let modifiers = capture.name("modifiers").map(|value| value.as_str()).unwrap_or("");
+                if !modifiers.split_whitespace().any(|modifier| matches!(modifier, "static" | "final")) {
+                    let raw_type = capture.name("type").map(|value| value.as_str()).unwrap_or("int");
+                    let kind = match raw_type {
+                        "byte" | "short" | "int" => "int",
+                        "long" => "long",
+                        "float" => "float",
+                        "double" => "double",
+                        "boolean" => "boolean",
+                        "String" => "String",
+                        _ => continue,
+                    };
+                    let Some(name) = capture.name("name").map(|value| value.as_str().to_owned()) else { continue };
+                    let default_value = state_field_default(kind, capture.name("value").map(|value| value.as_str()));
+                    let (put, get) = nbt_accessors(kind);
+                    let read_aliases = if kind == "int" { "getInt|getInteger" } else { get };
+                    let write_aliases = if kind == "int" { "putInt|setInteger" } else { put };
+                    let write = crate::parsing::regex_cache::cached_regex(&format!(
+                        r#"\b[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:{})\s*\(\s*"([^"]+)"\s*,\s*(?:this\s*\.\s*)?{}\b"#,
+                        write_aliases, regex::escape(&name)
+                    )).expect("static block-entity NBT writer regex");
+                    let read = crate::parsing::regex_cache::cached_regex(&format!(
+                        r#"(?:this\s*\.\s*)?{}\s*=\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:{})\s*\(\s*"([^"]+)"\s*\)"#,
+                        regex::escape(&name), read_aliases
+                    )).expect("static block-entity NBT reader regex");
+                    let nbt_key = write.captures(source).and_then(|value| value.get(1))
+                        .or_else(|| read.captures(source).and_then(|value| value.get(1)))
+                        .map(|value| value.as_str().to_owned())
+                        .unwrap_or_else(|| name.clone());
+                    fields.push(BlockEntityStateField { name, kind: kind.to_owned(), default_value, nbt_key });
+                }
+            }
+        }
+        for character in line.chars() {
+            match character {
+                '{' => depth += 1,
+                '}' => depth -= 1,
+                _ => {}
+            }
+        }
+    }
+    fields.sort_by(|left, right| left.name.cmp(&right.name));
+    fields.dedup_by(|left, right| left.name == right.name);
+    fields
+}
+
 fn mapped_block_ids(block_expression: &str, blocks: &[(String, String)]) -> Vec<String> {
     let field_pattern = crate::parsing::regex_cache::cached_regex(r"(?:ModBlocks\s*\.\s*)?([A-Za-z_$][A-Za-z0-9_$]*)")
         .expect("static block field regex");
@@ -123,6 +229,11 @@ pub fn discover_block_entities(
             let registry_name = normalize_registry(raw_id);
             let source_class = simple_class(raw_class);
             let associated_blocks = mapped_block_ids(raw_blocks, blocks);
+            let class_source = source_files.iter().find(|candidate| {
+                candidate.file_stem().and_then(|value| value.to_str())
+                    .is_some_and(|name| name.eq_ignore_ascii_case(&source_class))
+            }).and_then(|candidate| fs::read_to_string(candidate).ok()).unwrap_or_else(|| source.clone());
+            let state_fields = recover_block_entity_state_fields(&class_source, &source_class);
             let key = (registry_name.clone(), source_class.clone());
             if !seen.insert(key) { continue; }
 
@@ -133,14 +244,16 @@ pub fn discover_block_entities(
                     source_class
                 ));
             }
-            warnings.push(
-                "Generated block entity preserves its registry and owning block only; custom NBT persistence, ticking, inventories, menus, capabilities and machine logic remain unported.".to_owned()
-            );
+            warnings.push(format!(
+                "Recovered {} primitive block-entity state field(s) for native NBT persistence; custom tick callbacks, capabilities and non-primitive state still require behavior adapters.",
+                state_fields.len()
+            ));
             output.push(BlockEntitySourceRecord {
                 registry_name,
                 source_class,
                 source_path: path.to_string_lossy().to_string(),
                 associated_blocks,
+                state_fields,
                 warnings,
             });
         }
@@ -159,6 +272,11 @@ pub fn discover_block_entities(
             let Some(raw_id) = capture.get(2).map(|value| value.as_str()) else { continue };
             let source_class = simple_class(raw_class);
             let registry_name = normalize_registry(raw_id);
+            let class_source = source_files.iter().find(|candidate| {
+                candidate.file_stem().and_then(|value| value.to_str())
+                    .is_some_and(|name| name.eq_ignore_ascii_case(&source_class))
+            }).and_then(|candidate| fs::read_to_string(candidate).ok()).unwrap_or_else(|| source.clone());
+            let state_fields = recover_block_entity_state_fields(&class_source, &source_class);
             let mut associated_blocks = BTreeSet::new();
             for (block_id, block_class) in blocks {
                 let block_source = source_files.iter().find(|candidate| {
@@ -184,14 +302,16 @@ pub fn discover_block_entities(
                     source_class
                 ));
             }
-            warnings.push(
-                "Legacy TileEntity has been mapped to a native BlockEntity placeholder; custom NBT read/write, tick logic, inventory, menus, capabilities and interactions remain unported.".to_owned()
-            );
+            warnings.push(format!(
+                "Recovered {} primitive legacy TileEntity state field(s) for native NBT persistence; custom ticking, callbacks, capabilities and non-primitive data remain unported.",
+                state_fields.len()
+            ));
             output.push(BlockEntitySourceRecord {
                 registry_name,
                 source_class,
                 source_path: path.to_string_lossy().to_string(),
                 associated_blocks: associated_blocks.into_iter().collect(),
+                state_fields,
                 warnings,
             });
         }
