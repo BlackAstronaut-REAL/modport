@@ -3384,8 +3384,13 @@ use crate::conversion::blocks::gui::NativeGuiSlot;
             next_piece_fields: [24, 25],
             progress_field: 27,
             progress_field_name: "progress".into(),
+            progress_goal: 6,
             random_piece_min: 1,
             random_piece_max_exclusive: 6,
+            random_board_min: 1,
+            random_board_max_exclusive: 13,
+            positive_shape_max_exclusive: 6,
+            target_board_weight: -4,
             board_x: 40,
             board_y: 16,
             cell_width: 12,
@@ -3424,7 +3429,7 @@ use crate::conversion::blocks::gui::NativeGuiSlot;
         };
 
         let block_entity = generate_block_entity_java("com.example", "example", &entity);
-        assert!(block_entity.contains("implements MenuProvider, ContainerData"));
+        assert!(block_entity.contains("implements MenuProvider, ModMenus.IntegerGridState"));
         assert!(block_entity.contains("private final int[] guiData = new int[28];"));
         assert!(block_entity.contains("tag.putIntArray(\"GuiData\", this.guiData);"));
         assert!(block_entity.contains("this.guiData[24] = java.util.concurrent.ThreadLocalRandom.current().nextInt(1, 6);"));
@@ -3437,10 +3442,14 @@ use crate::conversion::blocks::gui::NativeGuiSlot;
         );
         assert!(menu.contains("this.addDataSlots(gridData);"));
         assert!(menu.contains("public int getGridData(int index)"));
-        assert!(menu.contains("int currentShape = this.gridData.get(0 + id);"));
-        assert!(menu.contains("this.gridData.set(0 + id, piece);"));
-        assert!(menu.contains("this.gridData.set(24, this.gridData.get(25));"));
-        assert!(menu.contains("ThreadLocalRandom.current().nextInt(1, 6)"));
+        assert!(menu.contains("this.gridData instanceof IntegerGridState grid && grid.clickGridCell(id)"));
+        assert!(block_entity.contains("public boolean clickGridCell(int index)"));
+        assert!(block_entity.contains("this.guiData[0 + index] = piece;"));
+        assert!(block_entity.contains("this.guiData[24] = this.guiData[25];"));
+        assert!(block_entity.contains("ThreadLocalRandom.current().nextInt(1, 6)"));
+        assert!(block_entity.contains("current == belowNext"));
+        assert!(block_entity.contains("this.guiData[27] = nextProgress;"));
+        assert!(block_entity.contains("while (weight != -4)"));
 
         let screen = generate_screens_java_with_grid_sync(
             "com.example", "example", &[gui], &[entity]
