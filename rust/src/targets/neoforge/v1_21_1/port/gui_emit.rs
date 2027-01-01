@@ -351,11 +351,6 @@ public final class ModMenus {{
             this.access = access;
             this.gridData = gridData;
             this.addDataSlots(gridData);
-        }}
-
-        public int getGridData(int index) {{
-            return this.gridData.get(index);
-        }}
 "#, key = gui.key, grid_data_count = grid_data_count));
         let has_explicit_output_slot = gui.slots.iter().any(|slot| slot.is_output);
         let grid_output_slot = grid_sync.and_then(|sync| sync.completion.as_ref()).map(|completion| completion.output_slot);
@@ -455,6 +450,10 @@ public final class ModMenus {{
             for (int column = 0; column < 9; column++) {
                 this.addSlot(new Slot(playerInventory, column, 8 + column * 18, 142));
             }
+        }
+
+        public int getGridData(int index) {
+            return this.gridData.get(index);
         }
 
         @Override
