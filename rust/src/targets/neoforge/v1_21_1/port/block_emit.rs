@@ -81,15 +81,13 @@ pub(super) fn generate_block_entity_java(package: &str, mod_id: &str, entity: &N
         ));
     }
     let grid_sync = entity.integer_grid_sync.as_ref();
-    let grid_implements = if grid_sync.is_some() { ", ContainerData" } else { "" };
+    let grid_implements = if grid_sync.is_some() { ", ModMenus.IntegerGridState" } else { "" };
     let grid_field_declaration = grid_sync.map(|sync| format!(
         "    private final int[] guiData = new int[{}];\n", sync.data_count
     )).unwrap_or_default();
-    let grid_constructor_init = grid_sync.map(|sync| format!(
-        "        this.guiData[{}] = java.util.concurrent.ThreadLocalRandom.current().nextInt({}, {});\n        this.guiData[{}] = java.util.concurrent.ThreadLocalRandom.current().nextInt({}, {});\n",
-        sync.next_piece_fields[0], sync.random_piece_min, sync.random_piece_max_exclusive,
-        sync.next_piece_fields[1], sync.random_piece_min, sync.random_piece_max_exclusive,
-    )).unwrap_or_default();
+    let grid_constructor_init = if grid_sync.is_some() {
+        "        this.shuffleIntegerGrid();\n".to_owned()
+    } else { String::new() };
     let grid_save = grid_sync.map(|_| "        tag.putIntArray(\"GuiData\", this.guiData);\n".to_owned()).unwrap_or_default();
     let grid_load = grid_sync.map(|sync| {
         let progress_field = entity.state_fields.iter()
@@ -123,8 +121,78 @@ pub(super) fn generate_block_entity_java(package: &str, mod_id: &str, entity: &N
     public int getCount() {{
         return this.guiData.length;
     }}
+
+    @Override
+    public boolean clickGridCell(int index) {{
+        if (index < 0 || index >= {board_size}) return false;
+        int currentShape = this.guiData[{board_start} + index];
+        if (currentShape > 0 && currentShape < {positive_shape_max}) return false;
+        int piece = this.guiData[{active_piece_field}];
+        if (piece <= 0) return false;
+        this.guiData[{board_start} + index] = piece;
+        this.guiData[{active_piece_field}] = this.guiData[{next_piece_field}];
+        this.guiData[{next_piece_field}] = java.util.concurrent.ThreadLocalRandom.current().nextInt({piece_min}, {piece_max});
+        this.checkIntegerGridMatches();
+        this.setChanged();
+        return true;
+    }}
+
+    private void shuffleIntegerGrid() {{
+        int weight;
+        do {{
+            weight = 0;
+            for (int index = 0; index < {board_size}; index++) {{
+                int shapeId = java.util.concurrent.ThreadLocalRandom.current().nextInt({board_min}, {board_max});
+                this.guiData[{board_start} + index] = shapeId;
+                weight += shapeId > 0 && shapeId < {positive_shape_max} ? 1 : -1;
+            }}
+        }} while (weight != {target_weight});
+        this.guiData[{active_piece_field}] = java.util.concurrent.ThreadLocalRandom.current().nextInt({piece_min}, {piece_max});
+        this.guiData[{next_piece_field}] = java.util.concurrent.ThreadLocalRandom.current().nextInt({piece_min}, {piece_max});
+        this.guiData[{progress_field}] = 0;
+    }}
+
+    private void checkIntegerGridMatches() {{
+        for (int row = 0; row < {rows} - 1; row++) {{
+            for (int column = 0; column < {columns} - 1; column++) {{
+                int index = row * {columns} + column;
+                int current = this.guiData[{board_start} + index];
+                int next = this.guiData[{board_start} + index + 1];
+                int below = this.guiData[{board_start} + index + {columns}];
+                int belowNext = this.guiData[{board_start} + index + {columns} + 1];
+                if (current != 0 && current == next && current == below && current == belowNext) {{
+                    int nextProgress = this.guiData[{progress_field}] + 1;
+                    this.shuffleIntegerGrid();
+                    this.guiData[{progress_field}] = nextProgress;
+                    return;
+                }}
+            }}
+        }}
+        boolean allPlayable = true;
+        for (int index = 0; index < {board_size}; index++) {{
+            int shapeId = this.guiData[{board_start} + index];
+            if (shapeId <= 0 || shapeId >= {positive_shape_max}) {{
+                allPlayable = false;
+                break;
+            }}
+        }}
+        if (allPlayable) this.shuffleIntegerGrid();
+    }}
 "#,
-            progress_set = progress_set
+            progress_set = progress_set,
+            board_size = sync.board_rows * sync.board_columns,
+            board_start = sync.board_field_start,
+            positive_shape_max = sync.positive_shape_max_exclusive,
+            active_piece_field = sync.next_piece_fields[0],
+            next_piece_field = sync.next_piece_fields[1],
+            piece_min = sync.random_piece_min,
+            piece_max = sync.random_piece_max_exclusive,
+            board_min = sync.random_board_min,
+            board_max = sync.random_board_max_exclusive,
+            target_weight = sync.target_board_weight,
+            progress_field = sync.progress_field,
+            rows = sync.board_rows,
+            columns = sync.board_columns,
         )
     }).unwrap_or_default();
     let create_menu_call = if grid_sync.is_some() {
