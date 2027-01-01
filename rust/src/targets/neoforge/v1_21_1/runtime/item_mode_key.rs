@@ -511,7 +511,7 @@ mod tests {
         assert!(tooltip.contains("paired(player, rule)"));
         assert!(tooltip.contains("Without its twins"));
         assert!(tooltip.contains("You can feel their power resonating"));
-        assert!(tooltip.contains("event.getToolTip().removeIf"));
+        assert!(tooltip.contains("tooltip.removeIf(component -> dynamicText.contains(plain(component.getString())))"));
         assert!(tooltip.contains("tooltip.addAll(Math.min(insertAt, tooltip.size()), dynamicLines)"));
         assert!(tooltip.contains("ChatFormatting.AQUA"));
         assert!(tooltip.contains("ChatFormatting.DARK_PURPLE"));
