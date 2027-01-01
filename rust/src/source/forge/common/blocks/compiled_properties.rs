@@ -530,7 +530,7 @@ fn compiled_item_drop(index: &CompiledRegistryIndex, class: &ClassFile) -> Optio
 
         for method in candidate.methods.iter().filter(|method| {
             matches!(method.name.as_str(), "getItemDropped" | "func_180660_a")
-                && method.descriptor.rsplit(')').next().is_some_and(|result| result.contains("/item/Item;"))
+                && method.descriptor.rsplit(')').next().is_some_and(|result| result.to_ascii_lowercase().contains("/item/item;"))
         }) {
             let code = method.code.as_ref()?;
             let instructions = decode_instructions(&code.code).ok()?;
