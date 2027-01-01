@@ -33,6 +33,34 @@ pub struct NativeGuiButton {
     pub packet_class: String,
 }
 
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct NativeGuiShapeSpritePlan {
+    pub id: i32,
+    pub texture_x: i32,
+    pub texture_y: i32,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct NativeGuiIntegerGridSyncPlan {
+    pub data_count: usize,
+    pub board_rows: usize,
+    pub board_columns: usize,
+    pub board_field_start: usize,
+    pub next_piece_fields: [usize; 2],
+    pub progress_field: usize,
+    pub board_x: i32,
+    pub board_y: i32,
+    pub cell_width: i32,
+    pub cell_height: i32,
+    pub cell_gap_x: i32,
+    pub cell_gap_y: i32,
+    pub next_piece_positions: [(i32, i32); 2],
+    pub progress_position: (i32, i32),
+    pub progress_size: (i32, i32),
+    pub progress_gap: i32,
+    pub shapes: Vec<NativeGuiShapeSpritePlan>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct NativeGuiPlan {
     pub key: String,
@@ -386,6 +414,151 @@ fn gui_buttons(source: &str) -> Vec<NativeGuiButton> {
     }
     result.sort_by_key(|button| (button.id, button.y, button.x));
     result
+}
+
+fn gui_integer_constant(source: &str, name: &str) -> Option<usize> {
+    let pattern = crate::parsing::regex_cache::cached_regex(&format!(
+        r"\b{}\s*=\s*(\d+)\s*;",
+        regex::escape(name)
+    )).ok()?;
+    pattern.captures(source)?.get(1)?.as_str().parse().ok()
+}
+
+fn gui_coordinate_constant(source: &str, name: &str) -> Option<i32> {
+    let pattern = crate::parsing::regex_cache::cached_regex(&format!(
+        r"\b{}\s*=\s*[^;\n]*?\+\s*(-?\d+)\s*;",
+        regex::escape(name)
+    )).ok()?;
+    pattern.captures(source)?.get(1)?.as_str().parse().ok()
+}
+
+fn gui_integer_grid_sync(
+    roots: &[PathBuf],
+    tile_entity_class: &str,
+    screen_class: &str,
+    menu_class: &str,
+) -> Option<NativeGuiIntegerGridSyncPlan> {
+    let sources = java_sources(roots);
+    let tile = sources.iter().find(|source| source.class_name == simple_class(tile_entity_class))?;
+    let screen = sources.iter().find(|source| source.class_name == simple_class(screen_class))?;
+    let menu = sources.iter().find(|source| source.class_name == simple_class(menu_class))?;
+    let tile_source = crate::source::java::strip_java_comments(&tile.text);
+    let screen_source = crate::source::java::strip_java_comments(&screen.text);
+    let menu_source = crate::source::java::strip_java_comments(&menu.text);
+
+    // Require the complete legacy data path: indexed tile fields, a container
+    // update hook, and a screen click that sends a block-position packet.
+    if !tile_source.contains("upcomingPieces") || !tile_source.contains("BOARD_SIZE")
+        || !tile_source.contains("getShapeId") || !tile_source.contains("setShapeId")
+    {
+        return None;
+    }
+    let setter_hook = crate::parsing::regex_cache::cached_regex(
+        r"(?s)\b(?:func_75137_b|updateProgressBar)\s*\(\s*int\s+[A-Za-z_$][A-Za-z0-9_$]*\s*,\s*int\s+[A-Za-z_$][A-Za-z0-9_$]*\s*\)\s*\{[^}]*\.\s*(?:func_174885_b|setField)\s*\("
+    ).ok()?;
+    if !setter_hook.is_match(&menu_source) { return None; }
+    let packet_in_grid = crate::parsing::regex_cache::cached_regex(
+        r"(?s)\bisInRect\s*\(\s*offsetX\s*,\s*offsetY\s*,\s*\d+\s*,\s*\d+\s*,[\s\S]{0,1200}?new\s+Packet[A-Za-z_$][A-Za-z0-9_$]*\s*\("
+    ).ok()?;
+    if !packet_in_grid.is_match(&screen_source) { return None; }
+
+    let rows = gui_integer_constant(&tile_source, "BOARD_ROWS")?;
+    let columns = gui_integer_constant(&tile_source, "BOARD_COLUMNS")?;
+    let board_size = gui_integer_constant(&tile_source, "BOARD_SIZE")?;
+    if rows == 0 || columns == 0 || rows.checked_mul(columns)? != board_size { return None; }
+
+    let getter = crate::parsing::regex_cache::cached_regex(
+        r"(?s)\b(?:func_174887_a_|getField)\s*\(\s*int\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\)[^{]*\{"
+    ).ok()?;
+    let getter_body = getter.captures(&tile_source).and_then(|capture| {
+        let full = capture.get(0)?;
+        let open = full.end().checked_sub(1)?;
+        extract_balanced(&tile_source, open, '{', '}').ok().map(|(body, _)| body)
+    })?;
+    let field_branch = crate::parsing::regex_cache::cached_regex(
+        r"(?s)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*==\s*(\d+)\s*\)\s*\{\s*return\s+this\.upcomingPieces\.get\((0|1)\)"
+    ).ok()?;
+    let mut next_fields = [None, None];
+    for capture in field_branch.captures_iter(&getter_body) {
+        let id = capture.get(2)?.as_str().parse::<usize>().ok()?;
+        let ordinal = capture.get(3)?.as_str().parse::<usize>().ok()?;
+        if ordinal < 2 { next_fields[ordinal] = Some(id); }
+    }
+    let next_piece_fields = [next_fields[0]?, next_fields[1]?];
+    let progress_pattern = crate::parsing::regex_cache::cached_regex(
+        r"(?s)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*==\s*(\d+)\s*\)\s*\{\s*return\s+this\.progress\b"
+    ).ok()?;
+    let progress_field = progress_pattern.captures(&getter_body)?.get(2)?.as_str().parse::<usize>().ok()?;
+    let board_field_start = 0usize;
+    let data_count = board_size.max(next_piece_fields[0] + 1)
+        .max(next_piece_fields[1] + 1).max(progress_field + 1);
+
+    let board_x = gui_coordinate_constant(&screen_source, "boardX")?;
+    let board_y = gui_coordinate_constant(&screen_source, "boardY")?;
+    let gap_x = gui_integer_constant(&screen_source, "gap")? as i32;
+    let cell_rect = crate::parsing::regex_cache::cached_regex(
+        r"\bisInRect\s*\(\s*offsetX\s*,\s*offsetY\s*,\s*(\d+)\s*,\s*(\d+)\s*,"
+    ).ok()?;
+    let cell_capture = cell_rect.captures(&screen_source)?;
+    let cell_width = cell_capture.get(1)?.as_str().parse::<i32>().ok()?;
+    let cell_height = cell_capture.get(2)?.as_str().parse::<i32>().ok()?;
+
+    let next_piece_positions = [
+        (
+            gui_coordinate_constant(&screen_source, "upcomingX1")?,
+            gui_coordinate_constant(&screen_source, "upcomingY1")?,
+        ),
+        (
+            gui_coordinate_constant(&screen_source, "upcomingX2")?,
+            gui_coordinate_constant(&screen_source, "upcomingY2")?,
+        ),
+    ];
+    let progress_position = (
+        gui_coordinate_constant(&screen_source, "progressX")?,
+        gui_coordinate_constant(&screen_source, "progressY")?,
+    );
+    let progress_size = (
+        gui_integer_constant(&screen_source, "progressWidth")? as i32,
+        gui_integer_constant(&screen_source, "progressHeight")? as i32,
+    );
+    let progress_gap = gui_integer_constant(&screen_source, "gap3")? as i32;
+
+    let enum_pattern = crate::parsing::regex_cache::cached_regex(r"\benum\s+Shapes\b[^{]*\{").ok()?;
+    let enum_capture = enum_pattern.find(&tile_source)?;
+    let enum_open = enum_capture.end().checked_sub(1)?;
+    let (enum_body, _) = extract_balanced(&tile_source, enum_open, '{', '}').ok()?;
+    let sprite_pattern = crate::parsing::regex_cache::cached_regex(
+        r"\b[A-Z][A-Z0-9_]*\s*\(\s*(\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*\)"
+    ).ok()?;
+    let mut shapes = sprite_pattern.captures_iter(&enum_body).filter_map(|capture| {
+        Some(NativeGuiShapeSpritePlan {
+            id: capture.get(1)?.as_str().parse().ok()?,
+            texture_x: capture.get(2)?.as_str().parse().ok()?,
+            texture_y: capture.get(3)?.as_str().parse().ok()?,
+        })
+    }).collect::<Vec<_>>();
+    shapes.sort_by_key(|shape| shape.id);
+    if shapes.is_empty() { return None; }
+
+    Some(NativeGuiIntegerGridSyncPlan {
+        data_count,
+        board_rows: rows,
+        board_columns: columns,
+        board_field_start,
+        next_piece_fields,
+        progress_field,
+        board_x,
+        board_y,
+        cell_width,
+        cell_height,
+        cell_gap_x: gap_x,
+        cell_gap_y: gap_x,
+        next_piece_positions,
+        progress_position,
+        progress_size,
+        progress_gap,
+        shapes,
+    })
 }
 
 /// True when a GUI exposes the three ordered ingredient-selection actions
