@@ -6,6 +6,39 @@
 
 use super::*;
 
+fn merge_compiled_block_drop_properties(
+    block: &mut BlockRecord,
+    compiled: &Map<String, Value>,
+    source_mod_id: &str,
+    target_mod_id: &str,
+) {
+    if !block.properties.contains_key("custom_drop_resource")
+        && !block.properties.get("custom_drop_empty").and_then(Value::as_bool).unwrap_or(false)
+    {
+        if let Some(drop) = compiled.get("custom_drop").and_then(Value::as_str) {
+            let resource = if let Some((namespace, path)) = drop.split_once(':') {
+                let namespace = if namespace.eq_ignore_ascii_case(source_mod_id) {
+                    target_mod_id
+                } else {
+                    namespace
+                };
+                format!("{namespace}:{path}")
+            } else {
+                format!("{target_mod_id}:{}", drop.rsplit(':').next().unwrap_or(drop))
+            };
+            block.properties.insert("custom_drop_resource".to_owned(), json!(resource));
+        }
+    }
+
+    // Quantity is independent of a custom item override. Legacy ores commonly
+    // inherit Block#getItemDropped (self-drop) while overriding only quantityDropped.
+    if !block.properties.contains_key("drop_amount") {
+        if let Some(amount) = compiled.get("drop_amount") {
+            block.properties.insert("drop_amount".to_owned(), amount.clone());
+        }
+    }
+}
+
 fn append_compiled_harvest_properties(source: &mut BlockSource, fragment: &str) {
     let has_literal_harvest = crate::parsing::regex_cache::cached_regex(
         r#"(?is)\bsetHarvestLevel\s*\(\s*["'](?:pickaxe|axe|shovel|hoe)["']\s*,\s*\d+|\.harvestLevel\s*\(\s*\d+"#
@@ -123,30 +156,10 @@ pub(super) fn discover_target_content(
         );
         if let Ok(index) = &compiled_registry {
             for block in &mut block_records {
-                if block.properties.contains_key("custom_drop_resource")
-                    || block.properties.get("custom_drop_empty").and_then(Value::as_bool).unwrap_or(false)
-                {
-                    continue;
-                }
                 let compiled = crate::source::forge::common::blocks::compiled_properties::extract_block_properties(
                     &index, &block.class_name
                 );
-                if let Some(drop) = compiled.get("custom_drop").and_then(Value::as_str) {
-                    let resource = if let Some((namespace, path)) = drop.split_once(':') {
-                        let namespace = if namespace.eq_ignore_ascii_case(source_mod_id) {
-                            target_mod_id
-                        } else {
-                            namespace
-                        };
-                        format!("{namespace}:{path}")
-                    } else {
-                        format!("{target_mod_id}:{}", drop.rsplit(':').next().unwrap_or(drop))
-                    };
-                    block.properties.insert("custom_drop_resource".to_owned(), json!(resource));
-                    if let Some(amount) = compiled.get("drop_amount") {
-                        block.properties.insert("drop_amount".to_owned(), amount.clone());
-                    }
-                }
+                merge_compiled_block_drop_properties(block, &compiled, &source_mod_id, target_mod_id);
             }
         }
         // Legacy icons are built as "<modid>:" + unlocalizedName, so the per-registration
@@ -688,6 +701,54 @@ mod compiled_harvest_property_tests {
         assert_eq!(properties["destroy_tool"], "Pickaxe");
         assert_eq!(properties["harvest_level"], 3);
         assert_eq!(properties["requires_correct_tool"], true);
+    }
+
+    #[test]
+    fn inherited_compiled_self_drop_quantity_survives_without_custom_drop_override() {
+        let mut block = BlockRecord {
+            id: "ruby_ore".to_owned(),
+            class_name: "BlockRubyOre".to_owned(),
+            source_path: "BlockRubyOre.class".to_owned(),
+            properties: Map::new(),
+            plant_like: false,
+            shape: "cube".to_owned(),
+            source_text: String::new(),
+            warnings: Vec::new(),
+        };
+        let compiled = Map::from_iter([
+            ("drop_amount".to_owned(), json!(3)),
+        ]);
+
+        merge_compiled_block_drop_properties(&mut block, &compiled, "lostinfinity", "lostinfinity");
+
+        assert_eq!(block.properties["drop_amount"], 3);
+        assert!(!block.properties.contains_key("custom_drop_resource"));
+    }
+
+    #[test]
+    fn compiled_drop_quantity_does_not_override_explicit_source_quantity() {
+        let mut block = BlockRecord {
+            id: "ruby_ore".to_owned(),
+            class_name: "BlockRubyOre".to_owned(),
+            source_path: "BlockRubyOre.java".to_owned(),
+            properties: Map::from_iter([
+                ("drop_amount".to_owned(), json!(2)),
+                ("custom_drop_resource".to_owned(), json!("lostinfinity:ruby_gem")),
+            ]),
+            plant_like: false,
+            shape: "cube".to_owned(),
+            source_text: String::new(),
+            warnings: Vec::new(),
+        };
+        let compiled = Map::from_iter([
+            ("drop_amount".to_owned(), json!(3)),
+            ("custom_drop".to_owned(), json!("other:gem")),
+        ]);
+
+        merge_compiled_block_drop_properties(&mut block, &compiled, "lostinfinity", "lostinfinity");
+
+        assert_eq!(block.properties["drop_amount"], 2);
+        assert_eq!(block.properties["custom_drop_resource"], "lostinfinity:ruby_gem");
     }
 
     #[test]
