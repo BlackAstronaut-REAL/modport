@@ -249,7 +249,7 @@ public final class LegacyItemModeModelSync {{
                     if (storedLimit > 0) limit = storedLimit;
                 }}
                 if (limit > 0) mode = Math.min(mode, limit - 1);
-                model = mode;
+                model = mode + rule.modelDataOffset();
             }} else {{
                 if (!data.contains(rule.tag())) {{
                     data.putBoolean(rule.tag(), false);
@@ -258,6 +258,7 @@ public final class LegacyItemModeModelSync {{
                 model = data.contains("characters_data")
                     ? Math.max(0, data.getInt("characters_data"))
                     : (data.getBoolean(rule.tag()) ? 1 : 0);
+                model += rule.modelDataOffset();
             }}
             if (!stack.has(DataComponents.CUSTOM_MODEL_DATA)
                     || !data.contains("modport_mode_model")
@@ -415,6 +416,8 @@ mod tests {
         assert!(sync.contains("data.getInt(\"modport_mode_model\") != model"));
         assert!(sync.contains("if (dataChanged) stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data))"));
         assert!(sync.contains("new CustomModelData(model)"));
+        assert!(sync.contains("model = mode + rule.modelDataOffset()"));
+        assert!(sync.contains("model += rule.modelDataOffset()"));
         assert!(sync.contains("mode = mode + rule.modelDataOffset()"));
         assert!(sync.contains("new Rule(ResourceLocation.fromNamespaceAndPath(\"lostinfinity\", \"dawn_of_eternity\"), \"mode_data\", true, \"\", 0, 1)"));
         assert!(sync.contains("data.getBoolean(rule.tag()) ? 1 : 0"));
