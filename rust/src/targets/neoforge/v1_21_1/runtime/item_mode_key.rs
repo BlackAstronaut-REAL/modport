@@ -184,7 +184,7 @@ public final class LegacyItemModeClient {{
             "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), {}, {}, {}, {})",
             java_string(mod_id), java_string(id), java_string(&plan.tag),
             plan.integer_mode,
-            plan.cycle_limit_tag.as_deref().map(java_string).unwrap_or_else(|| "\\"\\"".to_owned()),
+            plan.cycle_limit_tag.as_deref().map(java_string).unwrap_or_else(|| "\"\"".to_owned()),
             plan.cycle_limit.unwrap_or(0)
         )
     }).collect::<Vec<_>>().join(",\n");
