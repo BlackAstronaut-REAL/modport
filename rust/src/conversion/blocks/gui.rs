@@ -833,6 +833,18 @@ mod tests {
     }
 
     #[test]
+    fn preserves_all_twenty_four_cells_in_a_legacy_machine_gui() {
+        let slot_lines = (0..24).map(|index| {
+            let x = 18 + (index % 6) * 18;
+            let y = 18 + (index / 6) * 18;
+            format!("addSlotToContainer(new Slot(this.fusionSlots, {index}, {x}, {y}));")
+        }).collect::<Vec<_>>().join("\\n");
+        let source = format!("class ContainerFusionTable {{ void setup() {{ {slot_lines} }} }}");
+        let recovered = slots(&source);
+        assert_eq!(recovered.len(), 24);
+        assert_eq!(recovered.iter().map(|slot| slot.index).collect::<Vec<_>>(), (0..24).collect::<Vec<_>>());
+    }
+    #[test]
     fn recovers_packet_backed_gui_selection_buttons() {
         let source = r#"
             class ExampleScreen {
