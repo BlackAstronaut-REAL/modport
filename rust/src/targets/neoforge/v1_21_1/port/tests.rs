@@ -115,7 +115,7 @@ mod tests {
             warnings: Vec::new(),
         };
         let generated = generate_items_java(
-            "com.example", "example", &[item], &[], &[], &[], &[], &[], &[], &[], &[gui.clone()]
+            "com.example", "example", std::slice::from_ref(&item), &[], &[], &[], &[], &[], &[], &[], &[gui.clone()]
         );
         let menu_class = generated_gui_menu_class(&gui);
         assert!(generated.contains("InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand)"));
@@ -129,6 +129,35 @@ mod tests {
         assert!(menu.contains("root.put(this.dataKey, this.createTag(this.registries))"));
         assert!(menu.contains("this.ownerInventory.setChanged()"));
         assert!(menu.contains("this.backing instanceof ItemBackedContainer itemBacking && itemBacking.stillValid(player)"));
+
+        let potion_gui = NativeGuiPlan {
+            item_potion_effects: Some(crate::conversion::blocks::gui::NativeGuiItemPotionEffectsPlan {
+                effect_list_tag: "PotionEffects".to_owned(),
+                capacity_tag: "Capacity".to_owned(),
+                default_capacity: 5,
+                upgraded_capacity: 10,
+                capacity_upgrade_item_id: "ultrapowered_capacitor".to_owned(),
+            }),
+            slots: vec![
+                crate::conversion::blocks::gui::NativeGuiSlot { index: 0, x: 18, y: 12, is_output: false, is_fuel: false },
+                crate::conversion::blocks::gui::NativeGuiSlot { index: 1, x: 45, y: 12, is_output: false, is_fuel: false },
+            ],
+            ..gui.clone()
+        };
+        let potion_generated = generate_items_java(
+            "com.example", "example", std::slice::from_ref(&item), &[], &[], &[], &[], &[], &[], &[], &[potion_gui.clone()]
+        );
+        assert!(potion_generated.contains("player.getMainHandItem().is(ModItems."));
+        assert!(potion_generated.contains("new ModMenus.ItemPotionEffectContainer(player.getMainHandItem(), inventory"));
+        assert!(potion_generated.contains("ResourceLocation.fromNamespaceAndPath(\\\"example\\\", \\\"ultrapowered_capacitor\\\")"));
+        let potion_menu = generate_menu_registry_java("com.example", "example", &[potion_gui], &[], &[]);
+        assert!(potion_menu.contains("mayPlacePotion(stack)"));
+        assert!(potion_menu.contains("mayPlaceUtility(stack)"));
+        assert!(potion_menu.contains("mayPickupUtility()"));
+        assert!(potion_menu.contains("Items.MILK_BUCKET"));
+        assert!(potion_menu.contains("new ItemStack(Items.BUCKET)"));
+        assert!(potion_menu.contains("PotionContents.EMPTY"));
+        assert!(potion_menu.contains("root.putInt(this.capacityTag, this.upgradedCapacity)"));
     }
     #[test]
     fn registers_dynamic_stack_limit_tool_wrapper_over_native_tiered_parent() {
