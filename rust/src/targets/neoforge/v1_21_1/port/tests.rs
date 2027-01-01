@@ -6034,14 +6034,16 @@ mod legacy_mob_attack_event_regression_tests {
     #[test]
     fn max_mutation_analyzers_use_species_specific_mutation_caps() {
         use crate::conversion::entities::legacy_interactions::{
-            LegacyAnalyzerAction, LegacyMobInteractionReport,
+            LegacyMobAnalyzerAction, LegacyMobInteractionReport,
         };
         use crate::discovery::mod_graph::{EntityBehavior, EntityMetadata};
 
         let interactions = LegacyMobInteractionReport {
             deviant_entity_classes: vec!["EntityDeviantBear".into()],
-            analyzers: vec![LegacyAnalyzerAction {
+            analyzers: vec![LegacyMobAnalyzerAction {
                 registry_name: "test_analyzer".into(),
+                item_class: "ItemTestAnalyzer".into(),
+                source_path: "ItemTestAnalyzer.java".into(),
                 charged_item: "charged_analyzer".into(),
                 required_entity_classes: vec!["EntityDeviantBear".into()],
                 scan_radius: 12.0,
