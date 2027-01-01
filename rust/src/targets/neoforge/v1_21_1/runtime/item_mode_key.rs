@@ -83,7 +83,7 @@ import net.neoforged.fml.common.EventBusSubscriber.Bus;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 import net.neoforged.neoforge.network.registration.PayloadRegistrar;
-import {package}.NeoForgeMod;
+{action_import}import {package}.NeoForgeMod;
 
 @EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = Bus.MOD)
 public record LegacyItemModePayload() implements CustomPacketPayload {{

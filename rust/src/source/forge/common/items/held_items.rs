@@ -3195,7 +3195,7 @@ fn source_marked_block_action_plan(
     for prefix in ["BombX", "BombY", "BombZ"] {
         if !source.contains(&format!("\"{prefix}\"")) { return None; }
     }
-    if !Regex::new(r"(?is)(?:func_74768_a|putInt|setInteger)\s*\(\s*\"Bomb[XYZ]\"\s*\+\s*[A-Za-z_$][A-Za-z0-9_$]*\s*,\s*-10\s*\)")
+    if !Regex::new(r#"(?is)(?:func_74768_a|putInt|setInteger)\s*\(\s*"Bomb[XYZ]"\s*\+\s*[A-Za-z_$][A-Za-z0-9_$]*\s*,\s*-10\s*\)"#)
         .ok()?.is_match(&source)
     {
         return None;
