@@ -338,6 +338,23 @@ mod tests {
                 }
             }
         "#).unwrap();
+        fs::write(root.join("src/TileEntityRubyMachine.java"), r#"
+            public class TileEntityRubyMachine {
+                private int energy = 250;
+                private boolean active = true;
+                private String mode = "default";
+                public void writeToNBT(NBTTagCompound tag) {
+                    tag.setInteger("StoredEnergy", this.energy);
+                    tag.setBoolean("Active", this.active);
+                    tag.setString("Mode", this.mode);
+                }
+                public void readFromNBT(NBTTagCompound tag) {
+                    this.energy = tag.getInteger("StoredEnergy");
+                    this.active = tag.getBoolean("Active");
+                    this.mode = tag.getString("Mode");
+                }
+            }
+        "#).unwrap();
         fs::write(root.join("src/BlockRubyMachine.java"), r#"
             public class BlockRubyMachine extends Block {
                 @Override
@@ -355,6 +372,16 @@ mod tests {
         assert_eq!(found[0].registry_name, "ruby_machine");
         assert_eq!(found[0].source_class, "TileEntityRubyMachine");
         assert_eq!(found[0].associated_blocks, vec!["ruby_machine"]);
+        assert_eq!(found[0].state_fields.len(), 3);
+        let energy = found[0].state_fields.iter().find(|field| field.name == "energy").unwrap();
+        assert_eq!(energy.kind, "int");
+        assert_eq!(energy.default_value, "250");
+        assert_eq!(energy.nbt_key, "StoredEnergy");
+        let active = found[0].state_fields.iter().find(|field| field.name == "active").unwrap();
+        assert_eq!(active.nbt_key, "Active");
+        let mode = found[0].state_fields.iter().find(|field| field.name == "mode").unwrap();
+        assert_eq!(mode.kind, "String");
+        assert_eq!(mode.nbt_key, "Mode");
     }
 
     #[test]
