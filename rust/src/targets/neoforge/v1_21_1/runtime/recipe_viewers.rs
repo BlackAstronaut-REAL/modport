@@ -1305,6 +1305,7 @@ import mezz.jei.api.registration.IRecipeCatalystRegistration;
 import mezz.jei.api.registration.IRecipeCategoryRegistration;
 import mezz.jei.api.registration.IRecipeRegistration;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.Minecraft;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
@@ -1374,14 +1375,31 @@ public final class ModportJeiPlugin implements IModPlugin {
         return OBTAINING_RECIPES.stream().anyMatch(recipe -> recipe.kind.equals(kind));
     }
 
-    private static List<String> wrapDescription(String value, int maximumCharacters) {
+    private static List<String> wrapDescription(String value, int maximumWidth) {
         List<String> lines = new ArrayList<>();
         StringBuilder line = new StringBuilder();
+        var font = Minecraft.getInstance().font;
         for (String word : value.split("\\s+")) {
             if (word.isBlank()) continue;
-            if (line.length() > 0 && line.length() + 1 + word.length() > maximumCharacters) { lines.add(line.toString()); line.setLength(0); }
-            if (line.length() > 0) line.append(' ');
-            line.append(word);
+            if (line.length() > 0 && font.width(line.toString() + " " + word) > maximumWidth) {
+                lines.add(line.toString());
+                line.setLength(0);
+            }
+            if (font.width(word) <= maximumWidth) {
+                if (line.length() > 0) line.append(' ');
+                line.append(word);
+                continue;
+            }
+            for (int index = 0; index < word.length();) {
+                int codePoint = word.codePointAt(index);
+                String character = new String(Character.toChars(codePoint));
+                if (line.length() > 0 && font.width(line.toString() + character) > maximumWidth) {
+                    lines.add(line.toString());
+                    line.setLength(0);
+                }
+                line.append(character);
+                index += Character.charCount(codePoint);
+            }
         }
         if (line.length() > 0) lines.add(line.toString());
         return lines;
@@ -1525,9 +1543,12 @@ public final class ModportJeiPlugin implements IModPlugin {
         @Override
         public void draw(ObtainingRecipe recipe, mezz.jei.api.gui.ingredient.IRecipeSlotsView slots,
                          net.minecraft.client.gui.GuiGraphics graphics, double mouseX, double mouseY) {
-            graphics.drawString(Minecraft.getInstance().font, Component.literal(recipe.sourceLabel), 8, 7, 0x404040, false);
+            List<String> titleLines = wrapDescription(recipe.sourceLabel, 168);
+            for (int index = 0; index < titleLines.size() && index < 2; index++) {
+                graphics.drawString(Minecraft.getInstance().font, Component.literal(titleLines.get(index)), 8, 7 + index * 10, 0x404040, false);
+            }
             if (recipe.kind.equals("special_method")) {
-                List<String> lines = wrapDescription(recipe.chanceDescription, 26);
+                List<String> lines = wrapDescription(recipe.chanceDescription, 168);
                 for (int index = 0; index < lines.size() && index < 6; index++) {
                     graphics.drawString(Minecraft.getInstance().font, Component.literal(lines.get(index)), 8, 48 + index * 11, 0x404040, false);
                 }
@@ -1540,7 +1561,12 @@ public final class ModportJeiPlugin implements IModPlugin {
                         ? "Quantity: " + recipe.minCount
                         : "Quantity: " + recipe.minCount + "–" + recipe.maxCount);
                 graphics.drawString(Minecraft.getInstance().font, Component.literal(count), 8, 57, 0x404040, false);
-                if (!recipe.chanceDescription.isBlank()) graphics.drawString(Minecraft.getInstance().font, Component.literal(recipe.chanceDescription), 8, 68, 0x404040, false);
+                if (!recipe.chanceDescription.isBlank()) {
+                    List<String> details = wrapDescription(recipe.chanceDescription, 168);
+                    for (int index = 0; index < details.size() && index < 4; index++) {
+                        graphics.drawString(Minecraft.getInstance().font, Component.literal(details.get(index)), 8, 68 + index * 10, 0x404040, false);
+                    }
+                }
             }
         }
     }
@@ -1647,14 +1673,31 @@ public final class ModportEmiPlugin implements EmiPlugin {
         return OBTAINING_RECIPES.stream().anyMatch(recipe -> recipe.kind.equals(kind));
     }
 
-    private static List<String> wrapDescription(String value, int maximumCharacters) {
+    private static List<String> wrapDescription(String value, int maximumWidth) {
         List<String> lines = new ArrayList<>();
         StringBuilder line = new StringBuilder();
+        var font = Minecraft.getInstance().font;
         for (String word : value.split("\\s+")) {
             if (word.isBlank()) continue;
-            if (line.length() > 0 && line.length() + 1 + word.length() > maximumCharacters) { lines.add(line.toString()); line.setLength(0); }
-            if (line.length() > 0) line.append(' ');
-            line.append(word);
+            if (line.length() > 0 && font.width(line.toString() + " " + word) > maximumWidth) {
+                lines.add(line.toString());
+                line.setLength(0);
+            }
+            if (font.width(word) <= maximumWidth) {
+                if (line.length() > 0) line.append(' ');
+                line.append(word);
+                continue;
+            }
+            for (int index = 0; index < word.length();) {
+                int codePoint = word.codePointAt(index);
+                String character = new String(Character.toChars(codePoint));
+                if (line.length() > 0 && font.width(line.toString() + character) > maximumWidth) {
+                    lines.add(line.toString());
+                    line.setLength(0);
+                }
+                line.append(character);
+                index += Character.charCount(codePoint);
+            }
         }
         if (line.length() > 0) lines.add(line.toString());
         return lines;
@@ -1827,9 +1870,12 @@ public final class ModportEmiPlugin implements EmiPlugin {
             }
             ItemStack output = stack(recipe.itemId, recipe.maxCount);
             if (!output.isEmpty()) widgets.addSlot(EmiStack.of(output), 132, 32).recipeContext(this);
-            widgets.addText(Component.literal(recipe.sourceLabel), 8, 7, 0x404040, false);
+            List<String> titleLines = wrapDescription(recipe.sourceLabel, 168);
+            for (int index = 0; index < titleLines.size() && index < 2; index++) {
+                widgets.addText(Component.literal(titleLines.get(index)), 8, 7 + index * 10, 0x404040, false);
+            }
             if (recipe.kind.equals("special_method")) {
-                List<String> lines = wrapDescription(recipe.chanceDescription, 58);
+                List<String> lines = wrapDescription(recipe.chanceDescription, 168);
                 for (int index = 0; index < lines.size() && index < 6; index++) {
                     widgets.addText(Component.literal(lines.get(index)), 8, 48 + index * 11, 0x404040, false);
                 }
@@ -1842,7 +1888,12 @@ public final class ModportEmiPlugin implements EmiPlugin {
                         ? "Quantity: " + recipe.minCount
                         : "Quantity: " + recipe.minCount + "–" + recipe.maxCount);
                 widgets.addText(Component.literal(count), 8, 57, 0x404040, false);
-                if (!recipe.chanceDescription.isBlank()) widgets.addText(Component.literal(recipe.chanceDescription), 8, 68, 0x404040, false);
+                if (!recipe.chanceDescription.isBlank()) {
+                    List<String> details = wrapDescription(recipe.chanceDescription, 168);
+                    for (int index = 0; index < details.size() && index < 4; index++) {
+                        widgets.addText(Component.literal(details.get(index)), 8, 68 + index * 10, 0x404040, false);
+                    }
+                }
             }
         }
     }
@@ -2410,6 +2461,12 @@ mod tests {
         assert!(emi.contains("\"unknown\""));
         assert!(jei.contains("runtimeSupported"));
         assert!(emi.contains("runtime adapter incomplete"));
+        assert!(jei.contains("font.width(line.toString() + \\" \\" + word) > maximumWidth"));
+        assert!(emi.contains("font.width(line.toString() + \\" \\" + word) > maximumWidth"));
+        assert!(jei.contains("wrapDescription(recipe.sourceLabel, 168)"));
+        assert!(emi.contains("wrapDescription(recipe.sourceLabel, 168)"));
+        assert!(jei.contains("wrapDescription(recipe.chanceDescription, 168)"));
+        assert!(emi.contains("wrapDescription(recipe.chanceDescription, 168)"));
         assert!(catalog.contains("\"runtime_supported\": false"));
     }
 
