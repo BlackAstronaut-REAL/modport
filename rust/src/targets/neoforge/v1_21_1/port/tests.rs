@@ -6241,6 +6241,46 @@ mod legacy_item_override_predicate_tests {
         assert_eq!(written.iter().filter(|path| path.contains("_mode_")).count(), 0);
     }
     #[test]
+    fn mode_override_models_remain_visible_without_inventory_custom_model_data() {
+        let temp = tempfile::tempdir().unwrap();
+        let resources = temp.path().join("resources");
+        let namespace = resources.join("assets/demo");
+        let models = namespace.join("models/item");
+        fs::create_dir_all(&models).unwrap();
+        let root_model = models.join("dawn_of_eternity.json");
+        let first_variant = models.join("dawn_of_eternity_mode_0.json");
+        fs::write(&first_variant, serde_json::to_vec_pretty(&json!({
+            "parent": "minecraft:item/generated",
+            "textures": { "layer0": "demo:items/dawn_of_eternity_mode_0" }
+        })).unwrap()).unwrap();
+        fs::write(&root_model, serde_json::to_vec_pretty(&json!({
+            "overrides": [
+                {
+                    "predicate": { "demo:mode": 0.0 },
+                    "model": "demo:item/dawn_of_eternity_mode_0"
+                },
+                {
+                    "predicate": { "demo:mode": 1.0 },
+                    "model": "demo:item/dawn_of_eternity_mode_1"
+                }
+            ]
+        })).unwrap()).unwrap();
+
+        let textures = TextureIndex::build(&namespace.join("textures"));
+        let mut written = Vec::new();
+        write_one_mode_item_model(
+            &resources, &namespace, &textures, "demo", "dawn_of_eternity",
+            "ItemDawnOfEternity.java", "", "minecraft:item/generated", 2, &mut written
+        ).unwrap();
+
+        let generated: Value = serde_json::from_slice(&fs::read(&root_model).unwrap()).unwrap();
+        assert_eq!(generated["parent"], "demo:item/dawn_of_eternity_mode_0");
+        assert_eq!(generated["overrides"][0]["predicate"]["custom_model_data"], json!(1));
+        assert_eq!(generated["overrides"][1]["predicate"]["custom_model_data"], json!(2));
+        assert!(written.iter().any(|path| path.ends_with("dawn_of_eternity.json")));
+    }
+
+    #[test]
     fn recovers_full_health_true_damage_for_razor_of_infinity() {
         let source = r#"
             class EntityRecursor {
