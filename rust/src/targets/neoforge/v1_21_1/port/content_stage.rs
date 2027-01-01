@@ -390,6 +390,7 @@ pub(super) fn discover_target_content(
                 source_path: prepared.display_source_path(&record.source_path),
                 associated_blocks: record.associated_blocks.clone(),
                 state_fields: record.state_fields.clone(),
+                integer_grid_sync: None,
                 generated_class: generated_block_entity_class(&record.source_class),
                 generated_as: if record.associated_blocks.is_empty() {
                     "inventoried only; no matching block registration".to_owned()
@@ -417,6 +418,7 @@ pub(super) fn discover_target_content(
                         source_path: gui.source_path.clone(),
                         associated_blocks: vec![block_id.clone()],
                         state_fields: Vec::new(),
+                        integer_grid_sync: None,
                         generated_class: generated_gui_block_entity_class(block_id),
                         generated_as: "synthetic MenuProvider block entity backing a recovered legacy GUI".to_owned(),
                         gui: Some(gui.clone()),
@@ -428,6 +430,20 @@ pub(super) fn discover_target_content(
             }
         }
     
+        for entity in &mut native_block_entities {
+            if let Some(gui) = entity.gui.as_ref() {
+                entity.integer_grid_sync = crate::conversion::blocks::gui::discover_gui_integer_grid_sync(
+                    roots, &entity.source_class, &gui.source_screen_class, &gui.source_menu_class
+                );
+                if let Some(sync) = entity.integer_grid_sync.as_ref() {
+                    entity.warnings.push(format!(
+                        "Recovered {}x{} integer-grid GUI state with {} synchronized fields; menu clicks now route through the standard serverbound menu action and data-slot sync.",
+                        sync.board_rows, sync.board_columns, sync.data_count
+                    ));
+                }
+            }
+        }
+
         let machine_entity_bindings: Vec<(String, Vec<String>)> = native_block_entities.iter()
             .map(|entity| (entity.source_class.clone(), entity.associated_blocks.clone())).collect();
         let mut native_machine_recipes = discover_native_machine_recipes(
