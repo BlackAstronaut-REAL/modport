@@ -20,13 +20,15 @@ pub fn generate_name_selection_ability_java(
             java_float_literal(cue.pitch_base), java_float_literal(cue.pitch_random_range)
         )).unwrap_or_else(|| "null".to_owned());
         format!(
-            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), {}, {}, {}, {}, List.of({}), {})",
+            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), {}, {}, {}, {}, {}, {}, List.of({}), {})",
             java_string_literal(mod_id),
             java_string_literal(&rule.registry_name.replace('"', "").replace('\\', "")),
             java_string_literal(&rule.group_tag.replace('"', "").replace('\\', "")),
             java_string_literal(&rule.cycling_tag.replace('"', "").replace('\\', "")),
             rule.cycle_interval_ticks.max(1),
             rule.toggle_on_right_click,
+            rule.damage_divisor,
+            java_float_literal(rule.damage_multiplier),
             patterns, cycle_sound
         )
     }).collect::<Vec<_>>().join(",\n");
@@ -39,6 +41,9 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Entity;
+import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.CustomData;
@@ -59,7 +64,9 @@ public final class NameSelectionAbility {{
         float pitchBase, float pitchRandomRange) {{}}
     private record Rule(ResourceLocation item, String groupTag, String cyclingTag,
         int cycleIntervalTicks, boolean toggleOnRightClick,
-        List<String> patterns, SoundCue cycleSound) {{}}
+        int damageDivisor, float damageMultiplier, List<String> patterns, SoundCue cycleSound) {{}}
+
+    private static boolean processingMeleeHit;
 
     private NameSelectionAbility() {{}}
 
@@ -91,6 +98,38 @@ public final class NameSelectionAbility {{
         stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
         stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(selected));
         event.setCanceled(true);
+    }}
+
+    // Sword-style selection weapons perform their source hitEntity damage after
+    // the ordinary melee hit. Sniper-style weapons use the independent ray-shot
+    // runtime and set toggleOnRightClick=false, so they cannot double-hit here.
+    @SubscribeEvent
+    public static void onMeleeHit(LivingDamageEvent.Post event) {{
+        if (processingMeleeHit || event.getNewDamage() <= 0.0F) return;
+        LivingEntity target = event.getEntity();
+        if (target.level().isClientSide()) return;
+        Entity source = event.getSource().getEntity();
+        if (!(source instanceof Player player) || event.getSource().getDirectEntity() != player) return;
+
+        for (InteractionHand hand : InteractionHand.values()) {{
+            ItemStack stack = player.getItemInHand(hand);
+            Rule rule = matchingRule(stack);
+            if (rule == null || !rule.toggleOnRightClick() || rule.damageDivisor() <= 0
+                || rule.patterns().isEmpty()) continue;
+
+            CompoundTag data = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+            int selected = Math.floorMod(data.getInt(rule.groupTag()), rule.patterns().size());
+            String targetName = target.getName().getString().toLowerCase(java.util.Locale.ROOT);
+            if (targetName.isEmpty() || !targetName.substring(0, 1).matches(rule.patterns().get(selected))) continue;
+
+            processingMeleeHit = true;
+            try {{
+                CombatDamage.dealMaxHealthDamage(player, target, rule.damageDivisor(), rule.damageMultiplier());
+            }} finally {{
+                processingMeleeHit = false;
+            }}
+            return;
+        }}
     }}
 
     @SubscribeEvent

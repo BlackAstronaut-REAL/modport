@@ -3042,6 +3042,11 @@ mod tests {
         assert!(java.contains("PlayerInteractEvent.RightClickItem"));
         assert!(java.contains("PlayerTickEvent.Post"));
         assert!(java.contains("rule.toggleOnRightClick()"));
+        assert!(java.contains("LivingDamageEvent.Post"));
+        assert!(java.contains("event.getSource().getDirectEntity() != player"));
+        assert!(java.contains("targetName.substring(0, 1).matches(rule.patterns().get(selected))"));
+        assert!(java.contains("CombatDamage.dealMaxHealthDamage(player, target, rule.damageDivisor(), rule.damageMultiplier())"));
+        assert!(java.contains("rule.damageDivisor() <= 0"));
         assert!(java.contains("rule.cyclingTag()"));
         assert!(java.contains("player.tickCount % rule.cycleIntervalTicks() == 0"));
         assert!(java.contains("Math.floorMod(selected + 1, rule.patterns().size())"));
