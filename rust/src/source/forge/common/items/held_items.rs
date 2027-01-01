@@ -11781,7 +11781,7 @@ mod marked_block_action_tests {
             ).expect("held cooldown plan"), &[]
         );
         assert!(generated_item.contains("public boolean isBarVisible(ItemStack stack)"));
-        assert!(generated_item.contains("cooldownData.getInt(\\"ComplexCooldown\\")"));
+        assert!(generated_item.contains(r#"cooldownData.getInt("ComplexCooldown")"#));
         assert_eq!(plan.marker_sentinel, -10);
         assert_eq!(plan.pull_ticks, 160);
         assert_eq!(plan.lifetime_ticks, 200);
