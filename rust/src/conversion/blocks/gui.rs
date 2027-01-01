@@ -1010,7 +1010,12 @@ mod tests {
                     }
                     return 0;
                 }
-                public void func_174885_b(int id, int value) {}
+                public void func_174885_b(int id, int value) {
+                    if (id >= 0 && id < 24) board.get(id).setShapeId(value);
+                    else if (id == 24) upcomingPieces.set(0, value);
+                    else if (id == 25) upcomingPieces.set(1, value);
+                    else if (id == 27) this.progress = value;
+                }
                 private void fillBoard() {
                     int weight = 0;
                     for (int i = 0; i < 24; ++i) {
