@@ -870,13 +870,13 @@ pub fn discover_block_guis(
             }
             if buttons.is_empty() {
                 warnings.push(
-                    "Custom button actions, progress bars, dynamic widgets, container predicates, recipes and machine-specific transfer logic are not reconstructed by the generated compatibility screen.".to_owned()
+                    "Packet actions outside recovered grid/selection patterns, dynamic widgets, container predicates, recipes and machine-specific transfer logic still require adapters.".to_owned()
                 );
             } else {
                 warnings.push(format!("Recovered {} packet-backed GUI click target(s); only recognized ingredient-selection sequences are wired to native machine recipes.", buttons.len()));
             }
             warnings.push(
-                "The generated GUI uses a generic block inventory; source TileEntity data fields and NBT semantics remain a separate behavior-porting task.".to_owned()
+                "The generated GUI still uses a generic inventory: original TileEntity item-slot semantics, capabilities, custom ticking and non-primitive NBT behavior require separate adapters.".to_owned()
             );
             let width = dimension(screen_text, &["xSize", "imageWidth"], 176);
             let height = dimension(screen_text, &["ySize", "imageHeight"], 166);
