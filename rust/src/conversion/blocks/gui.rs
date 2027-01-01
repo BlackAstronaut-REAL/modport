@@ -39,6 +39,7 @@ pub struct NativeGuiItemPotionEffectsPlan {
     pub capacity_tag: String,
     pub default_capacity: usize,
     pub upgraded_capacity: usize,
+    pub capacity_upgrade_item_id: String,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -951,7 +952,13 @@ fn source_item_potion_effect_menu_plan(
     ).ok()?;
     let upgraded_capacity = capacity_upgrade.captures(&menu_source)?
         .get(1)?.as_str().parse::<usize>().ok()?;
-    if list_tag.is_empty() || default_capacity == 0 || upgraded_capacity <= default_capacity {
+    let upgrade_field = crate::parsing::regex_cache::cached_regex(
+        r"(?is)ItemInit\\s*\\.\\s*([A-Za-z_$][A-Za-z0-9_$]*)"
+    ).ok()?.captures(&menu_source)?.get(1)?.as_str().to_owned();
+    let capacity_upgrade_item_id = snake(&upgrade_field);
+    if list_tag.is_empty() || default_capacity == 0 || upgraded_capacity <= default_capacity
+        || capacity_upgrade_item_id.is_empty()
+    {
         return None;
     }
     Some(NativeGuiItemPotionEffectsPlan {
@@ -959,6 +966,7 @@ fn source_item_potion_effect_menu_plan(
         capacity_tag: "Capacity".to_owned(),
         default_capacity,
         upgraded_capacity,
+        capacity_upgrade_item_id,
     })
 }
 
@@ -1263,6 +1271,46 @@ mod tests {
         assert_eq!(plan.progress_gap, 3);
         assert_eq!(plan.progress_texture, (0, 178));
         assert_eq!(plan.shapes.len(), 5);
+    }
+
+    #[test]
+    fn recognizes_portable_beacon_potion_storage_and_capacity_upgrade_menu() {
+        let item = r#"
+            class ItemPortableBeacon {
+                public Collection<PotionEffect> getPotionEffects(ItemStack stack) {
+                    NBTTagList effects = stack.getTagCompound().getTagList("PotionEffects", 10);
+                    return effects;
+                }
+                public int getLimit(ItemStack stack) {
+                    if (!stack.getTagCompound().hasKey("Capacity")) stack.getTagCompound().setInteger("Capacity", 5);
+                    return stack.getTagCompound().getInteger("Capacity");
+                }
+                public void setNewLimit(ItemStack stack, int limit) {
+                    stack.getTagCompound().setInteger("Capacity", limit);
+                }
+            }
+        "#;
+        let menu = r#"
+            class ContainerPortableBeacon {
+                boolean isValidInput(ItemStack input) {
+                    return input.getItem() == Items.POTION && getLimit(beacon) > getPotionEffects(beacon).size();
+                }
+                void updateBeaconGui() {
+                    for (PotionEffect effect : getPotionEffects(input)) updatePotionEffects(beacon, effect, false);
+                    if (input.getItem() == Items.MILK_BUCKET) clearEffects(beacon);
+                    else if (input.getItem() == ItemInit.ultrapoweredCapacitor) setNewLimit(this.beacon, 10);
+                }
+                Collection<PotionEffect> getPotionEffects(ItemStack stack) { return null; }
+                int getLimit(ItemStack stack) { return 5; }
+            }
+        "#;
+        let plan = source_item_potion_effect_menu_plan(item, menu)
+            .expect("portable beacon item-backed potion menu should be recognized");
+        assert_eq!(plan.effect_list_tag, "PotionEffects");
+        assert_eq!(plan.capacity_tag, "Capacity");
+        assert_eq!(plan.default_capacity, 5);
+        assert_eq!(plan.upgraded_capacity, 10);
+        assert_eq!(plan.capacity_upgrade_item_id, "ultrapowered_capacitor");
     }
 
     #[test]
