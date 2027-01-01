@@ -41,8 +41,19 @@ pub struct NativeGuiShapeSpritePlan {
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct NativeGuiGridCompletionPlan {
+    pub progress_goal: i32,
+    pub input_slots: [usize; 2],
+    pub output_slot: usize,
+    pub accepted_input_item_ids: Vec<String>,
+    pub output_item_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct NativeGuiIntegerGridSyncPlan {
-    pub data_count: usize,
+    pub data_count: usize;
+    pub completion: Option<NativeGuiGridCompletionPlan>,
+
     pub board_rows: usize,
     pub board_columns: usize,
     pub board_field_start: usize,
@@ -446,6 +457,7 @@ pub fn discover_gui_integer_grid_sync(
     tile_entity_class: &str,
     screen_class: &str,
     menu_class: &str,
+    item_registry_ids: &[String],
 ) -> Option<NativeGuiIntegerGridSyncPlan> {
     let sources = java_sources(roots);
     let tile = sources.iter().find(|source| source.class_name == simple_class(tile_entity_class))?;
