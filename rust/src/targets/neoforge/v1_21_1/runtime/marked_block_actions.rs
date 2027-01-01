@@ -156,18 +156,20 @@ public final class LegacyMarkedBlockActions {{
 
     @SubscribeEvent
     public static void onRightClickItem(PlayerInteractEvent.RightClickItem event) {{
-        if (handle(event.getEntity(), event.getItemStack())) cancel(event);
+        Player player = event.getEntity();
+        if (!player.level().isClientSide() && handle(player, event.getItemStack())) cancel(event);
     }}
 
     @SubscribeEvent
     public static void onRightClickBlock(PlayerInteractEvent.RightClickBlock event) {{
-        if (handle(event.getEntity(), event.getItemStack())) cancel(event);
+        Player player = event.getEntity();
+        if (!player.level().isClientSide() && handle(player, event.getItemStack())) cancel(event);
     }}
 
     private static boolean handle(Player player, ItemStack stack) {{
         Rule rule = matching(stack);
         if (rule == null) return false;
-        if (!(player.level() instanceof ServerLevel level)) return true;
+        if (!(player.level() instanceof ServerLevel level)) return false;
         placeMarker(level, player, stack, rule);
         return true;
     }}
@@ -473,6 +475,7 @@ mod tests {
         let java = generate_marked_block_actions_java("com.example", "lostinfinity", &[sample()], true, true);
         assert!(java.contains("PlayerInteractEvent.RightClickItem"));
         assert!(java.contains("PlayerInteractEvent.RightClickBlock"));
+        assert!(java.contains("!player.level().isClientSide()"));
         assert!(java.contains("simpleBlockTrace") == false);
         assert!(java.contains("tracePosition(level, player, rule.traceDistance())"));
         assert!(java.contains("if (slot < 0)"));
