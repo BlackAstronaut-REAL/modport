@@ -241,7 +241,7 @@ public final class {class_name} extends BlockEntity implements MenuProvider{sequ
 
     public {class_name}(BlockEntityType<?> type, BlockPos pos, BlockState state) {{
         super(type, pos, state);
-    }}
+{grid_constructor_init}    }}
 
     @Override
     public Component getDisplayName() {{
