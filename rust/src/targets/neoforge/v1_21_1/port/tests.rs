@@ -3447,7 +3447,7 @@ use crate::conversion::blocks::gui::NativeGuiSlot;
         );
         assert!(screen.contains("this.renderGridShape(graphics, this.menu.getGridData(23)"));
         assert!(screen.contains("this.menu.getGridData(24)"));
-        assert!(screen.contains("graphics.blit(TEXTURE_FUSION_TABLE_FUSION_TABLE_GUI"));
+        assert!(screen.contains("graphics.blit(TEXTURE_GUI_FUSION_TABLE_FUSION_TABLE"));
         assert!(screen.contains("this.minecraft.gameMode.handleInventoryButtonClick(this.menu.containerId, 23)"));
         assert!(screen.contains("public boolean mouseClicked(double mouseX, double mouseY, int button)"));
         assert!(screen.contains("0, 178, 14, 8"));
