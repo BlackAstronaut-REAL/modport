@@ -3062,9 +3062,9 @@ fn source_held_movement_plan(held_body: &str) -> Option<LegacyHeldMovementPlan> 
     }
     let base_max_speed = Regex::new(r"(?is)float\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*([0-9]+(?:\.[0-9]+)?)[fFdD]?").ok()?
         .captures(held_body)?.get(1)?.as_str().parse::<f32>().ok()?;
-    let sprint_max_speed = Regex::new(r"(?is)(?:func_70051_ag|isSprinting)\s*\([^)]*\)\s*\{[^}]*?=\s*([0-9]+(?:\.[0-9]+)?)[fFdD]?").ok()?
+    let sprint_max_speed = Regex::new(r"(?is)(?:func_70051_ag|isSprinting)\s*\([^)]*\)\s*\)\s*\{[^}]*?=\s*([0-9]+(?:\.[0-9]+)?)[fFdD]?").ok()?
         .captures(held_body)?.get(1)?.as_str().parse::<f32>().ok()?;
-    let sneak_max_speed = Regex::new(r"(?is)(?:func_70093_af|isSneaking|isShiftKeyDown)\s*\([^)]*\)\s*\{[^}]*?=\s*([0-9]+(?:\.[0-9]+)?)[fFdD]?").ok()?
+    let sneak_max_speed = Regex::new(r"(?is)(?:func_70093_af|isSneaking|isShiftKeyDown)\s*\([^)]*\)\s*\)\s*\{[^}]*?=\s*([0-9]+(?:\.[0-9]+)?)[fFdD]?").ok()?
         .captures(held_body)?.get(1)?.as_str().parse::<f32>().ok()?;
     let acceleration = Regex::new(r"(?is)field_70159_w\s*\*=\s*\(double\)\s*([0-9]+(?:\.[0-9]+)?)[fFdD]?").ok()?
         .captures(held_body)?.get(1)?.as_str().parse::<f32>().ok()?;
