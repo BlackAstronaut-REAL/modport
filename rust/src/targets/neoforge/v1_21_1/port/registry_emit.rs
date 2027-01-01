@@ -546,7 +546,8 @@ pub(super) fn write_native_registries(
     }
     let mut mod_items_java = generate_items_java(
         package, mod_id, items, tools, blocks, armors, projectiles, item_actions, raw_cube_pickups,
-        native_combat.map(|combat| combat.max_health_attack_items.as_slice()).unwrap_or(&[])
+        native_combat.map(|combat| combat.max_health_attack_items.as_slice()).unwrap_or(&[]),
+        guis
     );
     for plan in held_items {
         let Some(item) = items.iter().find(|item| item.id == plan.registry_name) else { continue };
