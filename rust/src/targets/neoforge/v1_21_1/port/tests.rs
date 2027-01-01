@@ -771,8 +771,8 @@ mod tests {
             cooldown_true_damage: None,
         }];
         let registry = generate_items_java(
-            "com.example", "example", &[item], &[], &[], &[], &[], &[], &[], &rules
-        &[],
+            "com.example", "example", &[item], &[], &[], &[], &[], &[], &[], &rules,
+            &[],
         );
         assert!(registry.contains("DeferredItem<com.example.item.MaxHealthAttackEchoBlade>"));
         assert!(registry.contains("new com.example.item.MaxHealthAttackEchoBlade("));
@@ -1993,8 +1993,8 @@ mod tests {
         };
 
         let without_entity = generate_blocks_java(
-            "com.example.machine", "machine", &[make_block()], &[]
-        &[],
+            "com.example.machine", "machine", &[make_block()], &[],
+            &[],
         );
         assert!(!without_entity.contains("blockentity"));
 
@@ -2009,8 +2009,8 @@ mod tests {
             warnings: Vec::new(),
         };
         let with_entity = generate_blocks_java(
-            "com.example.machine", "machine", &[make_block()], &[entity]
-        &[],
+            "com.example.machine", "machine", &[make_block()], &[entity],
+            &[],
         );
         assert!(!with_entity.contains("import com.example.machine.blockentity.*;"));
         assert!(with_entity.contains(
@@ -3241,8 +3241,8 @@ mod tests {
         assert!(entity_java.contains("tag.putString(\"RawCubeItem\""));
 
         let items_java = generate_items_java(
-            "com.example", "example", &items, &[], &[], &[], &[], &[], &[pickup.clone()], &[]
-        &[],
+            "com.example", "example", &items, &[], &[], &[], &[], &[], &[pickup.clone()], &[],
+            &[],
         );
         assert!(items_java.contains("RawCubeItem"));
         assert!(items_java.contains("cube_duality"));
@@ -4898,7 +4898,7 @@ mod projectile_launcher_profile_tests {
             &[],
             &[],
             &[],
-        &[],
+            &[],
         );
         assert!(registration.contains("DeferredItem<com.example.item.ProjectileLauncherInfinityTrident>"));
         assert!(registration.contains("new com.example.item.ProjectileLauncherInfinityTrident(new Item.Properties().stacksTo(1))"));
@@ -5019,7 +5019,7 @@ mod projectile_launcher_profile_tests {
             &[],
             &[],
             &[],
-        &[],
+            &[],
         );
         assert!(mk1_registration.contains(
             "DeferredItem<com.example.item.ProjectileLauncherInfinityTrident>"
