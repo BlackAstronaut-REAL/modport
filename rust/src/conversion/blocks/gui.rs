@@ -838,7 +838,7 @@ mod tests {
             let x = 18 + (index % 6) * 18;
             let y = 18 + (index / 6) * 18;
             format!("addSlotToContainer(new Slot(this.fusionSlots, {index}, {x}, {y}));")
-        }).collect::<Vec<_>>().join("\\n");
+        }).collect::<Vec<_>>().join("\n");
         let source = format!("class ContainerFusionTable {{ void setup() {{ {slot_lines} }} }}");
         let recovered = slots(&source);
         assert_eq!(recovered.len(), 24);
