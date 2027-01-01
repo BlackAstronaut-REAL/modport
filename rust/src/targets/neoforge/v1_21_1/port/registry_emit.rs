@@ -622,7 +622,7 @@ pub(super) fn write_native_registries(
         generated.push(format!("src/main/java/{}/registry/ModMenus.java", package.replace('.', "/")));
         let client_root = java_base.join("client");
         fs::create_dir_all(&client_root)?;
-        fs::write(client_root.join("ModScreens.java"), generate_screens_java(package, mod_id, guis))?;
+        fs::write(client_root.join("ModScreens.java"), generate_screens_java_with_grid_sync(package, mod_id, guis, block_entities))?;
         generated.push(format!("src/main/java/{}/client/ModScreens.java", package.replace('.', "/")));
         if guis.iter().any(|gui| gui.associated_blocks.is_empty()) {
             fs::write(registry_root.join("ModGuiCommands.java"), generate_gui_recovery_commands_java(package, mod_id, guis))?;
