@@ -1758,7 +1758,11 @@ public final class ModportEmiPlugin implements EmiPlugin {
     }
 
     private static ItemStack sourceStack(ObtainingRecipe recipe) {
-        return stack(recipe.sourceItemId, 1);
+        ItemStack source = stack(recipe.sourceItemId, 1);
+        if (source.isEmpty() && recipe.kind.equals("mob_drop")) {
+            return new ItemStack(Items.SPAWNER);
+        }
+        return source;
     }
 
     private static String obtainingSourceLabel(ObtainingRecipe recipe) {
