@@ -47,6 +47,8 @@ pub struct NativeGuiPlan {
     pub slots: Vec<NativeGuiSlot>,
     pub buttons: Vec<NativeGuiButton>,
     pub associated_blocks: Vec<String>,
+    pub requires_sneaking: bool,
+    pub requires_not_sneaking: bool,
     pub warnings: Vec<String>,
 }
 
@@ -405,6 +407,36 @@ fn linked_block_key(block_id: &str, gui_id: &str) -> String {
     format!("{}_{}", snake(block_id), snake(gui_id))
 }
 
+/// Recover simple sneaking conditions which directly guard this GUI's openGui call.
+/// Ambiguous layouts are left unrestricted rather than guessed.
+fn gui_activation_requirements(source: &str, gui_id: &str, all_sources: &[JavaSource]) -> (bool, bool) {
+    let source = crate::source::java::strip_java_comments(source);
+    let method_pattern = crate::parsing::regex_cache::cached_regex(r"(?s)\bonBlockActivated\s*\([^)]*\)\s*\{").expect("static block activation method regex");
+    let open_gui_pattern = crate::parsing::regex_cache::cached_regex(r"(?s)\bopenGui\s*\(\s*[^,]+,\s*([^,\)]+)").expect("static block GUI call regex");
+    let sneaking_if_pattern = crate::parsing::regex_cache::cached_regex(r"(?s)\bif\s*\(\s*(!\s*)?[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*(?:isSneaking|func_70093_af)\s*\(\s*\)\s*\)\s*\{").expect("static sneaking guard regex");
+    let mut recovered = BTreeSet::<(bool, bool)>::new();
+    for method in method_pattern.find_iter(&source) {
+        let method_open = method.end().saturating_sub(1);
+        let Ok((body, _)) = extract_balanced(&source, method_open, '{', '}') else { continue };
+        let calls = open_gui_pattern.captures_iter(&body).filter_map(|capture| {
+            let id = numeric_gui_id(capture.get(1)?.as_str(), all_sources)?;
+            (id == gui_id).then(|| capture.get(0).map(|found| found.start())).flatten()
+        }).collect::<Vec<_>>();
+        if calls.is_empty() { continue; }
+        for condition in sneaking_if_pattern.find_iter(&body) {
+            let condition_open = condition.end().saturating_sub(1);
+            let Ok((branch, branch_end)) = extract_balanced(&body, condition_open, '{', '}') else { continue };
+            let branch_start = condition.end();
+            let is_negated = condition.as_str().contains('!');
+            let opens_inside = calls.iter().any(|call| *call >= branch_start && *call < branch_end);
+            let opens_after_early_return = branch.contains("return") && calls.iter().any(|call| *call >= branch_end);
+            if opens_inside { recovered.insert(if is_negated { (false, true) } else { (true, false) }); }
+            else if opens_after_early_return { recovered.insert(if is_negated { (true, false) } else { (false, true) }); }
+        }
+    }
+    if recovered.len() == 1 { recovered.into_iter().next().unwrap_or((false, false)) } else { (false, false) }
+}
+
 pub fn discover_block_guis(
     roots: &[PathBuf],
     block_bindings: &[(String, String)],
@@ -480,6 +512,7 @@ pub fn discover_block_guis(
                 source.path.to_string_lossy().to_string()
             }).or_else(|| handler_paths.get(&gui_id).cloned()).unwrap_or_default();
 
+            let (requires_sneaking, requires_not_sneaking) = gui_activation_requirements(&block_source.text, &gui_id, &sources);
             output.push(NativeGuiPlan {
                 key,
                 source_gui_id: gui_id.clone(),
@@ -493,6 +526,8 @@ pub fn discover_block_guis(
                 slots,
                 buttons,
                 associated_blocks: vec![block_id.clone()],
+                requires_sneaking,
+                requires_not_sneaking,
                 warnings,
             });
         }
@@ -602,6 +637,11 @@ fn discover_source_enum_registered_guis(
             } else {
                 warnings.push(format!("Recovered {} packet-backed GUI click target(s).", buttons.len()));
             }
+            let block_source = block_bindings.iter().find(|(candidate_id, _)| candidate_id == &block_id)
+                .and_then(|(_, class_name)| class_sources.get(class_name).copied());
+            let (requires_sneaking, requires_not_sneaking) = block_source
+                .map(|source| gui_activation_requirements(&source.text, &gui_id, sources))
+                .unwrap_or((false, false));
             output.push(NativeGuiPlan {
                 key,
                 source_gui_id: gui_id.clone(),
@@ -615,6 +655,8 @@ fn discover_source_enum_registered_guis(
                 slots,
                 buttons,
                 associated_blocks: vec![block_id],
+                requires_sneaking,
+                requires_not_sneaking,
                 warnings,
             });
         }
@@ -626,6 +668,23 @@ fn discover_source_enum_registered_guis(
 mod tests {
     use super::*;
     use tempfile::tempdir;
+    #[test]
+    fn recovers_non_sneaking_gui_activation_guard() {
+        let temp = tempdir().unwrap(); let root = temp.path().join("src"); fs::create_dir_all(&root).unwrap();
+        let source = r#"class BlockFusionTable { public boolean onBlockActivated(World world, BlockPos pos, EntityPlayer player) { if (player.isSneaking()) return false; player.openGui(Main.instance, 7, player.world, 0, 0, 0); return true; } }"#;
+        fs::write(root.join("BlockFusionTable.java"), source).unwrap();
+        let sources = java_sources(&[root]);
+        assert_eq!(gui_activation_requirements(source, "7", &sources), (false, true));
+    }
+    #[test]
+    fn recovers_sneaking_gui_activation_branch() {
+        let temp = tempdir().unwrap(); let root = temp.path().join("src"); fs::create_dir_all(&root).unwrap();
+        let source = r#"class BlockFusionTable { public boolean onBlockActivated(World world, BlockPos pos, EntityPlayer player) { if (!player.isSneaking()) { player.openGui(Main.instance, 7, player.world, 0, 0, 0); return true; } return false; } }"#;
+        fs::write(root.join("BlockFusionTable.java"), source).unwrap();
+        let sources = java_sources(&[root]);
+        assert_eq!(gui_activation_requirements(source, "7", &sources), (true, false));
+    }
+
 
     #[test]
     fn decodes_lookupswitch_gui_handler_and_open_gui_ids_from_bytecode() {
@@ -1164,6 +1223,8 @@ pub fn discover_compiled_block_guis(
                 slots,
                 buttons: Vec::new(),
                 associated_blocks: vec![block_id.clone()],
+                requires_sneaking: false,
+                requires_not_sneaking: false,
                 warnings,
             });
         }
@@ -1244,6 +1305,8 @@ fn discover_enum_registered_guis(
                     slots,
                     buttons: Vec::new(),
                     associated_blocks: linked,
+                    requires_sneaking: false,
+                    requires_not_sneaking: false,
                     warnings,
                 });
             }
