@@ -375,9 +375,41 @@ public final class LegacyItemModeTooltip {{
         return text.replaceAll("§[0-9A-FK-ORa-fk-or]", "");
     }}
 
+    private static ChatFormatting legacyColor(String line) {{
+        for (int index = 0; index + 1 < line.length(); index++) {{
+            if (line.charAt(index) != '§') continue;
+            switch (Character.toLowerCase(line.charAt(index + 1))) {{
+                case '0': return ChatFormatting.BLACK;
+                case '1': return ChatFormatting.DARK_BLUE;
+                case '2': return ChatFormatting.DARK_GREEN;
+                case '3': return ChatFormatting.DARK_AQUA;
+                case '4': return ChatFormatting.DARK_RED;
+                case '5': return ChatFormatting.DARK_PURPLE;
+                case '6': return ChatFormatting.GOLD;
+                case '7': return ChatFormatting.GRAY;
+                case '8': return ChatFormatting.DARK_GRAY;
+                case '9': return ChatFormatting.BLUE;
+                case 'a': return ChatFormatting.GREEN;
+                case 'b': return ChatFormatting.AQUA;
+                case 'c': return ChatFormatting.RED;
+                case 'd': return ChatFormatting.LIGHT_PURPLE;
+                case 'e': return ChatFormatting.YELLOW;
+                case 'f': return ChatFormatting.WHITE;
+                default: break;
+            }}
+        }}
+        return null;
+    }}
+
+    private static Component legacyComponent(String line) {{
+        ChatFormatting color = legacyColor(line);
+        Component component = Component.literal(plain(line));
+        return color == null ? component : component.withStyle(color);
+    }}
+
     private static void addLines(List<Component> tooltip, List<String> lines) {{
         for (String line : lines) {{
-            tooltip.add(Component.literal(plain(line)).withStyle(ChatFormatting.GRAY));
+            tooltip.add(legacyComponent(line));
         }}
     }}
 
@@ -403,18 +435,28 @@ public final class LegacyItemModeTooltip {{
             }}
             for (String line : rule.unpairedLines()) dynamicText.add(plain(line));
             for (String line : rule.pairedLines()) dynamicText.add(plain(line));
-            event.getToolTip().removeIf(component -> dynamicText.contains(plain(component.getString())));
+            List<Component> tooltip = event.getToolTip();
+            int insertAt = tooltip.size();
+            boolean foundDynamicLine = false;
+            for (int index = 0; index < tooltip.size(); index++) {{
+                if (!dynamicText.contains(plain(tooltip.get(index).getString()))) continue;
+                if (!foundDynamicLine) insertAt = index;
+                foundDynamicLine = true;
+            }}
+            tooltip.removeIf(component -> dynamicText.contains(plain(component.getString())));
 
             CompoundTag data = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+            List<Component> dynamicLines = new ArrayList<>();
             int mode = data.getInt(rule.tag());
             if (mode >= 0 && mode < rule.modeLines().size()) {{
-                addLines(event.getToolTip(), rule.modeLines().get(mode));
+                addLines(dynamicLines, rule.modeLines().get(mode));
             }}
             if (rule.pairedItem() != null) {{
                 Player player = Minecraft.getInstance().player;
-                addLines(event.getToolTip(), paired(player, rule)
+                addLines(dynamicLines, paired(player, rule)
                     ? rule.pairedLines() : rule.unpairedLines());
             }}
+            tooltip.addAll(Math.min(insertAt, tooltip.size()), dynamicLines);
             return;
         }}
     }}
@@ -470,6 +512,11 @@ mod tests {
         assert!(tooltip.contains("Without its twins"));
         assert!(tooltip.contains("You can feel their power resonating"));
         assert!(tooltip.contains("event.getToolTip().removeIf"));
+        assert!(tooltip.contains("tooltip.addAll(Math.min(insertAt, tooltip.size()), dynamicLines)"));
+        assert!(tooltip.contains("ChatFormatting.AQUA"));
+        assert!(tooltip.contains("ChatFormatting.DARK_PURPLE"));
+        assert!(tooltip.contains("legacyComponent(line)"));
+        assert!(!tooltip.contains("withStyle(ChatFormatting.GRAY)"));
     }
 
     #[test]
