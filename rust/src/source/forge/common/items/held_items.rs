@@ -11431,6 +11431,39 @@ mod wrap_mode_cycle_tests {
     }
 
     #[test]
+    fn recovers_model_data_offset_from_override_only_item_models() {
+        let temp = tempfile::tempdir().unwrap();
+        let model_root = temp.path().join("assets/lostinfinity/models/item");
+        fs::create_dir_all(&model_root).unwrap();
+
+        fs::write(model_root.join("dawn_of_eternity.json"), r#"{
+            "parent": "item/generated",
+            "overrides": [
+                {"predicate": {"lostinfinity:mode": 0}, "model": "lostinfinity:item/blade_of_eternity_ascendum"},
+                {"predicate": {"lostinfinity:mode": 1}, "model": "lostinfinity:item/blade_of_eternity_restorum"}
+            ]
+        }"#).unwrap();
+        fs::write(model_root.join("dusk_of_eternity.json"), r#"{
+            "parent": "item/generated",
+            "overrides": [
+                {"predicate": {"lostinfinity:mode": 0}, "model": "lostinfinity:item/blade_of_eternity_hexcorum"},
+                {"predicate": {"lostinfinity:mode": 1}, "model": "lostinfinity:item/blade_of_eternity_sentinum"}
+            ]
+        }"#).unwrap();
+        fs::write(model_root.join("elementium_bow_mk1.json"), r#"{
+            "parent": "item/generated",
+            "textures": {"layer0": "lostinfinity:items/elementium_bow_air"},
+            "overrides": [
+                {"predicate": {"lostinfinity:mode": 0.25}, "model": "lostinfinity:item/elementium_bow_water"}
+            ]
+        }"#).unwrap();
+        let roots = [temp.path().to_path_buf()];
+        assert_eq!(source_item_mode_model_data_offset(&roots, "lostinfinity:dawn_of_eternity"), 1);
+        assert_eq!(source_item_mode_model_data_offset(&roots, "lostinfinity:dusk_of_eternity"), 1);
+        assert_eq!(source_item_mode_model_data_offset(&roots, "lostinfinity:elementium_bow_mk1"), 0);
+    }
+
+    #[test]
     fn recovers_wrap_and_multi_state_mode_cycles() {
         let skycrab = r#"class ItemSkycrabController implements IModeSelect {
             public void modeUpdate(ItemStack stack, EntityPlayer player) {
