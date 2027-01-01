@@ -521,6 +521,12 @@ fn apply_class_getters(index: &CompiledRegistryIndex, class: &ClassFile, propert
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum CompiledDropReference {
+    Item(String),
+    Block(String),
+}
+
 fn compiled_item_drop(index: &CompiledRegistryIndex, class: &ClassFile) -> Option<String> {
     let mut current = Some(class);
     let mut visited = BTreeSet::new();
@@ -532,27 +538,86 @@ fn compiled_item_drop(index: &CompiledRegistryIndex, class: &ClassFile) -> Optio
             matches!(method.name.as_str(), "getItemDropped" | "func_180660_a")
                 && method.descriptor.rsplit(')').next().is_some_and(|result| result.to_ascii_lowercase().contains("/item/item;"))
         }) {
-            let code = method.code.as_ref()?;
-            let instructions = decode_instructions(&code.code).ok()?;
+            let Some(code) = method.code.as_ref() else { continue; };
+            let Ok(instructions) = decode_instructions(&code.code) else { continue; };
             if instructions.iter().any(|instruction| matches!(
                 instruction.opcode, 0x99..=0xa8 | 0xaa | 0xab | 0xc6 | 0xc7
             )) {
                 continue;
             }
 
-            let mut registered_items = BTreeSet::new();
-            for instruction in instructions.iter().filter(|instruction| instruction.opcode == 0xb2) {
-                if instruction.operands.len() < 2 { continue; }
-                let reference = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
-                let Some((owner, field, descriptor)) = candidate.member_reference(reference) else { continue; };
-                if !descriptor.to_ascii_lowercase().contains("/item/") { continue; }
-                if !owner.to_ascii_lowercase().contains("item") { continue; }
-                if let Some(registry) = index.field_registry.get(&field) {
-                    registered_items.insert(registry.clone());
+            // Handle both direct ItemInit.FIELD returns and the common legacy
+            // Item.getItemFromBlock(BlockInit.FIELD) conversion. Keep the tiny
+            // evaluator intentionally straight-line so dynamic drop logic isn't
+            // mistaken for a static registry result.
+            let mut stack = Vec::<Option<CompiledDropReference>>::new();
+            let mut returned = BTreeSet::new();
+            for instruction in &instructions {
+                match instruction.opcode {
+                    0x00 | 0xc0 => {}
+                    0x57 => { let _ = stack.pop(); }
+                    0x59 => {
+                        stack.push(stack.last().cloned().unwrap_or(None));
+                    }
+                    0xb2 if instruction.operands.len() >= 2 => {
+                        let reference = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+                        let value = candidate.member_reference(reference).and_then(|(owner, field, descriptor)| {
+                            let registry = index.field_registry.get(&field)?.clone();
+                            let owner = owner.rsplit('/').next().unwrap_or(&owner);
+                            let lower_descriptor = descriptor.to_ascii_lowercase();
+                            if lower_descriptor.contains("/item/") && owner.to_ascii_lowercase().contains("item") {
+                                Some(CompiledDropReference::Item(registry))
+                            } else if lower_descriptor.contains("/block/")
+                                || owner.eq_ignore_ascii_case("BlockInit")
+                            {
+                                Some(CompiledDropReference::Block(registry))
+                            } else {
+                                None
+                            }
+                        });
+                        stack.push(value);
+                    }
+                    0xb8 if instruction.operands.len() >= 2 => {
+                        let reference = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
+                        let Some((owner, name, descriptor)) = candidate.member_reference(reference) else {
+                            stack.push(None);
+                            continue;
+                        };
+                        let Some(parsed) = parse_method_descriptor(&descriptor).ok() else {
+                            stack.push(None);
+                            continue;
+                        };
+                        let count = parsed.argument_value_count();
+                        let split = stack.len().saturating_sub(count);
+                        let arguments = stack.split_off(split);
+                        let returned_item = if matches!(name.as_str(), "getItemFromBlock" | "func_150898_a")
+                            && owner.to_ascii_lowercase().contains("item")
+                        {
+                            arguments.last().and_then(|value| match value {
+                                Some(CompiledDropReference::Block(registry)) => {
+                                    Some(CompiledDropReference::Item(registry.clone()))
+                                }
+                                _ => None,
+                            })
+                        } else {
+                            None
+                        };
+                        if !matches!(parsed.return_type, JvmType::Void) {
+                            stack.push(returned_item);
+                        }
+                    }
+                    0xb0 => {
+                        if let Some(Some(CompiledDropReference::Item(registry))) = stack.pop() {
+                            returned.insert(registry);
+                        }
+                    }
+                    0xac..=0xaf | 0xb1 => break,
+                    _ => {}
                 }
             }
-            if registered_items.len() == 1 {
-                return registered_items.into_iter().next();
+
+            if returned.len() == 1 {
+                return returned.into_iter().next();
             }
         }
 
@@ -961,6 +1026,73 @@ mod tests {
         let found = extract_block_properties(&index, "RubyOre");
         assert_eq!(found["custom_drop"], "ruby_gem");
         assert_eq!(found["drop_amount"], 3);
+    }
+
+    #[test]
+    fn recovers_compiled_block_item_drop_through_item_from_block() {
+        let mut cp = vec![None; 20];
+        cp[1] = Some(ConstantPoolEntry::Utf8("demo/RubyOre".into()));
+        cp[2] = Some(ConstantPoolEntry::Class { name_index: 1 });
+        cp[3] = Some(ConstantPoolEntry::Utf8("net/minecraft/block/Block".into()));
+        cp[4] = Some(ConstantPoolEntry::Class { name_index: 3 });
+        cp[5] = Some(ConstantPoolEntry::Utf8("getItemDropped".into()));
+        cp[6] = Some(ConstantPoolEntry::Utf8(
+            "(Lnet/minecraft/block/state/IBlockState;Ljava/util/Random;I)Lnet/minecraft/item/Item;".into()
+        ));
+        cp[7] = Some(ConstantPoolEntry::Utf8("demo/BlockInit".into()));
+        cp[8] = Some(ConstantPoolEntry::Class { name_index: 7 });
+        cp[9] = Some(ConstantPoolEntry::Utf8("RUBY_ORE".into()));
+        cp[10] = Some(ConstantPoolEntry::Utf8("Lnet/minecraft/block/Block;".into()));
+        cp[11] = Some(ConstantPoolEntry::NameAndType { name_index: 9, descriptor_index: 10 });
+        cp[12] = Some(ConstantPoolEntry::Fieldref { class_index: 8, name_and_type_index: 11 });
+        cp[13] = Some(ConstantPoolEntry::Utf8("net/minecraft/item/Item".into()));
+        cp[14] = Some(ConstantPoolEntry::Class { name_index: 13 });
+        cp[15] = Some(ConstantPoolEntry::Utf8("getItemFromBlock".into()));
+        cp[16] = Some(ConstantPoolEntry::Utf8(
+            "(Lnet/minecraft/block/Block;)Lnet/minecraft/item/Item;".into()
+        ));
+        cp[17] = Some(ConstantPoolEntry::NameAndType { name_index: 15, descriptor_index: 16 });
+        cp[18] = Some(ConstantPoolEntry::Methodref { class_index: 14, name_and_type_index: 17 });
+
+        let class = ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 0x0021,
+            this_class: 2,
+            super_class: 4,
+            interfaces: Vec::new(),
+            constant_pool: cp,
+            fields: Vec::new(),
+            methods: vec![MemberInfo {
+                access_flags: 0x0001,
+                name: "getItemDropped".into(),
+                descriptor: "(Lnet/minecraft/block/state/IBlockState;Ljava/util/Random;I)Lnet/minecraft/item/Item;".into(),
+                attributes: vec![AttributeInfo { name: "Code".into(), info: Vec::new() }],
+                code: Some(CodeAttribute {
+                    max_stack: 1,
+                    max_locals: 4,
+                    code: vec![0xb2, 0x00, 0x0c, 0xb8, 0x00, 0x12, 0xb0],
+                    exception_table: Vec::new(),
+                    attributes: Vec::new(),
+                    line_numbers: Vec::new(),
+                }),
+            }],
+            attributes: Vec::new(),
+            bootstrap_methods: Vec::new(),
+        };
+        let path = PathBuf::from("RubyOre.class");
+        let mut index = CompiledRegistryIndex::default();
+        index.classes.insert("RubyOre".into(), crate::discovery::compiled_registry::CompiledClassInfo {
+            class_name: "RubyOre".into(),
+            superclass: "Block".into(),
+            access_flags: 0x0021,
+            path: path.clone(),
+        });
+        index.parsed_class_paths.insert(path, std::sync::Arc::new(class));
+        index.field_registry.insert("RUBY_ORE".into(), "ruby_ore".into());
+
+        let found = extract_block_properties(&index, "RubyOre");
+        assert_eq!(found["custom_drop"], "ruby_ore");
     }
 
     #[test]
