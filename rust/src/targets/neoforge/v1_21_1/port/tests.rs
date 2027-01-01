@@ -161,6 +161,10 @@ mod tests {
         assert!(potion_menu.contains("new ItemStack(Items.BUCKET)"));
         assert!(potion_menu.contains("PotionContents.EMPTY"));
         assert!(potion_menu.contains("root.putInt(this.capacityTag, this.upgradedCapacity)"));
+        assert!(potion_menu.contains("potionBacking.stillValid(player)"));
+        assert!(potion_menu.contains("for (ItemStack candidate : player.getInventory().items)"));
+        assert!(potion_menu.contains("for (ItemStack candidate : player.getInventory().offhand)"));
+        assert!(potion_menu.contains("if (candidate == this.host) return true;"));
     }
     #[test]
     fn item_gui_adds_use_on_when_legacy_item_use_opens_the_gui() {
