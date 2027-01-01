@@ -3016,13 +3016,25 @@ fn source_held_movement_plan(held_body: &str) -> Option<LegacyHeldMovementPlan> 
     let radius_x = bounds.get(1)?.as_str().parse::<f32>().ok()?;
     let radius_y = bounds.get(2)?.as_str().parse::<f32>().ok()?;
     let radius_z = bounds.get(3)?.as_str().parse::<f32>().ok()?;
-    let cadence = Regex::new(
-        r"(?is)(?:field_70173_aa|ticksExisted|tickCount)\s*%\s*(\d+)\s*==\s*0[^{}]*\{[^{}]*func_70024_g"
-    ).ok()?.captures(held_body)?.get(1)?.as_str().parse::<u32>().ok()?;
+    let cadence_pattern = Regex::new(
+        r"(?is)(?:field_70173_aa|ticksExisted|tickCount)\s*%\s*(\d+)\s*==\s*0"
+    ).ok()?;
+    let cadence_matches = cadence_pattern.captures_iter(held_body).collect::<Vec<_>>();
+    let cadence = cadence_matches.iter().enumerate().find_map(|(index, capture)| {
+        let end = capture.get(0)?.end();
+        let tail = &held_body[end..];
+        let next_check = cadence_matches.get(index + 1)
+            .and_then(|next| next.get(0).map(|value| value.start()))
+            .unwrap_or(tail.len());
+        let segment = &tail[..next_check.min(tail.len())];
+        (segment.contains("func_70024_g") || segment.contains("addVelocity"))
+            .then(|| capture.get(1)?.as_str().parse::<u32>().ok())
+            .flatten()
+    })?;
     if cadence == 0 || radius_x <= 0.0 || radius_y <= 0.0 || radius_z <= 0.0 {
         return None;
     }
-    let push_call = Regex::new(r"(?is)func_70024_g\s*\(").ok()?.find(held_body)?;
+    let push_call = Regex::new(r"(?is)(?:func_70024_g|addVelocity)\s*\(").ok()?.find(held_body)?;
     let open = push_call.end().checked_sub(1)?;
     let (arguments, _) = crate::source::java::extract_balanced(held_body, open, '(', ')').ok()?;
     let arguments = crate::source::java::split_top_level(&arguments, ',');
@@ -5632,11 +5644,14 @@ pub fn generate_held_item_java_with_projectile(
     if uses_registered_effects || plan.held_effect_registry_id.is_some() || plan.held_effect_list.is_some() {
         imports.push_str("import net.minecraft.world.effect.MobEffectInstance;\n");
     }
-    if plan.held_effect_list.is_some() {
-        imports.push_str("import net.minecraft.nbt.ListTag;\nimport net.minecraft.nbt.Tag;\nimport net.minecraft.world.phys.AABB;\n");
+    if plan.held_effect_list.is_some() || plan.held_movement.is_some() {
+        imports.push_str("import net.minecraft.world.phys.AABB;\n");
     }
     if plan.held_movement.is_some() {
-        imports.push_str("import net.minecraft.world.entity.LivingEntity;\nimport net.minecraft.world.phys.AABB;\nimport net.minecraft.world.phys.Vec3;\n");
+        imports.push_str("import net.minecraft.world.phys.Vec3;\n");
+    }
+    if plan.held_effect_list.is_some() {
+        imports.push_str("import net.minecraft.nbt.ListTag;\nimport net.minecraft.nbt.Tag;\n");
     }
     if plan.held_effect_registry_id.is_some() {
         imports.push_str("import net.minecraft.world.effect.MobEffects;\n");
@@ -5654,7 +5669,7 @@ pub fn generate_held_item_java_with_projectile(
         || plan.left_click_entity.as_ref().is_some_and(|interaction| {
             !interaction.target_effects.is_empty() || interaction.damage_amount > 0
         })
-        || plan.use_duration_ticks.is_some() || plan.use_damage_amount > 0 || plan.held_movement.is_some()
+        || plan.use_duration_ticks.is_some() || plan.use_damage_amount > 0
         || plan.use_on_block.as_ref().is_some_and(|placement| placement.damage_amount > 0)
         || plan.held_movement.is_some() {
         imports.push_str("import net.minecraft.world.entity.LivingEntity;\n");
@@ -11289,11 +11304,11 @@ mod wrap_mode_cycle_tests {
                     World world = player.field_70170_p;
                     if (player.field_70173_aa % 20 == 0) { this.playSound(SoundInit.ITEM_THUNDERBAUBLE, SoundCategory.PLAYERS, MOVING, 0.7F, 1.0F); }
                     if (player.field_70173_aa % 5 == 0) {
-                        for (EntityLivingBase li : world.getEntitiesWithinAABB(EntityLivingBase.class,
-                                player.getEntityBoundingBox().expand(6.0D, 5.0D, 6.0D))) {
+                        for (EntityLivingBase li : world.func_72872_a(EntityLivingBase.class,
+                                player.func_174813_aQ().func_72314_b((double)6.0F, (double)5.0F, (double)6.0F))) {
                             if (li.getUniqueID() != player.getUniqueID()) {
-                                li.addVelocity(Math.signum(player.posX - li.posX) * (double)-1.5F,
-                                    0.2D, Math.signum(player.posZ - li.posZ) * (double)-1.5F);
+                                li.func_70024_g(Math.signum(player.field_70165_t - li.field_70165_t) * (double)-1.5F,
+                                    0.2D, Math.signum(player.field_70161_v - li.field_70161_v) * (double)-1.5F);
                             }
                         }
                     }
