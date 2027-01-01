@@ -3448,6 +3448,7 @@ use crate::conversion::blocks::gui::NativeGuiSlot;
             "com.example", "example", &[gui.clone()], &[], &[], &[entity.clone()]
         );
         assert!(menu.contains("this.addDataSlots(gridData);"));
+        assert!(menu.contains("mayPlace(ItemStack stack) { return false; }"));
         assert!(menu.contains("public int getGridData(int index)"));
         assert!(menu.contains("this.gridData instanceof IntegerGridState grid && grid.clickGridCell(id)"));
         assert!(block_entity.contains("public boolean clickGridCell(int index)"));
