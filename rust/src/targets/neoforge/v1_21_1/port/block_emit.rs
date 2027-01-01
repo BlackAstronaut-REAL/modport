@@ -81,6 +81,7 @@ pub(super) fn generate_block_entity_java(package: &str, mod_id: &str, entity: &N
         ));
     }
     let grid_sync = entity.integer_grid_sync.as_ref();
+    let factory_menu_class = entity.gui.as_ref().map(generated_gui_menu_class).unwrap_or_default();
     let grid_implements = if grid_sync.is_some() { ", ModMenus.IntegerGridState" } else { "" };
     let grid_field_declaration = grid_sync.map(|sync| format!(
         "    private final int[] guiData = new int[{}];\n", sync.data_count
@@ -248,9 +249,9 @@ pub(super) fn generate_block_entity_java(package: &str, mod_id: &str, entity: &N
         )
     }).unwrap_or_default();
     let create_menu_call = if grid_sync.is_some() {
-        format!("return new ModMenus.{menu_class}(containerId, playerInventory, this.guiInventory, access, this);", menu_class = menu_class)
+        format!("return new ModMenus.{menu_class}(containerId, playerInventory, this.guiInventory, access, this);", menu_class = factory_menu_class)
     } else {
-        format!("return new ModMenus.{menu_class}(containerId, playerInventory, this.guiInventory, access);", menu_class = menu_class)
+        format!("return new ModMenus.{menu_class}(containerId, playerInventory, this.guiInventory, access);", menu_class = factory_menu_class)
     };
     if entity.gui.is_none() {
         return format!(r#"package {package}.blockentity;
