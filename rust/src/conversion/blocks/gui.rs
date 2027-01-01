@@ -49,7 +49,12 @@ pub struct NativeGuiIntegerGridSyncPlan {
     pub next_piece_fields: [usize; 2],
     pub progress_field: usize,
     pub progress_field_name: String,
+    pub progress_goal: i32,
     pub random_piece_min: i32,
+    pub random_board_min: i32,
+    pub random_board_max_exclusive: i32,
+    pub positive_shape_max_exclusive: i32,
+    pub target_board_weight: i32,
     pub random_piece_max_exclusive: i32,
     pub board_x: i32,
     pub board_y: i32,
@@ -549,6 +554,44 @@ pub fn discover_gui_integer_grid_sync(
     })?;
     if random_bounds.0 >= random_bounds.1 { return None; }
 
+    // Recover the source board shuffle and match-completion rules. This only
+    // activates when the tile source has the same 2x2 equal-piece test and a
+    // bounded random-board regeneration loop.
+    let fill_board_pattern = crate::parsing::regex_cache::cached_regex(
+        r"(?s)\bfillBoard\s*\(\s*\)\s*\{"
+    ).ok()?;
+    let fill_board_match = fill_board_pattern.find(&tile_source)?;
+    let fill_board_open = fill_board_match.end().checked_sub(1)?;
+    let (fill_board_body, _) = extract_balanced(&tile_source, fill_board_open, '{', '}').ok()?;
+    let board_random_pattern = crate::parsing::regex_cache::cached_regex(
+        r"\.nextInt\s*\(\s*(\d+)\s*\)\s*\+\s*(\d+)"
+    ).ok()?;
+    let board_random = board_random_pattern.captures(&fill_board_body)?;
+    let board_random_bound = board_random.get(1)?.as_str().parse::<i32>().ok()?;
+    let board_random_offset = board_random.get(2)?.as_str().parse::<i32>().ok()?;
+    let random_board_min = board_random_offset;
+    let random_board_max_exclusive = board_random_offset.checked_add(board_random_bound)?;
+    if random_board_min >= random_board_max_exclusive { return None; }
+    let positive_shape_pattern = crate::parsing::regex_cache::cached_regex(
+        r"\bshapeId\s*>\s*0\s*&&\s*shapeId\s*<\s*(\d+)"
+    ).ok()?;
+    let positive_shape_max_exclusive = positive_shape_pattern.captures(&fill_board_body)?
+        .get(1)?.as_str().parse::<i32>().ok()?;
+    let target_weight_pattern = crate::parsing::regex_cache::cached_regex(
+        r"\bweight\s*!=\s*(-?\d+)"
+    ).ok()?;
+    let target_board_weight = target_weight_pattern.captures(&fill_board_body)?
+        .get(1)?.as_str().parse::<i32>().ok()?;
+    let match_pattern = crate::parsing::regex_cache::cached_regex(
+        r"(?s)\bcurrentPiece\s*==\s*nextPiece\s*&&\s*currentPiece\s*==\s*pieceBelow\s*&&\s*currentPiece\s*==\s*pieceBelowNext\s*&&\s*currentPiece\s*!=\s*0"
+    ).ok()?;
+    if !match_pattern.is_match(&tile_source) { return None; }
+    let progress_goal_pattern = crate::parsing::regex_cache::cached_regex(
+        r"\bthis\.progress\s*==\s*(\d+)"
+    ).ok()?;
+    let progress_goal = progress_goal_pattern.captures(&tile_source)?.get(1)?
+        .as_str().parse::<i32>().ok()?;
+
     let board_field_start = 0usize;
     let data_count = board_size.max(next_piece_fields[0] + 1)
         .max(next_piece_fields[1] + 1).max(progress_field + 1);
@@ -616,8 +659,13 @@ pub fn discover_gui_integer_grid_sync(
         next_piece_fields,
         progress_field,
         progress_field_name,
+        progress_goal,
         random_piece_min: random_bounds.0,
         random_piece_max_exclusive: random_bounds.1,
+        random_board_min,
+        random_board_max_exclusive,
+        positive_shape_max_exclusive,
+        target_board_weight,
         board_x,
         board_y,
         cell_width,
@@ -963,6 +1011,23 @@ mod tests {
                     return 0;
                 }
                 public void func_174885_b(int id, int value) {}
+                private void fillBoard() {
+                    int weight = 0;
+                    for (int i = 0; i < 24; ++i) {
+                        int shapeId = (new Random()).nextInt(12) + 1;
+                        if (shapeId > 0 && shapeId < 6) ++weight;
+                        else --weight;
+                    }
+                    if (weight != -4) fillBoard();
+                }
+                private void checkMatches() {
+                    int currentPiece = 1, nextPiece = 1, pieceBelow = 1, pieceBelowNext = 1;
+                    if (currentPiece == nextPiece && currentPiece == pieceBelow
+                            && currentPiece == pieceBelowNext && currentPiece != 0) {}
+                }
+                private void tick() {
+                    if (this.progress == 6) this.fuseCraft();
+                }
                 public enum Shapes {
                     SQUARE(1, 0, 166), VERTICAL_RECTANGLE(2, 12, 166),
                     DIAGONAL_RECTANGLE(3, 24, 166), TRIANGLE(4, 36, 166),
@@ -1021,6 +1086,11 @@ mod tests {
         assert_eq!(plan.next_piece_fields, [24, 25]);
         assert_eq!(plan.random_piece_min, 1);
         assert_eq!(plan.random_piece_max_exclusive, 6);
+        assert_eq!(plan.progress_goal, 6);
+        assert_eq!(plan.random_board_min, 1);
+        assert_eq!(plan.random_board_max_exclusive, 13);
+        assert_eq!(plan.positive_shape_max_exclusive, 6);
+        assert_eq!(plan.target_board_weight, -4);
         assert_eq!(plan.progress_field, 27);
         assert_eq!((plan.board_x, plan.board_y), (40, 16));
         assert_eq!((plan.cell_width, plan.cell_height), (12, 12));
