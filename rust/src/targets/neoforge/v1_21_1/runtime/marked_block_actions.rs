@@ -471,7 +471,7 @@ mod tests {
         assert!(java.contains("tracePosition(level, player, rule.traceDistance())"));
         assert!(java.contains("if (slot < 0)"));
         assert!(java.contains("level.setBlock(oldest, Blocks.AIR.defaultBlockState(), 3)"));
-        assert!(java.contains("LegacyMarkedBlockActions.detonate"));
+        assert!(java.contains("public static void detonate(Player player, ItemStack stack)"));
         assert!(java.contains("age > rule.pullTicks()"));
         assert!(java.contains("pullStrength()"));
         assert!(java.contains("target.getMaxHealth() * rule.innerTrueDamageMultiplier()"));

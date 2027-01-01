@@ -659,7 +659,7 @@ jobs:
               throw "The generated mod JAR does not contain its configured Mixin refmap."
           }
           Write-Host "Generated smoke-test mod: $($jar.FullName)"
-      - name: Generate and compile the Life Vessel and Puppet Master runtime
+      - name: Generate and compile the Life Vessel, Puppet Master, and Nuclear Receiver runtimes
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -667,7 +667,9 @@ jobs:
           $lisOutput = Join-Path $env:RUNNER_TEMP "modport-lis-runtime-output"
           $lisInit = Join-Path $lisSource "src/main/java/xol/lostinfinity/init"
           $lisWeapons = Join-Path $lisSource "src/main/java/xol/lostinfinity/item/weapon"
-          New-Item -ItemType Directory -Force -Path $lisInit, $lisWeapons | Out-Null
+          $lisBasics = Join-Path $lisSource "src/main/java/xol/lostinfinity/item/basics"
+          $lisBlocks = Join-Path $lisSource "src/main/java/xol/lostinfinity/block"
+          New-Item -ItemType Directory -Force -Path $lisInit, $lisWeapons, $lisBasics, $lisBlocks | Out-Null
 
           Set-Content -Encoding utf8 -Path (Join-Path $lisSource "mcmod.info") -Value '{"modid":"lostinfinity","name":"Lost Infinity Runtime Smoke","version":"1.0","mcversion":"1.12.2"}'
 
@@ -680,15 +682,18 @@ jobs:
           import net.minecraftforge.fml.common.registry.GameRegistry;
           import xol.lostinfinity.item.weapon.ItemLifeVessel;
           import xol.lostinfinity.item.weapon.ItemPuppetMaster;
+          import xol.lostinfinity.item.weapon.ItemNuclearReceiver;
 
           public final class ItemInit {
               public static final List<Item> ITEMS = new ArrayList<Item>();
               public static final Item LIFE_VESSEL = new ItemLifeVessel("lifevessel");
               public static final Item PUPPET_MASTER = new ItemPuppetMaster("puppet_master");
+              public static final Item NUCLEAR_RECEIVER = new ItemNuclearReceiver("nuclear_receiver");
 
               public static void register() {
                   GameRegistry.registerItem(LIFE_VESSEL, "lifevessel");
                   GameRegistry.registerItem(PUPPET_MASTER, "puppet_master");
+                  GameRegistry.registerItem(NUCLEAR_RECEIVER, "nuclear_receiver");
               }
           }
           '@ | Set-Content -Encoding utf8 -Path (Join-Path $lisInit "ItemInit.java")
@@ -723,6 +728,109 @@ jobs:
           }
           '@ | Set-Content -Encoding utf8 -Path (Join-Path $lisWeapons "ItemPuppetMaster.java")
 
+          @'
+          package xol.lostinfinity.item.basics;
+
+          import net.minecraft.item.Item;
+          import net.minecraft.item.ItemStack;
+
+          public class ItemCooldown extends Item {
+              public ItemCooldown(String registryName) {
+                  setRegistryName(registryName);
+                  setUnlocalizedName(registryName);
+              }
+              public boolean showDurabilityBar(ItemStack stack) { return false; }
+              protected boolean hasSimpleCooldown() { return true; }
+          }
+          '@ | Set-Content -Encoding utf8 -Path (Join-Path $lisBasics "ItemCooldown.java")
+
+          @'
+          package xol.lostinfinity.block;
+
+          import net.minecraft.block.Block;
+
+          public class BlockNuclearBomb extends Block {
+              public BlockNuclearBomb() {
+                  setBlockName("nuclearBomb");
+                  setBlockTextureName("lostinfinity:blocks/nuclear_bomb");
+              }
+          }
+          '@ | Set-Content -Encoding utf8 -Path (Join-Path $lisBlocks "BlockNuclearBomb.java")
+
+          @'
+          package xol.lostinfinity.init;
+
+          import net.minecraft.block.Block;
+          import net.minecraftforge.fml.common.registry.GameRegistry;
+          import xol.lostinfinity.block.BlockNuclearBomb;
+
+          public final class BlockInit {
+              public static final Block nuclearBomb = new BlockNuclearBomb();
+              public static void register() {
+                  GameRegistry.registerBlock(nuclearBomb, "nuclear_bomb");
+              }
+          }
+          '@ | Set-Content -Encoding utf8 -Path (Join-Path $lisInit "BlockInit.java")
+
+          @'
+          package xol.lostinfinity.item.weapon;
+
+          import net.minecraft.item.ItemStack;
+          import net.minecraft.entity.player.EntityPlayer;
+          import net.minecraft.util.ActionResult;
+          import net.minecraft.util.EnumHand;
+          import net.minecraft.world.World;
+          import net.minecraft.util.math.BlockPos;
+          import xol.lostinfinity.init.BlockInit;
+          import xol.lostinfinity.item.basics.ItemCooldown;
+
+          public class ItemNuclearReceiver extends ItemCooldown implements IModeSelect, ICustomRaytrace {
+              private static final int MAX_BOMB = 3;
+
+              public ItemNuclearReceiver(String registryName) { super(registryName); }
+
+              public ActionResult<ItemStack> func_77659_a(World worldIn, EntityPlayer playerIn, EnumHand handIn) {
+                  ItemStack stack = playerIn.getHeldItem(handIn);
+                  if (!this.showDurabilityBar(stack)) {
+                      if (!worldIn.isRemote) {
+                          CustomRayTraceResult trace_result = this.simpleBlockTrace(worldIn, playerIn, 60);
+                          if (trace_result != null) {
+                              BlockInit.nuclearBomb.getDefaultState();
+                              stack.getTagCompound().setInteger("BombX" + 0, trace_result.getResultPos().getX());
+                              stack.getTagCompound().setInteger("BombY" + 0, trace_result.getResultPos().getY());
+                              stack.getTagCompound().setInteger("BombZ" + 0, trace_result.getResultPos().getZ());
+                          }
+                      }
+                      stack.getTagCompound().setInteger("ComplexCooldown", 150);
+                      stack.getTagCompound().setLong("lastUse", System.currentTimeMillis());
+                  }
+                  return super.func_77659_a(worldIn, playerIn, handIn);
+              }
+
+              private boolean areNoBombs(ItemStack stack) { return true; }
+
+              private void clearBombs(ItemStack stack) {
+                  for (int i = 0; i < MAX_BOMB; i++) {
+                      stack.getTagCompound().setInteger("BombX" + i, -10);
+                      stack.getTagCompound().setInteger("BombY" + i, -10);
+                      stack.getTagCompound().setInteger("BombZ" + i, -10);
+                  }
+              }
+
+              public void modeUpdate(ItemStack stack, EntityPlayer player) {
+                  if (!areNoBombs(stack)) {
+                      World worldIn = player.world;
+                      EntityNuclearExplosion bomb = new EntityNuclearExplosion(worldIn);
+                      worldIn.func_175698_g(new BlockPos(0, 0, 0));
+                      clearBombs(stack);
+                  }
+                  stack.getTagCompound().setInteger("ComplexCooldown", 14000);
+              }
+
+              protected boolean hasSimpleCooldown() { return false; }
+          }
+          '@ | Set-Content -Encoding utf8 -Path (Join-Path $lisWeapons "ItemNuclearReceiver.java")
+
           .\rust\target\release\mojmodelbridge.exe port-neoforge "$lisOutput" "$lisSource"
           if ($LASTEXITCODE -ne 0) { throw "Lost Infinity multiplayer runtime generation failed." }
 
@@ -753,7 +861,9 @@ jobs:
           $modItemsPath = Join-Path $lisOutput "src/main/java/com/modport/lostinfinity/registry/ModItems.java"
           $puppetEventsPath = Join-Path $combat "PuppetMasterEvents.java"
           $puppetClientPath = Join-Path $lisOutput "src/main/java/com/modport/lostinfinity/client/PuppetMasterClient.java"
-          foreach ($required in @($lifePath, $lifeItemPath, $modItemsPath, $puppetEventsPath, $puppetClientPath)) {
+          $nuclearActionsPath = Join-Path $combat "LegacyMarkedBlockActions.java"
+          $nuclearPayloadPath = Join-Path $lisOutput "src/main/java/com/modport/lostinfinity/network/LegacyItemModePayload.java"
+          foreach ($required in @($lifePath, $lifeItemPath, $modItemsPath, $puppetEventsPath, $puppetClientPath, $nuclearActionsPath, $nuclearPayloadPath)) {
               if (!(Test-Path $required)) { throw "Lost Infinity runtime file was not generated: $required" }
           }
 
@@ -762,6 +872,22 @@ jobs:
           $modItems = Get-Content -Raw $modItemsPath
           $puppetServer = Get-Content -Raw $puppetEventsPath
           $puppetClient = Get-Content -Raw $puppetClientPath
+          $nuclearActions = Get-Content -Raw $nuclearActionsPath
+          $nuclearPayload = Get-Content -Raw $nuclearPayloadPath
+          if ($nuclearActions -notmatch 'PlayerInteractEvent\.RightClickItem' -or
+              $nuclearActions -notmatch 'tracePosition\(level, player, rule\.traceDistance\(\)\)' -or
+              $nuclearActions -notmatch 'spawnDelayedExplosion' -or
+              $nuclearActions -notmatch 'pullNearby' -or
+              $nuclearActions -notmatch 'clearMarkers') {
+              throw "Nuclear Receiver did not generate its server-side marker placement and delayed blast runtime."
+          }
+          if ($nuclearPayload -notmatch 'LegacyMarkedBlockActions\.detonate\(player, stack\)' -or
+              $nuclearPayload -notmatch 'nuclear_receiver') {
+              throw "Nuclear Receiver mode-key action was not connected to its generated payload."
+          }
+          if ($modItems -notmatch 'nuclear_receiver') {
+              throw "Nuclear Receiver was not registered in the generated Lost Infinity item registry."
+          }
           if ($life -notmatch 'handleLifeVesselMaxHealthHit' -or
               $life -notmatch 'dealTrueDamageWithoutHitReactions' -or
               $life -notmatch 'onLifeVesselTooltip' -or
