@@ -6443,7 +6443,7 @@ mod legacy_item_override_predicate_tests {
 
         write_one_mode_item_model(
             &resources, &namespace, &textures, "demo", "selection_blade",
-            "", "", "minecraft:item/handheld", 1, &mut written
+            "ItemSwordOfSelection", "", "", "minecraft:item/handheld", 1, &mut written
         ).unwrap();
 
         let generated: Value = serde_json::from_slice(&fs::read(&model_path).unwrap()).unwrap();
@@ -6506,6 +6506,7 @@ mod legacy_item_override_predicate_tests {
             &textures,
             "demo",
             "dawn_of_eternity",
+            "ItemDawnOfEternity",
             "ItemDawnOfEternity.java",
             "",
             "minecraft:item/generated",
@@ -6550,7 +6551,7 @@ mod legacy_item_override_predicate_tests {
         let mut written = Vec::new();
         write_one_mode_item_model(
             &resources, &namespace, &textures, "demo", "dawn_of_eternity",
-            "ItemDawnOfEternity.java", "", "minecraft:item/generated", 2, &mut written
+            "ItemDawnOfEternity", "ItemDawnOfEternity.java", "", "minecraft:item/generated", 2, &mut written
         ).unwrap();
 
         let generated: Value = serde_json::from_slice(&fs::read(&root_model).unwrap()).unwrap();
@@ -6558,6 +6559,58 @@ mod legacy_item_override_predicate_tests {
         assert_eq!(generated["overrides"][0]["predicate"]["custom_model_data"], json!(1));
         assert_eq!(generated["overrides"][1]["predicate"]["custom_model_data"], json!(2));
         assert!(written.iter().any(|path| path.ends_with("dawn_of_eternity.json")));
+    }
+
+    #[test]
+    fn model_switch_items_keep_the_default_sprite_before_the_empty_variant() {
+        let temp = tempfile::tempdir().unwrap();
+        let resources = temp.path().join("resources");
+        let namespace = resources.join("assets/demo");
+        let models = namespace.join("models/item");
+        let textures = namespace.join("textures/items");
+        fs::create_dir_all(&models).unwrap();
+        fs::create_dir_all(&textures).unwrap();
+        fs::write(textures.join("avenger.png"), b"sprite").unwrap();
+        fs::write(
+            models.join("avenger_empty.json"),
+            serde_json::to_vec_pretty(&json!({
+                "parent": "minecraft:item/generated",
+                "textures": { "layer0": "demo:items/avenger_empty" }
+            })).unwrap(),
+        ).unwrap();
+        let model_path = models.join("avenger.json");
+        fs::write(
+            &model_path,
+            serde_json::to_vec_pretty(&json!({
+                "parent": "minecraft:item/generated",
+                "overrides": [{
+                    "predicate": { "demo:empty": 0.5 },
+                    "model": "demo:item/avenger_empty"
+                }]
+            })).unwrap(),
+        ).unwrap();
+
+        let texture_index = TextureIndex::build(&namespace.join("textures"));
+        let mut written = Vec::new();
+        write_one_mode_item_model(
+            &resources,
+            &namespace,
+            &texture_index,
+            "demo",
+            "avenger",
+            "ItemAvenger",
+            "ItemAvenger.java",
+            "",
+            "minecraft:item/handheld",
+            1,
+            &mut written,
+        ).unwrap();
+
+        let generated: Value = serde_json::from_slice(&fs::read(&model_path).unwrap()).unwrap();
+        assert_eq!(generated["parent"], "minecraft:item/generated");
+        assert_eq!(generated["textures"]["layer0"], "demo:items/avenger");
+        assert_eq!(generated["overrides"][0]["predicate"]["custom_model_data"], json!(1));
+        assert_eq!(generated["overrides"][0]["model"], "demo:item/avenger_empty");
     }
 
     #[test]
