@@ -414,7 +414,12 @@ public final class ModMenus {{
                     y = slot.y,
                     machine_id = serde_json::to_string(&gui.key).unwrap()
                 ));
-            } else if slot_is_output && (machine_recipe_enabled || grid_output_slot.is_some()) && charging_plan.is_none() {
+            } else if grid_output_slot == Some(slot.index) && !machine_recipe_enabled && charging_plan.is_none() {
+                body.push_str(&format!(
+                    "            this.addSlot(new Slot(backing, {}, {}, {}) {{\\n                @Override public boolean mayPlace(ItemStack stack) {{ return false; }}\\n            }});\\n",
+                    slot.index, slot.x, slot.y
+                ));
+            } else if slot_is_output && machine_recipe_enabled && charging_plan.is_none() {
                 body.push_str(&format!(
                     r#"            this.addSlot(new Slot(backing, {index}, {x}, {y}) {{
                 @Override public boolean mayPlace(ItemStack stack) {{ return false; }}
