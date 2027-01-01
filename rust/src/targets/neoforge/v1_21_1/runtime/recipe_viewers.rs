@@ -20,7 +20,6 @@ use crate::{
     conversion::recipes::machine_recipes::NativeMachineRecipePlan,
     discovery::mod_graph::EntityMetadata,
     conversion::entities::legacy_interactions::LegacyMobInteractionReport,
-    targets::mcreator::elements::block::BlockRecord,
 };
 
 #[derive(Debug, Clone, Default)]
@@ -2046,7 +2045,7 @@ fn block_mining_requirement_label(block: &RecipeViewerBlock) -> Option<String> {
 }
 
 fn apply_block_mining_requirements(
-    blocks: &[BlockRecord],
+    blocks: &[RecipeViewerBlock],
     mod_id: &str,
     entries: &mut BTreeMap<(String, String, String, String), AcquisitionEntry>,
 ) {
@@ -2076,7 +2075,7 @@ pub fn write_recipe_viewer_plugins(
     fluids: &[NativeFluidSource],
     registered_content_candidates: &BTreeMap<String, String>,
     entities: &[EntityMetadata],
-    blocks: &[BlockRecord],
+    blocks: &[RecipeViewerBlock],
     mining_bonus_drops: &[crate::conversion::combat::plan::NativeMiningBonusDropRule],
     legacy_mob_interactions: &LegacyMobInteractionReport,
 ) -> Result<RecipeViewerWriteResult> {
