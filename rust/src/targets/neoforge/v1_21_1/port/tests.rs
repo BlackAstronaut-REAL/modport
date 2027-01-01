@@ -525,6 +525,8 @@ mod tests {
             "super(properties);",
             &[],
             &routes,
+            None,
+            "demo",
         );
 
         assert!(source.contains(
