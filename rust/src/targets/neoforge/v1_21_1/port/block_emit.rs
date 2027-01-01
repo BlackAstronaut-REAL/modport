@@ -256,6 +256,8 @@ import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.ItemInteractionResult;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.server.level.ServerPlayer;
 {starforge_random_tick_imports}
@@ -617,6 +619,17 @@ public final class ModBlocks {{
                 light_opacity_override = light_opacity_override
             ));
             if entity.gui.is_some() {
+                let gui = entity.and_then(|entity| entity.gui.as_ref()).expect("GUI block entity plan");
+                let activation_guard = if gui.requires_sneaking {
+                    "            if (!player.isCrouching()) return InteractionResult.PASS;\\n"
+                } else if gui.requires_not_sneaking {
+                    "            if (player.isCrouching()) return InteractionResult.PASS;\\n"
+                } else { "" };
+                let item_activation_guard = if gui.requires_sneaking {
+                    "            if (!player.isCrouching()) return ItemInteractionResult.PASS_TO_DEFAULT_BLOCK_INTERACTION;\\n"
+                } else if gui.requires_not_sneaking {
+                    "            if (player.isCrouching()) return ItemInteractionResult.PASS_TO_DEFAULT_BLOCK_INTERACTION;\\n"
+                } else { "" };
                 body.push_str(&format!(r#"
         @Override
         public <T extends BlockEntity> BlockEntityTicker<T> getTicker(Level level, BlockState state, BlockEntityType<T> type) {{
@@ -624,16 +637,25 @@ public final class ModBlocks {{
             return (tickerLevel, tickerPos, tickerState, blockEntity) -> (({entity_class}) blockEntity).serverTick();
         }}
 "#, entity_class = format!("{package}.blockentity.{}", entity.generated_class)));
-                body.push_str(r#"
+                body.push_str(&r#"
         @Override
         public InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player, BlockHitResult hit) {
-            if (!level.isClientSide() && player instanceof ServerPlayer serverPlayer
+{activation_guard}            if (!level.isClientSide() && player instanceof ServerPlayer serverPlayer
                     && level.getBlockEntity(pos) instanceof MenuProvider provider) {
                 serverPlayer.openMenu(provider);
             }
             return InteractionResult.sidedSuccess(level.isClientSide);
         }
-"#);
+
+        @Override
+        public ItemInteractionResult useItemOn(ItemStack stack, BlockState state, Level level, BlockPos pos, Player player, InteractionHand hand, BlockHitResult hit) {
+{item_activation_guard}            if (!level.isClientSide() && player instanceof ServerPlayer serverPlayer
+                    && level.getBlockEntity(pos) instanceof MenuProvider provider) {
+                serverPlayer.openMenu(provider);
+            }
+            return ItemInteractionResult.sidedSuccess(level.isClientSide);
+        }
+"#.replace("{activation_guard}", activation_guard).replace("{item_activation_guard}", item_activation_guard));
             }
             body.push_str("    }\n");
         } else if is_facing_block {
