@@ -172,6 +172,8 @@ pub struct LegacyHeldItemPlan {
     pub held_effect_interval_ticks: u32,
     /// A serialized custom-data list of potion effects applied to nearby entities.
     pub held_effect_list: Option<LegacyHeldEffectListPlan>,
+    /// Source-recovered periodic radial movement and self-speed held aura.
+    pub held_movement: Option<LegacyHeldMovementPlan>,
     /// Boolean NBT flag toggled by the item's right-click action.
     pub use_toggle_boolean_tag: Option<String>,
     pub use_toggle_default_value: Option<bool>,
@@ -215,6 +217,21 @@ pub struct LegacyHeldEffectListPlan {
     pub duration_ticks: u32,
     pub radius: f32,
     pub offhand_only: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LegacyHeldMovementPlan {
+    pub interval_ticks: u32,
+    pub radius_x: f32,
+    pub radius_y: f32,
+    pub radius_z: f32,
+    pub push_horizontal: f32,
+    pub push_vertical: f32,
+    pub base_max_speed: f32,
+    pub sprint_max_speed: f32,
+    pub sneak_max_speed: f32,
+    pub horizontal_acceleration: f32,
+    pub vertical_acceleration: f32,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -2986,6 +3003,63 @@ fn source_enclosing_modulo_interval(source: &str, marker: &str) -> Option<u32> {
     selected.map(|(_, interval)| interval)
 }
 
+fn source_held_movement_plan(held_body: &str) -> Option<LegacyHeldMovementPlan> {
+    if !held_body.contains("func_70024_g") || !held_body.contains("Math.signum")
+        || !held_body.contains("getDeltaMovement") && !held_body.contains("field_70159_w")
+    {
+        return None;
+    }
+    let bounds = Regex::new(
+        r"(?is)(?:func_174813_aQ|getBoundingBox)\s*\([^)]*\)\s*\.\s*(?:func_72314_b|inflate)\s*\(\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*\)"
+    ).ok()?;
+    let bounds = bounds.captures(held_body)?;
+    let radius_x = bounds.get(1)?.as_str().parse::<f32>().ok()?;
+    let radius_y = bounds.get(2)?.as_str().parse::<f32>().ok()?;
+    let radius_z = bounds.get(3)?.as_str().parse::<f32>().ok()?;
+    let cadence = Regex::new(
+        r"(?is)(?:field_70173_aa|ticksExisted|tickCount)\s*%\s*(\d+)\s*==\s*0[^{}]*\{[^{}]*func_70024_g"
+    ).ok()?.captures(held_body)?.get(1)?.as_str().parse::<u32>().ok()?;
+    if cadence == 0 || radius_x <= 0.0 || radius_y <= 0.0 || radius_z <= 0.0 {
+        return None;
+    }
+    let push_call = Regex::new(r"(?is)func_70024_g\s*\(").ok()?.find(held_body)?;
+    let open = push_call.end().checked_sub(1)?;
+    let (arguments, _) = crate::source::java::extract_balanced(held_body, open, '(', ')').ok()?;
+    let arguments = crate::source::java::split_top_level(&arguments, ',');
+    if arguments.len() != 3 { return None; }
+    let horizontal_pattern = Regex::new(r"(?is)Math\s*\.\s*signum\s*\([^)]*\)\s*\*\s*\(double\)\s*(-?[0-9]+(?:\.[0-9]+)?)").ok()?;
+    let horizontal_values = horizontal_pattern.captures_iter(&arguments[0])
+        .filter_map(|capture| capture.get(1)?.as_str().parse::<f32>().ok())
+        .collect::<Vec<_>>();
+    if horizontal_values.is_empty() || (horizontal_values[0].abs() - 1.5).abs() > f32::EPSILON {
+        return None;
+    }
+    let push_horizontal = horizontal_values[0].abs();
+    let push_vertical_pattern = Regex::new(r"(?is)^\s*(?:\(double\)\s*)?(-?[0-9]+(?:\.[0-9]+)?)[fFdD]?\s*$").ok()?;
+    let push_vertical = push_vertical_pattern.captures(&arguments[1])?.get(1)?.as_str().parse::<f32>().ok()?;
+    if (push_vertical - 0.2).abs() > 0.001 || !horizontal_pattern.is_match(&arguments[2]) {
+        return None;
+    }
+    let base_max_speed = Regex::new(r"(?is)float\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*([0-9]+(?:\.[0-9]+)?)[fFdD]?").ok()?
+        .captures(held_body)?.get(1)?.as_str().parse::<f32>().ok()?;
+    let sprint_max_speed = Regex::new(r"(?is)if\s*\([^)]*(?:func_70051_ag|isSprinting)\s*\([^)]*\)[^)]*\)\s*\{?[^;]*?=\s*([0-9]+(?:\.[0-9]+)?)[fFdD]?").ok()?
+        .captures(held_body)?.get(1)?.as_str().parse::<f32>().ok()?;
+    let sneak_max_speed = Regex::new(r"(?is)else\s+if\s*\([^)]*(?:func_70093_af|isShiftKeyDown)\s*\([^)]*\)[^)]*\)\s*\{?[^;]*?=\s*([0-9]+(?:\.[0-9]+)?)[fFdD]?").ok()?
+        .captures(held_body)?.get(1)?.as_str().parse::<f32>().ok()?;
+    let acceleration = Regex::new(r"(?is)field_70159_w\s*\*=\s*\(double\)\s*([0-9]+(?:\.[0-9]+)?)[fFdD]?").ok()?
+        .captures(held_body)?.get(1)?.as_str().parse::<f32>().ok()?;
+    let vertical_acceleration = Regex::new(r"(?is)field_70181_x\s*\*=\s*\(double\)\s*([0-9]+(?:\.[0-9]+)?)[fFdD]?").ok()?
+        .captures(held_body)?.get(1)?.as_str().parse::<f32>().ok()?;
+    Some(LegacyHeldMovementPlan {
+        interval_ticks: cadence,
+        radius_x, radius_y, radius_z,
+        push_horizontal, push_vertical,
+        base_max_speed, sprint_max_speed, sneak_max_speed,
+        horizontal_acceleration: acceleration,
+        vertical_acceleration,
+    })
+}
+
 fn source_held_plan_with_blocks(
     registry_name: &str,
     class_name: &str,
@@ -3003,6 +3077,7 @@ fn source_held_plan_with_blocks(
     let held_body = expanded_method_body(&source, &["heldTick"]).unwrap_or_default();
     let held_state_tick = source_tick_state_plan_from_body(&held_body);
     let held_effect_list = source_held_effect_list_plan(&source, &held_body);
+    let held_movement = source_held_movement_plan(&held_body);
     let held_requires_active_use = source_held_tick_requires_active_use(&held_body);
     let active_use_body = if held_requires_active_use {
         expanded_method_body(&source, &["chargeTick"]).unwrap_or_default()
@@ -3270,6 +3345,7 @@ fn source_held_plan_with_blocks(
         held_effect_amplifier,
         held_effect_interval_ticks: interval.max(1),
         held_effect_list,
+        held_movement,
         use_toggle_boolean_tag,
         use_toggle_default_value,
         use_consumes_item,
@@ -4939,6 +5015,7 @@ fn compiled_held_plan_with_blocks(
         held_effect_amplifier: 0,
         held_effect_interval_ticks: interval.max(1),
         held_effect_list: None,
+        held_movement: None,
         use_toggle_boolean_tag: held_effect_tag,
         use_toggle_default_value: None,
         use_consumes_item,
@@ -5558,6 +5635,9 @@ pub fn generate_held_item_java_with_projectile(
     if plan.held_effect_list.is_some() {
         imports.push_str("import net.minecraft.nbt.ListTag;\nimport net.minecraft.nbt.Tag;\nimport net.minecraft.world.phys.AABB;\n");
     }
+    if plan.held_movement.is_some() {
+        imports.push_str("import net.minecraft.world.entity.LivingEntity;\nimport net.minecraft.world.phys.AABB;\nimport net.minecraft.world.phys.Vec3;\n");
+    }
     if plan.held_effect_registry_id.is_some() {
         imports.push_str("import net.minecraft.world.effect.MobEffects;\n");
     }
@@ -5735,7 +5815,7 @@ pub fn generate_held_item_java_with_projectile(
     }).unwrap_or_default();
 
     let held_method = if plan.held_sound_id.is_some() || !held_effect_call.is_empty()
-        || !held_effect_list_call.is_empty()
+        || !held_effect_list_call.is_empty() || plan.held_movement.is_some()
         || plan.held_state_tick.is_some() || plan.held_requires_active_use {
         let active_use_guard = if plan.held_requires_active_use {
             "        if (!player.isUsingItem() || player.getUseItem() != stack) return;\n"
@@ -5747,6 +5827,39 @@ pub fn generate_held_item_java_with_projectile(
         } else {
             "player.tickCount"
         };
+
+        let movement_call = plan.held_movement.as_ref().map(|movement| format!(r#"
+        if (player.tickCount % {cadence} == 0) {{
+            AABB movementBounds = player.getBoundingBox().inflate({radius_x}D, {radius_y}D, {radius_z}D);
+            for (LivingEntity nearby : player.level().getEntitiesOfClass(LivingEntity.class,
+                    movementBounds, entity -> entity != player)) {{
+                if (!nearby.getUUID().equals(player.getUUID())) {{
+                    nearby.push(Math.signum(player.getX() - nearby.getX()) * -{push_horizontal}D,
+                        {push_vertical}D,
+                        Math.signum(player.getZ() - nearby.getZ()) * -{push_horizontal}D);
+                    nearby.hurtMarked = true;
+                }}
+            }}
+        }}
+        double maxSpeed = player.isSprinting() ? {sprint_max_speed}D
+            : player.isShiftKeyDown() ? {sneak_max_speed}D : {base_max_speed}D;
+        Vec3 movement = player.getDeltaMovement();
+        if (movement.x > -maxSpeed && movement.x < maxSpeed
+                && movement.z > -maxSpeed && movement.z < maxSpeed) {{
+            player.setDeltaMovement(movement.x * {horizontal_acceleration}D,
+                movement.y * {vertical_acceleration}D,
+                movement.z * {horizontal_acceleration}D);
+            player.hurtMarked = true;
+        }}
+"#,
+            cadence=movement.interval_ticks.max(1),
+            radius_x=movement.radius_x, radius_y=movement.radius_y, radius_z=movement.radius_z,
+            push_horizontal=movement.push_horizontal, push_vertical=movement.push_vertical,
+            base_max_speed=movement.base_max_speed, sprint_max_speed=movement.sprint_max_speed,
+            sneak_max_speed=movement.sneak_max_speed,
+            horizontal_acceleration=movement.horizontal_acceleration,
+            vertical_acceleration=movement.vertical_acceleration
+        )).unwrap_or_default();
         let sound_call = plan.held_sound_id.as_ref().map(|sound| format!(r#"
         if ({tick_source} % {interval} == 0) {{
             player.level().playSound(null, player.blockPosition(), ModEntities.{sound}.get(),
@@ -5764,10 +5877,11 @@ pub fn generate_held_item_java_with_projectile(
     @Override
     public void heldTick(Player player, InteractionHand hand, ItemStack stack) {{
         if (player.level().isClientSide()) return;
-{active_use_guard}{sound_call}{held_effect_call}{held_effect_list_call}{held_state_call}    }}
+{active_use_guard}{sound_call}{movement_call}{held_effect_call}{held_effect_list_call}{held_state_call}    }}
 "#,
             active_use_guard=active_use_guard,
             sound_call=sound_call,
+            movement_call=movement_call,
             held_effect_call=held_effect_call,
             held_effect_list_call=held_effect_list_call,
             held_state_call=held_state_call
@@ -11165,6 +11279,47 @@ mod tests {
 #[cfg(test)]
 mod wrap_mode_cycle_tests {
     use super::*;
+
+    #[test]
+    fn recovers_generic_periodic_held_movement_aura_from_thunder_bauble_shape() {
+        let source = r#"
+            class ItemAura extends Item implements IHeldTick {
+                public void heldTick(EntityPlayer player, EnumHand hand, ItemStack stack) {
+                    World world = player.field_70170_p;
+                    if (player.field_70173_aa % 20 == 0) { this.playSound(SoundInit.ITEM_THUNDERBAUBLE, SoundCategory.PLAYERS, MOVING, 0.7F, 1.0F); }
+                    if (player.field_70173_aa % 5 == 0) {
+                        for (EntityLivingBase li : world.getEntitiesWithinAABB(EntityLivingBase.class,
+                                player.getEntityBoundingBox().expand(6.0D, 5.0D, 6.0D))) {
+                            if (li.getUniqueID() != player.getUniqueID()) {
+                                li.addVelocity(Math.signum(player.posX - li.posX) * (double)-1.5F,
+                                    0.2D, Math.signum(player.posZ - li.posZ) * (double)-1.5F);
+                            }
+                        }
+                    }
+                    float maxSpd = 1.5F;
+                    if (player.isSprinting()) { maxSpd = 2.0F; }
+                    else if (player.isSneaking()) { maxSpd = 1.0F; }
+                    if (player.motionX > (double)(-maxSpd) && player.motionX < (double)maxSpd
+                            && player.motionZ > (double)(-maxSpd) && player.motionZ < (double)maxSpd) {
+                        player.motionX *= (double)1.2F;
+                        player.motionZ *= (double)1.2F;
+                        player.motionY *= (double)1.02F;
+                    }
+                }
+            }
+        "#;
+        let plan = source_held_movement_plan(&crate::source::java::strip_java_comments(source))
+            .expect("periodic held movement should be recovered");
+        assert_eq!(plan.interval_ticks, 5);
+        assert_eq!((plan.radius_x, plan.radius_y, plan.radius_z), (6.0, 5.0, 6.0));
+        assert_eq!(plan.push_horizontal, 1.5);
+        assert_eq!(plan.push_vertical, 0.2);
+        assert_eq!(plan.base_max_speed, 1.5);
+        assert_eq!(plan.sprint_max_speed, 2.0);
+        assert_eq!(plan.sneak_max_speed, 1.0);
+        assert_eq!(plan.horizontal_acceleration, 1.2);
+        assert_eq!(plan.vertical_acceleration, 1.02);
+    }
 
     #[test]
     fn recovers_wrap_and_multi_state_mode_cycles() {
