@@ -414,6 +414,7 @@ fn gui_activation_requirements(source: &str, gui_id: &str, all_sources: &[JavaSo
     let method_pattern = crate::parsing::regex_cache::cached_regex(r"(?s)\bonBlockActivated\s*\([^)]*\)\s*\{").expect("static block activation method regex");
     let open_gui_pattern = crate::parsing::regex_cache::cached_regex(r"(?s)\bopenGui\s*\(\s*[^,]+,\s*([^,\)]+)").expect("static block GUI call regex");
     let sneaking_if_pattern = crate::parsing::regex_cache::cached_regex(r"(?s)\bif\s*\(\s*(!\s*)?[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*(?:isSneaking|func_70093_af)\s*\(\s*\)\s*\)\s*\{").expect("static sneaking guard regex");
+    let sneaking_return_pattern = crate::parsing::regex_cache::cached_regex(r"(?s)\bif\s*\(\s*(!\s*)?[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*(?:isSneaking|func_70093_af)\s*\(\s*\)\s*\)\s*return\s+[^;]*;").expect("static sneaking early-return regex");
     let mut recovered = BTreeSet::<(bool, bool)>::new();
     for method in method_pattern.find_iter(&source) {
         let method_open = method.end().saturating_sub(1);
@@ -432,6 +433,13 @@ fn gui_activation_requirements(source: &str, gui_id: &str, all_sources: &[JavaSo
             let opens_after_early_return = branch.contains("return") && calls.iter().any(|call| *call >= branch_end);
             if opens_inside { recovered.insert(if is_negated { (false, true) } else { (true, false) }); }
             else if opens_after_early_return { recovered.insert(if is_negated { (true, false) } else { (false, true) }); }
+        }
+        for guard in sneaking_return_pattern.find_iter(&body) {
+            let opens_after_return = calls.iter().any(|call| *call >= guard.end());
+            if opens_after_return {
+                let is_negated = guard.as_str().contains('!');
+                recovered.insert(if is_negated { (true, false) } else { (false, true) });
+            }
         }
     }
     if recovered.len() == 1 { recovered.into_iter().next().unwrap_or((false, false)) } else { (false, false) }
