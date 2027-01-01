@@ -3353,6 +3353,107 @@ use crate::conversion::blocks::gui::NativeGuiPlan;
 use crate::conversion::blocks::gui::NativeGuiSlot;
 
     #[test]
+    fn integer_grid_gui_persists_state_and_uses_native_menu_sync() {
+        let gui = NativeGuiPlan {
+            key: "fusion_table_fusion_table".into(),
+            source_gui_id: "fusion_table".into(),
+            source_handler_class: "GuiHandler".into(),
+            source_screen_class: "GuiFusionTable".into(),
+            source_menu_class: "ContainerFusionTable".into(),
+            source_path: "GuiFusionTable.java".into(),
+            texture_path: Some("lostinfinity:textures/gui/fusion_table.png".into()),
+            image_width: 176,
+            image_height: 166,
+            slots: vec![
+                NativeGuiSlot { index: 0, x: 19, y: 10, is_output: false, is_fuel: false },
+                NativeGuiSlot { index: 1, x: 19, y: 30, is_output: false, is_fuel: false },
+                NativeGuiSlot { index: 2, x: 142, y: 15, is_output: true, is_fuel: false },
+            ],
+            buttons: Vec::new(),
+            associated_blocks: vec!["fusion_table".into()],
+            associated_items: Vec::new(),
+            requires_sneaking: false,
+            requires_not_sneaking: true,
+            warnings: Vec::new(),
+        };
+        let sync = crate::conversion::blocks::gui::NativeGuiIntegerGridSyncPlan {
+            data_count: 28,
+            board_rows: 4,
+            board_columns: 6,
+            board_field_start: 0,
+            next_piece_fields: [24, 25],
+            progress_field: 27,
+            progress_field_name: "progress".into(),
+            random_piece_min: 1,
+            random_piece_max_exclusive: 6,
+            board_x: 40,
+            board_y: 16,
+            cell_width: 12,
+            cell_height: 12,
+            cell_gap_x: 5,
+            cell_gap_y: 5,
+            next_piece_positions: [(21, 65), (21, 50)],
+            progress_position: (39, 5),
+            progress_size: (14, 8),
+            progress_gap: 3,
+            progress_texture: (0, 178),
+            shapes: vec![
+                crate::conversion::blocks::gui::NativeGuiShapeSpritePlan { id: 1, texture_x: 0, texture_y: 166 },
+                crate::conversion::blocks::gui::NativeGuiShapeSpritePlan { id: 2, texture_x: 12, texture_y: 166 },
+                crate::conversion::blocks::gui::NativeGuiShapeSpritePlan { id: 3, texture_x: 24, texture_y: 166 },
+                crate::conversion::blocks::gui::NativeGuiShapeSpritePlan { id: 4, texture_x: 36, texture_y: 166 },
+                crate::conversion::blocks::gui::NativeGuiShapeSpritePlan { id: 5, texture_x: 48, texture_y: 166 },
+            ],
+        };
+        let entity = NativeBlockEntityPlan {
+            registry_name: "fusion_table".into(),
+            source_class: "TileEntityFusionTable".into(),
+            source_path: "TileEntityFusionTable.java".into(),
+            associated_blocks: vec!["fusion_table".into()],
+            state_fields: vec![
+                crate::conversion::blocks::block_entity::BlockEntityStateField {
+                    name: "progress".into(), kind: "int".into(),
+                    default_value: "0".into(), nbt_key: "Progress".into(),
+                },
+            ],
+            integer_grid_sync: Some(sync.clone()),
+            generated_class: "ConvertedFusionTableBlockEntity".into(),
+            generated_as: "native MenuProvider block entity with integer-grid synchronization".into(),
+            gui: Some(gui.clone()),
+            warnings: Vec::new(),
+        };
+
+        let block_entity = generate_block_entity_java("com.example", "example", &entity);
+        assert!(block_entity.contains("implements MenuProvider, ContainerData"));
+        assert!(block_entity.contains("private final int[] guiData = new int[28];"));
+        assert!(block_entity.contains("tag.putIntArray(\"GuiData\", this.guiData);"));
+        assert!(block_entity.contains("this.guiData[24] = java.util.concurrent.ThreadLocalRandom.current().nextInt(1, 6);"));
+        assert!(block_entity.contains("return this.guiData.length;"));
+        assert!(block_entity.contains("this.legacy_progress = this.guiData[27];"));
+        assert!(block_entity.contains("ContainerLevelAccess access"));
+
+        let menu = generate_menu_registry_java_with_grid_sync(
+            "com.example", "example", &[gui.clone()], &[], &[], &[entity.clone()]
+        );
+        assert!(menu.contains("this.addDataSlots(gridData);"));
+        assert!(menu.contains("public int getGridData(int index)"));
+        assert!(menu.contains("int currentShape = this.gridData.get(0 + id);"));
+        assert!(menu.contains("this.gridData.set(0 + id, piece);"));
+        assert!(menu.contains("this.gridData.set(24, this.gridData.get(25));"));
+        assert!(menu.contains("ThreadLocalRandom.current().nextInt(1, 6)"));
+
+        let screen = generate_screens_java_with_grid_sync(
+            "com.example", "example", &[gui], &[entity]
+        );
+        assert!(screen.contains("this.renderGridShape(graphics, this.menu.getGridData(23)"));
+        assert!(screen.contains("this.menu.getGridData(24)"));
+        assert!(screen.contains("graphics.blit(TEXTURE_FUSION_TABLE_GUI"));
+        assert!(screen.contains("this.minecraft.gameMode.handleInventoryButtonClick(this.menu.containerId, 23)"));
+        assert!(screen.contains("public boolean mouseClicked(double mouseX, double mouseY, int button)"));
+        assert!(screen.contains("0, 178, 14, 8"));
+    }
+
+    #[test]
     fn sequence_gui_block_entity_and_screen_generate_button_bridge() {
         let gui = NativeGuiPlan {
             key: "chemistry_table_chemistry_table".into(),
