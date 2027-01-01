@@ -544,6 +544,35 @@ mod tests {
     }
 
     #[test]
+    fn legacy_action_item_keeps_routes_and_opens_recovered_item_gui() {
+        let gui = crate::conversion::blocks::gui::NativeGuiPlan {
+            key: "item_portable_beacon_85".to_owned(),
+            source_gui_id: "85".to_owned(),
+            source_handler_class: "GuiHandler".to_owned(),
+            source_screen_class: "GuiPortableBeacon".to_owned(),
+            source_menu_class: "ContainerPortableBeacon".to_owned(),
+            source_path: "ItemPortableBeacon.java".to_owned(),
+            texture_path: None,
+            image_width: 176,
+            image_height: 166,
+            slots: vec![crate::conversion::blocks::gui::NativeGuiSlot { index: 0, x: 18, y: 12, is_output: false, is_fuel: false }],
+            buttons: Vec::new(),
+            associated_blocks: Vec::new(),
+            associated_items: vec!["portable_beacon".to_owned()],
+            requires_sneaking: false,
+            requires_not_sneaking: true,
+            warnings: Vec::new(),
+        };
+        let source = generate_legacy_action_item_java(
+            "com.example", "LegacyActionPortableBeacon", "Item",
+            "Item.Properties properties", "super(properties);", &[], &[], Some(&gui), "example"
+        );
+        assert!(source.contains("if (player.isCrouching()) return InteractionResultHolder.pass(stack);"));
+        assert!(source.contains("serverPlayer.openMenu(new SimpleMenuProvider("));
+        assert!(source.contains("new ModMenus."));
+        assert!(source.contains("container.example.item_portable_beacon_85"));
+    }
+    #[test]
     fn maps_recovered_legacy_ai_tasks_and_normalizes_sound_ids() {
         let task = |target: bool, priority: i32, class: &str, args: &[&str]| AiTask {
             target, priority, class_name: class.into(), args: args.iter().map(|a| a.to_string()).collect(),
