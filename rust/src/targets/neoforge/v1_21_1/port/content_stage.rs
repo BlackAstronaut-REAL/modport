@@ -430,10 +430,12 @@ pub(super) fn discover_target_content(
             }
         }
     
+        let item_registry_ids: Vec<String> = item_records.iter().map(|item| item.id.clone()).collect();
         for entity in &mut native_block_entities {
             if let Some(gui) = entity.gui.as_ref() {
                 entity.integer_grid_sync = crate::conversion::blocks::gui::discover_gui_integer_grid_sync(
-                    roots, &entity.source_class, &gui.source_screen_class, &gui.source_menu_class
+                    roots, &entity.source_class, &gui.source_screen_class, &gui.source_menu_class,
+                    &item_registry_ids,
                 );
                 if let Some(sync) = entity.integer_grid_sync.as_ref() {
                     entity.warnings.push(format!(
