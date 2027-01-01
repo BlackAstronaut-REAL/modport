@@ -48,21 +48,67 @@ public final class ModBlockEntities {{
 }
 
 pub(super) fn generate_block_entity_java(package: &str, mod_id: &str, entity: &NativeBlockEntityPlan) -> String {
-    let Some(gui) = entity.gui.as_ref() else {
+    let mut state_field_declarations = String::new();
+    let mut state_field_save = String::new();
+    let mut state_field_load = String::new();
+    for field in &entity.state_fields {
+        let java_field = format!("legacy_{}", field.name);
+        let nbt_key = serde_json::to_string(&field.nbt_key)
+            .unwrap_or_else(|_| "\"legacy_state\"".to_owned());
+        let (put, get) = match field.kind.as_str() {
+            "boolean" => ("putBoolean", "getBoolean"),
+            "long" => ("putLong", "getLong"),
+            "float" => ("putFloat", "getFloat"),
+            "double" => ("putDouble", "getDouble"),
+            "String" => ("putString", "getString"),
+            _ => ("putInt", "getInt"),
+        };
+        state_field_declarations.push_str(&format!(
+            "    private {} {} = {};\n",
+            field.kind, java_field, field.default_value
+        ));
+        if field.kind == "String" {
+            state_field_save.push_str(&format!(
+                "        tag.{put}({nbt_key}, this.{java_field} == null ? \"\" : this.{java_field});\n",
+            ));
+        } else {
+            state_field_save.push_str(&format!(
+                "        tag.{put}({nbt_key}, this.{java_field});\n",
+            ));
+        }
+        state_field_load.push_str(&format!(
+            "        if (tag.contains({nbt_key})) this.{java_field} = tag.{get}({nbt_key});\n",
+        ));
+    }
+    if entity.gui.is_none() {
         return format!(r#"package {package}.blockentity;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 
 public final class {class_name} extends BlockEntity {{
+{state_field_declarations}
     public {class_name}(BlockEntityType<?> type, BlockPos pos, BlockState state) {{
         super(type, pos, state);
     }}
+
+    @Override
+    protected void saveAdditional(CompoundTag tag, HolderLookup.Provider registries) {{
+        super.saveAdditional(tag, registries);
+{state_field_save}    }}
+
+    @Override
+    protected void loadAdditional(CompoundTag tag, HolderLookup.Provider registries) {{
+        super.loadAdditional(tag, registries);
+{state_field_load}    }}
 }}
 "#, class_name = entity.generated_class);
-    };
+    }
+    let gui = entity.gui.as_ref().expect("GUI checked above");
     let menu_class = generated_gui_menu_class(gui);
     let slot_count = generated_gui_slot_count(gui);
     let sequence_enabled = crate::conversion::blocks::gui::has_selection_sequence_buttons(gui);
@@ -129,6 +175,7 @@ import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 
 public final class {class_name} extends BlockEntity implements MenuProvider{sequence_implements} {{
+{state_field_declarations}
     private final SimpleContainer guiInventory = new SimpleContainer({slot_count}) {{
         @Override
         public void setChanged() {{
@@ -161,7 +208,7 @@ public final class {class_name} extends BlockEntity implements MenuProvider{sequ
         super.saveAdditional(tag, registries);
         tag.put("GuiInventory", this.guiInventory.createTag(registries));
         tag.putIntArray("MachineState", this.machineState);
-{sequence_save}
+{state_field_save}{sequence_save}
     }}
 
     @Override
@@ -170,7 +217,7 @@ public final class {class_name} extends BlockEntity implements MenuProvider{sequ
         this.guiInventory.fromTag(tag.getList("GuiInventory", 10), registries);
         int[] savedMachineState = tag.getIntArray("MachineState");
         System.arraycopy(savedMachineState, 0, this.machineState, 0, Math.min(savedMachineState.length, this.machineState.length));
-{sequence_load}
+{state_field_load}{sequence_load}
     }}
 
 {sequence_methods}
@@ -184,7 +231,9 @@ public final class {class_name} extends BlockEntity implements MenuProvider{sequ
 "#, class_name = entity.generated_class, key = gui.key, machine_id = gui.key,
        sequence_implements = sequence_implements, sequence_fields = sequence_fields,
        sequence_save = sequence_save, sequence_load = sequence_load,
-       sequence_methods = sequence_methods, sequence_tick = sequence_tick)
+       sequence_methods = sequence_methods, sequence_tick = sequence_tick,
+        state_field_declarations = state_field_declarations,
+        state_field_save = state_field_save, state_field_load = state_field_load)
 }
 
 
