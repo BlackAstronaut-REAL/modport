@@ -1274,6 +1274,11 @@ pub(super) fn generate_projectile_impact_methods(projectile: &ProjectileRecord) 
     @Override
     public void tick() {
         super.tick();
+        if (this.isRemoved()) return;
+        if (!this.level().isClientSide() && this.modportLifetimeExpired()) {
+            this.discard();
+            return;
+        }
         if (!this.level().isClientSide()) {
             for (LivingEntity target : this.level().getEntitiesOfClass(
                 LivingEntity.class, this.getBoundingBox().inflate(0.5D))) {
@@ -1831,8 +1836,9 @@ pub(super) fn generate_projectile_java(package: &str, projectile: &ProjectileRec
         let sequential_chain = impact.accumulate_pierced_targets
             && !impact.block_impact_only && impact.area_radius.is_some();
         let homing_tick = impact.homing_behavior.is_some() && impact.return_behavior.is_none();
+        let impact_tick = impact.block_impact_only && impact.accumulate_pierced_targets;
         impact.split_behavior.is_some() || !impact.child_spawns.is_empty()
-            || sequential_chain || homing_tick || impact.tick_field_behavior.is_some()
+            || sequential_chain || impact_tick || homing_tick || impact.tick_field_behavior.is_some()
     });
     let default_lifetime_tick = if has_return_tick || has_split_tick {
         String::new()
@@ -2328,5 +2334,49 @@ mod projectile_lifetime_tests {
         assert!(generated.contains(">= MODPORT_MAX_LIFETIME_TICKS"));
         assert_eq!(generated.matches("public void tick()").count(), 1);
         assert!(generated.contains("this.modportLifetimeExpired()"));
+    }
+}
+
+
+#[cfg(test)]
+mod projectile_lifetime_specialized_tick_tests {
+    use super::*;
+
+    #[test]
+    fn piercing_projectiles_keep_one_tick_override_with_lifetime_guard() {
+        let projectile = ProjectileRecord {
+            id: "piercing_lifetime_test".to_owned(),
+            class_name: "EntityPiercingLifetimeTest".to_owned(),
+            source_path: "EntityPiercingLifetimeTest.java".to_owned(),
+            bound_item: None,
+            bound_items: Vec::new(),
+            primary_bound_items: Vec::new(),
+            is_arrow: false,
+            is_fireball: false,
+            impact: Some(ProjectileImpactProfile {
+                area_radius: None,
+                area_effects: Vec::new(),
+                direct_hit_damage: None,
+                kill_target_on_direct_hit: false,
+                thrower_heal_max_health_fraction: None,
+                child_spawns: Vec::new(),
+                rules: Vec::new(),
+                boost_negative_effects_on_hit: false,
+                return_behavior: None,
+                block_impact_only: true,
+                accumulate_pierced_targets: true,
+                excluded_entity_class: None,
+                selection_patterns: Vec::new(),
+                zero_gravity: false,
+                gravity: None,
+                homing_behavior: None,
+                tick_field_behavior: None,
+                split_behavior: None,
+            }),
+        };
+        let generated = generate_projectile_java("com.example", &projectile);
+        assert_eq!(generated.matches("public void tick()").count(), 1);
+        assert!(generated.contains("this.modportLifetimeExpired()"));
+        assert!(generated.contains("modportPiercedTargets"));
     }
 }
