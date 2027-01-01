@@ -2307,7 +2307,7 @@ mod tests {
         let registered = BTreeMap::from([
             (
                 "lostinfinity:registry_entry_42".to_owned(),
-                registered_content_candidate_display("// @name:Space Pickle\\n", "registry_entry_42"),
+                registered_content_candidate_display("// @name:Space Pickle\n", "registry_entry_42"),
             ),
             (
                 "lostinfinity:placeholder".to_owned(),
@@ -2326,7 +2326,7 @@ mod tests {
         assert_eq!(values[0].chance_description, "Found in the Starforge garden.");
         assert_eq!(values[0].source_label, "Legacy JEI · Space Pickle");
         assert_eq!(
-            registered_content_candidate_display("// @name:Crystalized Soil\\n", "crystalized_soil"),
+            registered_content_candidate_display("// @name:Crystalized Soil\n", "crystalized_soil"),
             "Crystalized Soil"
         );
     }
