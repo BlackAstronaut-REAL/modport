@@ -100,9 +100,11 @@ public record LegacyItemModePayload() implements CustomPacketPayload {{
                         data.putInt(rule.tag(), nextMode);
                         stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(nextMode));
                     }} else {{
-                        int nextMode = data.getInt(rule.tag()) == 0 ? 1 : 0;
-                        data.putInt(rule.tag(), nextMode);
-                        stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(nextMode));
+                        boolean nextMode = !data.getBoolean(rule.tag());
+                        data.putBoolean(rule.tag(), nextMode);
+                        int visibleMode = data.contains("characters_data")
+                            ? Math.max(0, data.getInt("characters_data")) : (nextMode ? 1 : 0);
+                        stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(visibleMode));
                     }}
                 }} else {{
                     boolean nextMode = !data.getBoolean(rule.tag());
@@ -521,7 +523,10 @@ mod tests {
         assert!(payload.contains("player.getMainHandItem()"));
         assert!(payload.contains("new Rule(ResourceLocation.fromNamespaceAndPath(\"lostinfinity\", \"comet_cannon\"), \"firemode_data\", true, \"\", 0)"));
         assert!(payload.contains("new Rule(ResourceLocation.fromNamespaceAndPath(\"lostinfinity\", \"cane_of_venoms\"), \"bane_mode\", false, \"\", 0)"));
-        assert!(payload.contains("data.getInt(rule.tag()) == 0 ? 1 : 0"));
+        assert!(payload.contains("boolean nextMode = !data.getBoolean(rule.tag())"));
+        assert!(payload.contains("data.putBoolean(rule.tag(), nextMode)"));
+        assert!(!payload.contains("data.putInt(rule.tag(), nextMode)"));
+        assert!(payload.contains("nextMode ? 1 : 0"));
         for (registry_name, limit) in [
             ("elementium_bow_mk1", 4),
             ("elementium_bow_mk2", 5),
