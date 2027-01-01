@@ -60,6 +60,7 @@ pub struct NativeGuiIntegerGridSyncPlan {
     pub progress_position: (i32, i32),
     pub progress_size: (i32, i32),
     pub progress_gap: i32,
+    pub progress_texture: (i32, i32),
     pub shapes: Vec<NativeGuiShapeSpritePlan>,
 }
 
@@ -569,6 +570,14 @@ pub fn discover_gui_integer_grid_sync(
         gui_integer_constant(&screen_source, "progressHeight")? as i32,
     );
     let progress_gap = gui_integer_constant(&screen_source, "gap3")? as i32;
+    let progress_sprite_pattern = crate::parsing::regex_cache::cached_regex(
+        r"\b(?:func_73729_b|blit)\s*\(\s*[^,]+,\s*[^,]+,\s*(\d+)\s*,\s*(\d+)\s*,\s*progressWidth\s*,\s*progressHeight"
+    ).ok()?;
+    let progress_sprite = progress_sprite_pattern.captures(&screen_source)?;
+    let progress_texture = (
+        progress_sprite.get(1)?.as_str().parse::<i32>().ok()?,
+        progress_sprite.get(2)?.as_str().parse::<i32>().ok()?,
+    );
 
     let enum_pattern = crate::parsing::regex_cache::cached_regex(r"\benum\s+Shapes\b[^{]*\{").ok()?;
     let enum_capture = enum_pattern.find(&tile_source)?;
@@ -606,6 +615,7 @@ pub fn discover_gui_integer_grid_sync(
         progress_position,
         progress_size,
         progress_gap,
+        progress_texture,
         shapes,
     })
 }
@@ -984,6 +994,7 @@ mod tests {
                     int progressWidth = 14;
                     int progressHeight = 8;
                     int gap3 = 3;
+                    draw(offsetX, progressY, 0, 178, progressWidth, progressHeight);
                 }
             }
         "#).unwrap();
@@ -1005,6 +1016,7 @@ mod tests {
         assert_eq!(plan.progress_position, (39, 5));
         assert_eq!(plan.progress_size, (14, 8));
         assert_eq!(plan.progress_gap, 3);
+        assert_eq!(plan.progress_texture, (0, 178));
         assert_eq!(plan.shapes.len(), 5);
     }
 
