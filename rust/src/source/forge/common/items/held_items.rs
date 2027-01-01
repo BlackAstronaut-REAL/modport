@@ -5571,8 +5571,24 @@ pub fn scan_legacy_held_items_with_blocks(
         if let Some(mut plan) = source_held_plan_with_blocks(
             &item.registry_name, &item.class_name, &inherited_source, effect_fields, blocks
         ) {
-            // Tool-class weapons keep their own registration; only their IModeSelect key plan is recovered.
-            if is_tool && plan.mode_update.is_none() { continue; }
+            // Source may be partial or decompiler-backed; retain bytecode-recovered callbacks when available.
+            if plan.marked_block_action.is_none() {
+                if let Some(class) = classes.get(&item.class_name) {
+                    plan.marked_block_action = compiled_marked_block_action_plan(
+                        class, &item.registry_name, blocks
+                    );
+                    if !plan.stack_uses_complex_cooldown {
+                        let bodies = compiled_item_method_call_graph(
+                            class, &["func_77659_a", "onItemRightClick", "use"]
+                        );
+                        plan.stack_uses_complex_cooldown = compiled_uses_complex_stack_cooldown(
+                            class, &bodies, plan.use_requires_bar_hidden
+                        );
+                    }
+                }
+            }
+            // Tool-class weapons keep their own registration; only recovered mode/action key plans are attached.
+            if is_tool && plan.mode_update.is_none() && plan.marked_block_action.is_none() { continue; }
             if let Some(mode) = plan.mode_update.as_mut() {
                 mode.model_data_offset = source_item_mode_model_data_offset(roots, &item.registry_name);
                 if mode.cycle_limit.is_none() {
