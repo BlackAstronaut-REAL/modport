@@ -110,6 +110,8 @@ mod tests {
             associated_items: vec!["portable_beacon".to_owned()],
             requires_sneaking: false,
             requires_not_sneaking: true,
+
+            item_potion_effects: None,
             warnings: Vec::new(),
         };
         let generated = generate_items_java(
@@ -568,6 +570,8 @@ mod tests {
             associated_items: vec!["portable_beacon".to_owned()],
             requires_sneaking: false,
             requires_not_sneaking: true,
+
+            item_potion_effects: None,
             warnings: Vec::new(),
         };
         let source = generate_legacy_action_item_java(
@@ -3374,6 +3378,8 @@ use crate::conversion::blocks::gui::NativeGuiSlot;
             associated_items: Vec::new(),
             requires_sneaking: false,
             requires_not_sneaking: true,
+
+            item_potion_effects: None,
             warnings: Vec::new(),
         };
         let sync = crate::conversion::blocks::gui::NativeGuiIntegerGridSyncPlan {
@@ -3508,6 +3514,8 @@ use crate::conversion::blocks::gui::NativeGuiSlot;
             associated_items: Vec::new(),
             requires_sneaking: false,
             requires_not_sneaking: false,
+
+            item_potion_effects: None,
             warnings: Vec::new(),
         };
         assert!(crate::conversion::blocks::gui::has_selection_sequence_buttons(&gui));
@@ -3559,6 +3567,8 @@ use crate::conversion::blocks::gui::NativeGuiSlot;
             associated_items: Vec::new(),
             requires_sneaking: false,
             requires_not_sneaking: false,
+
+            item_potion_effects: None,
             warnings: Vec::new(),
         };
         let recipe = crate::conversion::recipes::machine_recipes::NativeMachineRecipePlan {
@@ -3615,6 +3625,8 @@ use crate::conversion::blocks::gui::NativeGuiSlot;
             associated_items: Vec::new(),
             requires_sneaking: false,
             requires_not_sneaking: false,
+
+            item_potion_effects: None,
             warnings: Vec::new(),
         };
         let menu = generate_menu_registry_java("com.example", "ported", &[gui], &[], &[]);
@@ -3645,6 +3657,8 @@ use crate::conversion::blocks::gui::NativeGuiSlot;
             associated_items: Vec::new(),
             requires_sneaking: false,
             requires_not_sneaking: false,
+
+            item_potion_effects: None,
             warnings: Vec::new(),
         };
         let charge_plan = crate::conversion::items::tool_charges::NativeToolChargePlan {

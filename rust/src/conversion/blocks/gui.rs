@@ -953,7 +953,7 @@ fn source_item_potion_effect_menu_plan(
     let upgraded_capacity = capacity_upgrade.captures(&menu_source)?
         .get(1)?.as_str().parse::<usize>().ok()?;
     let upgrade_field = crate::parsing::regex_cache::cached_regex(
-        r"(?is)ItemInit\\s*\\.\\s*([A-Za-z_$][A-Za-z0-9_$]*)"
+        r"(?is)ItemInit\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)"
     ).ok()?.captures(&menu_source)?.get(1)?.as_str().to_owned();
     let capacity_upgrade_item_id = snake(&upgrade_field);
     if list_tag.is_empty() || default_capacity == 0 || upgraded_capacity <= default_capacity
@@ -1278,7 +1278,7 @@ mod tests {
         let item = r#"
             class ItemPortableBeacon {
                 public Collection<PotionEffect> getPotionEffects(ItemStack stack) {
-                    NBTTagList effects = stack.getTagCompound().getTagList("PotionEffects", 10);
+                    NBTTagList effects = stack.getTagCompound().getList("PotionEffects", 10);
                     return effects;
                 }
                 public int getLimit(ItemStack stack) {
