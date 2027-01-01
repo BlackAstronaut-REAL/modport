@@ -81,6 +81,8 @@ pub(super) fn generate_legacy_action_item_java(
     super_call: &str,
     lore: &[String],
     routes: &[LegacyTeleportRoute],
+    gui: Option<&NativeGuiPlan>,
+    mod_id: &str,
 ) -> String {
     let components: Vec<String> = lore.iter()
         .flat_map(|line| lore_component_expressions(line))
@@ -108,6 +110,12 @@ import net.minecraft.world.level.Level;
     if constructor_parameters.contains("Tier") {
         source.push_str("import net.minecraft.world.item.Tier;\n");
     }
+    if gui.is_some() {
+        source.push_str(&format!("import {package}.registry.ModMenus;\n"));
+        source.push_str("import net.minecraft.world.SimpleContainer;\n");
+        source.push_str("import net.minecraft.world.SimpleMenuProvider;\n");
+        source.push_str("import net.minecraft.world.inventory.ContainerLevelAccess;\n");
+    }
     source.push_str(&format!(r#"
 public class {class_name} extends {parent_class} {{
     private static final List<Component> LEGACY_LORE = List.of(
@@ -127,11 +135,28 @@ public class {class_name} extends {parent_class} {{
     @Override
     public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {{
         ItemStack stack = player.getItemInHand(hand);
-        if (!level.isClientSide() && player instanceof ServerPlayer serverPlayer) {{
-            String sourceDimension = serverPlayer.level().dimension().location().toString();
 "#));
+    if let Some(gui) = gui {
+        if gui.requires_sneaking {
+            source.push_str("        if (!player.isCrouching()) return InteractionResultHolder.pass(stack);\n");
+        } else if gui.requires_not_sneaking {
+            source.push_str("        if (player.isCrouching()) return InteractionResultHolder.pass(stack);\n");
+        }
+    }
+    source.push_str(r#"        if (!level.isClientSide() && player instanceof ServerPlayer serverPlayer) {
+            String sourceDimension = serverPlayer.level().dimension().location().toString();
+"#);
     for route in routes {
         source.push_str(&legacy_route_body(route));
+    }
+    if let Some(gui) = gui {
+        source.push_str(&format!(
+            "            serverPlayer.openMenu(new SimpleMenuProvider((menuId, inventory, ignored) -> new ModMenus.{}(menuId, inventory, new SimpleContainer({}), ContainerLevelAccess.NULL), Component.translatable(\"container.{}.{}\")));\n",
+            super::gui_emit::generated_gui_menu_class(gui),
+            super::gui_emit::generated_gui_slot_count(gui),
+            mod_id,
+            gui.key
+        ));
     }
     source.push_str(r#"        }
         return InteractionResultHolder.sidedSuccess(stack, level.isClientSide());
