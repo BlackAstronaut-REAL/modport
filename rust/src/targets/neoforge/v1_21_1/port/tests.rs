@@ -3378,6 +3378,13 @@ use crate::conversion::blocks::gui::NativeGuiSlot;
         };
         let sync = crate::conversion::blocks::gui::NativeGuiIntegerGridSyncPlan {
             data_count: 28,
+            completion: Some(crate::conversion::blocks::gui::NativeGuiGridCompletionPlan {
+                progress_goal: 6,
+                input_slots: [0, 1],
+                output_slot: 2,
+                accepted_input_item_ids: vec!["inverse_magnecronite".into(), "ionite_bar".into()],
+                output_item_id: "polyionite".into(),
+            }),
             board_rows: 4,
             board_columns: 6,
             board_field_start: 0,
@@ -3450,6 +3457,11 @@ use crate::conversion::blocks::gui::NativeGuiSlot;
         assert!(block_entity.contains("current == belowNext"));
         assert!(block_entity.contains("this.guiData[27] = nextProgress;"));
         assert!(block_entity.contains("while (weight != -4)"));
+        assert!(block_entity.contains("inputA.is(ModItems.ITEM_INVERSE_MAGNECRONITE.get())"));
+        assert!(block_entity.contains("inputB.is(ModItems.ITEM_IONITE_BAR.get())"));
+        assert!(block_entity.contains("new ItemStack(ModItems.ITEM_POLYIONITE.get())"));
+        assert!(block_entity.contains("inputA.shrink(1)"));
+        assert!(block_entity.contains("this.guiData[27] = 0"));
 
         let screen = generate_screens_java_with_grid_sync(
             "com.example", "example", &[gui], &[entity]
