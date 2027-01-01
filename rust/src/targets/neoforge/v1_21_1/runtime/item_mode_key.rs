@@ -349,6 +349,7 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
@@ -403,7 +404,7 @@ public final class LegacyItemModeTooltip {{
 
     private static Component legacyComponent(String line) {{
         ChatFormatting color = legacyColor(line);
-        Component component = Component.literal(plain(line));
+        MutableComponent component = Component.literal(plain(line));
         return color == null ? component : component.withStyle(color);
     }}
 
@@ -516,6 +517,8 @@ mod tests {
         assert!(tooltip.contains("ChatFormatting.AQUA"));
         assert!(tooltip.contains("ChatFormatting.DARK_PURPLE"));
         assert!(tooltip.contains("legacyComponent(line)"));
+        assert!(tooltip.contains("MutableComponent component = Component.literal(plain(line))"));
+        assert!(tooltip.contains("import net.minecraft.network.chat.MutableComponent;"));
         assert!(!tooltip.contains("withStyle(ChatFormatting.GRAY)"));
     }
 
