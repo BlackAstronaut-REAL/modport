@@ -20,6 +20,8 @@ import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.TamableAnimal;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.entity.player.Player;
@@ -157,6 +159,83 @@ public final class LegacyPlayerEvents {
         for (BlockPos pos : BlockPos.betweenClosed(origin.offset(-4, -4, -4), origin.offset(4, 4, 4))) {
             if (player.level().getBlockState(pos).getBlock() == fracture) player.level().removeBlock(pos, false);
         }
+    }
+
+
+    private static void give(LivingEntity entity, String path, int duration, int amplifier) {
+        Holder<MobEffect> effect = effectHolder(path);
+        if (effect != null) entity.addEffect(new MobEffectInstance(effect, duration, amplifier));
+    }
+
+    private static void nearby(Player player, double radius, java.util.function.Consumer<LivingEntity> action) {
+        for (LivingEntity near : player.level().getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().inflate(radius))) {
+            if (near != player) action.accept(near);
+        }
+    }
+
+    /** Item-granted status effects the generic use recovery could not express (conditions, areas, targets). */
+    @SubscribeEvent
+    public static void onUseEffects(PlayerInteractEvent.RightClickItem event) {
+        Player player = event.getEntity();
+        if (player.level().isClientSide) return;
+        ItemStack stack = event.getItemStack();
+        if (stack.getItem().isBarVisible(stack)) return;
+        ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
+        if (!id.getNamespace().equals(MOD_ID)) return;
+        switch (id.getPath()) {
+            case "contagionater" -> {
+                Vec3 eye = player.getEyePosition();
+                Vec3 end = eye.add(player.getLookAngle().scale(45.0));
+                EntityHitResult hit = net.minecraft.world.entity.projectile.ProjectileUtil.getEntityHitResult(
+                    player.level(), player, eye, end, player.getBoundingBox().expandTowards(player.getLookAngle().scale(45.0)).inflate(1.0),
+                    e -> e instanceof LivingEntity && e != player && !e.isSpectator());
+                if (hit != null && hit.getEntity() instanceof LivingEntity target) {
+                    give(target, "plague", 500, 5);
+                    give(target, "contagious", 500, 0);
+                    if (player.level() instanceof ServerLevel server) {
+                        server.sendParticles(ParticleTypes.SPORE_BLOSSOM_AIR, target.getX(), target.getY() + target.getBbHeight() / 2, target.getZ(), 8, 0.5, 0.5, 0.5, 0.02);
+                    }
+                }
+            }
+            case "emp" -> nearby(player, 25.0, near -> {
+                if (near instanceof Player) give(near, "nullified", 400, 0); else give(near, "vulnerability", 400, 0);
+            });
+            case "ring_of_illusions" -> nearby(player, 15.0, near -> give(near, "vulnerability", 200, 1));
+            case "reaction_chamber" -> {
+                give(player, "racing_heart", 400, 0);
+                nearby(player, 15.0, near -> {
+                    give(near, "blighted", 200, 0);
+                    give(near, "vulnerability", 200, 0);
+                    give(near, "nullified", 200, 0);
+                });
+            }
+            case "rapier_of_revenge" -> give(player, "racing_heart", 400, 0);
+            case "drink_of_duality" -> {
+                if (data(stack).getInt("drink_data") == 0) {
+                    give(player, "adrenaline", 400, 2);
+                    give(player, "last_breath", 400, 2);
+                } else {
+                    give(player, "ultraheavy", 400, 2);
+                    give(player, "gravitational", 400, 2);
+                }
+            }
+            case "potion_of_panic" -> {
+                give(player, "feared", 400, 0);
+                nearby(player, 15.0, near -> {
+                    if (near instanceof TamableAnimal pet && player.getUUID().equals(pet.getOwnerUUID())) give(near, "feared", 400, 0);
+                    else give(near, "terrified", 400, 0);
+                });
+            }
+            default -> { }
+        }
+    }
+
+    @SubscribeEvent
+    public static void onInjectionTarget(PlayerInteractEvent.EntityInteract event) {
+        Player player = event.getEntity();
+        if (player.level().isClientSide || !(event.getTarget() instanceof Player target)) return;
+        if (!isItem(event.getItemStack(), ResourceLocation.fromNamespaceAndPath(MOD_ID, "super_charged_injection"))) return;
+        give(target, "supercharged", 72000, 9);
     }
 
     @SubscribeEvent

@@ -207,7 +207,7 @@ public final class LegacyStatusEffects {
         if ((e = effectInstance(entity, "ultraheavy")) != null && entity.getDeltaMovement().y > 0.7) {
             entity.push(0.0, -(0.5 + 0.2 * e.getAmplifier()), 0.0);
         }
-        if (server && (e = effectInstance(entity, "unleashing")) != null) unleashing(entity, e);
+        // Unleashing bursts come from the generic held-item effect tick runtime (LegacyHeldItemEvents).
         if (server && hasEffect(entity, "contagious") && (e = effectInstance(entity, "plague")) != null
             && e.getAmplifier() < 4 && age % 100 == 0) {
             addEffect(entity, "plague", e.getDuration(), e.getAmplifier() + 1);
@@ -372,23 +372,6 @@ public final class LegacyStatusEffects {
             for (double angle = 0.0; angle <= Math.PI * 2; angle += Math.PI / 8) {
                 server.sendParticles(ParticleTypes.FLAME, entity.getX() + 5.0 * Math.cos(angle), entity.getY() + 1.0,
                     entity.getZ() + 5.0 * Math.sin(angle), 2, 0.5, 0.0, 0.5, 0.02);
-            }
-        }
-    }
-
-    private static void unleashing(LivingEntity entity, MobEffectInstance effect) {
-        int level = effect.getAmplifier();
-        if (entity.tickCount % 60 == 0) {
-            addEffect(entity, "unleashing", effect.getDuration(), Math.min(level + 1, 9));
-        }
-        if (entity.tickCount % Math.max(1, 21 - level * 2) == 0) {
-            EntityType<?> type = BuiltInRegistries.ENTITY_TYPE.get(ResourceLocation.fromNamespaceAndPath(MOD_ID, "energyburst"));
-            Entity shot = type.create(entity.level());
-            if (shot instanceof Projectile projectile) {
-                projectile.setOwner(entity);
-                projectile.setPos(entity.getX(), entity.getEyeY() - 0.1, entity.getZ());
-                projectile.shootFromRotation(entity, entity.getXRot(), entity.getYRot(), 0.0F, 2.0F, 0.0F);
-                entity.level().addFreshEntity(projectile);
             }
         }
     }

@@ -5054,6 +5054,7 @@ fn compiled_effect_tick_plan(
         let Some(code) = method.code.as_ref() else { continue; };
         let Ok(instructions) = decode_instructions(&code.code) else { continue; };
         let mut effect_field = None;
+        let mut projectile_effect_field = None;
         let mut projectile_class_name = None;
         let mut projectile_registry_name = None;
         let mut sound_id = None;
@@ -5083,6 +5084,9 @@ fn compiled_effect_tick_plan(
                     }) {
                         projectile_class_name = Some((*name).clone());
                         projectile_registry_name = Some((*id).clone());
+                        // The effect guarding this projectile is the last one referenced before it;
+                        // a whole event method references many unrelated effects (Miasma comes after Unleashing).
+                        projectile_effect_field = effect_field.clone();
                     }
                 }
             }
@@ -5120,7 +5124,7 @@ fn compiled_effect_tick_plan(
         }
 
         let (Some(effect_field), Some(projectile_class_name), Some(projectile_registry_name),
-             Some(sound_id)) = (effect_field, projectile_class_name, projectile_registry_name, sound_id)
+             Some(sound_id)) = (projectile_effect_field.or(effect_field), projectile_class_name, projectile_registry_name, sound_id)
         else { continue; };
 
         let mut refresh_interval = 0u32;
