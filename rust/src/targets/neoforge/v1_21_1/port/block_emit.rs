@@ -621,14 +621,14 @@ public final class ModBlocks {{
             if entity.gui.is_some() {
                 let gui = entity.and_then(|entity| entity.gui.as_ref()).expect("GUI block entity plan");
                 let activation_guard = if gui.requires_sneaking {
-                    "            if (!player.isCrouching()) return InteractionResult.PASS;\\n"
+                    "            if (!player.isCrouching()) return InteractionResult.PASS;\n"
                 } else if gui.requires_not_sneaking {
-                    "            if (player.isCrouching()) return InteractionResult.PASS;\\n"
+                    "            if (player.isCrouching()) return InteractionResult.PASS;\n"
                 } else { "" };
                 let item_activation_guard = if gui.requires_sneaking {
-                    "            if (!player.isCrouching()) return ItemInteractionResult.PASS_TO_DEFAULT_BLOCK_INTERACTION;\\n"
+                    "            if (!player.isCrouching()) return ItemInteractionResult.PASS_TO_DEFAULT_BLOCK_INTERACTION;\n"
                 } else if gui.requires_not_sneaking {
-                    "            if (player.isCrouching()) return ItemInteractionResult.PASS_TO_DEFAULT_BLOCK_INTERACTION;\\n"
+                    "            if (player.isCrouching()) return ItemInteractionResult.PASS_TO_DEFAULT_BLOCK_INTERACTION;\n"
                 } else { "" };
                 body.push_str(&format!(r#"
         @Override
