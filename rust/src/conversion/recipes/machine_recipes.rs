@@ -1293,7 +1293,9 @@ mod tests {
             slots: (0..5).map(|index| crate::conversion::blocks::gui::NativeGuiSlot {
                 index, x: (index as i32) * 18, y: 20, is_output: index == 4, is_fuel: false,
             }).collect(),
-            associated_blocks: vec!["module_creator".into()], buttons: Vec::new(), warnings: Vec::new(),
+            associated_blocks: vec!["module_creator".into()],
+            requires_sneaking: false,
+            requires_not_sneaking: false, buttons: Vec::new(), warnings: Vec::new(),
         };
         let plans = discover_native_machine_recipes(
             &[root.to_path_buf()], "oldmod", "newmod", &[], &[gui]
@@ -1627,6 +1629,8 @@ mod tests {
             ],
             buttons: Vec::new(),
             associated_blocks: vec!["nicronium_infuser".into()],
+            requires_sneaking: false,
+            requires_not_sneaking: false,
             warnings: Vec::new(),
         };
         let plans = discover_native_machine_recipes(
