@@ -556,19 +556,25 @@ pub fn port_to_neoforge(
     for item in &item_records {
         recipe_viewer_content_candidates.insert(
             format!("{source_mod_id}:{}", item.id),
-            item.id.clone(),
+            crate::targets::neoforge::v1_21_1::runtime::recipe_viewers::registered_content_candidate_display(
+                &item.source_text, &item.id
+            ),
         );
     }
     for tool in &tool_records {
         recipe_viewer_content_candidates.insert(
             format!("{source_mod_id}:{}", tool.id),
-            tool.id.clone(),
+            crate::targets::neoforge::v1_21_1::runtime::recipe_viewers::registered_content_candidate_display(
+                &tool.source_text, &tool.id
+            ),
         );
     }
     for block in &block_records {
         recipe_viewer_content_candidates.insert(
             format!("{source_mod_id}:{}", block.id),
-            block.id.clone(),
+            crate::targets::neoforge::v1_21_1::runtime::recipe_viewers::registered_content_candidate_display(
+                &block.source_text, &block.id
+            ),
         );
     }
     let viewer_output = write_recipe_viewer_plugins(

@@ -783,6 +783,17 @@ fn is_placeholder_jei_overview(value: &str) -> bool {
         .iter().any(|placeholder| value.contains(placeholder))
 }
 
+/// Resolve a display name already recovered from source or compiled registration metadata.
+/// This keeps JEI/EMI special-method matching independent of model and blockstate assets.
+pub(crate) fn registered_content_candidate_display(source_text: &str, registry_id: &str) -> String {
+    source_text.lines().rev()
+        .find_map(|line| line.trim().strip_prefix("// @name:")
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned))
+        .unwrap_or_else(|| title_case(registry_id.rsplit(':').next().unwrap_or(registry_id)))
+}
+
 /// Turns the source mod's own description.<namespace>.jei.* keys into obtaining recipes.
 fn scan_legacy_jei_descriptions(
     resources_root: &Path,
@@ -892,6 +903,11 @@ fn scan_legacy_jei_descriptions(
 
     let mut recovered = 0usize;
     for (key, source_namespace, category, hint, description) in individual_descriptions {
+        // Per-item legacy descriptions can also be generic template placeholders.
+        // Do not register these as real acquisition instructions.
+        if is_placeholder_jei_overview(&description) {
+            continue;
+        }
         let item_ids = resolve_jei_description_items(
             &source_namespace, &hint, &category, &description, fluids, &candidates
         );
@@ -2270,6 +2286,49 @@ mod tests {
         let acid_bucket = values.iter().find(|entry| entry.source_id.ends_with(".acidbucket")).unwrap();
         assert_eq!(acid_bucket.item_id, "lostinfinity:concentrated_acid_bucket");
         assert!(acid_bucket.chance_description.contains("Mossy Astro Rock"));
+    }
+
+    #[test]
+    fn registered_content_special_methods_resolve_without_model_assets_and_skip_placeholders() {
+        let temp = tempdir().unwrap();
+        let resources = temp.path().join("resources");
+        let lang = resources.join("assets/lostinfinity/lang/en_us.lang");
+        fs::create_dir_all(lang.parent().unwrap()).unwrap();
+        fs::write(
+            &lang,
+            r#"
+                description.lostinfinity.jei.misc.spacepickle=Found in the Starforge garden.
+                description.lostinfinity.jei.misc.placeholder=(item used)
+            "#,
+        ).unwrap();
+
+        // The registry entry has no model or blockstate JSON. Its display name
+        // came from compiled LanguageRegistry metadata on the content record.
+        let registered = BTreeMap::from([
+            (
+                "lostinfinity:registry_entry_42".to_owned(),
+                registered_content_candidate_display("// @name:Space Pickle\\n", "registry_entry_42"),
+            ),
+            (
+                "lostinfinity:placeholder".to_owned(),
+                registered_content_candidate_display("", "placeholder"),
+            ),
+        ]);
+        let mut entries = BTreeMap::new();
+        let recovered = scan_legacy_jei_descriptions(
+            &resources, &[], &registered, &mut entries
+        ).unwrap();
+
+        assert_eq!(recovered, 1);
+        let values = entries.into_values().collect::<Vec<_>>();
+        assert_eq!(values.len(), 1);
+        assert_eq!(values[0].item_id, "lostinfinity:registry_entry_42");
+        assert_eq!(values[0].chance_description, "Found in the Starforge garden.");
+        assert_eq!(values[0].source_label, "Legacy JEI · Space Pickle");
+        assert_eq!(
+            registered_content_candidate_display("// @name:Crystalized Soil\\n", "crystalized_soil"),
+            "Crystalized Soil"
+        );
     }
 
     #[test]
