@@ -561,20 +561,31 @@ fn compiled_item_drop(index: &CompiledRegistryIndex, class: &ClassFile) -> Optio
     None
 }
 
-fn compiled_fixed_drop_quantity(class: &ClassFile) -> Option<u32> {
-    for method in class.methods.iter().filter(|method| {
-        matches!(method.name.as_str(), "quantityDropped" | "func_149745_a")
-            && method.descriptor.ends_with(")I")
-    }) {
-        let code = method.code.as_ref()?;
-        let instructions = decode_instructions(&code.code).ok()?;
-        if instructions.len() != 2 || instructions[1].opcode != 0xac {
-            continue;
+fn compiled_fixed_drop_quantity(index: &CompiledRegistryIndex, class: &ClassFile) -> Option<u32> {
+    let mut current = Some(class);
+    let mut visited = BTreeSet::new();
+    while let Some(candidate) = current {
+        let class_name = candidate.this_name()?.to_owned();
+        if !visited.insert(class_name) { break; }
+
+        for method in candidate.methods.iter().filter(|method| {
+            matches!(method.name.as_str(), "quantityDropped" | "func_149745_a")
+                && method.descriptor.ends_with(")I")
+        }) {
+            let Some(code) = method.code.as_ref() else { continue; };
+            let Ok(instructions) = decode_instructions(&code.code) else { continue; };
+            // Only accept a single unconditional integer return. Variable and
+            // fortune-sensitive quantity logic must not be flattened to a guess.
+            if instructions.len() != 2 || instructions[1].opcode != 0xac {
+                continue;
+            }
+            let Some(ValueOnStack::Number(value)) = literal(candidate, &instructions[0]) else { continue; };
+            if value.is_finite() && value > 0.0 && value.fract() == 0.0 && value <= 64.0 {
+                return Some(value as u32);
+            }
         }
-        let Some(ValueOnStack::Number(value)) = literal(class, &instructions[0]) else { continue; };
-        if value.is_finite() && value > 0.0 && value.fract() == 0.0 && value <= 64.0 {
-            return Some(value as u32);
-        }
+
+        current = candidate.super_name().and_then(|name| class_for_name(index, &name));
     }
     None
 }
@@ -599,7 +610,7 @@ pub fn extract_block_properties(index: &CompiledRegistryIndex, class_name: &str)
     if let Some(drop) = compiled_item_drop(index, class) {
         properties.insert("custom_drop".to_owned(), json!(drop));
     }
-    if let Some(quantity) = compiled_fixed_drop_quantity(class) {
+    if let Some(quantity) = compiled_fixed_drop_quantity(index, class) {
         properties.insert("drop_amount".to_owned(), json!(quantity));
     }
     properties
@@ -845,7 +856,7 @@ mod tests {
 
     #[test]
     fn recovers_compiled_get_item_dropped_and_fixed_quantity() {
-        let mut cp = vec![None; 16];
+        let mut cp = vec![None; 18];
         cp[1] = Some(ConstantPoolEntry::Utf8("demo/RubyOre".into()));
         cp[2] = Some(ConstantPoolEntry::Class { name_index: 1 });
         cp[3] = Some(ConstantPoolEntry::Utf8("net/minecraft/block/Block".into()));
@@ -862,13 +873,15 @@ mod tests {
         cp[12] = Some(ConstantPoolEntry::Fieldref { class_index: 8, name_and_type_index: 11 });
         cp[13] = Some(ConstantPoolEntry::Utf8("quantityDropped".into()));
         cp[14] = Some(ConstantPoolEntry::Utf8("()I".into()));
+        cp[15] = Some(ConstantPoolEntry::Utf8("demo/BaseOreBlock".into()));
+        cp[16] = Some(ConstantPoolEntry::Class { name_index: 15 });
 
         let class = ClassFile {
             minor_version: 0,
             major_version: 52,
             access_flags: 0x0021,
             this_class: 2,
-            super_class: 4,
+            super_class: 16,
             interfaces: Vec::new(),
             constant_pool: cp,
             fields: Vec::new(),
@@ -887,20 +900,6 @@ mod tests {
                         line_numbers: Vec::new(),
                     }),
                 },
-                MemberInfo {
-                    access_flags: 0x0001,
-                    name: "quantityDropped".into(),
-                    descriptor: "()I".into(),
-                    attributes: vec![AttributeInfo { name: "Code".into(), info: Vec::new() }],
-                    code: Some(CodeAttribute {
-                        max_stack: 1,
-                        max_locals: 1,
-                        code: vec![0x06, 0xac],
-                        exception_table: Vec::new(),
-                        attributes: Vec::new(),
-                        line_numbers: Vec::new(),
-                    }),
-                },
             ],
             attributes: Vec::new(),
             bootstrap_methods: Vec::new(),
@@ -914,6 +913,49 @@ mod tests {
             path: path.clone(),
         });
         index.parsed_class_paths.insert(path, std::sync::Arc::new(class));
+
+        // The ore inherits its fixed quantity from its registered custom base.
+        let mut base_cp = vec![None; 7];
+        base_cp[1] = Some(ConstantPoolEntry::Utf8("demo/BaseOreBlock".into()));
+        base_cp[2] = Some(ConstantPoolEntry::Class { name_index: 1 });
+        base_cp[3] = Some(ConstantPoolEntry::Utf8("net/minecraft/block/Block".into()));
+        base_cp[4] = Some(ConstantPoolEntry::Class { name_index: 3 });
+        base_cp[5] = Some(ConstantPoolEntry::Utf8("quantityDropped".into()));
+        base_cp[6] = Some(ConstantPoolEntry::Utf8("()I".into()));
+        let base_class = ClassFile {
+            minor_version: 0,
+            major_version: 52,
+            access_flags: 0x0021,
+            this_class: 2,
+            super_class: 4,
+            interfaces: Vec::new(),
+            constant_pool: base_cp,
+            fields: Vec::new(),
+            methods: vec![MemberInfo {
+                access_flags: 0x0001,
+                name: "quantityDropped".into(),
+                descriptor: "()I".into(),
+                attributes: vec![AttributeInfo { name: "Code".into(), info: Vec::new() }],
+                code: Some(CodeAttribute {
+                    max_stack: 1,
+                    max_locals: 1,
+                    code: vec![0x06, 0xac],
+                    exception_table: Vec::new(),
+                    attributes: Vec::new(),
+                    line_numbers: Vec::new(),
+                }),
+            }],
+            attributes: Vec::new(),
+            bootstrap_methods: Vec::new(),
+        };
+        let base_path = PathBuf::from("BaseOreBlock.class");
+        index.classes.insert("BaseOreBlock".into(), crate::discovery::compiled_registry::CompiledClassInfo {
+            class_name: "BaseOreBlock".into(),
+            superclass: "Block".into(),
+            access_flags: 0x0021,
+            path: base_path.clone(),
+        });
+        index.parsed_class_paths.insert(base_path, std::sync::Arc::new(base_class));
         index.field_registry.insert("RUBY_GEM".into(), "ruby_gem".into());
 
         let found = extract_block_properties(&index, "RubyOre");
