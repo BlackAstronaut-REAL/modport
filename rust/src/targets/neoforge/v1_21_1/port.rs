@@ -559,6 +559,12 @@ pub fn port_to_neoforge(
             item.id.clone(),
         );
     }
+    for tool in &tool_records {
+        recipe_viewer_content_candidates.insert(
+            format!("{source_mod_id}:{}", tool.id),
+            tool.id.clone(),
+        );
+    }
     for block in &block_records {
         recipe_viewer_content_candidates.insert(
             format!("{source_mod_id}:{}", block.id),
