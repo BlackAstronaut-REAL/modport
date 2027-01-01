@@ -30,23 +30,23 @@ fn body_of(text: &str, sig: &Regex) -> Option<String> {
 
 /// Java statements applying one hit's effects to `target`; `None` when no damage value was recovered.
 fn effects(block: &str, stats: &BTreeMap<String, String>, base: Option<f32>) -> Option<String> {
-    let dmg_re = Regex::new(r"func_70097_a\([^;]*?,\s*(?:\(float\))?\s*([\d.]+)F?\)").ok()?;
-    let stat_re = Regex::new(r"func_70097_a\([^;]*?,\s*\(float\)OreSpawnMain\.(\w+)\.damage\)").ok()?;
+    let dmg_re = crate::parsing::regex_cache::cached_regex(r"func_70097_a\([^;]*?,\s*(?:\(float\))?\s*([\d.]+)F?\)").ok()?;
+    let stat_re = crate::parsing::regex_cache::cached_regex(r"func_70097_a\([^;]*?,\s*\(float\)OreSpawnMain\.(\w+)\.damage\)").ok()?;
     let damage = if let Some(c) = dmg_re.captures(block) { c[1].parse::<f32>().ok() }
         else if let Some(c) = stat_re.captures(block) { stats.get(&c[1]).and_then(|v| v.parse::<f32>().ok()) }
         else { None }.or(base)?;
     let mut code = format!("        target.hurt(this.damageSources().thrown(this, owner), {damage:?}F);\n");
-    if let Some(c) = Regex::new(r"func_70015_d\((\d+)\)").ok()?.captures(block) {
+    if let Some(c) = crate::parsing::regex_cache::cached_regex(r"func_70015_d\((\d+)\)").ok()?.captures(block) {
         code.push_str(&format!("        target.igniteForSeconds({}F);\n", &c[1]));
     }
-    let ks = Regex::new(r"double ks = (?:\(double\))?([\d.]+)F?;").ok()?.captures(block).and_then(|c| c[1].parse::<f64>().ok());
-    let inair = Regex::new(r"double inair = (?:\(double\))?([\d.]+)F?;").ok()?.captures(block).and_then(|c| c[1].parse::<f64>().ok());
+    let ks = crate::parsing::regex_cache::cached_regex(r"double ks = (?:\(double\))?([\d.]+)F?;").ok()?.captures(block).and_then(|c| c[1].parse::<f64>().ok());
+    let inair = crate::parsing::regex_cache::cached_regex(r"double inair = (?:\(double\))?([\d.]+)F?;").ok()?.captures(block).and_then(|c| c[1].parse::<f64>().ok());
     if let (Some(ks), Some(inair)) = (ks, inair) {
         code.push_str(&format!(
             "        if (owner != null) {{\n            double angle = Math.atan2(target.getZ() - owner.getZ(), target.getX() - owner.getX());\n            target.push(Math.cos(angle) * {ks:?}D, {inair:?}D, Math.sin(angle) * {ks:?}D);\n        }}\n"
         ));
     }
-    let potion = Regex::new(r"Potion\.(field_\w+)\.field_76415_H,\s*(\d+)(?:\s*\+\s*\d+\s*\*\s*[^,]+)?,\s*(\d+)").ok()?;
+    let potion = crate::parsing::regex_cache::cached_regex(r"Potion\.(field_\w+)\.field_76415_H,\s*(\d+)(?:\s*\+\s*\d+\s*\*\s*[^,]+)?,\s*(\d+)").ok()?;
     for c in potion.captures_iter(block) {
         if let Some((_, name)) = POTIONS.iter().find(|(srg, _)| *srg == &c[1]) {
             code.push_str(&format!(
@@ -55,7 +55,7 @@ fn effects(block: &str, stats: &BTreeMap<String, String>, base: Option<f32>) -> 
             ));
         }
     }
-    if let Some(c) = Regex::new(r"func_72885_a\([^;]*?,\s*([\d.]+)F,").ok()?.captures(block) {
+    if let Some(c) = crate::parsing::regex_cache::cached_regex(r"func_72885_a\([^;]*?,\s*([\d.]+)F,").ok()?.captures(block) {
         code.push_str(&format!(
             "        this.level().explode(null, target.getX(), target.getY() + 0.25D, target.getZ(), {}F, net.minecraft.world.level.Level.ExplosionInteraction.MOB);\n", &c[1]
         ));
@@ -66,7 +66,7 @@ fn effects(block: &str, stats: &BTreeMap<String, String>, base: Option<f32>) -> 
 /// Whole-impact side effects (explosion, lightning) recovered from `onImpact`, run for entity and block hits alike.
 fn impact_extras(body: &str) -> String {
     let mut code = String::new();
-    let explode = Regex::new(r"func_72876_a\([^;]*?,\s*([\d.]+)F,[^;]*;").ok();
+    let explode = crate::parsing::regex_cache::cached_regex(r"func_72876_a\([^;]*?,\s*([\d.]+)F,[^;]*;").ok();
     if let Some(c) = explode.as_ref().and_then(|re| re.captures(body)) {
         let at = c.get(0).unwrap().start();
         // The statement guarding the call: gate on the upgraded flag when it keys off `is_special`.
@@ -86,13 +86,13 @@ fn impact_extras(body: &str) -> String {
 pub fn write(output_root: &Path, package: &str, _mod_id: &str, java_files: &BTreeMap<String, PathBuf>) -> Result<(usize, usize)> {
     let package_path = package.replace('.', "/");
     let java_root = output_root.join("src/main/java").join(&package_path);
-    let sig = Regex::new(r"void\s+func_70184_a\(MovingObjectPosition\s+\w+\)\s*\{")?;
-    let rock_if = Regex::new(r"if \(this\.rock_type == (\d+)[^{]*\{")?;
+    let sig = crate::parsing::regex_cache::cached_regex(r"void\s+func_70184_a\(MovingObjectPosition\s+\w+\)\s*\{")?;
+    let rock_if = crate::parsing::regex_cache::cached_regex(r"if \(this\.rock_type == (\d+)[^{]*\{")?;
 
     // Weapon stats (`x_stats = this.get_weaponstats(config, weapons, "Name", harvest, uses, efficiency, DAMAGE, ...)`).
     let mut stats = BTreeMap::new();
     if let Some(main) = java_files.get("OreSpawnMain").and_then(|p| fs::read_to_string(p).ok()) {
-        let re = Regex::new(r#"(\w+_stats)\s*=\s*this\.get_weaponstats\([^,]+,[^,]+,\s*"[^"]+",\s*\d+,\s*\d+,\s*\d+,\s*(\d+),"#)?;
+        let re = crate::parsing::regex_cache::cached_regex(r#"(\w+_stats)\s*=\s*this\.get_weaponstats\([^,]+,[^,]+,\s*"[^"]+",\s*\d+,\s*\d+,\s*\d+,\s*(\d+),"#)?;
         for c in re.captures_iter(&main) { stats.insert(c[1].to_owned(), c[2].to_owned()); }
     }
 
@@ -118,7 +118,7 @@ pub fn write(output_root: &Path, package: &str, _mod_id: &str, java_files: &BTre
             }
             if cases.is_empty() { None } else { Some(format!("        switch (this.getWeaponForm()) {{\n{cases}            default: break;\n        }}\n")) }
         } else {
-            let base = Regex::new(r"float \w+ = ([\d.]+)F;")?.captures(&body).and_then(|c| c[1].parse::<f32>().ok());
+            let base = crate::parsing::regex_cache::cached_regex(r"float \w+ = ([\d.]+)F;")?.captures(&body).and_then(|c| c[1].parse::<f32>().ok());
             effects(&body, &stats, base)
         };
         let extras = impact_extras(&body);
@@ -159,7 +159,7 @@ pub fn write(output_root: &Path, package: &str, _mod_id: &str, java_files: &BTre
 /// Source-backed projectile classes may already provide their own collision handler
 /// (for example, fireballs with custom explosions). Do not inject a second onHit override.
 fn has_existing_on_hit(java: &str) -> bool {
-    Regex::new(
+    crate::parsing::regex_cache::cached_regex(
         r"(?m)\b(?:public|protected|private)\s+void\s+onHit\s*\(\s*(?:net\.minecraft\.world\.phys\.)?HitResult\b"
     )
     .is_ok_and(|signature| signature.is_match(java))
@@ -184,10 +184,10 @@ fn rock_item_types(java_files: &BTreeMap<String, PathBuf>) -> BTreeMap<String, i
     let mut out = BTreeMap::new();
     let (Some(rock), Some(main)) = (java_files.get("ItemRock"), java_files.get("OreSpawnMain")) else { return out };
     let (Ok(rock), Ok(main)) = (fs::read_to_string(rock), fs::read_to_string(main)) else { return out };
-    let reg = Regex::new(r#"GameRegistry\.registerItem\((\w+),\s*"[^"]*?_?([A-Za-z0-9]+)""#).unwrap();
+    let reg = crate::parsing::regex_cache::cached_regex(r#"GameRegistry\.registerItem\((\w+),\s*"[^"]*?_?([A-Za-z0-9]+)""#).unwrap();
     let mut leaf_of = BTreeMap::new();
     for c in reg.captures_iter(&main) { leaf_of.insert(c[1].to_owned(), c[2].to_ascii_lowercase()); }
-    let chain = Regex::new(r"this == OreSpawnMain\.(\w+)\) \{\s*par2World\.func_72838_d\(new EntityThrownRock\([^,]+,[^,]+,\s*(\d+)\)").unwrap();
+    let chain = crate::parsing::regex_cache::cached_regex(r"this == OreSpawnMain\.(\w+)\) \{\s*par2World\.func_72838_d\(new EntityThrownRock\([^,]+,[^,]+,\s*(\d+)\)").unwrap();
     for c in chain.captures_iter(&rock) {
         if let (Some(leaf), Ok(kind)) = (leaf_of.get(&c[1]), c[2].parse::<i64>()) { out.insert(leaf.clone(), kind); }
     }

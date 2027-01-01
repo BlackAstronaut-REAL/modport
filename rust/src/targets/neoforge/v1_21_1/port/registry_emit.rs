@@ -16,11 +16,11 @@ fn source_mode_projectile_variants(
     use crate::source::forge::common::items::held_items::LegacyHeldProjectileVariant;
 
     let source = crate::source::java::strip_java_comments(item_source);
-    let switch_pattern = regex::Regex::new(r"(?is)\bswitch\s*\(").ok()?;
-    let mode_pattern = regex::Regex::new(
+    let switch_pattern = crate::parsing::regex_cache::cached_regex(r"(?is)\bswitch\s*\(").ok()?;
+    let mode_pattern = crate::parsing::regex_cache::cached_regex(
         r#"(?is)(?:func_74762_e|getInteger|getInt)\s*\(\s*"([^"]+)"\s*\)"#
     ).ok()?;
-    let case_pattern = regex::Regex::new(r"(?is)\bcase\s+(-?\d+)\s*:").ok()?;
+    let case_pattern = crate::parsing::regex_cache::cached_regex(r"(?is)\bcase\s+(-?\d+)\s*:").ok()?;
     let mut selected = None;
 
     for switch_match in switch_pattern.find_iter(&source) {
@@ -59,7 +59,7 @@ fn source_mode_projectile_variants(
             let matched = linked.iter().filter(|projectile| {
                 let simple = projectile.class_name.rsplit(['/', '.']).next()
                     .unwrap_or(&projectile.class_name);
-                regex::Regex::new(&format!(
+                crate::parsing::regex_cache::cached_regex(&format!(
                     r"(?is)\bnew\s+{}\s*\(",
                     regex::escape(simple)
                 )).is_ok_and(|pattern| pattern.is_match(branch))
@@ -72,13 +72,13 @@ fn source_mode_projectile_variants(
             let projectile = matched[0];
             let simple = projectile.class_name.rsplit(['/', '.']).next()
                 .unwrap_or(&projectile.class_name);
-            let constructor = regex::Regex::new(&format!(
+            let constructor = crate::parsing::regex_cache::cached_regex(&format!(
                 r"(?is)\bnew\s+{}\s*\(",
                 regex::escape(simple)
             )).ok()?;
             let constructor_count = constructor.find_iter(branch).count();
             if constructor_count == 0 { continue; }
-            let variable = regex::Regex::new(&format!(
+            let variable = crate::parsing::regex_cache::cached_regex(&format!(
                 r"(?is)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*new\s+{}\s*\(",
                 regex::escape(simple)
             )).ok()?.captures(branch)
@@ -87,7 +87,7 @@ fn source_mode_projectile_variants(
                 unsupported_branch = true;
                 break;
             };
-            let shoot_pattern = regex::Regex::new(&format!(
+            let shoot_pattern = crate::parsing::regex_cache::cached_regex(&format!(
                 r"(?is)\b{}\s*\.\s*(?:func_184538_a|shootFromRotation)\s*\(",
                 regex::escape(&variable)
             )).ok()?;
@@ -123,7 +123,7 @@ fn source_mode_projectile_variants(
                 break;
             };
 
-            let loop_pattern = regex::Regex::new(
+            let loop_pattern = crate::parsing::regex_cache::cached_regex(
                 r"(?is)\bfor\s*\(\s*(?:int|var)\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*0\s*;\s*[A-Za-z_$][A-Za-z0-9_$]*\s*<\s*(\d+)"
             ).ok()?;
             let loops = loop_pattern.captures_iter(branch).collect::<Vec<_>>();
@@ -148,7 +148,7 @@ fn source_mode_projectile_variants(
                 unsupported_branch = true;
                 break;
             }
-            let upgraded_pattern = regex::Regex::new(&format!(
+            let upgraded_pattern = crate::parsing::regex_cache::cached_regex(&format!(
                 r"(?is)\b{}\s*\.\s*setUpgraded\s*\(",
                 regex::escape(&variable)
             )).ok()?;
@@ -198,7 +198,7 @@ fn source_mode_projectile_variants(
 /// Preserve uniquely linked single launches, or recover an explicit integer-mode switch
 /// when every linked projectile appears in exactly one literal case branch.
 fn source_stack_integer_updates(source: &str) -> Vec<(String, i32)> {
-    let Ok(pattern) = regex::Regex::new(
+    let Ok(pattern) = crate::parsing::regex_cache::cached_regex(
         r#"(?is)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:\.\s*(?:func_77978_p|getTagCompound|getOrCreateTag)\s*\(\s*\))?\s*\.\s*(?:func_74768_a|setInteger|putInt)\s*\(\s*"([^"]+)"\s*,\s*(-?\d+)\s*\)"#
     ) else { return Vec::new(); };
     let mut updates = Vec::new();
@@ -229,7 +229,7 @@ fn source_projectile_variant(
     };
     let simple = projectile.class_name.rsplit(['/', '.']).next()
         .unwrap_or(&projectile.class_name);
-    let constructor = regex::Regex::new(&format!(
+    let constructor = crate::parsing::regex_cache::cached_regex(&format!(
         r"(?is)\bnew\s+{}\s*\(",
         regex::escape(simple)
     )).ok()?;
@@ -237,7 +237,7 @@ fn source_projectile_variant(
     if constructor_matches.len() != 1 { return None; }
     // Each source branch can reuse a local name such as shot. Start the launch
     // slice at the assignment so the local variable remains inside the segment.
-    let assignment_pattern = regex::Regex::new(&format!(
+    let assignment_pattern = crate::parsing::regex_cache::cached_regex(&format!(
         r"(?is)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*new\s+{}\s*\(",
         regex::escape(simple)
     )).ok()?;
@@ -250,13 +250,13 @@ fn source_projectile_variant(
         .iter().filter_map(|marker| launch_tail.find(marker)).min()
         .unwrap_or(launch_tail.len());
     let launch_source = &launch_tail[..launch_end];
-    let shoot_pattern = regex::Regex::new(&format!(
+    let shoot_pattern = crate::parsing::regex_cache::cached_regex(&format!(
         r"(?is)\b{}\s*\.\s*(?:func_184538_a|shootFromRotation)\s*\(",
         regex::escape(&variable)
     )).ok()?;
     let shoot_matches = shoot_pattern.find_iter(launch_source).collect::<Vec<_>>();
     if shoot_matches.len() != 1 { return None; }
-    let upgraded_pattern = regex::Regex::new(&format!(
+    let upgraded_pattern = crate::parsing::regex_cache::cached_regex(&format!(
         r"(?is)\b{}\s*\.\s*setUpgraded\s*\(",
         regex::escape(&variable)
     )).ok()?;
@@ -276,7 +276,7 @@ fn source_projectile_variant(
     let pitch_offset = parse_float(&args[3])?;
     let velocity = parse_float(&args[4])?;
     let inaccuracy = parse_float(&args[5])?;
-    let loop_pattern = regex::Regex::new(
+    let loop_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bfor\s*\(\s*(?:int|var)\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*0\s*;\s*[A-Za-z_$][A-Za-z0-9_$]*\s*<\s*(\d+)"
     ).ok()?;
     let loops = loop_pattern.captures_iter(launch_source).collect::<Vec<_>>();
@@ -322,7 +322,7 @@ fn source_conditional_projectile_variants(
 ) -> Option<(String, Vec<crate::source::forge::common::items::held_items::LegacyHeldProjectileVariant>)> {
     if linked.len() != 2 { return None; }
     let source = crate::source::java::strip_java_comments(item_source);
-    let declaration_pattern = regex::Regex::new(
+    let declaration_pattern = crate::parsing::regex_cache::cached_regex(
         r#"(?is)\b(?:int|long|short|byte|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*[^;]*(?:func_74762_e|getInteger|getInt)\s*\(\s*"([^"]+)"\s*\)[^;]*;"#
     ).ok()?;
     let mut variable_tags = BTreeMap::<String, String>::new();
@@ -330,8 +330,8 @@ fn source_conditional_projectile_variants(
         variable_tags.insert(capture.get(1)?.as_str().to_owned(), capture.get(2)?.as_str().to_owned());
     }
     if variable_tags.is_empty() { return None; }
-    let if_pattern = regex::Regex::new(r"(?is)\bif\s*\(").ok()?;
-    let comparison_pattern = regex::Regex::new(
+    let if_pattern = crate::parsing::regex_cache::cached_regex(r"(?is)\bif\s*\(").ok()?;
+    let comparison_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*(>=|<=|==|!=|>|<)\s*(\d+)\b"
     ).ok()?;
     let mut recovered = BTreeMap::<String, (String, String, i32, String)>::new();
@@ -352,7 +352,7 @@ fn source_conditional_projectile_variants(
         let matches = linked.iter().filter(|projectile| {
             let simple = projectile.class_name.rsplit(['/', '.']).next()
                 .unwrap_or(&projectile.class_name);
-            let constructor = regex::Regex::new(&format!(
+            let constructor = crate::parsing::regex_cache::cached_regex(&format!(
                 r"(?is)\bnew\s+{}\s*\(",
                 regex::escape(simple)
             ));

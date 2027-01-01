@@ -10,8 +10,8 @@ use super::records::{BlockRecord, ItemRecord};
 
 pub(super) fn is_cake_source(source_text: &str, superclass: &str) -> bool {
     if superclass.rsplit(['.', '/']).next() == Some("BlockCake") { return true; }
-    Regex::new(r"\(\s*1\s*\+\s*\w+\s*\*\s*2\s*\)\s*/\s*16").unwrap().is_match(source_text)
-        && Regex::new(r"func_149727_a|func_149699_a").unwrap().is_match(source_text)
+    crate::parsing::regex_cache::cached_regex(r"\(\s*1\s*\+\s*\w+\s*\*\s*2\s*\)\s*/\s*16").unwrap().is_match(source_text)
+        && crate::parsing::regex_cache::cached_regex(r"func_149727_a|func_149699_a").unwrap().is_match(source_text)
 }
 
 fn stem(id: &str, suffix: &str) -> String {
@@ -29,8 +29,8 @@ fn matching_item<'a>(block: &BlockRecord, items: &'a [ItemRecord]) -> Option<&'a
 
 /// Marks cake blocks with the item that places them and the behaviour found in their source.
 pub(super) fn link_cake_blocks(blocks: &mut [BlockRecord], items: &[ItemRecord]) {
-    let food = Regex::new(r"func_75122_a\(\s*(\d+)\s*,\s*([0-9.]+)F?\s*\)").unwrap();
-    let repairs = Regex::new(r"func_77964_b|setItemDamage").unwrap();
+    let food = crate::parsing::regex_cache::cached_regex(r"func_75122_a\(\s*(\d+)\s*,\s*([0-9.]+)F?\s*\)").unwrap();
+    let repairs = crate::parsing::regex_cache::cached_regex(r"func_77964_b|setItemDamage").unwrap();
     for block in blocks.iter_mut().filter(|block| block.shape == "cake") {
         let item_id = matching_item(block, items).map(|item| item.id.clone());
         let mut nutrition = 0;

@@ -34,7 +34,7 @@ pub fn alias_missing_events(output_root: &Path, mod_id: &str) -> Vec<(String, St
     let Ok(text) = fs::read_to_string(&json_path) else { return Vec::new() };
     let Ok(Value::Object(mut sounds)) = serde_json::from_str::<Value>(&text) else { return Vec::new() };
 
-    let register = Regex::new(r#"SOUND_EVENTS\.register\("([a-z0-9_.]+)""#).unwrap();
+    let register = crate::parsing::regex_cache::cached_regex(r#"SOUND_EVENTS\.register\("([a-z0-9_.]+)""#).unwrap();
     let mut registered = std::collections::BTreeSet::new();
     for entry in WalkDir::new(output_root.join("src/main/java")).into_iter().filter_map(Result::ok)
         .filter(|e| e.path().extension().is_some_and(|x| x == "java"))

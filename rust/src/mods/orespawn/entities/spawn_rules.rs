@@ -83,7 +83,7 @@ pub fn write(output_root: &Path, package: &str, mod_id: &str, java_files: &BTree
     let Ok(main) = fs::read_to_string(main_path) else { return Ok((0, 0)) };
     let field_names: BTreeMap<String, String> = BIOME_FIELDS.iter().map(|(a, b)| ((*a).to_owned(), (*b).to_owned())).collect();
 
-    let call = Regex::new(r"addSpawn\((\w+)\.class,\s*(\d+),\s*(\d+),\s*(\d+),\s*EnumCreatureType\.(\w+),\s*new BiomeGenBase\[\]\{([^}]*)\}\)")?;
+    let call = crate::parsing::regex_cache::cached_regex(r"addSpawn\((\w+)\.class,\s*(\d+),\s*(\d+),\s*(\d+),\s*EnumCreatureType\.(\w+),\s*new BiomeGenBase\[\]\{([^}]*)\}\)")?;
     // (class, weight, min, max) -> biomes
     let mut groups: BTreeMap<(String, u32, u32, u32), BTreeSet<&'static str>> = BTreeMap::new();
     for c in call.captures_iter(&main) {
@@ -97,7 +97,7 @@ pub fn write(output_root: &Path, package: &str, mod_id: &str, java_files: &BTree
     let package_path = package.replace('.', "/");
     let registry_dir = output_root.join("src/main/java").join(&package_path).join("registry");
     let entities_java = fs::read_to_string(registry_dir.join("ModEntities.java")).unwrap_or_default();
-    let holder_re = Regex::new(r#"EntityType<Converted(\w+)>>\s+(ENTITY_\w+)\s*=\s*ENTITY_TYPES\.register\("([^"]+)",[^;]*?MobCategory\.(\w+)\)"#)?;
+    let holder_re = crate::parsing::regex_cache::cached_regex(r#"EntityType<Converted(\w+)>>\s+(ENTITY_\w+)\s*=\s*ENTITY_TYPES\.register\("([^"]+)",[^;]*?MobCategory\.(\w+)\)"#)?;
     let mut by_class: BTreeMap<String, Vec<(String, String, String)>> = BTreeMap::new();
     for c in holder_re.captures_iter(&entities_java) {
         by_class.entry(c[1].to_owned()).or_default().push((c[2].to_owned(), c[3].to_owned(), c[4].to_owned()));
@@ -121,7 +121,7 @@ pub fn write(output_root: &Path, package: &str, mod_id: &str, java_files: &BTree
     // Per-dimension creature lists from the biome class (constructor = Utopia/Extreme, setters = the rest).
     if let Some(biome_path) = java_files.get("BiomeGenUtopianPlains") {
         if let Ok(text) = fs::read_to_string(biome_path) {
-            let entry = Regex::new(r"this\.(field_\w+)\.add\(new BiomeGenBase\.SpawnListEntry\((\w+)\.class,\s*(\d+),\s*(\d+),\s*(\d+)\)\)")?;
+            let entry = crate::parsing::regex_cache::cached_regex(r"this\.(field_\w+)\.add\(new BiomeGenBase\.SpawnListEntry\((\w+)\.class,\s*(\d+),\s*(\d+),\s*(\d+)\)\)")?;
             let segments: [(&str, &[&str]); 5] = [
                 ("", &["dim_utopia", "dim_extreme"]),
                 ("setVillageCreatures", &["dim_village_mania"]),

@@ -19,7 +19,7 @@ pub(crate) fn source_method_bodies(source: &str) -> Vec<(String, String)> {
 
 fn source_method_bodies_uncached(source: &str) -> Vec<(String, String)> {
     let stripped = crate::source::java::strip_java_comments(source);
-    let signature = Regex::new(
+    let signature = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:(?:public|protected|private)\s+)?(?:(?:static|final|synchronized|default)\s+)*[\w.$<>\[\],?]+\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\([^{};]*\)\s*\{"
     ).unwrap();
     let mut bodies = Vec::new();

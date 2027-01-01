@@ -22,13 +22,13 @@ use crate::conversion::combat::potion_effects::discover_potion_field_registry_na
 
 /// Find custom damage behavior through health arithmetic and custom DamageSource subclasses.
 pub fn discover_combat_system(roots: &[std::path::PathBuf]) -> Option<NativeCombatPlan> {
-    let max_health = Regex::new(r"(?i)(?:getMaxHealth|func_110138_aP)\s*\([^)]*\)\s*/").ok()?;
-    let health_read = Regex::new(r"(?i)(?:getHealth|func_110143_aJ)\s*\(").ok()?;
-    let health_write = Regex::new(r"(?i)(?:setHealth|func_70606_j)\s*\(").ok()?;
-    let health_subtraction = Regex::new(
+    let max_health = crate::parsing::regex_cache::cached_regex(r"(?i)(?:getMaxHealth|func_110138_aP)\s*\([^)]*\)\s*/").ok()?;
+    let health_read = crate::parsing::regex_cache::cached_regex(r"(?i)(?:getHealth|func_110143_aJ)\s*\(").ok()?;
+    let health_write = crate::parsing::regex_cache::cached_regex(r"(?i)(?:setHealth|func_70606_j)\s*\(").ok()?;
+    let health_subtraction = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:\b[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*[A-Za-z_$][A-Za-z0-9_$]*\s*-\s*[A-Za-z_$][A-Za-z0-9_$]*|(?:getHealth|func_110143_aJ)\s*\([^)]*\)\s*-)"
     ).ok()?;
-    let result_tracking = Regex::new(r"(?i)(?:preTargetHealth|postTargetHealth|damageDealt|setIntendedDamage|finishHitData)").ok()?;
+    let result_tracking = crate::parsing::regex_cache::cached_regex(r"(?i)(?:preTargetHealth|postTargetHealth|damageDealt|setIntendedDamage|finishHitData)").ok()?;
     let damage_types = collect_custom_damage_types(roots);
     let mut candidates = Vec::new();
 
@@ -431,11 +431,11 @@ fn is_legacy_hit_hook(name: &str) -> bool {
 
 
 fn source_true_damage_max_health_parameters(body: &str) -> Option<(f32, Vec<String>)> {
-    let call = Regex::new(r"(?is)\bdealTrueDamage\s*\(").ok()?;
-    let multiplied = Regex::new(
+    let call = crate::parsing::regex_cache::cached_regex(r"(?is)\bdealTrueDamage\s*\(").ok()?;
+    let multiplied = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:getMaxHealth|func_110138_aP)\s*\(\s*\)\s*\*\s*([0-9]+(?:\.[0-9]+)?)[fFdD]?"
     ).ok()?;
-    let divided = Regex::new(
+    let divided = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:getMaxHealth|func_110138_aP)\s*\(\s*\)\s*/\s*([0-9]+(?:\.[0-9]+)?)[fFdD]?"
     ).ok()?;
     for matched in call.find_iter(body) {
@@ -456,7 +456,7 @@ fn source_true_damage_max_health_parameters(body: &str) -> Option<(f32, Vec<Stri
         let Some(multiplier) = multiplier else { continue; };
         let mut classes = Vec::new();
         if let Some(expression) = arguments.get(3) {
-            let strings = Regex::new(r#""([^"]+)""#).ok()?;
+            let strings = crate::parsing::regex_cache::cached_regex(r#""([^"]+)""#).ok()?;
             for capture in strings.captures_iter(expression) {
                 let Some(value) = capture.get(1).map(|value| value.as_str().trim()) else { continue; };
                 if value.is_empty() || value.len() > 64
@@ -477,8 +477,8 @@ fn source_cooldown_gated_true_damage_branch(
     methods: &[(String, String)],
 ) -> Option<NativeCooldownTrueDamageBranch> {
     let (multiplier, _) = source_true_damage_max_health_parameters(hit_body)?;
-    let if_pattern = Regex::new(r"(?is)\bif\s*\(").ok()?;
-    let method_pattern = Regex::new(
+    let if_pattern = crate::parsing::regex_cache::cached_regex(r"(?is)\bif\s*\(").ok()?;
+    let method_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:this\s*\.\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\("
     ).ok()?;
 
@@ -521,22 +521,22 @@ fn source_cooldown_gated_true_damage_branch(
             None
         };
 
-        let true_damage_in_then = Regex::new(r"(?is)\bdealTrueDamage\s*\(")
+        let true_damage_in_then = crate::parsing::regex_cache::cached_regex(r"(?is)\bdealTrueDamage\s*\(")
             .ok()?.is_match(&then_body);
         let true_damage_in_else = else_body.as_ref().is_some_and(|body| {
-            Regex::new(r"(?is)\bdealTrueDamage\s*\(")
+            crate::parsing::regex_cache::cached_regex(r"(?is)\bdealTrueDamage\s*\(")
                 .is_ok_and(|pattern| pattern.is_match(body))
         });
         if !((true_damage_in_then && !negated) || (true_damage_in_else && negated)) {
             continue;
         }
 
-        let last_use_tag = Regex::new(
+        let last_use_tag = crate::parsing::regex_cache::cached_regex(
             r#"(?is)(?:getLong|func_74763_f)\s*\(\s*"([^"]+)"\s*\)"#
         ).ok()?.captures(gate_body)
             .and_then(|capture| capture.get(1))
             .map(|value| value.as_str().to_owned())?;
-        let cooldown_divisor = Regex::new(
+        let cooldown_divisor = crate::parsing::regex_cache::cached_regex(
             r"(?is)\bgetCooldown\s*\(\s*\)\s*/\s*(\d+)"
         ).ok()?.captures(gate_body)
             .and_then(|capture| capture.get(1))
@@ -544,7 +544,7 @@ fn source_cooldown_gated_true_damage_branch(
             .filter(|value| *value > 0)?;
         let cooldown_body = methods.iter().find(|(name, _)| name == "getCooldown")
             .map(|(_, body)| body.as_str())?;
-        let cooldown_millis = Regex::new(r"(?is)\breturn\s+(\d+)\s*;").ok()?
+        let cooldown_millis = crate::parsing::regex_cache::cached_regex(r"(?is)\breturn\s+(\d+)\s*;").ok()?
             .captures(cooldown_body)
             .and_then(|capture| capture.get(1))
             .and_then(|value| value.as_str().parse::<u32>().ok())?;
@@ -562,7 +562,7 @@ fn source_cooldown_gated_true_damage_branch(
 
 fn source_kill_reward_method(source: &str, hit_body: &str) -> Option<String> {
     if !hit_body.contains("wasTargetKilled") { return None; }
-    let call = Regex::new(
+    let call = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:this\s*\.\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\)"
     ).ok()?;
     let methods = source_method_bodies(source);
@@ -594,7 +594,7 @@ pub fn discover_melee_true_damage_items(
             if !hit_body.contains("dealTrueDamage") { continue; }
             let Some((max_health_multiplier, damage_classes)) =
                 source_true_damage_max_health_parameters(hit_body) else { continue; };
-            let has_lifesteal = Regex::new(
+            let has_lifesteal = crate::parsing::regex_cache::cached_regex(
                 r"(?is)(?:heal|func_70691_i)\s*\("
             ).is_ok_and(|pattern| pattern.is_match(hit_body))
                 && hit_body.contains("getDamageDealt")
@@ -610,9 +610,9 @@ pub fn discover_melee_true_damage_items(
                 || reward_body.contains("isBadEffect")
                 || reward_body.contains("level - 1")
                 || reward_body.contains("level-1")
-                || Regex::new(r"(?is)(?:getAmplifier|func_76441_d)\s*\(\s*\)\s*-\s*1")
+                || crate::parsing::regex_cache::cached_regex(r"(?is)(?:getAmplifier|func_76441_d)\s*\(\s*\)\s*-\s*1")
                     .is_ok_and(|pattern| pattern.is_match(reward_body));
-            let heal_to_full_on_kill = Regex::new(
+            let heal_to_full_on_kill = crate::parsing::regex_cache::cached_regex(
                 r"(?is)(?:heal|func_70691_i|setHealth|func_70606_j)\s*\([^;]*(?:getMaxHealth|func_110138_aP)\s*\("
             ).is_ok_and(|pattern| pattern.is_match(reward_body));
             if !has_lifesteal
@@ -640,19 +640,19 @@ pub fn discover_melee_true_damage_items(
 }
 
 fn source_max_health_attack_has_lifesteal(body: &str) -> bool {
-    let Some(capture) = Regex::new(
+    let Some(capture) = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:float|double)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*[^;]*\bdealMaxHealth\s*\([^;]*\)\s*\.\s*getDamageDealt\s*\(\s*\)"
     ).ok().and_then(|pattern| pattern.captures(body)) else { return false; };
     let Some(variable) = capture.get(1).map(|value| value.as_str()) else { return false; };
-    Regex::new(&format!(
+    crate::parsing::regex_cache::cached_regex(&format!(
         r"(?is)(?:heal|func_70691_i)\s*\(\s*{}\s*\)",
         regex::escape(variable)
     )).is_ok_and(|pattern| pattern.is_match(body))
 }
 
 pub(crate) fn source_max_health_attack_uses_target_effect_count(body: &str) -> bool {
-    let Ok(call) = Regex::new(r"(?is)\bdealMaxHealth\s*\(") else { return false; };
-    let Ok(effect_count) = Regex::new(
+    let Ok(call) = crate::parsing::regex_cache::cached_regex(r"(?is)\bdealMaxHealth\s*\(") else { return false; };
+    let Ok(effect_count) = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:int|Integer)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:func_70651_bq|getActiveEffects|getActivePotionEffects)\s*\(\s*\)\s*\.\s*size\s*\(\s*\)"
     ) else { return false; };
     for matched in call.find_iter(body) {
@@ -660,7 +660,7 @@ pub(crate) fn source_max_health_attack_uses_target_effect_count(body: &str) -> b
         let Ok((arguments, _)) = crate::source::java::extract_balanced(body, open, '(', ')') else { continue; };
         let arguments = crate::source::java::split_top_level(&arguments, ',');
         let Some(multiplier) = arguments.get(3).map(|value| value.trim()) else { continue; };
-        let variable = Regex::new(
+        let variable = crate::parsing::regex_cache::cached_regex(
             r"(?is)^\s*\(?\s*(?:float|double|int)?\s*\)?\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\)?\s*$"
         ).ok().and_then(|pattern| pattern.captures(multiplier))
             .and_then(|capture| capture.get(1)).map(|value| value.as_str());
@@ -679,10 +679,10 @@ fn source_stack_boolean_tag(source: &str, hit_body: &str) -> Option<String> {
     // Decompilers preserve the source parameter's name, which is not necessarily
     // "stack". Follow helpers that receive a stack under any identifier, then
     // verify that the helper actually reads a boolean tag.
-    let called_method = Regex::new(
+    let called_method = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:this\s*\.\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\)"
     ).ok()?;
-    let is_boolean_getter = Regex::new(
+    let is_boolean_getter = crate::parsing::regex_cache::cached_regex(
         r#"(?is)(?:func_74767_n|getBoolean)\s*\(\s*"([^"]+)"\s*\)"#
     ).ok()?;
     let methods = source_method_bodies(source);
@@ -702,13 +702,13 @@ fn source_mode_toggle_tag(source: &str) -> Option<String> {
     let methods = source_method_bodies(source);
     let mode_update = methods.iter().find(|(name, _)| name == "modeUpdate")?;
     // The stack argument's local name varies between source and decompiler output.
-    let calls_with_stack = Regex::new(
+    let calls_with_stack = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:this\s*\.\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*(?:\s*,|\s*\))"
     ).ok()?;
-    let setter_pattern = Regex::new(
+    let setter_pattern = crate::parsing::regex_cache::cached_regex(
         r#"(?is)(?:func_74757_a|putBoolean|setBoolean)\s*\(\s*"([^"]+)"\s*,"#
     ).ok()?;
-    let getter_pattern = Regex::new(
+    let getter_pattern = crate::parsing::regex_cache::cached_regex(
         r#"(?is)(?:func_74767_n|getBoolean)\s*\(\s*"([^"]+)"\s*\)"#
     ).ok()?;
 
@@ -744,7 +744,7 @@ fn source_max_health_attack_health_conditions(
     body: &str,
 ) -> NativeMaxHealthAttackHealthConditions {
     let mut conditions = NativeMaxHealthAttackHealthConditions::default();
-    let Ok(pattern) = Regex::new(
+    let Ok(pattern) = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(attacker|target)\s*\.\s*(?:func_110143_aJ|getHealth)\s*\(\s*\)\s*(>=|>|<=|<)\s*(?:(\d+(?:\.\d*)?|\.\d+)\s*[fFdD]?\s*\*\s*)?\(?\s*(attacker|target)\s*\.\s*(?:func_110138_aP|getMaxHealth)\s*\(\s*\)\s*/\s*(\d+(?:\.\d*)?|\.\d+)\s*[fFdD]?\s*\)?"
     ) else {
         return conditions;
@@ -808,20 +808,20 @@ fn source_right_click_true_damage_rule(
         &item.source_text, &item.registry_name
     ).unwrap_or_else(|| item.source_text.clone());
     let source = crate::source::java::strip_java_comments(&variant_source);
-    let player_loop = Regex::new(
+    let player_loop = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bfor\s*\(\s*(?:EntityPlayer|ServerPlayer|Player)\s+[A-Za-z_$][A-Za-z0-9_$]*\s*:"
     ).ok()?;
-    let damage_call = Regex::new(r"(?is)\bdealTrueDamage\s*\(").ok()?;
-    let health_multiplier = Regex::new(
+    let damage_call = crate::parsing::regex_cache::cached_regex(r"(?is)\bdealTrueDamage\s*\(").ok()?;
+    let health_multiplier = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:func_110138_aP|getMaxHealth)\s*\(\s*\)\s*\*\s*(\d+(?:\.\d+)?)\s*[fFdD]?"
     ).ok()?;
-    let range_sqr = Regex::new(
+    let range_sqr = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:lSqr|distanceSqr|distanceSquared)\s*>\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?"
     ).ok()?;
-    let eye_position = Regex::new(r"(?is)(?:func_174824_e|getEyePosition)\s*\(").ok()?;
-    let look_vector = Regex::new(r"(?is)(?:func_70040_Z|getLookAngle)\s*\(").ok()?;
-    let ray_box = Regex::new(r"(?is)(?:func_186668_a|clip)\s*\(").ok()?;
-    let cooldown_method = Regex::new(
+    let eye_position = crate::parsing::regex_cache::cached_regex(r"(?is)(?:func_174824_e|getEyePosition)\s*\(").ok()?;
+    let look_vector = crate::parsing::regex_cache::cached_regex(r"(?is)(?:func_70040_Z|getLookAngle)\s*\(").ok()?;
+    let ray_box = crate::parsing::regex_cache::cached_regex(r"(?is)(?:func_186668_a|clip)\s*\(").ok()?;
+    let cooldown_method = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:protected|public)\s+(?:int|long)\s+getCooldown\s*\(\s*\)\s*\{"
     ).ok()?;
 
@@ -852,7 +852,7 @@ fn source_right_click_true_damage_rule(
             .filter(|value| value.is_finite() && *value > 0.0)?;
         let range = maximum_distance_squared.sqrt() as f32;
         if !range.is_finite() || range <= 0.0 || range > 4096.0 { continue; }
-        let tolerance = Regex::new(
+        let tolerance = crate::parsing::regex_cache::cached_regex(
             r"(?is)(?:func_186668_a|clip)\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*[A-Za-z_$][A-Za-z0-9_$]*\s*-\s*(\d+(?:\.\d+)?)"
         ).ok()?.captures(&body).and_then(|capture| capture.get(1))
             .and_then(|value| value.as_str().parse::<f32>().ok())
@@ -862,11 +862,11 @@ fn source_right_click_true_damage_rule(
             let full = capture.get(0)?;
             let open = full.end().checked_sub(1)?;
             let (body, _) = crate::source::java::extract_balanced(&source, open, '{', '}').ok()?;
-            Regex::new(r"(?is)\breturn\s+(\d+)\s*;").ok()?
+            crate::parsing::regex_cache::cached_regex(r"(?is)\breturn\s+(\d+)\s*;").ok()?
                 .captures(&body)?.get(1)?.as_str().parse::<u32>().ok()
         }).unwrap_or(0);
         let cooldown_ticks = cooldown_millis.saturating_add(49) / 50;
-        let packet_update = Regex::new(
+        let packet_update = crate::parsing::regex_cache::cached_regex(
             r"(?is)\bnew\s+[A-Za-z_$][A-Za-z0-9_$]*Update\s*\("
         ).ok();
         let track_players_while_held = source_method_bodies(&source).iter().any(|(name, body)| {
@@ -904,11 +904,11 @@ pub fn java_whitespace_end(source: &str, offset: usize) -> usize {
 /// Detect only a top-level source cooldown branch following the successful-use
 /// branch. This avoids inferring it from an unrelated despawnPrevious helper call.
 fn source_summon_despawns_on_cooldown(use_body: &str) -> bool {
-    let Ok(if_pattern) = Regex::new(r"(?is)\bif\s*\(") else { return false; };
-    let Ok(show_durability) = Regex::new(
+    let Ok(if_pattern) = crate::parsing::regex_cache::cached_regex(r"(?is)\bif\s*\(") else { return false; };
+    let Ok(show_durability) = crate::parsing::regex_cache::cached_regex(
         r"(?is)!\s*(?:this\s*\.\s*)?showDurabilityBar\s*\("
     ) else { return false; };
-    let Ok(server_guard) = Regex::new(
+    let Ok(server_guard) = crate::parsing::regex_cache::cached_regex(
         r"(?is)!\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:field_72995_K|isRemote|isClientSide)\b"
     ) else { return false; };
 
@@ -942,7 +942,7 @@ fn source_summon_despawns_on_cooldown(use_body: &str) -> bool {
         let Ok((else_body, _)) =
             crate::source::java::extract_balanced(use_body, else_body_open, '{', '}')
         else { continue; };
-        if Regex::new(r"(?is)\bdespawnPrevious\s*\(")
+        if crate::parsing::regex_cache::cached_regex(r"(?is)\bdespawnPrevious\s*\(")
             .is_ok_and(|pattern| pattern.is_match(&else_body))
         {
             return true;
@@ -955,65 +955,65 @@ pub(crate) fn discover_owner_reactive_minions(
     entities: &[NativeHeldItemReductionInput],
     items: &[NativeHeldItemReductionInput],
 ) -> (Vec<NativeOwnerReactiveMinionRule>, Vec<NativeMinionSummonRule>, Vec<String>) {
-    let owner_reactive = Regex::new(
+    let owner_reactive = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bimplements\b[^;{]*\bIOwnerReactive\b"
     ).unwrap();
-    let entity_minion = Regex::new(
+    let entity_minion = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bextends\s+(?:[A-Za-z_$][A-Za-z0-9_$.]*\.)?EntityMinion\b"
     ).unwrap();
-    let summon_interface = Regex::new(
+    let summon_interface = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bimplements\b[^;{]*\bISummon\b"
     ).unwrap();
-    let maximum_lives_pattern = Regex::new(
+    let maximum_lives_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bMAX_LIVES\s*=\s*(\d+)"
     ).unwrap();
-    let initial_lives_pattern = Regex::new(
+    let initial_lives_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:func_187214_a|define|set)\s*\(\s*LIVES\s*,\s*(\d+)\s*\)"
     ).unwrap();
-    let remove_one_life = Regex::new(
+    let remove_one_life = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bremoveLives\s*\(\s*1\s*\)"
     ).unwrap();
-    let life_depleted = Regex::new(
+    let life_depleted = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bgetLives\s*\(\s*\)\s*<=\s*0"
     ).unwrap();
-    let set_hit_missed = Regex::new(
+    let set_hit_missed = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:setHitMissed|markMissed)\s*\(\s*\)"
     ).unwrap();
-    let discard = Regex::new(
+    let discard = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:func_70106_y|setDead|discard)\s*\(\s*\)"
     ).unwrap();
-    let new_entity = Regex::new(
+    let new_entity = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bnew\s+(Entity[A-Za-z0-9_$]*)\s*\("
     ).unwrap();
-    let spawn_entity = Regex::new(
+    let spawn_entity = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:func_72838_d|addFreshEntity|spawnEntity)\s*\("
     ).unwrap();
-    let set_lives_pattern = Regex::new(
+    let set_lives_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)\.setLives\s*\(\s*(\d+)\s*\)"
     ).unwrap();
-    let add_lives_pattern = Regex::new(
+    let add_lives_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)\.addLives\s*\(\s*(\d+)\s*\)"
     ).unwrap();
-    let cooldown_pattern = Regex::new(
+    let cooldown_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)\breturn\s+(\d+)\s*;"
     ).unwrap();
-    let mode_tag_pattern = Regex::new(
+    let mode_tag_pattern = crate::parsing::regex_cache::cached_regex(
         r#"(?is)(?:func_74762_e|getInteger|getInt)\s*\(\s*"([^"]+)"\s*\)"#
     ).unwrap();
-    let spawn_count_pattern = Regex::new(
+    let spawn_count_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)for\s*\(\s*int\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*0\s*;\s*[A-Za-z_$][A-Za-z0-9_$]*\s*<\s*(\d+)"
     ).unwrap();
-    let pose_loop_pattern = Regex::new(
+    let pose_loop_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)\.setPose\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\)"
     ).unwrap();
-    let deal_max_health = Regex::new(r"(?is)\bdealMaxHealth\s*\(").unwrap();
-    let attack_cooldown_pattern = Regex::new(
+    let deal_max_health = crate::parsing::regex_cache::cached_regex(r"(?is)\bdealMaxHealth\s*\(").unwrap();
+    let attack_cooldown_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bATTACK_COOLDOWN\s*=\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)"
     ).unwrap();
-    let attack_speed_pattern = Regex::new(
+    let attack_speed_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bVELOCITY\s*=\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)"
     ).unwrap();
-    let genocide_radius_pattern = Regex::new(
+    let genocide_radius_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:func_186662_g|inflate|grow)\s*\(\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)"
     ).unwrap();
 
@@ -1090,7 +1090,7 @@ pub(crate) fn discover_owner_reactive_minions(
             if let Some(divisor) = args.get(2).and_then(|value| value.trim().parse::<u32>().ok()).filter(|value| *value > 0) {
                 attack_divisor = divisor;
                 if let Some(classes) = args.iter().find(|value| value.contains("Arrays.asList") || value.contains("List.of")) {
-                    if let Ok(regex) = Regex::new(r#""([^"]+)""#) {
+                    if let Ok(regex) = crate::parsing::regex_cache::cached_regex(r#""([^"]+)""#) {
                         attack_damage_classes.extend(regex.captures_iter(classes)
                             .filter_map(|capture| capture.get(1).map(|value| value.as_str().to_owned())));
                     }
@@ -1148,7 +1148,7 @@ pub(crate) fn discover_owner_reactive_minions(
         let use_body = methods.iter()
             .find(|(name, _)| matches!(name.as_str(), "func_77659_a" | "onItemRightClick" | "use" | "useItem"))
             .map(|(_, body)| body.as_str());
-        let has_right_click_method = Regex::new(
+        let has_right_click_method = crate::parsing::regex_cache::cached_regex(
             r"(?is)\b(?:func_77659_a|onItemRightClick|use|useItem)\s*\("
         ).unwrap().is_match(&source);
         if !has_right_click_method {
@@ -1168,7 +1168,7 @@ pub(crate) fn discover_owner_reactive_minions(
         let Some(minion_index) = minion_rules.iter().position(|rule| rule.entity_class == entity_class) else {
             continue;
         };
-        let promises_combined_protection = Regex::new(
+        let promises_combined_protection = crate::parsing::regex_cache::cached_regex(
             r"(?is)no\s+max(?:imum)?\s+health\s+and\s+true\s+damage"
         ).unwrap().is_match(&source);
         if promises_combined_protection {
@@ -1200,12 +1200,12 @@ pub(crate) fn discover_owner_reactive_minions(
             .and_then(|capture| capture.get(1))
             .and_then(|value| value.as_str().parse::<u64>().ok())
             .unwrap_or(5_000);
-        let enum_body = Regex::new(r"(?is)\benum\s+[A-Za-z_$][A-Za-z0-9_$]*Mode\s*\{([^}]*)\}")
+        let enum_body = crate::parsing::regex_cache::cached_regex(r"(?is)\benum\s+[A-Za-z_$][A-Za-z0-9_$]*Mode\s*\{([^}]*)\}")
             .ok().and_then(|pattern| pattern.captures(&source))
             .and_then(|capture| capture.get(1)).map(|value| value.as_str().to_owned());
         if let Some(enum_body) = enum_body {
             let constants = enum_body.split([';', ',']).filter_map(|part| {
-                Regex::new(r"\b([A-Z][A-Z0-9_]*)\b").ok()?
+                crate::parsing::regex_cache::cached_regex(r"\b([A-Z][A-Z0-9_]*)\b").ok()?
                     .captures(part).and_then(|capture| capture.get(1))
                     .map(|value| value.as_str().to_owned())
             }).collect::<Vec<_>>();
@@ -1608,22 +1608,22 @@ pub fn discover_owner_reactive_minions_with_classes(
 pub fn discover_damage_redirect_rules(
     entities: &[NativeHeldItemReductionInput],
 ) -> (Vec<NativeDamageRedirectRule>, Vec<String>) {
-    let mount_parent = Regex::new(
+    let mount_parent = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bextends\s+(?:[A-Za-z_$][A-Za-z0-9_$.]*\.)?EntityMultipleLivesMount\b"
     ).unwrap();
-    let relay_interface = Regex::new(
+    let relay_interface = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bimplements\b[^;{]*\bIRelay\b"
     ).unwrap();
-    let relay_parent = Regex::new(
+    let relay_parent = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bextends\s+(?:[A-Za-z_$][A-Za-z0-9_$.]*\.)?EntityMultipleLivesRelay\s*<\s*([A-Za-z_$][A-Za-z0-9_$.]*)"
     ).unwrap();
-    let relay_return = Regex::new(
+    let relay_return = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b([A-Za-z_$][A-Za-z0-9_$.]*)\s+getRelay\s*\(\s*\)"
     ).unwrap();
-    let remove_one_life = Regex::new(r"(?is)\bremoveLives\s*\(\s*1\s*\)").unwrap();
-    let life_depleted = Regex::new(r"(?is)\bgetLives\s*\(\s*\)\s*<=\s*0").unwrap();
-    let discard = Regex::new(r"(?is)(?:func_70106_y|setDead|discard)\s*\(\s*\)").unwrap();
-    let hit_missed = Regex::new(r"(?is)\b(?:setHitMissed|markMissed)\s*\(\s*\)").unwrap();
+    let remove_one_life = crate::parsing::regex_cache::cached_regex(r"(?is)\bremoveLives\s*\(\s*1\s*\)").unwrap();
+    let life_depleted = crate::parsing::regex_cache::cached_regex(r"(?is)\bgetLives\s*\(\s*\)\s*<=\s*0").unwrap();
+    let discard = crate::parsing::regex_cache::cached_regex(r"(?is)(?:func_70106_y|setDead|discard)\s*\(\s*\)").unwrap();
+    let hit_missed = crate::parsing::regex_cache::cached_regex(r"(?is)\b(?:setHitMissed|markMissed)\s*\(\s*\)").unwrap();
     let mut rules = Vec::new();
     let mut warnings = Vec::new();
     for entity in entities {
@@ -1643,11 +1643,11 @@ pub fn discover_damage_redirect_rules(
         let driver_cancels_hit = hit_missed.is_match(driver_body);
         let driver_consumes_life = remove_one_life.is_match(driver_body)
             && life_depleted.is_match(driver_body) && discard.is_match(driver_body);
-        let driver_maximum_lives = Regex::new(r"(?is)\bMAX_LIVES\s*=\s*(\d+)")
+        let driver_maximum_lives = crate::parsing::regex_cache::cached_regex(r"(?is)\bMAX_LIVES\s*=\s*(\d+)")
             .ok().and_then(|pattern| pattern.captures(&source))
             .and_then(|capture| capture.get(1))
             .and_then(|value| value.as_str().parse::<u32>().ok())
-            .or_else(|| Regex::new(r"(?is)\bnumberOfLives\s*\([^)]*\)\s*\{[^}]*\breturn\s+(\d+)\s*;")
+            .or_else(|| crate::parsing::regex_cache::cached_regex(r"(?is)\bnumberOfLives\s*\([^)]*\)\s*\{[^}]*\breturn\s+(\d+)\s*;")
                 .ok().and_then(|pattern| pattern.captures(&source))
                 .and_then(|capture| capture.get(1))
                 .and_then(|value| value.as_str().parse::<u32>().ok()))
@@ -1699,10 +1699,10 @@ pub fn discover_hotbar_minion_target_reactions(
     items: &[NativeHeldItemReductionInput],
     minions: &[NativeOwnerReactiveMinionRule],
 ) -> (Vec<NativeHotbarMinionTargetRule>, Vec<String>) {
-    let hotbar_interface = Regex::new(r"(?is)\bimplements\b[^;{]*\bIHotbarHit\b").unwrap();
-    let target_entity = Regex::new(r"(?is)\binstanceof\s+(Entity[A-Za-z0-9_$]*)").unwrap();
-    let mode_tag = Regex::new(r#"(?is)(?:func_74762_e|getInteger|getInt)\s*\(\s*"([^"]+)"\s*\)"#).unwrap();
-    let enum_decl = Regex::new(r"(?is)\benum\s+[A-Za-z_$][A-Za-z0-9_$]*Mode\s*\{([^}]*)\}").unwrap();
+    let hotbar_interface = crate::parsing::regex_cache::cached_regex(r"(?is)\bimplements\b[^;{]*\bIHotbarHit\b").unwrap();
+    let target_entity = crate::parsing::regex_cache::cached_regex(r"(?is)\binstanceof\s+(Entity[A-Za-z0-9_$]*)").unwrap();
+    let mode_tag = crate::parsing::regex_cache::cached_regex(r#"(?is)(?:func_74762_e|getInteger|getInt)\s*\(\s*"([^"]+)"\s*\)"#).unwrap();
+    let enum_decl = crate::parsing::regex_cache::cached_regex(r"(?is)\benum\s+[A-Za-z_$][A-Za-z0-9_$]*Mode\s*\{([^}]*)\}").unwrap();
     let mut rules = Vec::new();
     let mut warnings = Vec::new();
     for item in items {
@@ -1713,7 +1713,7 @@ pub fn discover_hotbar_minion_target_reactions(
         if !hotbar_interface.is_match(&source) { continue; }
         let callback = source_method_bodies(&source).into_iter()
             .find(|(name, _)| name == "hitReaction");
-        let has_hit_reaction = Regex::new(r"(?is)\bhitReaction\s*\(")
+        let has_hit_reaction = crate::parsing::regex_cache::cached_regex(r"(?is)\bhitReaction\s*\(")
             .unwrap().is_match(&source);
         if !has_hit_reaction {
             warnings.push(format!("{} implements IHotbarHit but its hitReaction callback could not be located.", item.class_name));
@@ -1743,7 +1743,7 @@ pub fn discover_hotbar_minion_target_reactions(
         };
         let enum_constants = enum_decl.captures(&source)
             .and_then(|capture| capture.get(1)).map(|capture| capture.as_str().split([';', ','])
-                .filter_map(|part| Regex::new(r"\b([A-Z][A-Z0-9_]*)\b").ok()?
+                .filter_map(|part| crate::parsing::regex_cache::cached_regex(r"\b([A-Z][A-Z0-9_]*)\b").ok()?
                     .captures(part).and_then(|capture| capture.get(1))
                     .map(|capture| capture.as_str().to_owned()))
                 .collect::<Vec<_>>()).unwrap_or_default();
@@ -1801,34 +1801,34 @@ pub fn discover_max_attack_item_hit_reactions(
     Vec<NativeCooldownAccelerationHitReactionRule>,
     Vec<String>,
 ) {
-    let implements_hit_reactive = Regex::new(
+    let implements_hit_reactive = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bimplements\b[^;{]*\bIHitReactive\b"
     ).unwrap();
-    let implements_hotbar_hit = Regex::new(
+    let implements_hotbar_hit = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bimplements\b[^;{]*\bIHotbarHit\b"
     ).unwrap();
-    let implements_cooldown = Regex::new(
+    let implements_cooldown = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bimplements\b[^;{]*\bICooldown\b"
     ).unwrap();
-    let class_parent = Regex::new(
+    let class_parent = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bclass\s+[A-Za-z_$][A-Za-z0-9_$]*\s+extends\s+([A-Za-z_$][A-Za-z0-9_$.]*)"
     ).unwrap();
-    let projectile_bounds = Regex::new(
+    let projectile_bounds = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:func_72314_b|inflate|grow)\s*\(\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*\)"
     ).unwrap();
-    let mode_tag_pattern = Regex::new(
+    let mode_tag_pattern = crate::parsing::regex_cache::cached_regex(
         r#"(?is)(?:func_74762_e|getInteger|getInt)\s*\(\s*"([^"]+)"\s*\)"#
     ).unwrap();
-    let mode_value_pattern = Regex::new(
+    let mode_value_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bgetMode\s*\(\s*stack\s*\)\s*==\s*(-?\d+)"
     ).unwrap();
-    let paired_class_pattern = Regex::new(
+    let paired_class_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)\binstanceof\s+([A-Za-z_$][A-Za-z0-9_$]*)"
     ).unwrap();
-    let cooldown_factor_pattern = Regex::new(
+    let cooldown_factor_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*[^;]*\boriginalCD\s*\*\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)"
     ).unwrap();
-    let cooldown_duration_pattern = Regex::new(
+    let cooldown_duration_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)\breturn\s+(\d+)\s*;"
     ).unwrap();
     let mut projectile_rules = Vec::new();
@@ -1867,7 +1867,7 @@ pub fn discover_max_attack_item_hit_reactions(
         let source = crate::source::java::strip_java_comments(&item.source_text);
         let methods = source_method_bodies(&source);
         let complex = methods.iter().find(|(name, _)| name == "hasSimpleCooldown")
-            .is_some_and(|(_, body)| Regex::new(r"(?is)\breturn\s+false\s*;")
+            .is_some_and(|(_, body)| crate::parsing::regex_cache::cached_regex(r"(?is)\breturn\s+false\s*;")
                 .unwrap().is_match(body));
         let duration = if complex {
             Some(0)
@@ -2015,36 +2015,36 @@ pub fn discover_max_attack_item_hit_reactions(
 pub fn discover_potion_add_reactions(
     items: &[NativeHeldItemReductionInput],
 ) -> (Vec<NativePotionAddReactionRule>, Vec<String>) {
-    let implements_reactive = Regex::new(r"(?is)\bimplements\b[^;{]*\bIPotionReactive\b").unwrap();
-    let class_type = Regex::new(r"(?is)\binstanceof\s+([A-Za-z_$][A-Za-z0-9_$]*)").unwrap();
-    let mode_tag_pattern = Regex::new(
+    let implements_reactive = crate::parsing::regex_cache::cached_regex(r"(?is)\bimplements\b[^;{]*\bIPotionReactive\b").unwrap();
+    let class_type = crate::parsing::regex_cache::cached_regex(r"(?is)\binstanceof\s+([A-Za-z_$][A-Za-z0-9_$]*)").unwrap();
+    let mode_tag_pattern = crate::parsing::regex_cache::cached_regex(
         r#"(?is)(?:func_74762_e|getInteger|getInt)\s*\(\s*"([^"]+)"\s*\)"#
     ).unwrap();
-    let mode_value_pattern = Regex::new(
+    let mode_value_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bgetMode\s*\(\s*stack\s*\)\s*==\s*(-?\d+)"
     ).unwrap();
-    let hand_off_pattern = Regex::new(
+    let hand_off_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bhand\s*==\s*(?:EnumHand\s*\.\s*)?OFF_HAND"
     ).unwrap();
-    let active_effects_pattern = Regex::new(
+    let active_effects_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:func_70651_bq|getActivePotionEffects|getActiveEffects)\s*\("
     ).unwrap();
-    let random_pick_pattern = Regex::new(
+    let random_pick_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)nextInt\s*\(\s*removed\s*\.\s*size\s*\(\s*\)\s*\)"
     ).unwrap();
-    let remove_effect_pattern = Regex::new(
+    let remove_effect_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:func_184589_d|removePotionEffect|removeEffect)\s*\(\s*(?:\([A-Za-z_$][A-Za-z0-9_$.]*\)\s*)?removed\s*\.\s*get\s*\("
     ).unwrap();
-    let incoming_negative_pattern = Regex::new(
+    let incoming_negative_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)isBadPotion\s*\(\s*newPotion\s*\)"
     ).unwrap();
-    let collected_negative_pattern = Regex::new(
+    let collected_negative_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)isBadPotion\s*\(\s*potion\s*\)"
     ).unwrap();
-    let append_removed_pattern = Regex::new(
+    let append_removed_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)removed\s*\.\s*add\s*\(\s*potion\s*\)"
     ).unwrap();
-    let paired_main_pattern = Regex::new(
+    let paired_main_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)isPaired\s*\(\s*player\s*,\s*(?:EnumHand\s*\.\s*)?MAIN_HAND\s*\)"
     ).unwrap();
     let mut rules = Vec::new();
@@ -2122,10 +2122,10 @@ pub fn discover_melee_potion_effect_items(
     items: &[NativeHeldItemReductionInput],
     effect_fields: &BTreeMap<String, String>,
 ) -> Vec<NativeMeleePotionEffectRule> {
-    let application = Regex::new(
+    let application = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?:addPotionEffect|addEffect|func_70690_d)\s*\(\s*new\s+(?:PotionEffect|MobEffectInstance)\s*\(\s*[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*(\d+)\s*(?:,\s*(\d+)\s*)?"
     ).unwrap();
-    let living_declaration = Regex::new(
+    let living_declaration = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:EntityLivingBase|LivingEntity)\s+([A-Za-z_$][A-Za-z0-9_$]*)"
     ).unwrap();
     let effect_field_set = effect_fields.keys().cloned().collect::<BTreeSet<_>>();
@@ -2143,7 +2143,7 @@ pub fn discover_melee_potion_effect_items(
         for (method_name, body) in source_method_bodies(&source) {
             if !is_legacy_hit_hook(&method_name) { continue; }
             if body.contains("dealTrueDamage") {
-                let removals = Regex::new(
+                let removals = crate::parsing::regex_cache::cached_regex(
                     r"(?is)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?:func_184589_d|removePotionEffect|removeEffect)\s*\(\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\)"
                 ).unwrap();
                 for removal in removals.captures_iter(&body) {
@@ -2151,7 +2151,7 @@ pub fn discover_melee_potion_effect_items(
                     if !living_names.contains(receiver) { continue; }
                     let Some(field) = removal.get(2).map(|value| value.as_str()) else { continue; };
                     let Some(effect_registry_name) = effect_fields.get(field) else { continue; };
-                    let level_pattern = Regex::new(&format!(
+                    let level_pattern = crate::parsing::regex_cache::cached_regex(&format!(
                         r"(?is)\b(?:int|float|double)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:func_70660_b|getActivePotionEffect|getEffect)\s*\(\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)?{}\s*\)\s*\.\s*(?:func_76458_c|getAmplifier)\s*\(\s*\)\s*\+\s*1",
                         regex::escape(field)
                     ));
@@ -2159,14 +2159,14 @@ pub fn discover_melee_potion_effect_items(
                         .and_then(|pattern| pattern.captures(&body))
                         .and_then(|capture| capture.get(1))
                         .map(|value| value.as_str().to_owned()) else { continue; };
-                    let Some(call) = Regex::new(r"(?is)\bdealTrueDamage\s*\(").ok()
+                    let Some(call) = crate::parsing::regex_cache::cached_regex(r"(?is)\bdealTrueDamage\s*\(").ok()
                         .and_then(|pattern| pattern.find(&body)) else { continue; };
                     let Some(open) = call.end().checked_sub(1) else { continue; };
                     let Ok((arguments, _)) = crate::source::java::extract_balanced(&body, open, '(', ')') else { continue; };
                     let arguments = crate::source::java::split_top_level(&arguments, ',');
                     let Some(amount) = arguments.get(2) else { continue; };
                     if !amount.contains(&level_variable) { continue; }
-                    let Some(denominator) = Regex::new(
+                    let Some(denominator) = crate::parsing::regex_cache::cached_regex(
                         r"(?is)(?:func_110138_aP|getMaxHealth)\s*\(\s*\)\s*/\s*(\d+(?:\.\d+)?)"
                     ).ok().and_then(|pattern| pattern.captures(amount))
                         .and_then(|capture| capture.get(1))
@@ -2238,7 +2238,7 @@ pub fn discover_melee_potion_effect_items(
 pub(crate) fn source_tooltip_max_health_attack_profile(
     variant_source: &str,
 ) -> Option<(f32, NativeMaxHealthAttackHealthConditions)> {
-    let damage_percent = Regex::new(
+    let damage_percent = crate::parsing::regex_cache::cached_regex(
         r"(?is)Deal\s+(\d+(?:\.\d+)?)\s*%\s+Max\s+Health\s+Damage"
     ).ok()?.captures(variant_source).and_then(|capture| capture.get(1))
         .and_then(|value| value.as_str().parse::<f32>().ok())
@@ -2251,7 +2251,7 @@ pub(crate) fn source_tooltip_max_health_attack_profile(
         (r"(?is)To\s+Targets\s+Below\s+(\d+(?:\.\d+)?)\s*%\s+Health", 3u8),
     ];
     for (pattern, kind) in patterns {
-        if let Some(value) = Regex::new(pattern).ok()?.captures(variant_source)
+        if let Some(value) = crate::parsing::regex_cache::cached_regex(pattern).ok()?.captures(variant_source)
             .and_then(|capture| capture.get(1))
             .and_then(|value| value.as_str().parse::<f32>().ok())
             .filter(|value| value.is_finite() && (0.0..=100.0).contains(value))
@@ -2274,16 +2274,16 @@ fn source_right_click_effect_level_profile(
     damage_source: &str,
     effect_registry_names: &BTreeMap<String, String>,
 ) -> Option<(String, i32, i32, u32)> {
-    let damage_call = Regex::new(r"(?is)\bdealMaxHealth\s*\(").ok()?.find(damage_source)?;
+    let damage_call = crate::parsing::regex_cache::cached_regex(r"(?is)\bdealMaxHealth\s*\(").ok()?.find(damage_source)?;
     let open = damage_call.end().checked_sub(1)?;
     let (arguments, _) = crate::source::java::extract_balanced(damage_source, open, '(', ')').ok()?;
     let arguments = crate::source::java::split_top_level(&arguments, ',');
     let multiplier_expression = arguments.get(3)?.trim();
-    let variable = Regex::new(
+    let variable = crate::parsing::regex_cache::cached_regex(
         r"(?is)^(?:\(\s*(?:float|double|int)\s*\)\s*)?([A-Za-z_$][A-Za-z0-9_$]*)$"
     ).ok()?.captures(multiplier_expression)?.get(1)?.as_str().to_owned();
 
-    let field_assignment = Regex::new(&format!(
+    let field_assignment = crate::parsing::regex_cache::cached_regex(&format!(
         r"(?is)\b{}\s*=\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:func_70660_b|getActivePotionEffect|getEffect)\s*\(\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\)\s*\.\s*(?:func_76458_c|getAmplifier)\s*\(\s*\)\s*\+\s*(\d+)",
         regex::escape(&variable)
     )).ok()?;
@@ -2293,20 +2293,20 @@ fn source_right_click_effect_level_profile(
         .filter(|value| (-32..=32).contains(value))?;
     let effect_id = effect_registry_names.get(field)?.clone();
 
-    let initial_level = Regex::new(&format!(
+    let initial_level = crate::parsing::regex_cache::cached_regex(&format!(
         r"(?is)\b(?:int|Integer)\s+{}\s*=\s*(\d+)\s*;",
         regex::escape(&variable)
     )).ok()?.captures(source)?
         .get(1)?.as_str().parse::<i32>().ok()
         .filter(|value| (0..=255).contains(value))?;
 
-    let effect_check = Regex::new(&format!(
+    let effect_check = crate::parsing::regex_cache::cached_regex(&format!(
         r"(?is)\b[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:func_70644_a|isPotionActive|hasEffect)\s*\(\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)?{}\s*\)",
         regex::escape(field)
     )).ok()?;
     if !effect_check.is_match(source) { return None; }
 
-    let effect_apply = Regex::new(&format!(
+    let effect_apply = crate::parsing::regex_cache::cached_regex(&format!(
         r"(?is)\bnew\s+(?:PotionEffect|MobEffectInstance)\s*\(\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)?{}\s*,\s*(\d+)\s*,\s*{}\s*\)",
         regex::escape(field), regex::escape(&variable)
     )).ok()?;
@@ -2328,11 +2328,11 @@ fn source_right_click_target_effect_rule(
     let (_, use_body) = methods.iter()
         .find(|(name, _)| is_legacy_item_use_hook(name))?;
 
-    let trace_binding = Regex::new(
+    let trace_binding = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:CustomRayTraceResult|RayTraceResult)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:this\s*\.\s*)?(?:entityTrace|standardFXTrace)\s*\("
     ).ok()?.captures(use_body)?;
     let result_name = trace_binding.get(1)?.as_str();
-    let trace_pattern = Regex::new(r"(?is)\b(?:entityTrace|standardFXTrace)\s*\(").ok()?;
+    let trace_pattern = crate::parsing::regex_cache::cached_regex(r"(?is)\b(?:entityTrace|standardFXTrace)\s*\(").ok()?;
     let trace = trace_pattern.find(use_body)?;
     let open = trace.end().checked_sub(1)?;
     let (trace_args, _) = crate::source::java::extract_balanced(use_body, open, '(', ')').ok()?;
@@ -2344,13 +2344,13 @@ fn source_right_click_target_effect_rule(
     }
 
     let result_escaped = regex::escape(result_name);
-    let target_binding = Regex::new(&format!(
+    let target_binding = crate::parsing::regex_cache::cached_regex(&format!(
         r"(?is)(?:EntityLivingBase|LivingEntity)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*\(\s*(?:EntityLivingBase|LivingEntity)\s*\)\s*{}\s*\.\s*(?:getResultEntity|getEntity)\s*\(\s*\)",
         result_escaped
     )).ok()?.captures(use_body)?;
     let target_name = target_binding.get(1)?.as_str();
     let target = regex::escape(target_name);
-    let effect_pattern = Regex::new(&format!(
+    let effect_pattern = crate::parsing::regex_cache::cached_regex(&format!(
         r"(?is)\b{}\s*\.\s*(?:func_70690_d|addPotionEffect|addEffect)\s*\(\s*new\s+(?:PotionEffect|MobEffectInstance)\s*\(\s*(?:PotionInit\s*\.\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*(\d+)(?:\s*,\s*(\d+))?",
         target
     )).ok()?;
@@ -2372,17 +2372,17 @@ fn source_right_click_target_effect_rule(
         return None;
     }
 
-    let cooldown_millis = Regex::new(
+    let cooldown_millis = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bprotected\s+int\s+getCooldown\s*\(\s*\)\s*\{"
     ).ok()?.captures(&source).and_then(|capture| {
         let full = capture.get(0)?;
         let open = full.end().checked_sub(1)?;
         let (body, _) = crate::source::java::extract_balanced(&source, open, '{', '}').ok()?;
-        Regex::new(r"(?is)\breturn\s+(\d+)\s*;").ok()?
+        crate::parsing::regex_cache::cached_regex(r"(?is)\breturn\s+(\d+)\s*;").ok()?
             .captures(&body)?.get(1)?.as_str().parse::<u32>().ok()
     }).unwrap_or(0);
     let cooldown_ticks = cooldown_millis.saturating_add(49) / 50;
-    let require_bar_hidden = Regex::new(
+    let require_bar_hidden = crate::parsing::regex_cache::cached_regex(
         r"(?is)!\s*(?:this\s*\.\s*)?showDurabilityBar\s*\("
     ).ok()?.is_match(use_body);
 
@@ -2421,7 +2421,7 @@ pub(crate) fn source_right_click_max_health_rule(
     let methods = source_method_bodies(&source);
     let (_, use_body) = methods.iter()
         .find(|(name, _)| is_legacy_item_use_hook(name))?;
-    let trace_pattern = Regex::new(r"(?is)\b(?:standardFXTrace|entityTrace)\s*\(").ok()?;
+    let trace_pattern = crate::parsing::regex_cache::cached_regex(r"(?is)\b(?:standardFXTrace|entityTrace)\s*\(").ok()?;
     let trace = trace_pattern.find(use_body)?;
     let open = trace.end().checked_sub(1)?;
     let (trace_args, _) = crate::source::java::extract_balanced(use_body, open, '(', ')').ok()?;
@@ -2429,22 +2429,22 @@ pub(crate) fn source_right_click_max_health_rule(
     let range = trace_args.get(2)?.trim().parse::<f32>().ok()?;
     if !range.is_finite() || range <= 0.0 || range > 4096.0 { return None; }
 
-    let damage_source = if Regex::new(r"(?is)\bdealMaxHealth\s*\(").ok()?.is_match(use_body) {
+    let damage_source = if crate::parsing::regex_cache::cached_regex(r"(?is)\bdealMaxHealth\s*\(").ok()?.is_match(use_body) {
         use_body.as_str()
     } else {
-        let helper_name = Regex::new(
+        let helper_name = crate::parsing::regex_cache::cached_regex(
             r"(?is)(?:this\s*\.\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\("
         ).ok()?.captures_iter(use_body).find_map(|capture| {
             let name = capture.get(1)?.as_str();
             methods.iter().any(|(method, body)| {
-                method == name && Regex::new(r"(?is)\bdealMaxHealth\s*\(")
+                method == name && crate::parsing::regex_cache::cached_regex(r"(?is)\bdealMaxHealth\s*\(")
                     .is_ok_and(|pattern| pattern.is_match(body))
             }).then_some(name)
         })?;
         methods.iter().find(|(name, _)| name == helper_name)?.1.as_str()
     };
 
-    let damage_call = Regex::new(r"(?is)\bdealMaxHealth\s*\(").ok()?;
+    let damage_call = crate::parsing::regex_cache::cached_regex(r"(?is)\bdealMaxHealth\s*\(").ok()?;
     let mut divisor = None;
     for call in damage_call.find_iter(damage_source) {
         let open = call.end().checked_sub(1)?;
@@ -2461,14 +2461,14 @@ pub(crate) fn source_right_click_max_health_rule(
     );
 
     let mode_tag = source_stack_boolean_tag(&source, use_body);
-    let require_bar_hidden = Regex::new(
+    let require_bar_hidden = crate::parsing::regex_cache::cached_regex(
         r"(?is)!\s*(?:this\s*\.\s*)?showDurabilityBar\s*\("
     ).ok()?.is_match(use_body);
     let required_stack_boolean_value = mode_tag.as_ref().and_then(|_| {
-        let negated = Regex::new(
+        let negated = crate::parsing::regex_cache::cached_regex(
             r"(?is)!\s*(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\)"
         ).ok()?;
-        let positive = Regex::new(
+        let positive = crate::parsing::regex_cache::cached_regex(
             r"(?is)(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\)"
         ).ok()?;
         if negated.is_match(use_body) { Some(false) }
@@ -2479,22 +2479,22 @@ pub(crate) fn source_right_click_max_health_rule(
     // Match call sites independently. A greedy argument pattern can consume
     // several adjacent calls in a condition or statement and skip the actual
     // helper which builds the chained-target search volume.
-    let chain_helper = Regex::new(
+    let chain_helper = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:this\s*\.\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\("
     ).ok()?.captures_iter(use_body).find_map(|capture| {
         let name = capture.get(1)?.as_str();
         methods.iter().any(|(method, body)| {
-            method == name && Regex::new(r"(?is)func_177982_a|inflate\s*\(")
+            method == name && crate::parsing::regex_cache::cached_regex(r"(?is)func_177982_a|inflate\s*\(")
                 .is_ok_and(|pattern| pattern.is_match(body))
         }).then_some(name)
     });
     let (chain_extra_targets, chain_radius) = if let Some(helper) = chain_helper {
         let body = methods.iter().find(|(name, _)| name == helper)?.1.as_str();
-        let count = Regex::new(r"(?is)<\s*(\d+)\s*;\s*\+\+")
+        let count = crate::parsing::regex_cache::cached_regex(r"(?is)<\s*(\d+)\s*;\s*\+\+")
             .ok()?.captures(body).and_then(|capture| capture.get(1))
             .and_then(|value| value.as_str().parse::<u32>().ok())
             .filter(|value| *value > 0 && *value <= 32)?;
-        let radius = Regex::new(
+        let radius = crate::parsing::regex_cache::cached_regex(
             r"(?is)func_177982_a\s*\(\s*-\s*(\d+)\s*,\s*-\s*(\d+)\s*,\s*-\s*(\d+)\s*\)"
         ).ok()?.captures(body).and_then(|capture| capture.get(1))
             .and_then(|value| value.as_str().parse::<f32>().ok())
@@ -2505,17 +2505,17 @@ pub(crate) fn source_right_click_max_health_rule(
         (0, 0.0)
     };
 
-    let cooldown_millis = Regex::new(
+    let cooldown_millis = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bprotected\s+int\s+getCooldown\s*\(\s*\)\s*\{"
     ).ok()?.captures(&source).and_then(|capture| {
         let full = capture.get(0)?;
         let open = full.end().checked_sub(1)?;
         let (body, _) = crate::source::java::extract_balanced(&source, open, '{', '}').ok()?;
-        Regex::new(r"(?is)\breturn\s+(\d+)\s*;").ok()?
+        crate::parsing::regex_cache::cached_regex(r"(?is)\breturn\s+(\d+)\s*;").ok()?
             .captures(&body)?.get(1)?.as_str().parse::<u32>().ok()
     }).unwrap_or(0);
     let cooldown_ticks = cooldown_millis.saturating_add(49) / 50;
-    let lives_pattern = Regex::new(r"(?is)\btakeawayNumLives\s*\(\s*(\d+)\s*\)").ok()?;
+    let lives_pattern = crate::parsing::regex_cache::cached_regex(r"(?is)\btakeawayNumLives\s*\(\s*(\d+)\s*\)").ok()?;
     let target_lives_to_remove = [use_body.as_str(), damage_source].into_iter()
         .find_map(|body| lives_pattern.captures_iter(body).last()
             .and_then(|capture| capture.get(1))
@@ -2584,19 +2584,19 @@ pub fn discover_mining_bonus_drops(
     registered_items: &[NativeHeldItemReductionInput],
     registered_blocks: &[(String, String)],
 ) -> Vec<NativeMiningBonusDropRule> {
-    let Ok(drop_pattern) = Regex::new(
+    let Ok(drop_pattern) = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bgetDrops\s*\(\s*\)\s*\.add\s*\(\s*new\s+ItemStack\s*\(\s*(ItemInit|BlockInit)\.([A-Za-z_$][A-Za-z0-9_$]*)(?:\s*,\s*(\d+))?"
     ) else { return Vec::new(); };
-    let Ok(tool_pattern) = Regex::new(
+    let Ok(tool_pattern) = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b[A-Za-z_$][A-Za-z0-9_$]*(?:\s*\.\s*[A-Za-z_$][A-Za-z0-9_$]*\s*(?:\([^()]*\))?)*\s*==\s*(?:ItemInit|ToolInit)\.([A-Za-z_$][A-Za-z0-9_$]*)"
     ) else { return Vec::new(); };
-    let Ok(chance_pattern) = Regex::new(
+    let Ok(chance_pattern) = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bnextInt\s*\(\s*(\d+)\s*\)\s*==\s*(\d+)"
     ) else { return Vec::new(); };
-    let Ok(block_pattern) = Regex::new(
+    let Ok(block_pattern) = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bgetState\s*\(\s*\)\s*\.\s*(?:func_177230_c|getBlock)\s*\(\s*\)\s*(==|!=)\s*(Blocks|BlockInit)\.([A-Za-z_$][A-Za-z0-9_$]*)"
     ) else { return Vec::new(); };
-    let Ok(quantity_pattern) = Regex::new(
+    let Ok(quantity_pattern) = crate::parsing::regex_cache::cached_regex(
         r"(?is)new\s+ItemStack\s*\(\s*(?:ItemInit|BlockInit)\.[A-Za-z_$][A-Za-z0-9_$]*\s*,\s*(\d+)"
     ) else { return Vec::new(); };
 
@@ -2894,26 +2894,26 @@ fn source_right_click_block_area_rule(
     if !use_body.contains("showDurabilityBar") {
         return None;
     }
-    let ray_helper = Regex::new(
+    let ray_helper = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\(\s*worldIn\s*,\s*playerIn\s*,\s*true\s*\)"
     ).ok()?.captures(use_body).and_then(|capture| capture.get(1))
         .map(|capture| capture.as_str().to_owned())
         .or_else(|| {
-            Regex::new(r"(?is)\b(func_77621_a|getPlayerPOVHitResult)\s*\(").ok()?
+            crate::parsing::regex_cache::cached_regex(r"(?is)\b(func_77621_a|getPlayerPOVHitResult)\s*\(").ok()?
                 .captures(use_body).and_then(|capture| capture.get(1))
                 .map(|capture| capture.as_str().to_owned())
         })?;
     let ray_body = methods.iter().find(|(name, _)| name == &ray_helper)?.1.as_str();
-    let range = Regex::new(
+    let range = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bdouble\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*\(double\)\s*(\d+(?:\.\d+)?)[fFdD]?"
     ).ok()?.captures(ray_body).and_then(|capture| capture.get(1))
         .and_then(|capture| capture.as_str().parse::<f32>().ok())
         .filter(|value| value.is_finite() && *value > 0.0 && *value <= 4096.0)?;
-    if !Regex::new(r"(?is)(?:Type\s*\.\s*BLOCK|HitResult\s*\.\s*Type\s*\.\s*BLOCK)")
+    if !crate::parsing::regex_cache::cached_regex(r"(?is)(?:Type\s*\.\s*BLOCK|HitResult\s*\.\s*Type\s*\.\s*BLOCK)")
         .ok()?.is_match(use_body) {
         return None;
     }
-    let radius = Regex::new(
+    let radius = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bfunc_177982_a\s*\(\s*-\s*(\d+)\s*,\s*-\s*(\d+)\s*,\s*-\s*(\d+)\s*\)"
     ).ok()?.captures(use_body).and_then(|capture| {
         let x = capture.get(1)?.as_str().parse::<f32>().ok()?;
@@ -2921,16 +2921,16 @@ fn source_right_click_block_area_rule(
         let z = capture.get(3)?.as_str().parse::<f32>().ok()?;
         ((x - y).abs() < 0.0001 && (x - z).abs() < 0.0001).then_some(x)
     }).or_else(|| {
-        Regex::new(r"(?is)\.inflate\s*\(\s*(\d+(?:\.\d+)?)[fFdD]?")
+        crate::parsing::regex_cache::cached_regex(r"(?is)\.inflate\s*\(\s*(\d+(?:\.\d+)?)[fFdD]?")
             .ok()?.captures(use_body).and_then(|capture| capture.get(1))
             .and_then(|capture| capture.as_str().parse::<f32>().ok())
     }).filter(|value| value.is_finite() && *value > 0.0 && *value <= 128.0)?;
-    if !Regex::new(r"(?is)\bnew\s+AxisAlignedBB\b|\bAABB\b").ok()?.is_match(use_body)
-        || !Regex::new(r"(?is)\bfor\s*\(\s*(?:EntityLivingBase|LivingEntity)\s+")
+    if !crate::parsing::regex_cache::cached_regex(r"(?is)\bnew\s+AxisAlignedBB\b|\bAABB\b").ok()?.is_match(use_body)
+        || !crate::parsing::regex_cache::cached_regex(r"(?is)\bfor\s*\(\s*(?:EntityLivingBase|LivingEntity)\s+")
             .ok()?.is_match(use_body) {
         return None;
     }
-    let damage_call = Regex::new(r"(?is)\bdealMaxHealth\s*\(").ok()?;
+    let damage_call = crate::parsing::regex_cache::cached_regex(r"(?is)\bdealMaxHealth\s*\(").ok()?;
     let call = damage_call.find(use_body)?;
     let open = call.end().checked_sub(1)?;
     let (arguments, _) = crate::source::java::extract_balanced(use_body, open, '(', ')').ok()?;
@@ -2938,7 +2938,7 @@ fn source_right_click_block_area_rule(
     let divisor = arguments.get(2)?.trim().parse::<u32>().ok()
         .filter(|value| *value > 0)?;
     let cooldown_seconds = methods.iter().find(|(name, _)| name == "showDurabilityBar")
-        .and_then(|(_, body)| Regex::new(
+        .and_then(|(_, body)| crate::parsing::regex_cache::cached_regex(
             r"(?is)TimeUnit\s*\.\s*SECONDS\s*\.\s*toMillis\s*\(\s*(\d+)L?\s*\)"
         ).ok()?.captures(body)?.get(1)?.as_str().parse::<u32>().ok())
         .unwrap_or(0);
@@ -2965,7 +2965,7 @@ fn source_right_click_block_area_rule(
         chain_radius: 0.0,
         require_not_sneaking: false,
         require_block_target: true,
-        require_bar_hidden: Regex::new(
+        require_bar_hidden: crate::parsing::regex_cache::cached_regex(
             r"(?is)!\s*(?:this\s*\.\s*)?showDurabilityBar\s*\("
         ).ok()?.is_match(use_body),
         area_radius: radius,
@@ -2991,7 +2991,7 @@ fn source_phantom_blade_rule(
     let (_, use_body) = methods.iter()
         .find(|(name, _)| is_legacy_item_use_hook(name))?;
 
-    let trace_call = Regex::new(r"(?is)\bcomplexTrace\s*\(").ok()?.find(use_body)?;
+    let trace_call = crate::parsing::regex_cache::cached_regex(r"(?is)\bcomplexTrace\s*\(").ok()?.find(use_body)?;
     let trace_open = trace_call.end().checked_sub(1)?;
     let (trace_args, _) = crate::source::java::extract_balanced(use_body, trace_open, '(', ')').ok()?;
     let trace_args = crate::source::java::split_top_level(&trace_args, ',');
@@ -3003,7 +3003,7 @@ fn source_phantom_blade_rule(
         .filter(|value| value.is_finite() && *value > 0.0 && *value <= 4.0)
         .unwrap_or(0.3);
 
-    let damage_call = Regex::new(r"(?is)\bdealMaxHealth\s*\(").ok()?;
+    let damage_call = crate::parsing::regex_cache::cached_regex(r"(?is)\bdealMaxHealth\s*\(").ok()?;
     let mut divisor = None;
     let mut effect_count_variable = None;
     for call in damage_call.find_iter(use_body) {
@@ -3013,7 +3013,7 @@ fn source_phantom_blade_rule(
         divisor = arguments.get(2).and_then(|value| value.trim().parse::<u32>().ok())
             .filter(|value| *value > 0);
         effect_count_variable = arguments.get(3).and_then(|value| {
-            Regex::new(r"(?is)\(\s*float\s*\)\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*size\s*\(\s*\)")
+            crate::parsing::regex_cache::cached_regex(r"(?is)\(\s*float\s*\)\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*size\s*\(\s*\)")
                 .ok()?.captures(value).and_then(|capture| capture.get(1))
                 .map(|capture| capture.as_str().to_owned())
         });
@@ -3021,14 +3021,14 @@ fn source_phantom_blade_rule(
     }
     let divisor = divisor?;
     let effect_count_variable = effect_count_variable?;
-    let list_declaration = Regex::new(&format!(
+    let list_declaration = crate::parsing::regex_cache::cached_regex(&format!(
         r"(?is)\bList\s*<\s*PotionEffect\s*>\s*{}\s*=\s*new\s+ArrayList",
         regex::escape(&effect_count_variable)
     )).ok()?;
-    let effect_iteration = Regex::new(r"(?is)\bfor\s*\(\s*PotionEffect\s+[A-Za-z_$][A-Za-z0-9_$]*\s*:").ok()?;
-    let negative_effect = Regex::new(r"(?is)(?:isBadEffect|negativeLostEffect|func_76398_f)\s*\(").ok()?;
-    let effect_transfer = Regex::new(r"(?is)(?:addPotionEffect|addEffect|func_70690_d)\s*\(").ok()?;
-    let player_teleport = Regex::new(r"(?is)(?:func_70634_a|teleportTo|teleportTowards)\s*\(").ok()?;
+    let effect_iteration = crate::parsing::regex_cache::cached_regex(r"(?is)\bfor\s*\(\s*PotionEffect\s+[A-Za-z_$][A-Za-z0-9_$]*\s*:").ok()?;
+    let negative_effect = crate::parsing::regex_cache::cached_regex(r"(?is)(?:isBadEffect|negativeLostEffect|func_76398_f)\s*\(").ok()?;
+    let effect_transfer = crate::parsing::regex_cache::cached_regex(r"(?is)(?:addPotionEffect|addEffect|func_70690_d)\s*\(").ok()?;
+    let player_teleport = crate::parsing::regex_cache::cached_regex(r"(?is)(?:func_70634_a|teleportTo|teleportTowards)\s*\(").ok()?;
     if !list_declaration.is_match(use_body)
         || !effect_iteration.is_match(use_body)
         || !negative_effect.is_match(use_body)
@@ -3039,7 +3039,7 @@ fn source_phantom_blade_rule(
     }
 
     let cooldown_millis = methods.iter().find(|(name, _)| name == "getCooldown")
-        .and_then(|(_, body)| Regex::new(r"(?is)\breturn\s+(\d+)\s*;").ok()?
+        .and_then(|(_, body)| crate::parsing::regex_cache::cached_regex(r"(?is)\breturn\s+(\d+)\s*;").ok()?
             .captures(body)?.get(1)?.as_str().parse::<u32>().ok())
         .unwrap_or(0);
     Some(NativePhantomBladeRule {
@@ -3078,7 +3078,7 @@ fn source_multiversal_ghost_strike_rule(
 
     // The multiversal strike traces a living target and creates a player-copy
     // ghost; the tooltip supplies the true-damage fraction used by that strike.
-    let trace_call = Regex::new(r"(?is)\bcomplexTrace\s*\(").ok()?.find(use_body)?;
+    let trace_call = crate::parsing::regex_cache::cached_regex(r"(?is)\bcomplexTrace\s*\(").ok()?.find(use_body)?;
     let trace_open = trace_call.end().checked_sub(1)?;
     let (trace_args, _) = crate::source::java::extract_balanced(use_body, trace_open, '(', ')').ok()?;
     let trace_args = crate::source::java::split_top_level(&trace_args, ',');
@@ -3088,22 +3088,22 @@ fn source_multiversal_ghost_strike_rule(
     if !range.is_finite() || range <= 0.0 || range > 4096.0 { return None; }
 
     let lower_use = use_body.to_ascii_lowercase();
-    if !Regex::new(r"(?is)\bnew\s+[A-Za-z_$][A-Za-z0-9_$.]*ghost\s*\(").ok()?.is_match(&lower_use)
+    if !crate::parsing::regex_cache::cached_regex(r"(?is)\bnew\s+[A-Za-z_$][A-Za-z0-9_$.]*ghost\s*\(").ok()?.is_match(&lower_use)
         || !lower_use.contains("setcopied") {
         return None;
     }
-    let ghost_entity_class_name = Regex::new(
+    let ghost_entity_class_name = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bnew\s+([A-Za-z_$][A-Za-z0-9_$.]*ghost)\s*\("
     ).ok()?.captures(use_body).and_then(|capture| capture.get(1))
         .map(|value| value.as_str().rsplit('.').next().unwrap_or(value.as_str()).to_owned())?;
-    let percent = Regex::new(
+    let percent = crate::parsing::regex_cache::cached_regex(
         r"(?is)(\d+(?:\.\d+)?)\s*%\s*(?:of\s*)?(?:the\s*)?(?:target(?:'s)?\s*)?(?:max(?:imum)?\s*)?health\s+true\s+damage"
     ).ok()?.captures(&source).and_then(|capture| capture.get(1))
         .and_then(|value| value.as_str().parse::<f32>().ok())
         .filter(|value| value.is_finite() && *value > 0.0 && *value <= 100.0)?;
     let cooldown_millis = methods.iter()
         .find(|(name, _)| name.eq_ignore_ascii_case("getCooldown"))
-        .and_then(|(_, body)| Regex::new(r"(?is)\breturn\s+(\d+)\s*;").ok()
+        .and_then(|(_, body)| crate::parsing::regex_cache::cached_regex(r"(?is)\breturn\s+(\d+)\s*;").ok()
             .and_then(|pattern| pattern.captures(body))
             .and_then(|capture| capture.get(1))
             .and_then(|value| value.as_str().parse::<u32>().ok()))
@@ -3219,7 +3219,7 @@ fn compiled_multiversal_ghost_strike_rule(
     let all_strings = class.methods.iter()
         .flat_map(|method| compiled_method_strings(&class, method))
         .collect::<Vec<_>>();
-    let percent = Regex::new(
+    let percent = crate::parsing::regex_cache::cached_regex(
         r"(?is)(\d+(?:\.\d+)?)\s*%\s*(?:of\s*)?(?:the\s*)?(?:target(?:'s)?\s*)?(?:max(?:imum)?\s*)?health\s+true\s+damage"
     ).ok()?.captures_iter(&all_strings.join("\n"))
         .find_map(|capture| capture.get(1)?.as_str().parse::<f32>().ok())
@@ -3645,7 +3645,7 @@ pub fn discover_right_click_true_damage_items_with_classes(
 }
 
 fn source_health_exchange_parameters(body: &str) -> Option<bool> {
-    let rounded_health = Regex::new(
+    let rounded_health = crate::parsing::regex_cache::cached_regex(
         r"(?is)Math\s*\.\s*round\s*\(\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?:func_110143_aJ|getHealth)\s*\(\s*\)\s*/\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?:func_110138_aP|getMaxHealth)\s*\(\s*\)\s*\*\s*100(?:\.0)?[fFdD]?\s*\)"
     ).ok()?;
     let mut has_attacker_fraction = false;
@@ -3666,24 +3666,24 @@ fn source_health_exchange_parameters(body: &str) -> Option<bool> {
     // A percentage exchange writes both participants' health from the other
     // participant's saved percentage. Require two health mutations in the
     // same hit hook so ordinary health snapshots are not misclassified.
-    let health_writes = Regex::new(
+    let health_writes = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:setHealth|func_70606_j)\s*\("
     ).ok()?;
-    let maximum_health_reads = Regex::new(
+    let maximum_health_reads = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:func_110138_aP|getMaxHealth)\s*\("
     ).ok()?;
     if health_writes.find_iter(body).count() < 2
         || maximum_health_reads.find_iter(body).count() < 4 {
         return None;
     }
-    let player_only = Regex::new(
+    let player_only = crate::parsing::regex_cache::cached_regex(
         r"(?is)\btarget\s+instanceof\s+(?:EntityPlayer|ServerPlayer|Player)\b"
     ).ok()?.is_match(body);
     Some(player_only)
 }
 
 fn source_hit_hook_constant_return(body: &str) -> Option<bool> {
-    let returns = Regex::new(r"(?is)\breturn\s+(true|false)\s*;").ok()?;
+    let returns = crate::parsing::regex_cache::cached_regex(r"(?is)\breturn\s+(true|false)\s*;").ok()?;
     returns.captures_iter(body).last()
         .and_then(|capture| capture.get(1))
         .map(|value| value.as_str().eq_ignore_ascii_case("true"))
@@ -4070,19 +4070,19 @@ pub(crate) fn discover_successful_hit_effects(
     hit_body: &str,
     effect_fields: &BTreeMap<String, String>,
 ) -> Vec<NativeMaxHealthAttackPostEffect> {
-    let successful_hit = Regex::new(
+    let successful_hit = crate::parsing::regex_cache::cached_regex(
         r"(?is)if\s*\([^{}]*\bdidSuccessfulHit\s*\(\s*\)[^{}]*\)\s*\{"
     ).unwrap();
-    let effect_check = Regex::new(
+    let effect_check = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bif\s*\(\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?:hasEffect|isPotionActive|func_70644_a)\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*\.([A-Za-z_$][A-Za-z0-9_$]*)\s*\)\s*\)\s*\{"
     ).unwrap();
-    let effect_apply = Regex::new(
+    let effect_apply = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?:addEffect|addPotionEffect|func_70690_d)\s*\(\s*new\s+(?:PotionEffect|MobEffectInstance)\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*\.([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*(\d+)"
     ).unwrap();
-    let level_increment = Regex::new(
+    let level_increment = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?:getActivePotionEffect|func_70660_b)\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*\.([A-Za-z_$][A-Za-z0-9_$]*)\s*\)\s*\.\s*(?:getAmplifier|func_76458_c)\s*\(\s*\)\s*\+\s*1\b"
     ).unwrap();
-    let maximum = Regex::new(
+    let maximum = crate::parsing::regex_cache::cached_regex(
         r"(?is)Math\s*\.\s*min\s*\(\s*(\d+)\s*,\s*(?:level|amplifier)\s*\)"
     ).unwrap();
 
@@ -4138,7 +4138,7 @@ fn source_selection_sound_profile(
     body: &str,
     default_category: &str,
 ) -> Option<NativeSelectionSoundCue> {
-    let pattern = Regex::new(
+    let pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)SoundInit\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*(?:SoundCategory\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*)?([+-]?(?:\d+(?:\.\d*)?|\.\d+))[fFdD]?\s*,\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))[fFdD]?(?:\s*\+\s*[^,;]*?nextFloat\s*\(\s*\)\s*\*\s*([0-9]+(?:\.[0-9]+)?)[fFdD]?)?"
     ).ok()?;
     let capture = pattern.captures(body)?;
@@ -4163,14 +4163,14 @@ fn source_name_selection_rule(
     let methods = source_method_bodies(&source);
     let (hit_name, hit_body) = methods.iter().find(|(name, body)| {
         (is_legacy_hit_hook(name) || is_legacy_item_use_hook(name))
-            && Regex::new(r"(?is)\bregexMatch\s*\(").is_ok_and(|pattern| pattern.is_match(body))
-            && Regex::new(r"(?is)\bdealMaxHealth\s*\(").is_ok_and(|pattern| pattern.is_match(body))
+            && crate::parsing::regex_cache::cached_regex(r"(?is)\bregexMatch\s*\(").is_ok_and(|pattern| pattern.is_match(body))
+            && crate::parsing::regex_cache::cached_regex(r"(?is)\bdealMaxHealth\s*\(").is_ok_and(|pattern| pattern.is_match(body))
     })?;
 
-    let group_tag = Regex::new(
+    let group_tag = crate::parsing::regex_cache::cached_regex(
         r#"(?is)(?:func_74762_e|getInt|getInteger)\s*\(\s*"([^"]+)"\s*\)"#
     ).ok()?.captures(hit_body).and_then(|capture| capture.get(1))?.as_str().to_owned();
-    let damage_call = Regex::new(r"(?is)\bdealMaxHealth\s*\(").ok()?;
+    let damage_call = crate::parsing::regex_cache::cached_regex(r"(?is)\bdealMaxHealth\s*\(").ok()?;
     let mut damage_divisor = None;
     let mut damage_multiplier = None;
     for call in damage_call.find_iter(hit_body) {
@@ -4189,13 +4189,13 @@ fn source_name_selection_rule(
     let damage_multiplier = damage_multiplier?;
 
     let regex_method = methods.iter().find(|(name, _)| name == "regexMatch")?.1.as_str();
-    let referenced_patterns = Regex::new(
+    let referenced_patterns = crate::parsing::regex_cache::cached_regex(
         r"(?is)return\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*matcher\s*\("
     ).ok()?.captures_iter(regex_method)
         .filter_map(|capture| capture.get(1).map(|value| value.as_str().to_owned()))
         .collect::<Vec<_>>();
     if referenced_patterns.len() < 2 { return None; }
-    let pattern_fields = Regex::new(
+    let pattern_fields = crate::parsing::regex_cache::cached_regex(
         r#"(?is)\bPattern\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*Pattern\s*\.\s*compile\s*\(\s*"((?:\\.|[^"])*)"\s*\)"#
     ).ok()?;
     let pattern_map = pattern_fields.captures_iter(&source).filter_map(|capture| {
@@ -4215,10 +4215,10 @@ fn source_name_selection_rule(
     } else {
         // Some selection weapons toggle their cycling flag directly in the
         // normal item-use callback instead of implementing IModeSelect.
-        let setter = Regex::new(
+        let setter = crate::parsing::regex_cache::cached_regex(
             r#"(?:func_74757_a|putBoolean|setBoolean)\s*\(\s*"([^"]+)"\s*,"#
         ).ok()?;
-        let getter = Regex::new(
+        let getter = crate::parsing::regex_cache::cached_regex(
             r#"(?:func_74767_n|getBoolean)\s*\(\s*"([^"]+)"\s*\)"#
         ).ok()?;
         methods.iter()
@@ -4232,17 +4232,17 @@ fn source_name_selection_rule(
                 })
             })?
     };
-    let cycling_tag = Regex::new(
+    let cycling_tag = crate::parsing::regex_cache::cached_regex(
         r#"(?is)(?:func_74757_a|putBoolean|setBoolean)\s*\(\s*"([^"]+)"\s*,"#
     ).ok()?.captures_iter(mode_body).find_map(|capture| {
         let tag = capture.get(1)?.as_str();
-        let getter = Regex::new(
+        let getter = crate::parsing::regex_cache::cached_regex(
             &format!(r#"(?is)(?:func_74767_n|getBoolean)\s*\(\s*"{}"\s*\)"#, regex::escape(tag))
         ).ok()?;
         getter.is_match(mode_body).then_some(tag.to_owned())
     }).or_else(|| source_mode_switch_tag(&source, mode_body))?;
     let held_tick = methods.iter().find(|(name, _)| name == "heldTick")?.1.as_str();
-    let cycle_interval_ticks = Regex::new(
+    let cycle_interval_ticks = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:field_70173_aa|ticksExisted|tickCount)\s*%\s*(\d+)\s*==\s*0"
     ).ok()?.captures(held_tick).and_then(|capture| capture.get(1))
         .and_then(|value| value.as_str().parse::<u32>().ok())
@@ -4564,13 +4564,13 @@ fn source_mode_switch_tag(source: &str, hit_body: &str) -> Option<String> {
     let methods = source_method_bodies(source);
     // modeUpdate helpers use the ItemStack as their first argument, regardless
     // of whether the decompiler named it stack, heldStack, or p_77644_1_.
-    let calls_with_stack = Regex::new(
+    let calls_with_stack = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:this\s*\.\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*(?:\s*,|\s*\))"
     ).ok()?;
-    let setter_pattern = Regex::new(
+    let setter_pattern = crate::parsing::regex_cache::cached_regex(
         r#"(?is)(?:func_74757_a|putBoolean|setBoolean)\s*\(\s*"([^"]+)"\s*,"#
     ).ok()?;
-    let getter_pattern = Regex::new(
+    let getter_pattern = crate::parsing::regex_cache::cached_regex(
         r#"(?is)(?:func_74767_n|getBoolean)\s*\(\s*"([^"]+)"\s*\)"#
     ).ok()?;
     let mut queue = calls_with_stack.captures_iter(hit_body)
@@ -4614,12 +4614,12 @@ fn source_forbidden_blade_area_rule(
     if !(hit_body.contains("setHealth") || hit_body.contains("func_70606_j")) || !hit_body.contains("lowestHP") {
         return None;
     }
-    let mode_tag = Regex::new(
+    let mode_tag = crate::parsing::regex_cache::cached_regex(
         r#"(?is)(?:func_74762_e|getInteger|getInt)\s*\(\s*"([^"]+)"\s*\)"#
     ).ok()?.captures(hit_body).and_then(|capture| capture.get(1))
         .map(|value| value.as_str().to_owned())?;
     let (_, mode_body) = methods.iter().find(|(name, _)| name == "modeUpdate")?;
-    let int_setter = Regex::new(
+    let int_setter = crate::parsing::regex_cache::cached_regex(
         r#"(?is)(?:func_74768_a|putInt|setInteger)\s*\(\s*"([^"]+)"\s*,\s*([01])\s*\)"#
     ).ok()?;
     let mode_values = int_setter.captures_iter(mode_body)
@@ -4630,7 +4630,7 @@ fn source_forbidden_blade_area_rule(
         return None;
     }
 
-    let radius = Regex::new(
+    let radius = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:func_72314_b|inflate|grow)\s*\(\s*(?:\(double\)\s*)?([\d.]+)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?([\d.]+)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?([\d.]+)\s*[fFdD]?\s*\)"
     ).ok()?.captures(hit_body)?;
     let radius_x = radius.get(1)?.as_str().parse::<f32>().ok()?;
@@ -4640,7 +4640,7 @@ fn source_forbidden_blade_area_rule(
         return None;
     }
 
-    let health_loss_assignment = Regex::new(
+    let health_loss_assignment = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:int|float|double)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:MathHelper\s*\.\s*func_76141_d|Math\s*\.\s*floor)\s*\(\s*([^;]+?)\s*\)\s*;"
     ).ok()?;
     let (multiplier_name, expression) = health_loss_assignment.captures(hit_body).and_then(|capture| {
@@ -4649,7 +4649,7 @@ fn source_forbidden_blade_area_rule(
         (expr.contains("func_110143_aJ") || expr.contains("getHealth"))
             .then_some((name, expr))
     })?;
-    let numbers = Regex::new(r"\d+(?:\.\d+)?").ok()?
+    let numbers = crate::parsing::regex_cache::cached_regex(r"\d+(?:\.\d+)?").ok()?
         .captures_iter(&expression)
         .filter_map(|capture| capture.get(0)?.as_str().parse::<f32>().ok())
         .collect::<Vec<_>>();
@@ -4662,7 +4662,7 @@ fn source_forbidden_blade_area_rule(
         return None;
     }
 
-    let sound_pattern = Regex::new(
+    let sound_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)SoundInit\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*SoundCategory\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*,\s*([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*\+\s*[^,;]*?nextFloat\s*\(\s*\)\s*\*\s*([0-9]+(?:\.[0-9]+)?)[fFdD]?"
     ).ok()?;
     let sounds = sound_pattern.captures_iter(hit_body).collect::<Vec<_>>();
@@ -4689,7 +4689,7 @@ fn source_forbidden_blade_area_rule(
         .and_then(|value| value.as_str().parse::<f32>().ok())
         .unwrap_or(0.0);
 
-    let particle_pattern = Regex::new(
+    let particle_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)setParticle\s*\(\s*ParticleInit\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\)\s*\.\s*setSpread\s*\(\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*\)\s*\.\s*setCount\s*\(\s*(\d+)\s*\)\s*\.\s*setIgnoreRange\s*\(\s*(true|false)\s*\)"
     ).ok()?;
     let particle = particle_pattern.captures(hit_body);
@@ -4709,7 +4709,7 @@ fn source_forbidden_blade_area_rule(
     let particle_ignore_range = particle.as_ref().and_then(|capture| capture.get(6))
         .is_some_and(|value| value.as_str().eq_ignore_ascii_case("true"));
 
-    let damage_call = Regex::new(r"(?is)\bdealMaxHealth\s*\(").ok()?;
+    let damage_call = crate::parsing::regex_cache::cached_regex(r"(?is)\bdealMaxHealth\s*\(").ok()?;
     let max_health_divisor = damage_call.find_iter(hit_body).find_map(|call| {
         let open = call.end().checked_sub(1)?;
         let (arguments, _) = crate::source::java::extract_balanced(hit_body, open, '(', ')').ok()?;
@@ -4769,7 +4769,7 @@ fn source_mode_switch_melee_rule(
             .or_else(|| source_mode_switch_tag(&source, body)) else { continue; };
         let Some(toggle_tag) = source_mode_switch_tag(&source, body) else { continue; };
         if toggle_tag != mode_tag { continue; }
-        let damage_call = Regex::new(r"(?is)\bdealMaxHealth\s*\(").ok()?;
+        let damage_call = crate::parsing::regex_cache::cached_regex(r"(?is)\bdealMaxHealth\s*\(").ok()?;
         let mut divisor = None;
         let mut target_y_min = None;
         for call in damage_call.find_iter(body) {
@@ -4779,7 +4779,7 @@ fn source_mode_switch_melee_rule(
             let Some(entity) = arguments.get(1).map(|value| value.trim()) else { continue; };
             let Some(value) = arguments.get(2).and_then(|value| value.trim().parse::<u32>().ok()) else { continue; };
             if value == 0 { continue; }
-            let y_pattern = Regex::new(&format!(
+            let y_pattern = crate::parsing::regex_cache::cached_regex(&format!(
                 r"(?is)\b{}\s*\.\s*(?:field_70163_u|getY\s*\(\s*\))\s*>\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?",
                 regex::escape(entity)
             )).ok()?;
@@ -4792,7 +4792,7 @@ fn source_mode_switch_melee_rule(
         let Some(divisor) = divisor else { continue; };
         let toggle_called = source_mode_switch_tag(&source, body).is_some();
         if !toggle_called { continue; }
-        let radius_pattern = Regex::new(
+        let radius_pattern = crate::parsing::regex_cache::cached_regex(
             r"(?is)(?:func_72314_b|inflate|grow)\s*\(\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*\)"
         ).ok()?;
         let area_radius = radius_pattern.captures(body).and_then(|capture| {
@@ -4804,33 +4804,33 @@ fn source_mode_switch_melee_rule(
                 && (x-y).abs() < 0.001 && (x-z).abs() < 0.001)
                 .then_some(x)
         });
-        let Some(launch_velocity_y) = Regex::new(
+        let Some(launch_velocity_y) = crate::parsing::regex_cache::cached_regex(
             r"(?is)(?:field_70181_x\s*=|setDeltaMovement\s*\([^,]+,)\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?"
         ).ok().and_then(|pattern| pattern.captures(body))
             .and_then(|capture| capture.get(1))
             .and_then(|value| value.as_str().parse::<f32>().ok())
             .filter(|value| value.is_finite() && *value > 0.0 && *value <= 64.0) else { continue; };
-        let has_launch = Regex::new(r"(?is)field_70181_x\s*=|setDeltaMovement\s*\(")
+        let has_launch = crate::parsing::regex_cache::cached_regex(r"(?is)field_70181_x\s*=|setDeltaMovement\s*\(")
             .ok()?.is_match(body);
         if !has_launch { continue; }
         let launch_area_radius = area_radius.filter(|_| {
-            Regex::new(r"(?is)for\s*\(\s*EntityLivingBase\s+[A-Za-z_$][A-Za-z0-9_$]*\s*:")
+            crate::parsing::regex_cache::cached_regex(r"(?is)for\s*\(\s*EntityLivingBase\s+[A-Za-z_$][A-Za-z0-9_$]*\s*:")
                 .ok().is_some_and(|pattern| pattern.is_match(body))
         });
         let mut player_variables = BTreeSet::<String>::new();
-        let typed_player = Regex::new(
+        let typed_player = crate::parsing::regex_cache::cached_regex(
             r"(?i)\b(?:EntityPlayerMP|EntityPlayer|ServerPlayer|Player)\s+([A-Za-z_$][A-Za-z0-9_$]*)"
         ).ok()?;
         player_variables.extend(typed_player.captures_iter(&source)
             .filter_map(|capture| capture.get(1).map(|value| value.as_str().to_owned())));
         // Some handlers accept EntityLivingBase and narrow the player variable at runtime.
-        let narrowed_player = Regex::new(
+        let narrowed_player = crate::parsing::regex_cache::cached_regex(
             r"(?is)\b([A-Za-z_$][A-Za-z0-9_$]*)\s+instanceof\s+(?:EntityPlayerMP|EntityPlayer|ServerPlayer|Player)\b"
         ).ok()?;
         player_variables.extend(narrowed_player.captures_iter(body)
             .filter_map(|capture| capture.get(1).map(|value| value.as_str().to_owned())));
         let launch_attacker = player_variables.iter().any(|variable| {
-            Regex::new(&format!(
+            crate::parsing::regex_cache::cached_regex(&format!(
                 r"(?is)\b{}\s*\.\s*(?:field_70181_x|setDeltaMovement)",
                 regex::escape(variable)
             )).ok().is_some_and(|pattern| pattern.is_match(body))
@@ -4974,11 +4974,11 @@ fn enhanced_class_returns_true(
     class_files: &BTreeMap<String, PathBuf>,
 ) -> bool {
     let simple_name = class_name.rsplit('/').next().unwrap_or(class_name);
-    let class_decl = Regex::new(&format!(
+    let class_decl = crate::parsing::regex_cache::cached_regex(&format!(
         r"(?is)\bclass\s+{}\b[^{{]*\{{",
         regex::escape(simple_name)
     )).unwrap();
-    let returns_true = Regex::new(r"(?is)\breturn\s+true\s*;").unwrap();
+    let returns_true = crate::parsing::regex_cache::cached_regex(r"(?is)\breturn\s+true\s*;").unwrap();
 
     for root in roots {
         for entry in walkdir::WalkDir::new(root).follow_links(false).into_iter().filter_map(|entry| entry.ok()) {
@@ -5043,35 +5043,35 @@ fn source_held_item_damage_charge_profile(
     let (_, reduction_body) = methods.iter()
         .find(|(name, _)| name == "reduceMaxDamage")?;
 
-    let charge_rate = Regex::new(
+    let charge_rate = crate::parsing::regex_cache::cached_regex(
         r"(?is)Math\s*\.\s*round\s*\(\s*damage\s*/\s*player\s*\.\s*(?:func_110138_aP|getMaxHealth)\s*\(\s*\)\s*\*\s*(\d+(?:\.\d+)?)"
     ).ok()?.captures(reduction_body)
         .and_then(|capture| capture.get(1))
         .and_then(|value| value.as_str().parse::<f32>().ok())
         .filter(|value| value.is_finite() && *value > 0.0 && *value <= 10000.0)?;
-    let tag = Regex::new(
+    let tag = crate::parsing::regex_cache::cached_regex(
         r#"(?is)(?:func_74762_e|getInteger)\s*\(\s*"([^"]+)"\s*\)"#
     ).ok()?.captures(reduction_body)
         .and_then(|capture| capture.get(1))
         .map(|value| value.as_str().to_owned())?;
     let tag_pattern = regex::escape(&tag);
-    let write_pattern = Regex::new(&format!(
+    let write_pattern = crate::parsing::regex_cache::cached_regex(&format!(
         r#"(?is)(?:func_74768_a|putInt|setInteger)\s*\(\s*"{tag_pattern}"\s*,"#
     )).ok()?;
     if !write_pattern.is_match(reduction_body) {
         return None;
     }
-    if !Regex::new(r"(?is)newChargeTotal\s*=\s*[^;]*(?:getInteger|func_74762_e)\s*\(")
+    if !crate::parsing::regex_cache::cached_regex(r"(?is)newChargeTotal\s*=\s*[^;]*(?:getInteger|func_74762_e)\s*\(")
         .ok()?.is_match(reduction_body) {
         return None;
     }
-    let maximum = Regex::new(
+    let maximum = crate::parsing::regex_cache::cached_regex(
         r"(?is)if\s*\(\s*newChargeTotal\s*>\s*(\d+)\s*\)"
     ).ok()?.captures(reduction_body)
         .and_then(|capture| capture.get(1))
         .and_then(|value| value.as_str().parse::<u32>().ok())
         .filter(|value| *value > 0 && *value <= 1_000_000)?;
-    if !Regex::new(r"(?is)newChargeTotal\s*=\s*\d+\s*;")
+    if !crate::parsing::regex_cache::cached_regex(r"(?is)newChargeTotal\s*=\s*\d+\s*;")
         .ok()?.is_match(reduction_body) {
         return None;
     }
@@ -5084,18 +5084,18 @@ fn source_held_item_damage_charge_profile(
     if !write_pattern.is_match(hit_body) {
         return None;
     }
-    let charge_read = Regex::new(&format!(
+    let charge_read = crate::parsing::regex_cache::cached_regex(&format!(
         r#"(?is)(?:int|Integer)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*[^;]*(?:func_74762_e|getInteger)\s*\(\s*"{tag_pattern}"\s*\)"#
     )).ok()?.captures(hit_body)?;
     let charge_variable = charge_read.get(1)?.as_str();
-    let threshold = Regex::new(&format!(
+    let threshold = crate::parsing::regex_cache::cached_regex(&format!(
         r"(?is)\b{}\s*>=\s*(\d+)",
         regex::escape(charge_variable)
     )).ok()?.captures(hit_body)
         .and_then(|capture| capture.get(1))
         .and_then(|value| value.as_str().parse::<u32>().ok())
         .filter(|value| *value > 0)?;
-    let multiplier = Regex::new(&format!(
+    let multiplier = crate::parsing::regex_cache::cached_regex(&format!(
         r"(?is)(?:int|float|double)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*Math\s*\.\s*floorDiv\s*\(\s*{}\s*,\s*(\d+)\s*\)",
         regex::escape(charge_variable)
     )).ok()?.captures(hit_body)?;
@@ -5103,7 +5103,7 @@ fn source_held_item_damage_charge_profile(
     let multiplier_divisor = multiplier.get(2)?.as_str().parse::<u32>().ok()
         .filter(|value| *value > 0)?;
 
-    let damage_call = Regex::new(r"(?is)\bdealMaxHealth\s*\(").ok()?;
+    let damage_call = crate::parsing::regex_cache::cached_regex(r"(?is)\bdealMaxHealth\s*\(").ok()?;
     let call = damage_call.find(hit_body)?;
     let open = call.end().checked_sub(1)?;
     let (arguments, _) = crate::source::java::extract_balanced(hit_body, open, '(', ')').ok()?;
@@ -5113,28 +5113,28 @@ fn source_held_item_damage_charge_profile(
     }
     let divisor_variable = arguments.get(2)?.trim();
     let multiplier_argument = arguments.get(3)?.trim();
-    if !Regex::new(&format!(r"(?is)\b{}\b", regex::escape(multiplier_variable)))
+    if !crate::parsing::regex_cache::cached_regex(&format!(r"(?is)\b{}\b", regex::escape(multiplier_variable)))
         .ok()?.is_match(multiplier_argument) {
         return None;
     }
-    let divisor_declaration = Regex::new(&format!(
+    let divisor_declaration = crate::parsing::regex_cache::cached_regex(&format!(
         r"(?is)(?:int|Integer)\s+{}\s*=\s*(\d+)",
         regex::escape(divisor_variable)
     )).ok()?.captures(hit_body)?;
     let player_target_divisor = divisor_declaration.get(1)?.as_str().parse::<u32>().ok()
         .filter(|value| *value > 0)?;
-    if !Regex::new(r"(?is)\btarget\s+instanceof\s+(?:EntityPlayer|Player|ServerPlayer)\b")
+    if !crate::parsing::regex_cache::cached_regex(r"(?is)\btarget\s+instanceof\s+(?:EntityPlayer|Player|ServerPlayer)\b")
         .ok()?.is_match(hit_body) {
         return None;
     }
-    let other_target_divisor = Regex::new(&format!(
+    let other_target_divisor = crate::parsing::regex_cache::cached_regex(&format!(
         r"(?is)\b{}\s*=\s*(\d+)",
         regex::escape(divisor_variable)
     )).ok()?.captures_iter(hit_body).filter_map(|capture| {
         capture.get(1)?.as_str().parse::<u32>().ok()
     }).find(|value| *value != player_target_divisor)
         .filter(|value| *value > 0)?;
-    if !Regex::new(&format!(
+    if !crate::parsing::regex_cache::cached_regex(&format!(
             r#"(?is)(?:func_74768_a|putInt|setInteger)\s*\(\s*"{tag_pattern}"\s*,\s*0\s*\)"#
         )).ok()?.is_match(hit_body) {
         return None;
@@ -5155,12 +5155,12 @@ fn source_tooltip_damage_type_immunities(source: &str) -> Vec<String> {
     let source = crate::source::java::strip_java_comments(source);
     let methods = source_method_bodies(&source);
     let tooltip_methods = ["func_77624_a", "addInformation", "appendHoverText", "appendTooltip"];
-    let string_literal = Regex::new(r#""((?:\\.|[^"\\])*)""#)
+    let string_literal = crate::parsing::regex_cache::cached_regex(r#""((?:\\.|[^"\\])*)""#)
         .expect("Java string literal regex");
-    let sonic_immunity = Regex::new(
+    let sonic_immunity = crate::parsing::regex_cache::cached_regex(
         r"(?i)\b(?:immune|immunity)\b.{0,40}\bsonic\b|\bsonic\b.{0,40}\b(?:immune|immunity)\b"
     ).expect("sonic immunity description regex");
-    let negated_immunity = Regex::new(
+    let negated_immunity = crate::parsing::regex_cache::cached_regex(
         r"(?i)\b(?:not|never|no)\b.{0,24}\b(?:immune|immunity)\b|\b(?:immune|immunity)\b.{0,24}\b(?:not|no)\b"
     ).expect("negative immunity description regex");
 
@@ -5180,13 +5180,13 @@ fn source_tooltip_damage_type_immunities(source: &str) -> Vec<String> {
 pub fn discover_held_item_reductions(
     items: &[NativeHeldItemReductionInput],
 ) -> Vec<NativeHeldItemReductionRule> {
-    let class_implements = Regex::new(
+    let class_implements = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bclass\s+[A-Za-z_$][A-Za-z0-9_$]*[^{]*\bimplements\b[^{]*\bIMaxReducible\b"
     ).unwrap();
-    let reduction = Regex::new(
+    let reduction = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:newMulti\s*=\s*)?reductionMultiplier\s*-\s*(\d+(?:\.\d+)?)[fFdD]?"
     ).unwrap();
-    let health_threshold = Regex::new(
+    let health_threshold = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:getHealth|func_110143_aJ)\s*\(\s*\)\s*>\s*[^;{}]*(?:getMaxHealth|func_110138_aP)\s*\(\s*\)\s*/\s*(\d+(?:\.\d+)?)"
     ).unwrap();
 
@@ -5203,10 +5203,10 @@ pub fn discover_held_item_reductions(
             continue;
         }
         let cooldown_visible_reduction = if body.contains("showDurabilityBar") {
-            let initialized = Regex::new(
+            let initialized = crate::parsing::regex_cache::cached_regex(
                 r"(?is)(?:float|double)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*reductionMultiplier\s*;"
             ).unwrap();
-            let gated = Regex::new(
+            let gated = crate::parsing::regex_cache::cached_regex(
                 r"(?is)if\s*\(\s*(?:this\s*\.\s*)?showDurabilityBar\s*\(\s*stack\s*\)\s*\)\s*(?:\{\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*reductionMultiplier\s*-\s*(\d+(?:\.\d+)?)[fFdD]?\s*;?"
             ).unwrap();
             let variable = initialized.captures(body)
@@ -5304,23 +5304,23 @@ pub fn discover_held_item_reductions(
 pub fn discover_held_item_reactions(
     items: &[NativeHeldItemReductionInput],
 ) -> Vec<NativeHeldItemReactionRule> {
-    let implements_nullable = Regex::new(
+    let implements_nullable = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bclass\s+[A-Za-z_$][A-Za-z0-9_$]*[^{]*\bimplements\b[^{]*\bIMaxNullable\b"
     ).unwrap();
-    let radius_pattern = Regex::new(
+    let radius_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:func_72314_?b\s*\(\s*(?:\(double\)\s*)?|inflate\s*\(\s*)(\d+(?:\.\d+)?)"
     ).unwrap();
-    let delta = Regex::new(
+    let delta = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:float|double)\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*originalDamage\s*-\s*newDamage"
     ).unwrap();
-    let excludes_self = Regex::new(
+    let excludes_self = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:func_110124_au|getUUID)\s*\(\s*\)\s*\.equals\s*\("
     ).unwrap();
-    let living_entities = Regex::new(
+    let living_entities = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:EntityLivingBase|LivingEntity)\s*\.class"
     ).unwrap();
-    let returns_new_damage = Regex::new(r"(?is)\breturn\s+newDamage\s*;").unwrap();
-    let reflection_call = Regex::new(
+    let returns_new_damage = crate::parsing::regex_cache::cached_regex(r"(?is)\breturn\s+newDamage\s*;").unwrap();
+    let reflection_call = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bdealTrueDamage\s*\([^,]+,\s*[A-Za-z_$][A-Za-z0-9_$]*,\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\)"
     ).unwrap();
 
@@ -5383,16 +5383,16 @@ pub fn merge_held_item_reactions(
 pub fn discover_bound_target_damage_restrictions(
     items: &[NativeHeldItemReductionInput],
 ) -> Vec<NativeBoundTargetDamageRestrictionRule> {
-    let entity_id_local = Regex::new(
+    let entity_id_local = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:int|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*[^;]*(?:func_145782_y|getId)\s*\(\s*\)\s*;"
     ).unwrap();
-    let id_write = Regex::new(
+    let id_write = crate::parsing::regex_cache::cached_regex(
         r#"(?is)(?:func_74768_a|putInt)\s*\(\s*["']([^"']+)["']\s*,\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\)"#
     ).unwrap();
-    let time_write = Regex::new(
+    let time_write = crate::parsing::regex_cache::cached_regex(
         r#"(?is)(?:func_74772_a|putLong)\s*\(\s*["']([^"']+)["']\s*,\s*System\.currentTimeMillis\s*\(\s*\)\s*\)"#
     ).unwrap();
-    let expiry_check = Regex::new(
+    let expiry_check = crate::parsing::regex_cache::cached_regex(
         r#"(?is)System\.currentTimeMillis\s*\(\s*\)\s*<\s*[A-Za-z_$][A-Za-z0-9_$]*\.(?:func_74763_f|getLong)\s*\(\s*["']([^"']+)["']\s*\)\s*\+\s*(\d+)(?:L|l)?"#
     ).unwrap();
 
@@ -5512,7 +5512,7 @@ fn class_parent_map(
     let key = hasher.finish();
     let cache = CACHE.get_or_init(Default::default);
     if let Some(found) = cache.lock().unwrap().get(&key) { return found.clone(); }
-    let declaration = Regex::new(
+    let declaration = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bclass\s+([A-Za-z_$][A-Za-z0-9_$]*)(?:\s+extends\s+([A-Za-z0-9_$.]+))?"
     ).unwrap();
     let mut parents = BTreeMap::<String, String>::new();
@@ -5655,18 +5655,18 @@ pub fn discover_equipment_damage_reduction(
     class_files: &BTreeMap<String, PathBuf>,
     sets: &[NativeArmorSetReductionInput],
 ) -> Option<NativeEquipmentReductionPlan> {
-    let armor_inventory = Regex::new(
+    let armor_inventory = crate::parsing::regex_cache::cached_regex(
         r"(?i)(?:getArmorInventoryList|getArmorSlots|func_184193_aE|armorSlots)"
     ).unwrap();
-    let complete_set = Regex::new(
+    let complete_set = crate::parsing::regex_cache::cached_regex(
         r"(?i)(?:isWearingAnySet|isWearingFullSet|hasFullSet|hasCompleteSet|isFullSet)"
     ).unwrap();
-    let armor_base_type = Regex::new(r"(?i)\binstanceof\s+([A-Za-z_$][A-Za-z0-9_$.]*)").unwrap();
-    let subtract = Regex::new(r"(?i)-=\s*(\d+(?:\.\d+)?)[fFdD]?").unwrap();
-    let floor = Regex::new(
+    let armor_base_type = crate::parsing::regex_cache::cached_regex(r"(?i)\binstanceof\s+([A-Za-z_$][A-Za-z0-9_$.]*)").unwrap();
+    let subtract = crate::parsing::regex_cache::cached_regex(r"(?i)-=\s*(\d+(?:\.\d+)?)[fFdD]?").unwrap();
+    let floor = crate::parsing::regex_cache::cached_regex(
         r"(?is)Math\s*\.\s*max\s*\(\s*[^,]+,\s*(\d*\.\d+)\s*[fF]?\s*\)"
     ).unwrap();
-    let method_call = Regex::new(r"(?i)\.([A-Za-z_$][A-Za-z0-9_$]*)\s*\(").unwrap();
+    let method_call = crate::parsing::regex_cache::cached_regex(r"(?i)\.([A-Za-z_$][A-Za-z0-9_$]*)\s*\(").unwrap();
 
     let mut candidate: Option<(f32, f32, f32, f32, f32, String, Option<String>)> = None;
     for root in roots {
@@ -5766,7 +5766,7 @@ pub fn discover_equipment_damage_reduction(
 }
 
 fn aura_health_fractions(expression: &str) -> Option<(f32, Option<f32>)> {
-    let regex = Regex::new(
+    let regex = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:func_110138_aP|getMaxHealth)\s*\(\s*\)\s*/\s*(?:\(float\)\s*)?\(?\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\?\s*)?(\d+(?:\.\d+)?)(?:\s*:\s*(\d+(?:\.\d+)?))?"
     ).ok()?;
     let capture = regex.captures(expression)?;
@@ -5779,23 +5779,23 @@ fn aura_health_fractions(expression: &str) -> Option<(f32, Option<f32>)> {
 }
 
 fn aura_damage_divisors(expression: &str) -> Option<(u32, Option<u32>)> {
-    let regex = Regex::new(r"(?is)\?\s*(\d+)\s*:\s*(\d+)").ok()?;
+    let regex = crate::parsing::regex_cache::cached_regex(r"(?is)\?\s*(\d+)\s*:\s*(\d+)").ok()?;
     if let Some(capture) = regex.captures(expression) {
         let low = capture.get(1)?.as_str().parse::<u32>().ok()?;
         let high = capture.get(2)?.as_str().parse::<u32>().ok()?;
         return (low > 0 && high > 0).then_some((high, Some(low)));
     }
-    let regex = Regex::new(r"^\s*(\d+)\s*$").ok()?;
+    let regex = crate::parsing::regex_cache::cached_regex(r"^\s*(\d+)\s*$").ok()?;
     let value = regex.captures(expression)?.get(1)?.as_str().parse::<u32>().ok()?;
     (value > 0).then_some((value, None))
 }
 
 fn source_armor_aura_excluded_entity_classes(body: &str) -> Vec<String> {
-    let loops = Regex::new(r"(?is)\bfor\s*\(\s*[A-Za-z_$][A-Za-z0-9_$.<>]*\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*:").unwrap();
+    let loops = crate::parsing::regex_cache::cached_regex(r"(?is)\bfor\s*\(\s*[A-Za-z_$][A-Za-z0-9_$.<>]*\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*:").unwrap();
     let mut excluded = BTreeSet::new();
     for capture in loops.captures_iter(body) {
         let Some(variable) = capture.get(1).map(|value| value.as_str()) else { continue; };
-        let pattern = Regex::new(&format!(
+        let pattern = crate::parsing::regex_cache::cached_regex(&format!(
             r"(?is)!\s*\(?\s*{}\s+instanceof\s+([A-Za-z_$][A-Za-z0-9_$.]*)",
             regex::escape(variable)
         )).unwrap();
@@ -5809,27 +5809,27 @@ fn source_armor_aura_excluded_entity_classes(body: &str) -> Vec<String> {
 }
 
 fn source_armor_aura_particle_effects(body: &str) -> (u32, Vec<NativeArmorSetAuraParticleEffect>) {
-    let configs = Regex::new(
+    let configs = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bCustomParticleConfig\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*new\s+CustomParticleConfig\s*\(\s*\)\s*;"
     ).unwrap();
-    let numbers = Regex::new(r"(?is)-?(?:\d+(?:\.\d*)?|\.\d+)").unwrap();
+    let numbers = crate::parsing::regex_cache::cached_regex(r"(?is)-?(?:\d+(?:\.\d*)?|\.\d+)").unwrap();
     let mut particles = Vec::new();
     for capture in configs.captures_iter(body) {
         let Some(variable) = capture.get(1).map(|value| value.as_str()) else { continue; };
-        let initializer = Regex::new(&format!(
+        let initializer = crate::parsing::regex_cache::cached_regex(&format!(
             r"(?is)\b{}\s*\.\s*createInstance\s*\(\s*\)([^;]*);",
             regex::escape(variable)
         )).unwrap();
         let Some(instance) = initializer.captures(body) else { continue; };
         let chain = instance.get(1).map(|value| value.as_str()).unwrap_or("");
-        let Some(particle_name) = Regex::new(
+        let Some(particle_name) = crate::parsing::regex_cache::cached_regex(
             r"(?is)\.\s*setParticle\s*\(\s*ParticleInit\s*\.\s*([A-Z][A-Z0-9_]*)\s*\)"
         ).ok().and_then(|pattern| pattern.captures(chain))
             .and_then(|matched| matched.get(1))
             .map(|value| value.as_str().to_ascii_lowercase()) else { continue; };
 
         let mut spread = [0.0_f64; 3];
-        if let Some(call) = Regex::new(r"(?is)\.\s*setSpread\s*\(").unwrap().find(chain) {
+        if let Some(call) = crate::parsing::regex_cache::cached_regex(r"(?is)\.\s*setSpread\s*\(").unwrap().find(chain) {
             if let Some(open) = call.end().checked_sub(1) {
                 if let Ok((arguments, _)) = crate::source::java::extract_balanced(chain, open, '(', ')') {
                     for (index, value) in numbers.find_iter(&arguments).take(3).enumerate() {
@@ -5838,20 +5838,20 @@ fn source_armor_aura_particle_effects(body: &str) -> (u32, Vec<NativeArmorSetAur
                 }
             }
         }
-        let count = Regex::new(r"(?is)\.\s*setCount\s*\(\s*(\d+)\s*\)").unwrap()
+        let count = crate::parsing::regex_cache::cached_regex(r"(?is)\.\s*setCount\s*\(\s*(\d+)\s*\)").unwrap()
             .captures(chain).and_then(|matched| matched.get(1))
             .and_then(|value| value.as_str().parse::<u32>().ok()).unwrap_or(1).max(1);
-        let ignore_range = Regex::new(r"(?is)\.\s*setIgnoreRange\s*\(\s*true\s*\)").unwrap().is_match(chain);
+        let ignore_range = crate::parsing::regex_cache::cached_regex(r"(?is)\.\s*setIgnoreRange\s*\(\s*true\s*\)").unwrap().is_match(chain);
 
         let mut target_height_offset_fraction = 0.0_f64;
-        let spawns = Regex::new(r"(?is)\bIParticleSpawner\s*\.\s*spawnParticle\s*\(").unwrap();
+        let spawns = crate::parsing::regex_cache::cached_regex(r"(?is)\bIParticleSpawner\s*\.\s*spawnParticle\s*\(").unwrap();
         for spawn in spawns.find_iter(body) {
             let Some(open) = spawn.end().checked_sub(1) else { continue; };
             let Ok((arguments, _)) = crate::source::java::extract_balanced(body, open, '(', ')') else { continue; };
             let arguments = crate::source::java::split_top_level(&arguments, ',');
             if arguments.get(1).is_none_or(|value| value.trim() != variable) { continue; }
             if let Some(y_expression) = arguments.get(3) {
-                if let Some(denominator) = Regex::new(
+                if let Some(denominator) = crate::parsing::regex_cache::cached_regex(
                     r"(?is)(?:field_70131_O|getBbHeight|\.height)\s*/\s*(?:\(float\)\s*)?(\d+(?:\.\d+)?)"
                 ).unwrap().captures(y_expression).and_then(|matched| matched.get(1))
                     .and_then(|value| value.as_str().parse::<f64>().ok()).filter(|value| *value > 0.0)
@@ -5868,9 +5868,9 @@ fn source_armor_aura_particle_effects(body: &str) -> (u32, Vec<NativeArmorSetAur
         });
     }
     let chance_denominator = if particles.is_empty() { 0 }
-    else if Regex::new(r"(?is)\.\s*nextBoolean\s*\(\s*\)").unwrap().is_match(body) { 2 }
+    else if crate::parsing::regex_cache::cached_regex(r"(?is)\.\s*nextBoolean\s*\(\s*\)").unwrap().is_match(body) { 2 }
     else {
-        Regex::new(r"(?is)\.\s*nextInt\s*\(\s*(\d+)\s*\)\s*==\s*\d+").unwrap()
+        crate::parsing::regex_cache::cached_regex(r"(?is)\.\s*nextInt\s*\(\s*(\d+)\s*\)\s*==\s*\d+").unwrap()
             .captures(body).and_then(|matched| matched.get(1))
             .and_then(|value| value.as_str().parse::<u32>().ok()).filter(|value| *value > 0).unwrap_or(0)
     };
@@ -5880,10 +5880,10 @@ fn source_armor_aura_particle_effects(body: &str) -> (u32, Vec<NativeArmorSetAur
 fn source_armor_aura_blocked_effects(
     source_texts: &[String], effect_fields: &BTreeMap<String, String>,
 ) -> Vec<String> {
-    let check = Regex::new(
+    let check = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:func_70644_a|isPotionActive|hasEffect)\s*\(\s*(?:PotionInit\s*\.\s*)?([A-Z][A-Z0-9_]*)\s*\)"
     ).unwrap();
-    let false_return = Regex::new(r"(?is)\breturn\s+false\s*;").unwrap();
+    let false_return = crate::parsing::regex_cache::cached_regex(r"(?is)\breturn\s+false\s*;").unwrap();
     let mut blocked = BTreeSet::new();
     for source in source_texts {
         if source.trim().is_empty() { continue; }
@@ -5901,7 +5901,7 @@ fn source_armor_aura_blocked_effects(
 }
 
 fn source_armor_aura_helmet_boolean_tag(source_texts: &[String]) -> Option<String> {
-    let gate = Regex::new(
+    let gate = crate::parsing::regex_cache::cached_regex(
         r#"(?is)!\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:func_74764_b|hasKey)\s*\(\s*"([^"]+)"\s*\)\s*\|\|\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:func_74767_n|getBoolean)\s*\(\s*"([^"]+)"\s*\)"#
     ).unwrap();
     for source in source_texts {
@@ -5928,16 +5928,16 @@ fn recover_armor_set_aura(
     required_helmet_boolean_tag: Option<&str>,
 ) -> Option<NativeArmorSetAuraRule> {
     let source = crate::source::java::strip_java_comments(source);
-    let interval = Regex::new(r"(?is)(?:field_70173_aa|ticksExisted|tickCount)\s*%\s*(\d+)\s*==\s*0").ok()?;
-    let radius = Regex::new(
+    let interval = crate::parsing::regex_cache::cached_regex(r"(?is)(?:field_70173_aa|ticksExisted|tickCount)\s*%\s*(\d+)\s*==\s*0").ok()?;
+    let radius = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:func_72314_b|inflate|grow)\s*\(\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*,\s*(?:\(double\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?\s*\)"
     ).ok()?;
-    let threshold = Regex::new(
+    let threshold = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:func_110143_aJ|getHealth)\s*\(\s*\)\s*<=\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)*(?:func_110138_aP|getMaxHealth)\s*\(\s*\)\s*/\s*(?:\(float\)\s*)?(\d+(?:\.\d+)?)"
     ).ok()?;
-    let damage_call = Regex::new(r"(?is)\bdealMaxHealth\s*\(").ok()?;
-    let heal_call = Regex::new(r"(?is)Math\s*\.\s*min\s*\(").ok()?;
-    let players_only = Regex::new(
+    let damage_call = crate::parsing::regex_cache::cached_regex(r"(?is)\bdealMaxHealth\s*\(").ok()?;
+    let heal_call = crate::parsing::regex_cache::cached_regex(r"(?is)Math\s*\.\s*min\s*\(").ok()?;
+    let players_only = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bfor\s*\(\s*(?:EntityPlayer|ServerPlayer|Player)\s+[A-Za-z_$][A-Za-z0-9_$]*\s*:"
     ).ok()?;
 

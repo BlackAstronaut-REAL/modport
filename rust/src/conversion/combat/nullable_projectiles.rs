@@ -5,7 +5,7 @@ use crate::conversion::combat::plan::NativeHeldItemReductionInput;
 use crate::conversion::combat::plan::NativeNullableProjectileReactionRule;
 
 fn method_body(source: &str, method_name: &str) -> Option<String> {
-    let pattern = Regex::new(&format!(
+    let pattern = crate::parsing::regex_cache::cached_regex(&format!(
         r"(?is)\b{}\s*\([^)]*\)\s*\{{",
         regex::escape(method_name)
     )).ok()?;
@@ -22,21 +22,21 @@ pub fn discover_nullable_projectile_reactions(
     entity_class_to_registry_name: &BTreeMap<String, String>,
 ) -> (Vec<NativeNullableProjectileReactionRule>, Vec<String>) {
     let implements_nullable =
-        Regex::new(r"(?is)\bimplements\b[^;{]*\bIMaxNullable\b").unwrap();
+        crate::parsing::regex_cache::cached_regex(r"(?is)\bimplements\b[^;{]*\bIMaxNullable\b").unwrap();
     let projectile_constructor =
-        Regex::new(r"(?is)\bnew\s+([A-Za-z_$][A-Za-z0-9_$.]*)\s*\(").unwrap();
+        crate::parsing::regex_cache::cached_regex(r"(?is)\bnew\s+([A-Za-z_$][A-Za-z0-9_$.]*)\s*\(").unwrap();
     let radius_pattern =
-        Regex::new(r"(?is)\bradius\s*=\s*(?:\(\s*double\s*\)\s*)?([0-9]+(?:\.[0-9]+)?)").unwrap();
-    let angle_step_pattern = Regex::new(r"(?is)Math\.PI\s*/\s*([0-9]+(?:\.[0-9]+)?)").unwrap();
-    let angle_max_pattern = Regex::new(r"(?is)Math\.PI\s*\*\s*([0-9]+(?:\.[0-9]+)?)").unwrap();
-    let velocity_pattern = Regex::new(
+        crate::parsing::regex_cache::cached_regex(r"(?is)\bradius\s*=\s*(?:\(\s*double\s*\)\s*)?([0-9]+(?:\.[0-9]+)?)").unwrap();
+    let angle_step_pattern = crate::parsing::regex_cache::cached_regex(r"(?is)Math\.PI\s*/\s*([0-9]+(?:\.[0-9]+)?)").unwrap();
+    let angle_max_pattern = crate::parsing::regex_cache::cached_regex(r"(?is)Math\.PI\s*\*\s*([0-9]+(?:\.[0-9]+)?)").unwrap();
+    let velocity_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)calculateVelocity\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\*\s*(?:\(\s*double\s*\)\s*)?([0-9]+(?:\.[0-9]+)?)\s*[fFdD]?\s*,\s*(?:\(\s*double\s*\)\s*)?(-?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+))\s*[fFdD]?\s*,\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\*\s*(?:\(\s*double\s*\)\s*)?([0-9]+(?:\.[0-9]+)?)"
     ).unwrap();
-    let cooldown_pattern = Regex::new(r"(?is)\breturn\s+([0-9]+)\s*;").unwrap();
-    let timestamp_pattern = Regex::new(
+    let cooldown_pattern = crate::parsing::regex_cache::cached_regex(r"(?is)\breturn\s+([0-9]+)\s*;").unwrap();
+    let timestamp_pattern = crate::parsing::regex_cache::cached_regex(
         r#"(?is)(?:putLong|func_74772_a)\s*\(\s*"([^"]+)"\s*,\s*System\.currentTimeMillis\s*\(\s*\)\s*\)"#
     ).unwrap();
-    let height_pattern = Regex::new(
+    let height_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)\by0\s*=\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\+\s*(?:\(\s*double\s*\)\s*)?([0-9]+(?:\.[0-9]+)?)"
     ).unwrap();
 
@@ -62,7 +62,7 @@ pub fn discover_nullable_projectile_reactions(
         if !body.contains("Math.cos")
             || !body.contains("Math.sin")
             || !body.contains("calculateVelocity")
-            || !Regex::new(r"(?is)\breturn\s+0\.0F?\s*;").unwrap().is_match(&body)
+            || !crate::parsing::regex_cache::cached_regex(r"(?is)\breturn\s+0\.0F?\s*;").unwrap().is_match(&body)
         {
             continue;
         }

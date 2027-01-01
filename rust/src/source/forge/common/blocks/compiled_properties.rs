@@ -126,6 +126,11 @@ fn class_for_name<'a>(index: &'a CompiledRegistryIndex, internal_name: &str) -> 
             return Some(class.as_ref());
         }
     }
+    if let Some(class) = index.parsed_classes.get(internal_name) {
+        return Some(class.as_ref());
+    }
+    // Every parsed class has a simple-name entry; library classes (net/minecraft/...) have none.
+    if !index.classes.contains_key(simple) { return None; }
     index.parsed_classes.values()
         .find(|class| class.this_name() == Some(internal_name)
             || class.this_name().and_then(|name| name.rsplit('/').next()) == Some(simple))

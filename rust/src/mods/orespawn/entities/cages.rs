@@ -26,7 +26,7 @@ pub fn scan(files: &BTreeMap<String, std::path::PathBuf>, mod_id: &str) -> Optio
     let main = read(files, "OreSpawnMain")?;
     let cage = read(files, "CritterCage")?;
     let entity = read(files, "EntityCage")?;
-    let re = |p: &str| regex::Regex::new(p).ok();
+    let re = |p: &str| crate::parsing::regex_cache::cached_regex(p).ok();
 
     let id_re = re(r"(\w+)\s*=\s*\(new CritterCage\([^,]+,\s*(\d+)\)\)")?;
     let reg_re = re(r#"registerItem\((\w+),\s*"([^"]+)"\)"#)?;

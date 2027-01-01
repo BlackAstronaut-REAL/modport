@@ -270,7 +270,7 @@ struct JavaClassSource {
 }
 
 fn java_classes(roots: &[PathBuf]) -> (BTreeMap<String, JavaClassSource>, BTreeMap<String, String>) {
-    let declaration = Regex::new(
+    let declaration = crate::parsing::regex_cache::cached_regex(
         r"\b(?:class|interface|enum|record)\s+([A-Za-z_$][A-Za-z0-9_$]*)(?:\s+extends\s+([A-Za-z_$][A-Za-z0-9_$.]*))?"
     ).expect("class declaration regex");
     let mut files = Vec::new();
@@ -313,7 +313,7 @@ fn java_classes(roots: &[PathBuf]) -> (BTreeMap<String, JavaClassSource>, BTreeM
 }
 
 fn method_bodies(source: &str, name: &str) -> Vec<String> {
-    let expression = Regex::new(&format!(
+    let expression = crate::parsing::regex_cache::cached_regex(&format!(
         r"\b{}\s*\([^;{{}}]*\)\s*\{{",
         regex::escape(name)
     )).expect("method signature regex");
@@ -330,7 +330,7 @@ fn first_method_body(source: &str, names: &[&str]) -> Option<String> {
 }
 
 fn returned_item_field(source: &str, method_names: &[&str]) -> Option<String> {
-    let expression = Regex::new(r"\breturn\s+ItemInit\.([A-Za-z_$][A-Za-z0-9_$]*)\s*;")
+    let expression = crate::parsing::regex_cache::cached_regex(r"\breturn\s+ItemInit\.([A-Za-z_$][A-Za-z0-9_$]*)\s*;")
         .expect("ItemInit return regex");
     first_method_body(source, method_names).and_then(|body| {
         expression
@@ -352,12 +352,12 @@ fn source_class_implements_interface(
     parents: &BTreeMap<String, String>,
 ) -> bool {
     let declaration_for = |name: &str| {
-        Regex::new(&format!(
+        crate::parsing::regex_cache::cached_regex(&format!(
             r"(?is)\b(?:class|interface|enum|record)\s+{}\b([^{{}}]*)\{{",
             regex::escape(name)
         )).expect("source class declaration regex")
     };
-    let interface_relation = Regex::new(&format!(
+    let interface_relation = crate::parsing::regex_cache::cached_regex(&format!(
         r"(?is)\b(?:implements|extends)\b[^{{}}]*\b{}\b",
         regex::escape(interface_name)
     )).expect("source interface relation regex");
@@ -439,7 +439,7 @@ fn source_loot_table_registry_fields(
 ) -> BTreeMap<String, String> {
     let mut registry_fields = BTreeMap::<String, String>::new();
     let Some(registry) = classes.get("LootTableRegistry") else { return registry_fields; };
-    let field = Regex::new(
+    let field = crate::parsing::regex_cache::cached_regex(
         r#"(?is)\bResourceLocation\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*[^;]*?new\s+ResourceLocation\s*\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*\)"#
     ).unwrap();
     for capture in field.captures_iter(&registry.source) {
@@ -462,7 +462,7 @@ fn loot_table_from_method(
 ) -> Option<String> {
     let class = source_class_with_method(class_name, method_names, classes, parents)?;
     let body = first_method_body(&class.source, method_names)?;
-    let returned_field = Regex::new(
+    let returned_field = crate::parsing::regex_cache::cached_regex(
         r#"(?is)\breturn\s+(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)*([A-Za-z_$][A-Za-z0-9_$]*)\s*;"#
     ).unwrap();
     let field = returned_field.captures(&body)?.get(1)?.as_str();
@@ -1143,15 +1143,15 @@ pub fn scan_legacy_mob_interactions_with_compiled(
             && left.removes_block == right.removes_block
     });
 
-    let unconditional_deny = Regex::new(r"(?is)^\s*return\s+false\s*;\s*$").unwrap();
-    let unconditional_allow = Regex::new(r"(?is)^\s*return\s+true\s*;\s*$").unwrap();
-    let owner_conditional = Regex::new(
+    let unconditional_deny = crate::parsing::regex_cache::cached_regex(r"(?is)^\s*return\s+false\s*;\s*$").unwrap();
+    let unconditional_allow = crate::parsing::regex_cache::cached_regex(r"(?is)^\s*return\s+true\s*;\s*$").unwrap();
+    let owner_conditional = crate::parsing::regex_cache::cached_regex(
         r"(?is)^\s*return\s+[A-Za-z_$][A-Za-z0-9_$]*\s*([!=]=)\s*(?:this\s*\.\s*)?owner\s*;\s*$"
     ).unwrap();
-    let owner_conditional_reversed = Regex::new(
+    let owner_conditional_reversed = crate::parsing::regex_cache::cached_regex(
         r"(?is)^\s*return\s*(?:this\s*\.\s*)?owner\s*([!=]=)\s*[A-Za-z_$][A-Za-z0-9_$]*\s*;\s*$"
     ).unwrap();
-    let hit_effect_parameter = Regex::new(
+    let hit_effect_parameter = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bhitEffect\s*\(\s*[^,]+,\s*(?:float|double)\s+([A-Za-z_$][A-Za-z0-9_$]*)"
     ).unwrap();
     for entity in entities {
@@ -1376,8 +1376,8 @@ pub fn scan_legacy_mob_interactions_with_compiled(
         }
     }
 
-    let class_list_pattern = Regex::new(r"(?is)\bList\s*<\s*Class\s*<").unwrap();
-    let constructor_pattern = Regex::new(r"\bnew\s+[A-Za-z_$][A-Za-z0-9_$]*\s*\(").unwrap();
+    let class_list_pattern = crate::parsing::regex_cache::cached_regex(r"(?is)\bList\s*<\s*Class\s*<").unwrap();
+    let constructor_pattern = crate::parsing::regex_cache::cached_regex(r"\bnew\s+[A-Za-z_$][A-Za-z0-9_$]*\s*\(").unwrap();
     for item in equipment {
         let class_name = item.class_name.rsplit(['/', '.', '$']).next().unwrap_or(&item.class_name);
         let Some(class_source) = classes.get(class_name) else { continue };

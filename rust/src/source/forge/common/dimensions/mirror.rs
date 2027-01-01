@@ -58,7 +58,7 @@ fn compact(value: &str) -> String {
 
 fn java_method_body<'a>(source: &'a str, method_name: &str) -> Option<&'a str> {
     let pattern = format!(r"\b{}\s*\([^)]*\)\s*\{{", regex::escape(method_name));
-    let matched = Regex::new(&pattern).ok()?.find(source)?;
+    let matched = crate::parsing::regex_cache::cached_regex(&pattern).ok()?.find(source)?;
     let open = source[matched.start()..matched.end()].rfind('{')? + matched.start();
     let mut depth = 0usize;
     for (offset, ch) in source[open..].char_indices() {
@@ -97,7 +97,7 @@ fn source_files(roots: &[PathBuf]) -> Vec<PathBuf> {
 }
 
 fn block_init_fields(source: &str) -> BTreeSet<String> {
-    Regex::new(r"\bBlockInit\.([A-Za-z_$][A-Za-z0-9_$]*)")
+    crate::parsing::regex_cache::cached_regex(r"\bBlockInit\.([A-Za-z_$][A-Za-z0-9_$]*)")
         .expect("static BlockInit field regex")
         .captures_iter(source)
         .filter_map(|c| c.get(1).map(|v| v.as_str().to_owned()))
@@ -105,7 +105,7 @@ fn block_init_fields(source: &str) -> BTreeSet<String> {
 }
 
 fn dimension_init_fields(source: &str) -> BTreeSet<String> {
-    Regex::new(r"\bDimensionInit\.([A-Za-z_$][A-Za-z0-9_$]*)")
+    crate::parsing::regex_cache::cached_regex(r"\bDimensionInit\.([A-Za-z_$][A-Za-z0-9_$]*)")
         .expect("static DimensionInit field regex")
         .captures_iter(source)
         .filter_map(|c| c.get(1).map(|v| v.as_str().to_owned()))
@@ -240,7 +240,7 @@ fn scan_source_plans(
             }
         }
         let referenced = block_init_fields(&helper_text);
-        let class_name = Regex::new(r"\bclass\s+([A-Za-z_$][A-Za-z0-9_$]*)")
+        let class_name = crate::parsing::regex_cache::cached_regex(r"\bclass\s+([A-Za-z_$][A-Za-z0-9_$]*)")
             .expect("static class declaration regex")
             .captures(&source)
             .and_then(|c| c.get(1))

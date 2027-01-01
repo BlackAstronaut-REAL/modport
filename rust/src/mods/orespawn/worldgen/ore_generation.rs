@@ -313,12 +313,12 @@ pub fn write(output_root: &Path, package: &str, mod_id: &str, java_files: &BTree
     let (Some(main_path), Some(world_path)) = (java_files.get("OreSpawnMain"), java_files.get("OreSpawnWorld")) else { return Ok((0, 0)) };
     let (Ok(main), Ok(world)) = (fs::read_to_string(main_path), fs::read_to_string(world_path)) else { return Ok((0, 0)) };
 
-    let stats_re = Regex::new(r#"(\w+)_stats = this\.get_orestats\(\w+,\s*\w+,\s*"[^"]+",\s*(-?\d+),\s*(-?\d+),\s*(-?\d+),\s*(-?\d+)\)"#)?;
+    let stats_re = crate::parsing::regex_cache::cached_regex(r#"(\w+)_stats = this\.get_orestats\(\w+,\s*\w+,\s*"[^"]+",\s*(-?\d+),\s*(-?\d+),\s*(-?\d+),\s*(-?\d+)\)"#)?;
     let mut stats: BTreeMap<String, (i64, i64, i64, i64)> = BTreeMap::new();
     for c in stats_re.captures_iter(&main) {
         if let (Ok(a), Ok(b), Ok(d), Ok(e)) = (c[2].parse(), c[3].parse(), c[4].parse(), c[5].parse()) { stats.insert(c[1].to_owned(), (a, b, d, e)); }
     }
-    let reg_re = Regex::new(r#"GameRegistry\.registerBlock\((\w+),\s*"([^"]+)""#)?;
+    let reg_re = crate::parsing::regex_cache::cached_regex(r#"GameRegistry\.registerBlock\((\w+),\s*"([^"]+)""#)?;
     let blocks: BTreeMap<String, String> = reg_re.captures_iter(&main).map(|c| (c[1].to_owned(), registry_id(mod_id, &c[2]))).collect();
     let block_of = |field: &str| -> Option<String> {
         let field = field.trim_start_matches("OreSpawnMain.").trim_start_matches("Blocks.");
@@ -336,9 +336,9 @@ pub fn write(output_root: &Path, package: &str, mod_id: &str, java_files: &BTree
 
     let mut surface_rules: Vec<Rule> = Vec::new();
     // `patchy = X.rate + random.nextInt(n)` veins.
-    let loop_a = Regex::new(r"(?s)if \(OreSpawnMain\.(\w+)_stats\.rate > 0\) \{\s*(?:int )?patchy = OreSpawnMain\.\w+_stats\.rate \+ random\.nextInt\((\d+)\);(.*?)new WorldGenMinable\(([\w.]+),")?;
+    let loop_a = crate::parsing::regex_cache::cached_regex(r"(?s)if \(OreSpawnMain\.(\w+)_stats\.rate > 0\) \{\s*(?:int )?patchy = OreSpawnMain\.\w+_stats\.rate \+ random\.nextInt\((\d+)\);(.*?)new WorldGenMinable\(([\w.]+),")?;
     // `for (i < X.rate)` veins.
-    let loop_b = Regex::new(r"(?s)if \(OreSpawnMain\.(\w+)_stats\.rate > 0\) \{\s*for\(int i = 0; i < OreSpawnMain\.\w+_stats\.rate; \+\+i\) \{(.*?)new WorldGenMinable\(([\w.]+),")?;
+    let loop_b = crate::parsing::regex_cache::cached_regex(r"(?s)if \(OreSpawnMain\.(\w+)_stats\.rate > 0\) \{\s*for\(int i = 0; i < OreSpawnMain\.\w+_stats\.rate; \+\+i\) \{(.*?)new WorldGenMinable\(([\w.]+),")?;
     let mut seen = std::collections::BTreeSet::new();
     for c in loop_a.captures_iter(&surface) {
         let name = c[1].to_owned();
@@ -370,7 +370,7 @@ pub fn write(output_root: &Path, package: &str, mod_id: &str, java_files: &BTree
     // Mob spawn blocks: `SpawnOres`, one random block per vein, ~1/104 per attempt each.
     if let Some(&(rate, size, lo, hi)) = stats.get("SpawnOres") {
         if let Some(start) = surface.find("SpawnOres_stats.rate > 0") {
-            let case_re = Regex::new(r"case \d+:\s*b = OreSpawnMain\.(\w+);")?;
+            let case_re = crate::parsing::regex_cache::cached_regex(r"case \d+:\s*b = OreSpawnMain\.(\w+);")?;
             let region = &surface[start..];
             let mut spawn_blocks = std::collections::BTreeSet::new();
             for c in case_re.captures_iter(region) {
@@ -398,9 +398,9 @@ pub fn write(output_root: &Path, package: &str, mod_id: &str, java_files: &BTree
         if let Ok(text) = fs::read_to_string(path) {
             if let Some(start) = text.find("public void generateCrystalOres(") {
                 let body = &text[start..];
-                let vein = Regex::new(r"(?s)patchy = (\d+) \+ random\.nextInt\((\d+)\);(.*?)this\.generateOre\([^;]*?chunk, ([\w.]+), (\d+), OreSpawnMain\.CrystalStone\)")?;
-                let cond = Regex::new(r"randPosY ([<>]) (\d+)")?;
-                let case_re = Regex::new(r"case \d+:\s*b = OreSpawnMain\.(\w+);")?;
+                let vein = crate::parsing::regex_cache::cached_regex(r"(?s)patchy = (\d+) \+ random\.nextInt\((\d+)\);(.*?)this\.generateOre\([^;]*?chunk, ([\w.]+), (\d+), OreSpawnMain\.CrystalStone\)")?;
+                let cond = crate::parsing::regex_cache::cached_regex(r"randPosY ([<>]) (\d+)")?;
+                let case_re = crate::parsing::regex_cache::cached_regex(r"case \d+:\s*b = OreSpawnMain\.(\w+);")?;
                 for c in vein.captures_iter(body) {
                     let (Ok(base), Ok(spread), Ok(size)) = (c[1].parse::<i64>(), c[2].parse::<i64>(), c[5].parse::<i64>()) else { continue };
                     let (mut ymin, mut ymax) = (0, 127);
@@ -501,7 +501,7 @@ pub fn write(output_root: &Path, package: &str, mod_id: &str, java_files: &BTree
         let dungeon_emitted = output_root.join("src/main/java").join(package.replace('.', "/")).join("registry/LegacyCrystalDungeon.java").exists();
         if let (Some(_), Some(stone), false) = (java_files.get("CrystalMaze"), crystal_stone.as_ref(), dungeon_emitted) {
             let y = java_files.get("ChunkProviderOreSpawn5").and_then(|p| fs::read_to_string(p).ok())
-                .and_then(|t| Regex::new(r"buildCrystalMaze\([^,]+,[^,]+,\s*(\d+),").ok().and_then(|re| re.captures(&t).and_then(|c| c[1].parse::<i64>().ok())))
+                .and_then(|t| crate::parsing::regex_cache::cached_regex(r"buildCrystalMaze\([^,]+,[^,]+,\s*(\d+),").ok().and_then(|re| re.captures(&t).and_then(|c| c[1].parse::<i64>().ok())))
                 .unwrap_or(25);
             let worldgen_dir = output_root.join("src/main/java").join(package.replace('.', "/")).join("worldgen");
             let hook = worldgen_dir.join("CodeStructureFeature.java");
@@ -574,7 +574,7 @@ pub fn write(output_root: &Path, package: &str, mod_id: &str, java_files: &BTree
 pub fn overworld_ore_block_ids(java_files: &BTreeMap<String, PathBuf>, mod_id: &str) -> Option<std::collections::BTreeSet<String>> {
     let (main_path, world_path) = (java_files.get("OreSpawnMain")?, java_files.get("OreSpawnWorld")?);
     let (main, world) = (fs::read_to_string(main_path).ok()?, fs::read_to_string(world_path).ok()?);
-    let reg_re = Regex::new(r#"GameRegistry\.registerBlock\((\w+),\s*"([^"]+)""#).ok()?;
+    let reg_re = crate::parsing::regex_cache::cached_regex(r#"GameRegistry\.registerBlock\((\w+),\s*"([^"]+)""#).ok()?;
     let blocks: BTreeMap<String, String> = reg_re.captures_iter(&main).map(|c| (c[1].to_owned(), registry_id(mod_id, &c[2]))).collect();
     let mut surface = world.find("public void generateRuby(").or_else(|| world.find("public void generateOres("))
         .map(|i| world[i..].to_owned())?;
@@ -586,8 +586,8 @@ pub fn overworld_ore_block_ids(java_files: &BTreeMap<String, PathBuf>, mod_id: &
     let mut add = |field: &str| {
         if let Some(id) = blocks.get(field.trim_start_matches("OreSpawnMain.")) { ids.insert(id.rsplit(':').next().unwrap_or(id).to_owned()); }
     };
-    for c in Regex::new(r"new WorldGenMinable\(([\w.]+),").ok()?.captures_iter(&surface) { add(&c[1]); }
-    for c in Regex::new(r"case \d+:\s*b = OreSpawnMain\.(\w+);").ok()?.captures_iter(&surface) { add(&c[1]); }
+    for c in crate::parsing::regex_cache::cached_regex(r"new WorldGenMinable\(([\w.]+),").ok()?.captures_iter(&surface) { add(&c[1]); }
+    for c in crate::parsing::regex_cache::cached_regex(r"case \d+:\s*b = OreSpawnMain\.(\w+);").ok()?.captures_iter(&surface) { add(&c[1]); }
     for field in ["RedAntTroll", "TermiteTroll", "MyOreRubyBlock"] { add(field); }
     Some(ids)
 }

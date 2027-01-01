@@ -573,7 +573,7 @@ pub(crate) fn projectile_selection_type_tag(source_text: &str) -> Option<String>
 
 /// Include source-backed private/protected helpers reached from a collision callback.
 pub(crate) fn expand_projectile_impact_helpers(source: &str, initial_body: &str) -> String {
-    let Ok(declaration) = Regex::new(
+    let Ok(declaration) = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\([^;{}]*\)\s*(?:throws\s+[^{}]+)?\{"
     ) else { return initial_body.to_owned(); };
     let mut methods = BTreeMap::<String, Vec<String>>::new();
@@ -585,10 +585,10 @@ pub(crate) fn expand_projectile_impact_helpers(source: &str, initial_body: &str)
             methods.entry(name).or_default().push(body);
         }
     }
-    let Ok(invocation) = Regex::new(r"\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\(") else {
+    let Ok(invocation) = crate::parsing::regex_cache::cached_regex(r"\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\(") else {
         return initial_body.to_owned();
     };
-    let Ok(super_dispatch) = Regex::new(r"(?is)\bsuper\s*\.\s*$") else {
+    let Ok(super_dispatch) = crate::parsing::regex_cache::cached_regex(r"(?is)\bsuper\s*\.\s*$") else {
         return initial_body.to_owned();
     };
     let mut expanded = initial_body.to_owned();
@@ -621,16 +621,16 @@ pub(crate) fn expand_projectile_impact_helpers(source: &str, initial_body: &str)
 }
 
 fn projectile_direct_hit_effect_ranges(body: &str) -> Vec<(usize, usize)> {
-    let Ok(if_pattern) = Regex::new(r"(?is)\bif\s*\(") else { return Vec::new(); };
+    let Ok(if_pattern) = crate::parsing::regex_cache::cached_regex(r"(?is)\bif\s*\(") else { return Vec::new(); };
     let mut ranges = Vec::new();
     for matched in if_pattern.find_iter(body) {
         let Some(condition_open) = matched.end().checked_sub(1) else { continue; };
         let Ok((condition, condition_end)) =
             crate::source::java::extract_balanced(body, condition_open, '(', ')') else { continue; };
-        let checks_entity_hit = Regex::new(
+        let checks_entity_hit = crate::parsing::regex_cache::cached_regex(
             r"(?is)(?:field_72308_g|entityHit|getEntity\s*\(\s*\))"
         ).ok().is_some_and(|pattern| pattern.is_match(&condition));
-        let requires_hit_entity = Regex::new(
+        let requires_hit_entity = crate::parsing::regex_cache::cached_regex(
             r"(?is)(?:field_72308_g|entityHit|getEntity\s*\(\s*\))\s*!=\s*null"
         ).ok().is_some_and(|pattern| pattern.is_match(&condition));
         if !checks_entity_hit || !requires_hit_entity {
@@ -646,7 +646,7 @@ fn projectile_direct_hit_effect_ranges(body: &str) -> Vec<(usize, usize)> {
 }
 
 fn recover_projectile_thrower_heal_max_health_fraction(body: &str) -> Option<f32> {
-    let pattern = Regex::new(
+    let pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:this\s*\.\s*)?(?:func_85052_h|getOwner)\s*\(\s*\)\s*\.\s*(?:func_70691_i|heal)\s*\(\s*(?:this\s*\.\s*)?(?:func_85052_h|getOwner)\s*\(\s*\)\s*\.\s*(?:func_110138_aP|getMaxHealth)\s*\(\s*\)\s*/\s*(\d+(?:\.\d+)?)"
     ).ok()?;
     let denominator = pattern.captures(body)?.get(1)?.as_str().parse::<f32>().ok()?;
@@ -655,7 +655,7 @@ fn recover_projectile_thrower_heal_max_health_fraction(body: &str) -> Option<f32
 }
 
 fn projectile_successful_hit_effect_ranges(body: &str) -> Vec<(usize, usize)> {
-    let Ok(if_pattern) = Regex::new(r"(?is)\bif\s*\(") else { return Vec::new(); };
+    let Ok(if_pattern) = crate::parsing::regex_cache::cached_regex(r"(?is)\bif\s*\(") else { return Vec::new(); };
     let mut ranges = Vec::new();
     for matched in if_pattern.find_iter(body) {
         let Some(condition_open) = matched.end().checked_sub(1) else { continue; };
@@ -678,8 +678,8 @@ fn projectile_successful_hit_effect_ranges(body: &str) -> Vec<(usize, usize)> {
 }
 
 fn recover_projectile_area_effects(body: &str, effect_registry_names: &BTreeMap<String, String>) -> Vec<ProjectileAreaEffect> {
-    let Ok(constructor) = Regex::new(r"(?is)new\s+(?:PotionEffect|MobEffectInstance)\s*\(") else { return Vec::new(); };
-    let Ok(field_pattern) = Regex::new(r"(?is)(?:PotionInit|MobEffects|Potion|Effects)\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)") else { return Vec::new(); };
+    let Ok(constructor) = crate::parsing::regex_cache::cached_regex(r"(?is)new\s+(?:PotionEffect|MobEffectInstance)\s*\(") else { return Vec::new(); };
+    let Ok(field_pattern) = crate::parsing::regex_cache::cached_regex(r"(?is)(?:PotionInit|MobEffects|Potion|Effects)\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)") else { return Vec::new(); };
     let successful_hit_ranges = projectile_successful_hit_effect_ranges(body);
     let direct_hit_ranges = projectile_direct_hit_effect_ranges(body);
     let mut effects = Vec::new();
@@ -716,21 +716,21 @@ fn recover_projectile_area_effects(body: &str, effect_registry_names: &BTreeMap<
 }
 
 pub(crate) fn recover_boolean_mode_toggle(body: &str) -> (Option<String>, Option<bool>, bool) {
-    let Ok(setter) = Regex::new(r#"(?is)(?:func_74757_a|putBoolean|setBoolean)\s*\(\s*"([^"]+)"\s*,"#) else {
+    let Ok(setter) = crate::parsing::regex_cache::cached_regex(r#"(?is)(?:func_74757_a|putBoolean|setBoolean)\s*\(\s*"([^"]+)"\s*,"#) else {
         return (None, None, false);
     };
     for capture in setter.captures_iter(body) {
         let Some(tag) = capture.get(1).map(|value| value.as_str().to_owned()) else { continue; };
         let escaped = regex::escape(&tag);
-        let Ok(toggler) = Regex::new(&format!(
+        let Ok(toggler) = crate::parsing::regex_cache::cached_regex(&format!(
             r#"(?is)(?:func_74757_a|putBoolean|setBoolean)\s*\(\s*"{escaped}"\s*,\s*!\s*[^;]*?(?:func_74767_n|getBoolean)\s*\(\s*"{escaped}"\s*\)"#
         )) else { continue; };
         if !toggler.is_match(body) { continue; }
-        let default_true = Regex::new(&format!(r#"(?is)(?:func_74757_a|putBoolean|setBoolean)\s*\(\s*"{escaped}"\s*,\s*true\s*\)"#))
+        let default_true = crate::parsing::regex_cache::cached_regex(&format!(r#"(?is)(?:func_74757_a|putBoolean|setBoolean)\s*\(\s*"{escaped}"\s*,\s*true\s*\)"#))
             .ok().is_some_and(|pattern| pattern.is_match(body));
-        let default_false = Regex::new(&format!(r#"(?is)(?:func_74757_a|putBoolean|setBoolean)\s*\(\s*"{escaped}"\s*,\s*false\s*\)"#))
+        let default_false = crate::parsing::regex_cache::cached_regex(&format!(r#"(?is)(?:func_74757_a|putBoolean|setBoolean)\s*\(\s*"{escaped}"\s*,\s*false\s*\)"#))
             .ok().is_some_and(|pattern| pattern.is_match(body));
-        let requires_sneaking = Regex::new(r"(?is)\b(?:isSneaking|isShiftKeyDown|func_70093_af)\s*\(\s*\)")
+        let requires_sneaking = crate::parsing::regex_cache::cached_regex(r"(?is)\b(?:isSneaking|isShiftKeyDown|func_70093_af)\s*\(\s*\)")
             .ok().is_some_and(|pattern| pattern.is_match(body));
         return (Some(tag), if default_true { Some(true) } else if default_false { Some(false) } else { None }, requires_sneaking);
     }
@@ -738,13 +738,13 @@ pub(crate) fn recover_boolean_mode_toggle(body: &str) -> (Option<String>, Option
 }
 
 pub(crate) fn recover_integer_mode_step(body: &str) -> (Option<String>, i32, Option<(i32, bool)>) {
-    let Ok(setter) = Regex::new(r#"(?is)(?:func_74768_a|putInt|setInteger)\s*\(\s*"([^"]+)"\s*,"#) else {
+    let Ok(setter) = crate::parsing::regex_cache::cached_regex(r#"(?is)(?:func_74768_a|putInt|setInteger)\s*\(\s*"([^"]+)"\s*,"#) else {
         return (None, 0, None);
     };
     for capture in setter.captures_iter(body) {
         let Some(tag) = capture.get(1).map(|value| value.as_str().to_owned()) else { continue; };
         let escaped = regex::escape(&tag);
-        let Ok(increment) = Regex::new(&format!(
+        let Ok(increment) = crate::parsing::regex_cache::cached_regex(&format!(
             r#"(?is)(?:func_74768_a|putInt|setInteger)\s*\(\s*"{escaped}"\s*,\s*[^;]*?(?:func_74762_e|getInteger|getInt)\s*\(\s*"{escaped}"\s*\)\s*([+-])\s*(\d+)"#
         )) else { continue; };
         let Some(change) = increment.captures(body) else { continue; };
@@ -752,7 +752,7 @@ pub(crate) fn recover_integer_mode_step(body: &str) -> (Option<String>, i32, Opt
             .filter(|value| *value > 0 && *value <= 64).unwrap_or(0);
         if amount == 0 { continue; }
         let step = if change.get(1).is_some_and(|value| value.as_str() == "-") { -amount } else { amount };
-        let wrap = Regex::new(&format!(
+        let wrap = crate::parsing::regex_cache::cached_regex(&format!(
             r#"(?is)(?:func_74762_e|getInteger|getInt)\s*\(\s*"{escaped}"\s*\)\s*(>=|>)\s*(\d+)"#
         )).ok().and_then(|pattern| pattern.captures(body))
             .and_then(|found| Some((found.get(2)?.as_str().parse::<i32>().ok()?, found.get(1)?.as_str() == ">=")))
@@ -763,14 +763,14 @@ pub(crate) fn recover_integer_mode_step(body: &str) -> (Option<String>, i32, Opt
 }
 
 fn recover_direct_projectile_hit_behavior(body: &str) -> (Option<f32>, bool) {
-    let assignment = Regex::new(
+    let assignment = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:EntityLivingBase|LivingEntity|Entity)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:\(\s*(?:EntityLivingBase|LivingEntity|Entity)\s*\)\s*)?(?:result|rayTraceResult|movingObjectPosition|movingobjectposition)\s*\.\s*(?:entityHit|(?:getEntity)\s*\(\s*\))"
     ).expect("static projectile hit-target alias regex");
     let mut aliases = assignment.captures_iter(body)
         .filter_map(|capture| capture.get(1).map(|value| value.as_str().to_owned()))
         .collect::<BTreeSet<_>>();
     // Some decompilers keep the hit-result chain inline instead of assigning it.
-    let direct_result = Regex::new(
+    let direct_result = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:result|rayTraceResult|movingObjectPosition|movingobjectposition)\s*\.\s*(?:entityHit|(?:getEntity)\s*\(\s*\))"
     ).expect("static projectile hit-result regex");
     let mut damage = None;
@@ -781,11 +781,11 @@ fn recover_direct_projectile_hit_behavior(body: &str) -> (Option<f32>, bool) {
     }
     for target in targets {
         let escaped = regex::escape(&target);
-        let kill_call = Regex::new(&format!(
+        let kill_call = crate::parsing::regex_cache::cached_regex(&format!(
             r"(?is)\b{escaped}\s*\.\s*(?:setDead|kill)\s*\(\s*\)"
         )).expect("static projectile target kill regex");
         if kill_call.is_match(body) { kill = true; }
-        let damage_call = Regex::new(&format!(
+        let damage_call = crate::parsing::regex_cache::cached_regex(&format!(
             r"(?is)\b{escaped}\s*\.\s*(?:func_70097_a|attackEntityFrom|hurt)\s*\("
         )).expect("static projectile target damage regex");
         for matched in damage_call.find_iter(body) {
@@ -806,7 +806,7 @@ fn recover_direct_projectile_hit_behavior(body: &str) -> (Option<f32>, bool) {
                 kill = true;
                 continue;
             }
-            let numeric = Regex::new(r"(?is)^\s*(?:\(float\)\s*)?(\d+(?:\.\d+)?)[fFdD]?\s*$")
+            let numeric = crate::parsing::regex_cache::cached_regex(r"(?is)^\s*(?:\(float\)\s*)?(\d+(?:\.\d+)?)[fFdD]?\s*$")
                 .expect("static direct projectile damage number regex");
             if let Some(value) = numeric.captures(amount).and_then(|capture| capture.get(1))
                 .and_then(|value| value.as_str().parse::<f32>().ok())
@@ -866,15 +866,15 @@ fn source_projectile_child_spawns(
             continue;
         };
         let escaped = regex::escape(&variable);
-        let has_world_spawn = Regex::new(&format!(
+        let has_world_spawn = crate::parsing::regex_cache::cached_regex(&format!(
             r"(?is)\b[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*(?:func_72838_d|spawnEntityInWorld|addFreshEntity|spawnEntity)\s*\(\s*{escaped}\s*\)"
         )).ok().is_some_and(|pattern| pattern.is_match(&body));
         if !has_world_spawn { continue; }
-        let owner_call = Regex::new(&format!(
+        let owner_call = crate::parsing::regex_cache::cached_regex(&format!(
             r"(?is)\b{escaped}\s*\.\s*(?:setThrower|setOwner)\s*\("
         )).ok().is_some_and(|pattern| pattern.is_match(&body));
         if !owner_call { continue; }
-        let heading_pattern = Regex::new(&format!(
+        let heading_pattern = crate::parsing::regex_cache::cached_regex(&format!(
             r"(?is)\b{escaped}\s*\.\s*(?:func_70186_c|setThrowableHeading|shoot)\s*\("
         )).ok();
         let Some(heading) = heading_pattern.and_then(|pattern| pattern.find(&body)) else {
@@ -908,21 +908,21 @@ fn source_projectile_child_spawns(
             let (args, _) = crate::source::java::extract_balanced(&body, open, '(', ')').ok()?;
             let args = crate::source::java::split_top_level(&args, ',');
             let y = args.get(1)?;
-            let above = Regex::new(
+            let above = crate::parsing::regex_cache::cached_regex(
                 r"(?is)(?:field_70163_u|posY|getY\s*\(\s*\))\s*\+\s*(\d+(?:\.\d+)?)[fFdD]?"
             ).ok()?;
             above.captures(y).and_then(|capture| capture.get(1))
                 .and_then(|value| value.as_str().parse::<f32>().ok())
                 .filter(|value| value.is_finite() && *value <= 256.0)
         })).unwrap_or(0.0);
-        let randomized_spawn_offset_radius = if Regex::new(
+        let randomized_spawn_offset_radius = if crate::parsing::regex_cache::cached_regex(
             r"(?is)nextDouble\s*\(\s*\)\s*\*\s*2(?:\.0)?\s*-\s*1(?:\.0)?"
         ).ok().is_some_and(|pattern| pattern.is_match(&body)) { 1.0 } else { 0.0 };
         let randomized_spawn_direction = [
             "rotatePitch", "rotateYaw", "xRot", "yRot"
         ].iter().any(|name| body.contains(name))
             && body.contains("nextDouble");
-        let spawn_motion_offset_scale = Regex::new(
+        let spawn_motion_offset_scale = crate::parsing::regex_cache::cached_regex(
             r"(?is)(?:motionX|motionZ|getDeltaMovement\s*\(\s*\)\s*\.\s*[xz])\s*\*\s*(\d+(?:\.\d+)?)"
         ).ok().and_then(|pattern| pattern.captures(&body))
             .and_then(|capture| capture.get(1))
@@ -955,15 +955,15 @@ fn source_projectile_child_spawns(
 /// owner exclusion, normalized direction correction, a literal steering speed,
 /// and a bounded lifetime before producing a profile.
 fn source_projectile_homing_behavior(source: &str) -> Option<ProjectileHomingProfile> {
-    let target_field = Regex::new(
+    let target_field = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:EntityLivingBase|LivingEntity)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*null"
     ).ok()?.captures(source)?.get(1)?.as_str().to_owned();
-    let speed = Regex::new(
+    let speed = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:double|float)\s+speed\s*=\s*(?:\(\s*double\s*\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?"
     ).ok()?.captures(source)?.get(1)?.as_str().parse::<f32>().ok()
         .filter(|value| value.is_finite() && *value > 0.0 && *value <= 4.0)?;
 
-    let tick_method = Regex::new(r"(?is)\b(?:func_70071_h_|onUpdate|tick)\s*\(")
+    let tick_method = crate::parsing::regex_cache::cached_regex(r"(?is)\b(?:func_70071_h_|onUpdate|tick)\s*\(")
         .ok()?.find(source)?;
     let signature_open = tick_method.end().checked_sub(1)?;
     let (_, signature_end) =
@@ -973,18 +973,18 @@ fn source_projectile_homing_behavior(source: &str) -> Option<ProjectileHomingPro
     let (tick_body, _) =
         crate::source::java::extract_balanced(source, body_open, '{', '}').ok()?;
 
-    let target_reacquire = Regex::new(&format!(
+    let target_reacquire = crate::parsing::regex_cache::cached_regex(&format!(
         r"(?is)(?:this\s*\.\s*)?{}\s*==\s*null\s*\|\|\s*(?:(?:this\s*\.\s*)?{}\s*\.\s*(?:field_70128_L|isDead)\b|!\s*(?:this\s*\.\s*)?{}\s*\.\s*(?:isAlive|isAdded)\s*\()",
         regex::escape(&target_field),
         regex::escape(&target_field),
         regex::escape(&target_field),
     )).ok()?.is_match(&tick_body);
-    let assigns_target = Regex::new(&format!(
+    let assigns_target = crate::parsing::regex_cache::cached_regex(&format!(
         r"(?is)\b{}\s*=\s*[A-Za-z_$][A-Za-z0-9_$]*\s*;",
         regex::escape(&target_field)
     )).ok()?.is_match(&tick_body);
     let nearest_selection = tick_body.contains("minDist")
-        && Regex::new(r"(?is)\b(?:dist|distance)\s*<\s*minDist")
+        && crate::parsing::regex_cache::cached_regex(r"(?is)\b(?:dist|distance)\s*<\s*minDist")
             .ok()?.is_match(&tick_body);
     let target_query = tick_body.contains("func_72872_a")
         || tick_body.contains("getEntitiesOfClass")
@@ -1017,12 +1017,12 @@ fn source_projectile_homing_behavior(source: &str) -> Option<ProjectileHomingPro
         return None;
     }
 
-    let radius = Regex::new(
+    let radius = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:homingRadius|searchRadius|targetRadius)\s*=\s*(?:\(\s*double\s*\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?"
     ).ok()?.captures(source).and_then(|capture| capture.get(1))
         .and_then(|value| value.as_str().parse::<f32>().ok())
         .or_else(|| {
-            Regex::new(
+            crate::parsing::regex_cache::cached_regex(
                 r"(?is)func_177982_a\s*\(\s*-(\d+)\s*,\s*-(\d+)\s*,\s*-(\d+)\s*\).*?func_177982_a\s*\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)"
             ).ok()?.captures(&tick_body).and_then(|capture| {
                 let negative = [1, 2, 3].map(|index| capture.get(index)
@@ -1040,19 +1040,19 @@ fn source_projectile_homing_behavior(source: &str) -> Option<ProjectileHomingPro
         })
         .filter(|value| value.is_finite() && *value > 0.0 && *value <= 128.0)?;
 
-    let start_delay_ticks = Regex::new(
+    let start_delay_ticks = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:ticksExisted|field_70173_aa|tickCount)\s*>\s*(\d+)"
     ).ok()?.captures(&tick_body).and_then(|capture| capture.get(1))
         .and_then(|value| value.as_str().parse::<u32>().ok())
         .filter(|value| *value <= 1200)?;
-    let flight_timeout_ticks = Regex::new(
+    let flight_timeout_ticks = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:ticksExisted|field_70173_aa|tickCount)\s*>\s*(\d+)"
     ).ok()?.captures_iter(&tick_body).filter_map(|capture| {
         capture.get(1)?.as_str().parse::<u32>().ok()
     }).filter(|value| *value > start_delay_ticks && *value <= 72_000)
         .filter(|_| tick_body.contains("setDead") || tick_body.contains("discard") || tick_body.contains("func_70106_y"))
         .max()?;
-    let target_height_divisor = Regex::new(
+    let target_height_divisor = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:field_70131_O|getBbHeight|height)\s*/\s*(?:\(\s*double\s*\)\s*)?(\d+(?:\.\d+)?)\s*[fFdD]?"
     ).ok()?.captures(&tick_body).and_then(|capture| capture.get(1))
         .and_then(|value| value.as_str().parse::<f32>().ok())
@@ -1079,19 +1079,19 @@ fn source_projectile_chain_behavior(
     if !has_area_radius {
         return (false, None);
     }
-    let Some(collection_field) = Regex::new(
+    let Some(collection_field) = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:java\.util\.)?(?:ArrayList|List|Collection)\s*<[^<>]+>\s*([A-Za-z_$][A-Za-z0-9_$]*)"
     ).ok().and_then(|pattern| pattern.captures(source))
         .and_then(|capture| capture.get(1)).map(|value| value.as_str().to_owned()) else {
         return (false, None);
     };
-    let Some(index_field) = Regex::new(
+    let Some(index_field) = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bint\s+([A-Za-z_$][A-Za-z0-9_$]*(?:index|Index))\s*=\s*0\b"
     ).ok().and_then(|pattern| pattern.captures(source))
         .and_then(|capture| capture.get(1)).map(|value| value.as_str().to_owned()) else {
         return (false, None);
     };
-    let collection_add = Regex::new(&format!(
+    let collection_add = crate::parsing::regex_cache::cached_regex(&format!(
         r"(?is)\b{}\s*\.\s*add\s*\(",
         regex::escape(&collection_field)
     )).ok();
@@ -1101,7 +1101,7 @@ fn source_projectile_chain_behavior(
         return (false, None);
     }
 
-    let Some(tick_method) = Regex::new(
+    let Some(tick_method) = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:func_70071_h_|onUpdate|tick)\s*\("
     ).ok().and_then(|pattern| pattern.find(source)) else {
         return (false, None);
@@ -1122,12 +1122,12 @@ fn source_projectile_chain_behavior(
             return (false, None);
         };
 
-    let indexed_lookup = Regex::new(&format!(
+    let indexed_lookup = crate::parsing::regex_cache::cached_regex(&format!(
         r"(?is)\b{}\s*\.\s*get\s*\(\s*(?:this\s*\.\s*)?{}\s*\)",
         regex::escape(&collection_field),
         regex::escape(&index_field),
     )).ok().is_some_and(|pattern| pattern.is_match(&tick_body));
-    let close_range = Regex::new(
+    let close_range = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:func_70032_d|distanceTo)\s*\([^)]*\)\s*<\s*(?:\(\s*double\s*\)\s*)?0\.5(?:[fFdD])?"
     ).ok().is_some_and(|pattern| pattern.is_match(&tick_body));
     let normalized_direction = tick_body.contains("func_72432_b")
@@ -1135,7 +1135,7 @@ fn source_projectile_chain_behavior(
     let velocity_updates = tick_body.contains("setDeltaMovement")
         || ["field_70159_w", "field_70181_x", "field_70179_y"]
             .iter().all(|field| tick_body.contains(field));
-    let chain_speed = Regex::new(
+    let chain_speed = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bspeed\s*=\s*(?:\(\s*double\s*\)\s*)?1(?:\.0+)?[fFdD]?"
     ).ok().is_some_and(|pattern| pattern.is_match(&tick_body));
     if !indexed_lookup || !close_range || !normalized_direction
@@ -1144,7 +1144,7 @@ fn source_projectile_chain_behavior(
         return (false, None);
     }
 
-    let exclusion_pattern = Regex::new(r"(?is)\binstanceof\s+([A-Za-z_$][A-Za-z0-9_$.]*)").ok();
+    let exclusion_pattern = crate::parsing::regex_cache::cached_regex(r"(?is)\binstanceof\s+([A-Za-z_$][A-Za-z0-9_$.]*)").ok();
     let exclusion = collection_add.and_then(|pattern| {
         let add_start = pattern.find(impact_body)?.start();
         let loop_start = impact_body[..add_start].rfind("for").unwrap_or(0);
@@ -1164,7 +1164,7 @@ pub(crate) fn source_projectile_tick_field_profile(
     source_text: &str,
 ) -> Option<ProjectileTickFieldProfile> {
     let source = crate::source::java::strip_java_comments(source_text);
-    let tick_pattern = Regex::new(
+    let tick_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:func_70071_h_|onUpdate|tick)\s*\([^)]*\)\s*\{"
     ).ok()?;
     let tick = tick_pattern.find(&source)?;
@@ -1179,7 +1179,7 @@ pub(crate) fn source_projectile_tick_field_profile(
         return None;
     }
 
-    let radius_pattern = Regex::new(
+    let radius_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:func_72314_b|inflate|grow)\s*\(\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*\)"
     ).ok()?;
     let radius = radius_pattern.captures(&body)?;
@@ -1193,7 +1193,7 @@ pub(crate) fn source_projectile_tick_field_profile(
     }
 
     let axis_impulse = |axis: &str| -> Option<(String, f32)> {
-        let pattern = Regex::new(&format!(
+        let pattern = crate::parsing::regex_cache::cached_regex(&format!(
             r"(?is)Math\s*\.\s*signum\s*\(\s*this\s*\.\s*{axis}\s*-\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*{axis}\s*\)\s*\*\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?"
         )).ok()?;
         let capture = pattern.captures(&body)?;
@@ -1210,7 +1210,7 @@ pub(crate) fn source_projectile_tick_field_profile(
     }
 
     // Owner filtering must compare the iterated entity's UUID with the thrower's.
-    let owner_filter = Regex::new(&format!(
+    let owner_filter = crate::parsing::regex_cache::cached_regex(&format!(
         r"(?is)!\s*{}\s*\.\s*(?:func_110124_au|getUUID)\s*\(\s*\)\s*\.equals\s*\(\s*this\s*\.\s*(?:func_85052_h|getThrower)\s*\(\s*\)\s*\.\s*(?:func_110124_au|getUUID)\s*\(\s*\)\s*\)",
         regex::escape(&entity_x)
     )).ok()?;
@@ -1218,14 +1218,14 @@ pub(crate) fn source_projectile_tick_field_profile(
         return None;
     }
 
-    let interval_pattern = Regex::new(
+    let interval_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:field_70173_aa|ticksExisted|tickCount)\s*%\s*(\d+)\s*==\s*0"
     ).ok()?;
-    let distance_pattern = Regex::new(&format!(
+    let distance_pattern = crate::parsing::regex_cache::cached_regex(&format!(
         r"(?is)(?:func_70032_d|distanceTo)\s*\(\s*{}\s*\)\s*<\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?",
         regex::escape(&entity_x)
     )).ok()?;
-    let if_pattern = Regex::new(r"(?is)\bif\s*\(").ok()?;
+    let if_pattern = crate::parsing::regex_cache::cached_regex(r"(?is)\bif\s*\(").ok()?;
     let (damage_interval_ticks, damage_distance) = if_pattern.find_iter(&body).find_map(|found| {
         let open = found.end().checked_sub(1)?;
         let (condition, _) =
@@ -1241,7 +1241,7 @@ pub(crate) fn source_projectile_tick_field_profile(
         Some((interval, distance))
     })?;
 
-    let damage_call = Regex::new(r"(?is)\bIMaxAttack\s*\.\s*dealMaxHealth\s*\(").ok()?;
+    let damage_call = crate::parsing::regex_cache::cached_regex(r"(?is)\bIMaxAttack\s*\.\s*dealMaxHealth\s*\(").ok()?;
     let call = damage_call.find(&body)?;
     let call_open = call.end().checked_sub(1)?;
     let (arguments, _) =
@@ -1256,18 +1256,18 @@ pub(crate) fn source_projectile_tick_field_profile(
     let damage_divisor = arguments[2].trim().parse::<u32>().ok()
         .filter(|value| (1..=1000).contains(value))?;
 
-    let particle_registry_name = Regex::new(
+    let particle_registry_name = crate::parsing::regex_cache::cached_regex(
         r"(?is)ParticleInit\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)"
     ).ok()?.captures(&body).and_then(|capture| capture.get(1))
         .map(|value| value.as_str().to_ascii_lowercase());
     let mut particle_count_per_tick = 0u32;
     let mut particle_offset_scale = 0.0f32;
     if let Some(particle_name) = particle_registry_name.as_deref() {
-        let for_pattern = Regex::new(r"(?is)\bfor\s*\(").ok()?;
-        let count_pattern = Regex::new(
+        let for_pattern = crate::parsing::regex_cache::cached_regex(r"(?is)\bfor\s*\(").ok()?;
+        let count_pattern = crate::parsing::regex_cache::cached_regex(
             r"(?is)\b[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*0\s*;\s*[A-Za-z_$][A-Za-z0-9_$]*\s*<\s*(\d+)"
         ).ok()?;
-        let offset_pattern = Regex::new(r"(?is)\bgetROD\s*\(\s*(\d+)\s*\)").ok()?;
+        let offset_pattern = crate::parsing::regex_cache::cached_regex(r"(?is)\bgetROD\s*\(\s*(\d+)\s*\)").ok()?;
         for found in for_pattern.find_iter(&body) {
             let open = found.end().checked_sub(1)?;
             let (condition, condition_end) =
@@ -1395,7 +1395,7 @@ pub(crate) fn projectile_impact_profile_with_effects(
     };
     let parse_health_conditions = |fragment: &str| -> ProjectileHealthConditions {
         let mut conditions = ProjectileHealthConditions::default();
-        let Ok(pattern) = regex::Regex::new(
+        let Ok(pattern) = crate::parsing::regex_cache::cached_regex(
             r"(?is)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?:func_110143_aJ|getHealth)\s*\(\s*\)\s*(>=|>|<=|<)\s*(?:(\d+(?:\.\d+)?)\s*[fFdD]?\s*\*\s*\(?\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:func_110138_aP|getMaxHealth)\s*\(\s*\)\s*/\s*(\d+(?:\.\d+)?)\s*[fFdD]?\s*\)?|[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:func_110138_aP|getMaxHealth)\s*\(\s*\)\s*/\s*(\d+(?:\.\d+)?)\s*[fFdD]?|[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:func_110138_aP|getMaxHealth)\s*\(\s*\)\s*\*\s*(\d+(?:\.\d+)?)\s*[fFdD]?)"
         ) else { return conditions; };
         for capture in pattern.captures_iter(fragment) {
@@ -2074,6 +2074,29 @@ pub(crate) fn compiled_class_path<'a>(
     })
 }
 
+struct UseGraphClass {
+    class: crate::bytecode::ClassFile,
+    method_instructions: Vec<std::sync::OnceLock<Option<Vec<crate::bytecode::Instruction>>>>,
+}
+
+/// Launcher/projectile pairing walks the same item classes once per projectile; parse and decode each only once.
+fn cached_use_class(path: &Path) -> Option<std::sync::Arc<UseGraphClass>> {
+    use std::sync::{Arc, Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<std::collections::HashMap<PathBuf, Option<Arc<UseGraphClass>>>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some(hit) = cache.lock().unwrap().get(path) {
+        return hit.clone();
+    }
+    let built = fs::read(path).ok()
+        .and_then(|bytes| crate::bytecode::ClassFile::parse(&bytes).ok())
+        .map(|class| {
+            let method_instructions = class.methods.iter().map(|_| OnceLock::new()).collect();
+            Arc::new(UseGraphClass { class, method_instructions })
+        });
+    cache.lock().unwrap().insert(path.to_path_buf(), built.clone());
+    built
+}
+
 pub(crate) fn compiled_item_projectile_use_offset(
     item_class_path: &Path,
     projectile_class: &str,
@@ -2087,8 +2110,8 @@ pub(crate) fn compiled_item_projectile_use_offset(
         if depth > 8 || !visited_classes.insert(class_path.to_path_buf()) {
             return None;
         }
-        let bytes = fs::read(class_path).ok()?;
-        let class = crate::bytecode::ClassFile::parse(&bytes).ok()?;
+        let parsed = cached_use_class(class_path)?;
+        let class = &parsed.class;
         let this_name = class.this_name()?.to_owned();
         let parent_name = class.super_name().map(str::to_owned);
         let use_methods = ["func_77659_a", "onItemRightClick", "use", "useItem"];
@@ -2105,10 +2128,16 @@ pub(crate) fn compiled_item_projectile_use_offset(
                 continue;
             }
             let Some(code) = method.code.as_ref() else { continue; };
-            let Ok(instructions) = crate::bytecode::decode_instructions(&code.code) else {
+            let _ = code;
+            let Some(instructions) = parsed.method_instructions[method_index]
+                .get_or_init(|| {
+                    let code = class.methods[method_index].code.as_ref()?;
+                    crate::bytecode::decode_instructions(&code.code).ok()
+                })
+                .as_ref() else {
                 continue;
             };
-            for instruction in &instructions {
+            for instruction in instructions {
                 if instruction.opcode == 0xbb && instruction.operands.len() >= 2 {
                     let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
                     if class.class_name(index).is_some_and(|name| {
@@ -2119,7 +2148,7 @@ pub(crate) fn compiled_item_projectile_use_offset(
                 }
 
                 let Some((owner, name, descriptor)) =
-                    compiled_instruction_member(&class, instruction) else {
+                    compiled_instruction_member(class, instruction) else {
                         continue;
                     };
                 if !matches!(instruction.opcode, 0xb6 | 0xb7 | 0xb8 | 0xb9) {
@@ -3541,7 +3570,7 @@ pub(crate) fn recover_projectile_records(
         for source in sources {
             let source_class = source.class_name.rsplit(['/', '.']).next().unwrap_or(&source.class_name);
             let source_offset = if !item.source_text.is_empty() {
-                Regex::new(&format!(r"(?s)\bnew\s+{}\s*\(", regex::escape(source_class)))
+                crate::parsing::regex_cache::cached_regex(&format!(r"(?s)\bnew\s+{}\s*\(", regex::escape(source_class)))
                     .ok().and_then(|pattern| pattern.find(&item.source_text).map(|found| found.start()))
             } else { None };
             let offset = source_offset.or_else(|| compiled_class_path(class_files, &item.class_name)
@@ -3574,7 +3603,7 @@ pub(crate) fn recover_projectile_records(
         // Some legacy mods implement their own Entity projectile instead of extending
         // EntityThrowable. Recover those only when an item actually constructs them
         // and their class provides a collision callback, avoiding generic entity false positives.
-        let has_source_impact = Regex::new(r"(?is)\b(?:func_70184_a|onImpact|onHit)\s*\(")
+        let has_source_impact = crate::parsing::regex_cache::cached_regex(r"(?is)\b(?:func_70184_a|onImpact|onHit)\s*\(")
             .ok().is_some_and(|pattern| pattern.is_match(&source.source_text));
         let has_compiled_impact = compiled_class_path(class_files, &source.class_name)
             .and_then(|path| fs::read(path).ok())
@@ -3584,7 +3613,7 @@ pub(crate) fn recover_projectile_records(
             }));
         let source_class = source.class_name.rsplit(['/', '.']).next().unwrap_or(&source.class_name);
         let referenced_by_equipment = equipment.iter().any(|item| {
-            if !item.source_text.is_empty() && Regex::new(&format!(
+            if !item.source_text.is_empty() && crate::parsing::regex_cache::cached_regex(&format!(
                 r"(?is)\bnew\s+{}\s*\(",
                 regex::escape(source_class)
             )).ok().is_some_and(|pattern| pattern.is_match(&item.source_text)) {
@@ -3604,7 +3633,7 @@ pub(crate) fn recover_projectile_records(
         if id.is_empty() || !seen.insert(id.clone()) { continue; }
 
         let source_class = source.class_name.rsplit(['/', '.']).next().unwrap_or(&source.class_name);
-        let constructor_pattern = Regex::new(&format!(
+        let constructor_pattern = crate::parsing::regex_cache::cached_regex(&format!(
             r"(?s)\bnew\s+{}\s*\(",
             regex::escape(source_class)
         )).expect("static projectile constructor regex");

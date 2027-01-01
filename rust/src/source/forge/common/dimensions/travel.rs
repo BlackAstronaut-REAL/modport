@@ -21,7 +21,7 @@ fn read_all(java_files: &BTreeMap<String, PathBuf>) -> BTreeMap<String, String> 
 
 /// provider id field (e.g. `DimensionID2`) -> dimension slug, from `registerProviderType(ID, Provider.class, ..)`.
 fn id_to_slug(sources: &BTreeMap<String, String>, dims: &[LegacyDimension]) -> BTreeMap<String, String> {
-    let re = Regex::new(r"registerProviderType\(\s*(?:\w+\.)?(\w+)\s*,\s*(\w+)\.class").unwrap();
+    let re = crate::parsing::regex_cache::cached_regex(r"registerProviderType\(\s*(?:\w+\.)?(\w+)\s*,\s*(\w+)\.class").unwrap();
     let mut out = BTreeMap::new();
     for text in sources.values() {
         for c in re.captures_iter(text) {
@@ -39,8 +39,8 @@ pub fn write_entity_travel(output_root: &Path, package: &str, mod_id: &str, java
     let Ok(entities_text) = fs::read_to_string(&entities) else { return Ok(0) };
     let sources = read_all(java_files);
     let ids = id_to_slug(&sources, dims);
-    let travel = Regex::new(r"transferPlayerToDimension\(\(EntityPlayerMP\)\s*\w+,\s*(?:\w+\.)?(\w+)\s*,").unwrap();
-    let registry = Regex::new(r#"EntityType<Converted(\w+)>>\s+\w+\s*=\s*ENTITY_TYPES\.register\("([a-z0-9_]+)""#).unwrap();
+    let travel = crate::parsing::regex_cache::cached_regex(r"transferPlayerToDimension\(\(EntityPlayerMP\)\s*\w+,\s*(?:\w+\.)?(\w+)\s*,").unwrap();
+    let registry = crate::parsing::regex_cache::cached_regex(r#"EntityType<Converted(\w+)>>\s+\w+\s*=\s*ENTITY_TYPES\.register\("([a-z0-9_]+)""#).unwrap();
     let mut by_class: BTreeMap<String, String> = BTreeMap::new();
     for c in registry.captures_iter(&entities_text) {
         by_class.insert(c[1].to_owned(), c[2].to_owned());
@@ -65,8 +65,8 @@ pub fn write_entity_travel(output_root: &Path, package: &str, mod_id: &str, java
 
 pub fn write_village_sets(output_root: &Path, mod_id: &str, java_files: &BTreeMap<String, PathBuf>, dims: &[LegacyDimension]) -> Result<usize> {
     let sources = read_all(java_files);
-    let ints = Regex::new(r"private int field_\w+ = (\d+);").unwrap();
-    let salt = Regex::new(r"func_72843_D\(\s*\w+,\s*\w+,\s*(\d+)\s*\)").unwrap();
+    let ints = crate::parsing::regex_cache::cached_regex(r"private int field_\w+ = (\d+);").unwrap();
+    let salt = crate::parsing::regex_cache::cached_regex(r"func_72843_D\(\s*\w+,\s*\w+,\s*(\d+)\s*\)").unwrap();
     let mut written = 0;
     for (class, text) in &sources {
         if !text.contains("extends MapGenVillage") { continue; }

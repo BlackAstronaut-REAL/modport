@@ -14,13 +14,13 @@ pub fn write(output_root: &Path, package: &str, java_files: &BTreeMap<String, Pa
     let package_path = package.replace('.', "/");
     let items_path = output_root.join("src/main/java").join(&package_path).join("registry/ModItems.java");
     let Ok(items) = fs::read_to_string(&items_path) else { return Ok(0) };
-    let line_re = Regex::new(r#"(?m)^(.*DeferredItem<)BowItem(> \w+ = ITEMS\.register\("[^"]*ultimatebow[^"]*", \(\) -> )new BowItem\("#)?;
+    let line_re = crate::parsing::regex_cache::cached_regex(r#"(?m)^(.*DeferredItem<)BowItem(> \w+ = ITEMS\.register\("[^"]*ultimatebow[^"]*", \(\) -> )new BowItem\("#)?;
     if !line_re.is_match(&items) { return Ok(0); }
 
-    let velocity = Regex::new(r"new UltimateArrow\(\w+, \w+, ([0-9.]+)F\)")?
+    let velocity = crate::parsing::regex_cache::cached_regex(r"new UltimateArrow\(\w+, \w+, ([0-9.]+)F\)")?
         .captures(&source).and_then(|c| c[1].parse::<f32>().ok()).unwrap_or(3.0);
-    let crit_in = Regex::new(r"nextInt\((\d+)\) == 1")?.captures(&source).and_then(|c| c[1].parse::<i32>().ok()).unwrap_or(4);
-    let level_of = |field: &str| Regex::new(&format!(r"Enchantment\.{field}, (\d+)\)")).ok()
+    let crit_in = crate::parsing::regex_cache::cached_regex(r"nextInt\((\d+)\) == 1")?.captures(&source).and_then(|c| c[1].parse::<i32>().ok()).unwrap_or(4);
+    let level_of = |field: &str| crate::parsing::regex_cache::cached_regex(&format!(r"Enchantment\.{field}, (\d+)\)")).ok()
         .and_then(|re| re.captures(&source).and_then(|c| c[1].parse::<i32>().ok())).unwrap_or(0);
     let power = level_of("field_77345_t");
     let flame = level_of("field_77343_v") > 0;

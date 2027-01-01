@@ -99,7 +99,7 @@ fn simple_name(value: &str) -> &str {
 /// contain anonymous classes in their declaration.
 fn java_method_body<'a>(source: &'a str, method_name: &str) -> Option<&'a str> {
     let pattern = format!(r"\b{}\s*\([^)]*\)\s*\{{", regex::escape(method_name));
-    let re = Regex::new(&pattern).ok()?;
+    let re = crate::parsing::regex_cache::cached_regex(&pattern).ok()?;
     let matched = re.find(source)?;
     let open = source[matched.start()..matched.end()].rfind('{')? + matched.start();
     let mut depth = 0usize;
@@ -123,7 +123,7 @@ fn numeric_field(source: &str, name: &str) -> Option<f64> {
         r"(?m)\b{}\s*=\s*(?:\(\s*(?:double|float|int)\s*\)\s*)?\(?\s*(-?\d+(?:\.\d+)?)(?:[fFdD])?\s*\)?\s*;",
         regex::escape(name)
     );
-    Regex::new(&pattern).ok()?
+    crate::parsing::regex_cache::cached_regex(&pattern).ok()?
         .captures(source)?
         .get(1)?
         .as_str()
@@ -144,7 +144,7 @@ fn parse_source_header(source: &str) -> Option<NoiseSourceHeader> {
     }
 
     let selection = java_method_body(source, "getBiomeByCoords");
-    let returned_fields_re = Regex::new(r"this\.([A-Za-z_$][A-Za-z0-9_$]*)").ok()?;
+    let returned_fields_re = crate::parsing::regex_cache::cached_regex(r"this\.([A-Za-z_$][A-Za-z0-9_$]*)").ok()?;
     let mut returned_fields = Vec::new();
     if let Some(body) = selection {
         for captures in returned_fields_re.captures_iter(body) {
@@ -156,7 +156,7 @@ fn parse_source_header(source: &str) -> Option<NoiseSourceHeader> {
     }
 
     let threshold_block_x = selection.and_then(|body| {
-        Regex::new(r"chunkX\s*<\s*(-?\d+)")
+        crate::parsing::regex_cache::cached_regex(r"chunkX\s*<\s*(-?\d+)")
             .ok()?
             .captures(body)?
             .get(1)?
@@ -166,7 +166,7 @@ fn parse_source_header(source: &str) -> Option<NoiseSourceHeader> {
             .map(|chunk_x| chunk_x.saturating_mul(16))
     });
 
-    let assignment_re = Regex::new(
+    let assignment_re = crate::parsing::regex_cache::cached_regex(
         r"this\.([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*([A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)+)\s*;"
     ).ok()?;
     let mut assigned_static_fields = BTreeMap::<String, String>::new();
@@ -205,13 +205,13 @@ fn parse_source_header(source: &str) -> Option<NoiseSourceHeader> {
     // their constructors explicitly mutate the protected terrain fields.
     let biome_base_height = numeric_field(source, "biomeBaseHeight").unwrap_or(0.1);
     let biome_height_variation = numeric_field(source, "biomeHeightVariation").unwrap_or(0.3);
-    let sea_level = Regex::new(r"func_181544_b\s*\(\s*(-?\d+)\s*\)")
+    let sea_level = crate::parsing::regex_cache::cached_regex(r"func_181544_b\s*\(\s*(-?\d+)\s*\)")
         .ok()
         .and_then(|re| re.captures(source))
         .and_then(|c| c.get(1))
         .and_then(|v| v.as_str().parse::<i32>().ok())
         .unwrap_or(0);
-    let old_max_y = Regex::new(r"for\s*\(\s*int\s+\w+\s*=\s*(\d+)\s*;[^;]*>=\s*0")
+    let old_max_y = crate::parsing::regex_cache::cached_regex(r"for\s*\(\s*int\s+\w+\s*=\s*(\d+)\s*;[^;]*>=\s*0")
         .ok()
         .and_then(|re| re.captures(source))
         .and_then(|c| c.get(1))
@@ -257,7 +257,7 @@ pub(crate) fn source_static_block_registry_id(
         r#"(?m)\b{}\s*=\s*\(?\s*new\s+[A-Za-z0-9_.$]+\s*\(\s*"([^"]+)""#,
         regex::escape(field)
     );
-    let re = Regex::new(&pattern).ok()?;
+    let re = crate::parsing::regex_cache::cached_regex(&pattern).ok()?;
     let mut candidates = Vec::new();
     for root in roots {
         for entry in WalkDir::new(root).follow_links(false).into_iter().filter_map(|entry| entry.ok()) {
@@ -475,7 +475,7 @@ pub fn scan_legacy_noise_generators(
 }
 
 pub(crate) fn block_init_owner(source: &str) -> Option<String> {
-    let captures = Regex::new(r"(?m)^\s*import\s+([A-Za-z0-9_$.]+)\.BlockInit\s*;")
+    let captures = crate::parsing::regex_cache::cached_regex(r"(?m)^\s*import\s+([A-Za-z0-9_$.]+)\.BlockInit\s*;")
         .ok()?.captures(source)?;
     Some(captures.get(1)?.as_str().replace('.', "/") + "/BlockInit")
 }
@@ -561,12 +561,12 @@ pub fn scan_legacy_cave_generators(
                 let Some(dig_body) = java_method_body(&source, "digBlock") else { continue };
                 let Some(owner) = block_init_owner(&source) else { continue };
 
-                let allowed_field = Regex::new(r"BlockInit\.([A-Za-z_$][A-Za-z0-9_$]*)")
+                let allowed_field = crate::parsing::regex_cache::cached_regex(r"BlockInit\.([A-Za-z_$][A-Za-z0-9_$]*)")
                     .ok()
                     .and_then(|regex| regex.captures(predicate))
                     .and_then(|captures| captures.get(1))
                     .map(|capture| capture.as_str().to_owned());
-                let floor_field_and_y = Regex::new(
+                let floor_field_and_y = crate::parsing::regex_cache::cached_regex(
                     r"(?s)if\s*\(\s*y\s*<\s*(-?\d+)\s*\)\s*\{.*?BlockInit\.([A-Za-z_$][A-Za-z0-9_$]*)"
                 ).ok().and_then(|regex| regex.captures(dig_body))
                     .and_then(|captures| Some((

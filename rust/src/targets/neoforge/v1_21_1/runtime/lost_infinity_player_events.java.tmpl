@@ -90,10 +90,46 @@ public final class LegacyPlayerEvents {
         return System.currentTimeMillis() - data(stack).getLong("lastUse") <= millis;
     }
 
+
+    /** item id -> {tag, kind (0 int, 1 float), maximum}: charge-gated weapons stay full in creative. */
+    private static final java.util.Map<String, Object[]> CREATIVE_CHARGE = java.util.Map.of(
+        "lifevessel", new Object[] {"charge", 1, 100.0F},
+        "axiom_celestarium", new Object[] {"Charge", 0, 25},
+        "head_collector", new Object[] {"Charge", 0, 10},
+        "sword_of_reverberance", new Object[] {"sword_charge", 0, 50},
+        "essence_possessor", new Object[] {"essence", 0, 10},
+        "infinity_trident_mk2", new Object[] {"essence", 0, 10}
+    );
+
+    private static void fillCreativeCharge(Player player) {
+        var inventory = player.getInventory();
+        for (int slot = 0; slot < inventory.getContainerSize(); slot++) {
+            ItemStack stack = inventory.getItem(slot);
+            if (stack.isEmpty()) continue;
+            ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
+            if (!id.getNamespace().equals(MOD_ID)) continue;
+            Object[] rule = CREATIVE_CHARGE.get(id.getPath());
+            if (rule == null) continue;
+            CompoundTag tag = data(stack);
+            String key = (String) rule[0];
+            if ((int) rule[1] == 1) {
+                float max = (Float) rule[2];
+                if (tag.getFloat(key) >= max) continue;
+                tag.putFloat(key, max);
+            } else {
+                int max = (Integer) rule[2];
+                if (tag.getInt(key) >= max) continue;
+                tag.putInt(key, max);
+            }
+            stack.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
+        }
+    }
+
     @SubscribeEvent
     public static void onPlayerTick(PlayerTickEvent.Pre event) {
         Player player = event.getEntity();
         if (player.level().isClientSide) return;
+        if (player.isCreative() && player.tickCount % 2 == 0) fillCreativeCharge(player);
 
         for (InteractionHand hand : InteractionHand.values()) {
             ItemStack stack = player.getItemInHand(hand);

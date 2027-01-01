@@ -918,7 +918,29 @@ fn source_class_headers(text: &str) -> Vec<(String, String, bool)> {
     }).collect()
 }
 
-fn source_constructor_assignments(text: &str) -> Vec<(String, String, String)> {
+type ConstructorAssignments = Vec<(String, String, String)>;
+
+fn source_constructor_assignments(text: &str) -> ConstructorAssignments {
+    // Equipment, armor and tool-material discovery all scan the same source texts; memoize by content hash.
+    use std::hash::{Hash, Hasher};
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<(u64, usize), std::sync::Arc<ConstructorAssignments>>>> =
+        std::sync::OnceLock::new();
+    if !text.contains("new") {
+        return Vec::new();
+    }
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut hasher);
+    let key = (hasher.finish(), text.len());
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some(hit) = cache.lock().unwrap().get(&key) {
+        return (**hit).clone();
+    }
+    let built = std::sync::Arc::new(compute_source_constructor_assignments(text));
+    cache.lock().unwrap().insert(key, built.clone());
+    (*built).clone()
+}
+
+fn compute_source_constructor_assignments(text: &str) -> ConstructorAssignments {
     let patterns = [
         r"\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:(?:\([A-Za-z_$][\w.$<>?, \[\]]*\)\s*)|\(*\s*)new\s+([A-Za-z_$][A-Za-z0-9_$.]*)\s*\(([^;]{0,1600})",
         r"\b(?:public|protected|private|static|final|volatile|transient|\s)+[A-Za-z_$][\w.$<>?, \[\]]*\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:(?:\([A-Za-z_$][\w.$<>?, \[\]]*\)\s*)|\(*\s*)new\s+([A-Za-z_$][A-Za-z0-9_$.]*)\s*\(([^;]{0,1600})",

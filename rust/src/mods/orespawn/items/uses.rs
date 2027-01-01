@@ -8,7 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 fn shelter_chest(source: &str) -> String {
-    let line = Regex::new(r"chest\.func_70299_a\((\d+), new ItemStack\(((?:Items|Blocks)\.field_\w+|OreSpawnMain\.\w+)(?:, (\d+))?\)\);").unwrap();
+    let line = crate::parsing::regex_cache::cached_regex(r"chest\.func_70299_a\((\d+), new ItemStack\(((?:Items|Blocks)\.field_\w+|OreSpawnMain\.\w+)(?:, (\d+))?\)\);").unwrap();
     let mut out = String::new();
     for c in line.captures_iter(source) {
         let id = if let Some(rest) = c[2].strip_prefix("OreSpawnMain.") {

@@ -19,8 +19,8 @@ pub struct ConfigEntry {
 }
 
 pub fn scan_config_entries(roots: &[PathBuf]) -> Vec<ConfigEntry> {
-    let category = Regex::new(r#"String\s+(\w+)\s*=\s*"([^"]*)"\s*;"#).unwrap();
-    let call = Regex::new(
+    let category = crate::parsing::regex_cache::cached_regex(r#"String\s+(\w+)\s*=\s*"([^"]*)"\s*;"#).unwrap();
+    let call = crate::parsing::regex_cache::cached_regex(
         r#"config\.get\(\s*(\w+|"[^"]*")\s*,\s*"([^"]+)"\s*,\s*([^;]*?)\)\s*\.(getInt|getBoolean|getString|getDouble)\(\)"#,
     ).unwrap();
     let mut entries: Vec<ConfigEntry> = Vec::new();

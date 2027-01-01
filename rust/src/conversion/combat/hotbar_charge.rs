@@ -17,28 +17,28 @@ pub fn discover_hotbar_damage_charge_items(
     items: &[NativeHeldItemReductionInput],
     roots: &[PathBuf],
 ) -> Vec<NativeHotbarDamageChargeRule> {
-    let hotbar_loop = Regex::new(
+    let hotbar_loop = crate::parsing::regex_cache::cached_regex(
         r"(?is)for\s*\(\s*int\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*0\s*;\s*[A-Za-z_$][A-Za-z0-9_$]*\s*(?:<=\s*8|<\s*9)\s*;"
     ).unwrap();
-    let item_match = Regex::new(
+    let item_match = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:func_77973_b|getItem)\s*\(\s*\)\s*(?:\.equals\s*\(\s*|==\s*)(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)+([A-Za-z_$][A-Za-z0-9_$]*)(?:\s*\.\s*get\s*\(\s*\))?\s*\)?"
     ).unwrap();
-    let charge_read = Regex::new(
+    let charge_read = crate::parsing::regex_cache::cached_regex(
         r#"(?is)\b(?:float|double)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*[^;]*?(?:getFloat|func_74760_g)\s*\(\s*"([^"]+)"\s*\)"#
     ).unwrap();
-    let charge_write = Regex::new(
+    let charge_write = crate::parsing::regex_cache::cached_regex(
         r#"(?is)(?:putFloat|setFloat|func_74776_a)\s*\(\s*"([^"]+)"\s*,"#
     ).unwrap();
-    let normalized_increment = Regex::new(
+    let normalized_increment = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:float|double)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*[A-Za-z_$][A-Za-z0-9_$]*\s*/\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:getMaxHealth|func_110138_aP)\s*\(\s*\)\s*\*\s*([0-9]+(?:\.[0-9]+)?)[fFdD]?"
     ).unwrap();
-    let add_existing = Regex::new(
+    let add_existing = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\+=\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*;"
     ).unwrap();
-    let charge_at_cap = Regex::new(
+    let charge_at_cap = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*>=\s*([0-9]+(?:\.[0-9]+)?)[fFdD]?"
     ).unwrap();
-    let binding_tag = Regex::new(
+    let binding_tag = crate::parsing::regex_cache::cached_regex(
         r#"(?is)(?:hasUniqueId|hasUUID|func_186855_b)\s*\(\s*"([^"]+)"\s*\)"#
     ).unwrap();
 
@@ -107,20 +107,20 @@ pub fn discover_hotbar_damage_charge_items(
 
                 let charge_key_pattern = regex::escape(&charge_tag);
                 let maximum_literal = java_float_literal(maximum_charge);
-                let full_charge_check = Regex::new(&format!(
+                let full_charge_check = crate::parsing::regex_cache::cached_regex(&format!(
                     r#"(?is)(?:getFloat|func_74760_g)\s*\(\s*"{charge_key_pattern}"\s*\)\s*==\s*{}(?:\.0+)?[fF]?"#,
                     regex::escape(maximum_literal.trim_end_matches('F'))
                 )).unwrap();
-                let heal_pattern = Regex::new(
+                let heal_pattern = crate::parsing::regex_cache::cached_regex(
                     r"(?is)(?:setHealth|func_70606_j)\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:getMaxHealth|func_110138_aP)\s*\("
                 ).unwrap();
-                let radius_pattern = Regex::new(
+                let radius_pattern = crate::parsing::regex_cache::cached_regex(
                     r"(?is)(?:func_72314_b|inflate|grow)\s*\(\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*\)"
                 ).unwrap();
-                let bind_target_write = Regex::new(
+                let bind_target_write = crate::parsing::regex_cache::cached_regex(
                     r#"(?is)(?:putUniqueId|putUUID|func_186854_a)\s*\(\s*"([^"]+)"\s*,\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:getUniqueID|getUUID|func_110124_au)\s*\(\s*\)\s*\)"#
                 ).unwrap();
-                let name_write = Regex::new(
+                let name_write = crate::parsing::regex_cache::cached_regex(
                     r#"(?is)(?:putString|func_74778_a)\s*\(\s*"([^"]+)"\s*,\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:getDisplayNameString|getName)\s*\(\s*\)\s*(?:\.getString\s*\(\s*\))?\s*\)"#
                 ).unwrap();
                 let mut heal_to_full_on_use = false;

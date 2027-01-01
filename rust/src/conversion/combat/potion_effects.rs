@@ -16,7 +16,7 @@ pub fn discover_legacy_potion_effects(
     roots: &[PathBuf],
     class_files: &BTreeMap<String, PathBuf>,
 ) -> Vec<NativeLegacyPotionEffect> {
-    let declaration = Regex::new(
+    let declaration = crate::parsing::regex_cache::cached_regex(
         r#"(?is)\bstatic\s+(?:final\s+)?[A-Za-z_$][A-Za-z0-9_$.<>]*\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*new\s+[A-Za-z_$][A-Za-z0-9_$.]*\s*\(\s*"([^"]+)"\s*,\s*(true|false)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*\)"#
     ).unwrap();
     let mut effects = BTreeMap::<String, NativeLegacyPotionEffect>::new();
@@ -208,7 +208,7 @@ pub fn discover_potion_field_registry_names(
     roots: &[PathBuf],
     class_files: &BTreeMap<String, PathBuf>,
 ) -> BTreeMap<String, String> {
-    let declaration = Regex::new(
+    let declaration = crate::parsing::regex_cache::cached_regex(
         r#"(?is)\bstatic\s+(?:final\s+)?[A-Za-z_$][A-Za-z0-9_$.<>]*\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*new\s+[A-Za-z_$][A-Za-z0-9_$.]*\s*\(\s*"([^"]+)""#
     ).unwrap();
     let mut fields = BTreeMap::new();

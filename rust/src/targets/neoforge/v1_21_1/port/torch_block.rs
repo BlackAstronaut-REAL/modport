@@ -9,7 +9,7 @@ pub(super) fn torch_particle_names(source_text: &str) -> Vec<String> {
     let Some(start) = source_text.find("func_149734_b").or_else(|| source_text.find("randomDisplayTick")) else { return Vec::new() };
     let body = &source_text[start..];
     let end = body.find("\n   }\n").unwrap_or(body.len());
-    let pattern = Regex::new(r#"(?:func_72869_a|spawnParticle)\(\s*"([A-Za-z]+)""#).unwrap();
+    let pattern = crate::parsing::regex_cache::cached_regex(r#"(?:func_72869_a|spawnParticle)\(\s*"([A-Za-z]+)""#).unwrap();
     let mut names: Vec<String> = Vec::new();
     for capture in pattern.captures_iter(&body[..end]) {
         let name = capture[1].to_owned();

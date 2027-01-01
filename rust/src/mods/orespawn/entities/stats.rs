@@ -13,7 +13,7 @@ fn norm(s: &str) -> String { s.chars().filter(|c| c.is_ascii_alphanumeric()).col
 pub fn write(output_root: &Path, package: &str, java_files: &BTreeMap<String, PathBuf>) -> Result<(usize, usize)> {
     let Some(main_path) = java_files.get("OreSpawnMain") else { return Ok((0, 0)) };
     let Ok(main) = fs::read_to_string(main_path) else { return Ok((0, 0)) };
-    let stats_re = Regex::new(r#"(\w+)_stats = this\.get_mobstats\(\w+,\s*\w+,\s*"([^"]+)",\s*(-?\d+),\s*(-?\d+),\s*(-?\d+)\)"#)?;
+    let stats_re = crate::parsing::regex_cache::cached_regex(r#"(\w+)_stats = this\.get_mobstats\(\w+,\s*\w+,\s*"([^"]+)",\s*(-?\d+),\s*(-?\d+),\s*(-?\d+)\)"#)?;
     let mut stats: BTreeMap<String, (i64, i64, i64)> = BTreeMap::new();
     for c in stats_re.captures_iter(&main) {
         if let (Ok(h), Ok(a), Ok(d)) = (c[3].parse(), c[4].parse(), c[5].parse()) { stats.insert(c[1].to_owned(), (h, a, d)); }
@@ -23,15 +23,15 @@ pub fn write(output_root: &Path, package: &str, java_files: &BTreeMap<String, Pa
     let package_path = package.replace('.', "/");
     let java_root = output_root.join("src/main/java").join(&package_path);
     let entities_java = fs::read_to_string(java_root.join("registry/ModEntities.java")).unwrap_or_default();
-    let holder_re = Regex::new(r#"EntityType<Converted(\w+)>>\s+(ENTITY_\w+)\s*="#)?;
+    let holder_re = crate::parsing::regex_cache::cached_regex(r#"EntityType<Converted(\w+)>>\s+(ENTITY_\w+)\s*="#)?;
     let mut holders: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for c in holder_re.captures_iter(&entities_java) { holders.entry(c[1].to_owned()).or_default().push(c[2].to_owned()); }
 
     let attr_path = java_root.join("entity/ModEntityAttributes.java");
     let Ok(mut attrs) = fs::read_to_string(&attr_path) else { return Ok((0, 0)) };
-    let usage = Regex::new(r"OreSpawnMain\.(\w+)_stats\.(health|attack|defense)")?;
-    let health_body = Regex::new(r"(?s)int mygetMaxHealth\(\)\s*\{(.*?)\n   \}")?;
-    let literal = Regex::new(r"return\s+(\d+)\s*;")?;
+    let usage = crate::parsing::regex_cache::cached_regex(r"OreSpawnMain\.(\w+)_stats\.(health|attack|defense)")?;
+    let health_body = crate::parsing::regex_cache::cached_regex(r"(?s)int mygetMaxHealth\(\)\s*\{(.*?)\n   \}")?;
+    let literal = crate::parsing::regex_cache::cached_regex(r"return\s+(\d+)\s*;")?;
     let (mut done, mut missed) = (0usize, 0usize);
     for (class, path) in java_files {
         let Some(fields) = holders.get(class) else { continue };
@@ -56,11 +56,11 @@ pub fn write(output_root: &Path, package: &str, java_files: &BTreeMap<String, Pa
         }
         let (attack, defense) = (pick("attack"), pick("defense"));
         for field in fields {
-            let block = Regex::new(&format!(r"(?s)event\.put\(ModEntities\.{field}\.get\(\),.*?\.build\(\)\);"))?;
+            let block = crate::parsing::regex_cache::cached_regex(&format!(r"(?s)event\.put\(ModEntities\.{field}\.get\(\),.*?\.build\(\)\);"))?;
             let Some(m) = block.find(&attrs) else { missed += 1; continue };
             let mut body = m.as_str().to_owned();
             let mut set = |body: &mut String, attr: &str, value: i64| {
-                let re = Regex::new(&format!(r"\.add\(Attributes\.{attr},\s*[-0-9.]+D?\)")).unwrap();
+                let re = crate::parsing::regex_cache::cached_regex(&format!(r"\.add\(Attributes\.{attr},\s*[-0-9.]+D?\)")).unwrap();
                 let line = format!(".add(Attributes.{attr}, {value}D)");
                 if re.is_match(body) { *body = re.replace(body, line.as_str()).into_owned(); }
                 else { *body = body.replacen(".build()", &format!("{line}\n                .build()"), 1); }

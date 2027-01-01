@@ -18,8 +18,8 @@ pub fn write(output_root: &Path, package: &str, mod_id: &str, java_files: &BTree
     let has = |name: &str| items_text.contains(&format!("\"{name}\""));
 
     if let (Some(src), true) = (read("PoisonSword"), has("orespawn_poisonsword")) {
-        let range = Regex::new(r"= (\d+) \+ [^;]*nextInt\((\d+)\)")?.captures(&src).and_then(|c| Some((c[1].parse::<i32>().ok()?, c[2].parse::<i32>().ok()?))).unwrap_or((10, 10));
-        let effect = Regex::new(r"Potion\.(field_\w+)\.field_76415_H, \w+ \* 20, (\d+)")?;
+        let range = crate::parsing::regex_cache::cached_regex(r"= (\d+) \+ [^;]*nextInt\((\d+)\)")?.captures(&src).and_then(|c| Some((c[1].parse::<i32>().ok()?, c[2].parse::<i32>().ok()?))).unwrap_or((10, 10));
+        let effect = crate::parsing::regex_cache::cached_regex(r"Potion\.(field_\w+)\.field_76415_H, \w+ \* 20, (\d+)")?;
         let mut lines = String::new();
         for c in effect.captures_iter(&src) {
             let name = match &c[1] { "field_76436_u" => "POISON", "field_82731_v" => "WITHER", "field_76437_t" => "WEAKNESS", "field_76440_q" => "BLINDNESS", "field_76438_s" => "HUNGER", "field_76421_d" => "MOVEMENT_SLOWDOWN", _ => continue };
@@ -32,7 +32,7 @@ pub fn write(output_root: &Path, package: &str, mod_id: &str, java_files: &BTree
     }
     for (class, id, entity) in [("FairySword", "orespawn_fairysword", "fairy"), ("RatSword", "orespawn_ratsword", "rat")] {
         let (Some(src), true) = (read(class), has(id)) else { continue };
-        let Some(bound) = Regex::new(r"int num = 1 \+ [^;]*nextInt\((\d+)\)")?.captures(&src).and_then(|c| c[1].parse::<i32>().ok()) else { continue };
+        let Some(bound) = crate::parsing::regex_cache::cached_regex(r"int num = 1 \+ [^;]*nextInt\((\d+)\)")?.captures(&src).and_then(|c| c[1].parse::<i32>().ok()) else { continue };
         cases.push_str(&format!("            case \"{id}\" -> {{\n                int num = 1 + level.random.nextInt({bound});\n                for (int i = 0; i < num; i++) summon(level, attacker, target, \"{entity}\");\n            }}\n"));
         count += 1;
     }

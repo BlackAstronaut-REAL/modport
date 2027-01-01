@@ -61,7 +61,7 @@ fn java_sources(roots: &[PathBuf]) -> Vec<(PathBuf, String)> {
 }
 
 fn java_string_literals(expression: &str) -> Vec<String> {
-    let Ok(regex) = Regex::new(r#""((?:\\.|[^"\\])*)""#) else { return Vec::new() };
+    let Ok(regex) = crate::parsing::regex_cache::cached_regex(r#""((?:\\.|[^"\\])*)""#) else { return Vec::new() };
     regex.captures_iter(expression).filter_map(|capture| {
         capture.get(1).map(|value| {
             value.as_str().replace("\\\"", "\"").replace("\\\\", "\\")
@@ -88,7 +88,7 @@ fn resource_path_expression(expression: &str, fluid_id: &str) -> Option<String> 
 fn fluid_field_ids(sources: &[(PathBuf, String)]) -> BTreeMap<String, String> {
     // Match both the base type (Fluid) and namespaced/subclass variants
     // (net.minecraftforge.fluids.Fluid, FluidStack, BlockFluidClassic, etc.).
-    let declaration = Regex::new(
+    let declaration = crate::parsing::regex_cache::cached_regex(
         r"(?i)\b((?:[A-Za-z_$][A-Za-z0-9_$.]*)?fluid[A-Za-z0-9_$]*)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*|new\s+[A-Za-z_$][A-Za-z0-9_$.]*\s*)\("
     ).expect("static fluid declaration regex");
     let mut fields = BTreeMap::new();
@@ -109,7 +109,7 @@ fn fluid_field_ids(sources: &[(PathBuf, String)]) -> BTreeMap<String, String> {
 }
 
 fn fluid_texture_templates(sources: &[(PathBuf, String)], fluid_id: &str) -> (Option<String>, Option<String>, Option<String>) {
-    let constructor = Regex::new(r"\bnew\s+ResourceLocation\s*\(").expect("static ResourceLocation regex");
+    let constructor = crate::parsing::regex_cache::cached_regex(r"\bnew\s+ResourceLocation\s*\(").expect("static ResourceLocation regex");
     let mut still = None;
     let mut flowing = None;
     let mut overlay = None;
@@ -151,9 +151,9 @@ fn block_constructor_fluid_id(
     sources: &[(PathBuf, String)],
     fluid_fields: &BTreeMap<String, String>,
 ) -> Option<String> {
-    let pattern = Regex::new(&format!(r"\bnew\s+{}\s*\(", regex::escape(&block.class_name))).ok()?;
-    let field_reference = Regex::new(r"\b[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)\b").ok()?;
-    let registry_lookup = Regex::new(r#"FluidRegistry\s*\.\s*getFluid\s*\(\s*"([^"]+)""#).ok()?;
+    let pattern = crate::parsing::regex_cache::cached_regex(&format!(r"\bnew\s+{}\s*\(", regex::escape(&block.class_name))).ok()?;
+    let field_reference = crate::parsing::regex_cache::cached_regex(r"\b[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)\b").ok()?;
+    let registry_lookup = crate::parsing::regex_cache::cached_regex(r#"FluidRegistry\s*\.\s*getFluid\s*\(\s*"([^"]+)""#).ok()?;
     for (_, source) in sources {
         for found in pattern.find_iter(source) {
             let open = found.end() - 1;

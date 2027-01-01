@@ -42,7 +42,7 @@ fn duration(expr: &str, body: &str, at: usize) -> Option<i64> {
     let (first, second) = (parts.next()?, parts.next());
     if parts.next().is_some() { return None; }
     let local = |name: &str| -> Option<i64> {
-        let re = Regex::new(&format!(r"(?:int|var)\s+{}\s*=\s*(\d+)\s*;", regex::escape(name))).ok()?;
+        let re = crate::parsing::regex_cache::cached_regex(&format!(r"(?:int|var)\s+{}\s*=\s*(\d+)\s*;", regex::escape(name))).ok()?;
         re.captures(&body[..at]).and_then(|c| c[1].parse().ok())
     };
     let value = |t: &str| t.parse::<i64>().ok().or_else(|| local(t));
@@ -52,12 +52,12 @@ fn duration(expr: &str, body: &str, at: usize) -> Option<i64> {
 
 /// Effects applied to `target_var` in `body`, with an optional `nextInt` guard.
 fn scan_effects(body: &str, target_var: &str) -> Vec<Found> {
-    let stmt = Regex::new(&format!(
+    let stmt = crate::parsing::regex_cache::cached_regex(&format!(
         r"(?:\(\(EntityLivingBase\){t}\)|{t})\.func_70690_d\(new PotionEffect\(Potion\.(\w+)\.field_76415_H,\s*([^,;]+?),\s*(\d+)\)\);",
         t = regex::escape(target_var)
     )).unwrap();
-    let guard = Regex::new(r"if\s*\((?:[^{};]*?&&\s*)?this\.field_70170_p\.field_73012_v\.nextInt\((\d+)\)\s*==\s*(\d+)(?:\s*&&\s*[\w.]+\s*!=\s*null)?\)\s*\{?\s*$").unwrap();
-    let null_guard = Regex::new(r"if\s*\(\s*[\w.]+\s*!=\s*null\s*\)\s*\{?\s*$").unwrap();
+    let guard = crate::parsing::regex_cache::cached_regex(r"if\s*\((?:[^{};]*?&&\s*)?this\.field_70170_p\.field_73012_v\.nextInt\((\d+)\)\s*==\s*(\d+)(?:\s*&&\s*[\w.]+\s*!=\s*null)?\)\s*\{?\s*$").unwrap();
+    let null_guard = crate::parsing::regex_cache::cached_regex(r"if\s*\(\s*[\w.]+\s*!=\s*null\s*\)\s*\{?\s*$").unwrap();
     let mut out = Vec::new();
     for c in stmt.captures_iter(body) {
         let m = c.get(0).unwrap();
@@ -90,12 +90,12 @@ fn insert_before_class_end(java: &mut String, code: &str) -> bool {
 
 pub fn write(output_root: &Path, package: &str, java_files: &BTreeMap<String, PathBuf>) -> Result<(usize, usize)> {
     let entity_dir = output_root.join("src/main/java").join(package.replace('.', "/")).join("entity");
-    let hit_sig = Regex::new(r"boolean\s+func_70652_k\(Entity\s+(\w+)\)\s*\{")?;
-    let hurt_sig = Regex::new(r"boolean\s+func_70097_a\(DamageSource\s+\w+,\s*float\s+\w+\)\s*\{")?;
-    let area = Regex::new(
+    let hit_sig = crate::parsing::regex_cache::cached_regex(r"boolean\s+func_70652_k\(Entity\s+(\w+)\)\s*\{")?;
+    let hurt_sig = crate::parsing::regex_cache::cached_regex(r"boolean\s+func_70097_a\(DamageSource\s+\w+,\s*float\s+\w+\)\s*\{")?;
+    let area = crate::parsing::regex_cache::cached_regex(
         r"func_72330_a\(this\.field_70165_t\s*-\s*\(double\)([\d.]+)F?,\s*this\.field_70163_u\s*-\s*\(double\)([\d.]+)F?,\s*this\.field_70161_v\s*-\s*\(double\)([\d.]+)F?,\s*this\.field_70165_t\s*\+\s*\(double\)([\d.]+)F?,\s*this\.field_70163_u\s*\+\s*\(double\)([\d.]+)F?,\s*this\.field_70161_v\s*\+\s*\(double\)([\d.]+)F?\)"
     )?;
-    let lightning_immune = Regex::new(r"void\s+func_70077_a\(EntityLightningBolt\s+\w+\)\s*\{\s*\}")?;
+    let lightning_immune = crate::parsing::regex_cache::cached_regex(r"void\s+func_70077_a\(EntityLightningBolt\s+\w+\)\s*\{\s*\}")?;
     let (mut written, mut skipped) = (0usize, 0usize);
     for (class, path) in java_files {
         let target = entity_dir.join(format!("Converted{class}.java"));

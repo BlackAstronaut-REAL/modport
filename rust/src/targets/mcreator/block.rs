@@ -907,7 +907,7 @@ pub fn source_block_properties_with_registry_map(
         properties.insert("jump_factor".to_owned(), json!(jump_factor));
     }
     properties.insert("light_level".to_owned(), json!(light));
-    if let Some(shape) = regex::Regex::new(r"legacyShapeBox\(\s*([-\d.]+)\s*,\s*([-\d.]+)\s*,\s*([-\d.]+)\s*,\s*([-\d.]+)\s*,\s*([-\d.]+)\s*,\s*([-\d.]+)\s*\)")
+    if let Some(shape) = crate::parsing::regex_cache::cached_regex(r"legacyShapeBox\(\s*([-\d.]+)\s*,\s*([-\d.]+)\s*,\s*([-\d.]+)\s*,\s*([-\d.]+)\s*,\s*([-\d.]+)\s*,\s*([-\d.]+)\s*\)")
         .ok().and_then(|re| re.captures(text))
     {
         let values: Vec<f64> = (1..=6).filter_map(|n| shape[n].parse().ok()).collect();

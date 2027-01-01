@@ -20,7 +20,7 @@ pub(super) fn write(
     let registry_dir = output_root.join("src/main/java").join(package.replace('.', "/")).join("registry");
     let items_path = registry_dir.join("ModItems.java");
     let (Ok(entities), Ok(mut items)) = (fs::read_to_string(registry_dir.join("ModEntities.java")), fs::read_to_string(&items_path)) else { return Ok(0) };
-    let holder_re = Regex::new(r#"(ENTITY_\w+)\s*=\s*ENTITY_TYPES\.register\("([^"]+)""#)?;
+    let holder_re = crate::parsing::regex_cache::cached_regex(r#"(ENTITY_\w+)\s*=\s*ENTITY_TYPES\.register\("([^"]+)""#)?;
     let holders: BTreeMap<String, String> = holder_re.captures_iter(&entities).map(|c| (c[2].to_owned(), c[1].to_owned())).collect();
 
     let assets = resources_root.join("assets").join(mod_id);

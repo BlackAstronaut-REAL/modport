@@ -75,7 +75,7 @@ fn snake_id(value: &str) -> String {
 }
 
 fn simple_class_name(source: &str, path: &Path) -> String {
-    Regex::new(r"\b(?:class|record|enum)\s+([A-Za-z_$][A-Za-z0-9_$]*)").ok()
+    crate::parsing::regex_cache::cached_regex(r"\b(?:class|record|enum)\s+([A-Za-z_$][A-Za-z0-9_$]*)").ok()
         .and_then(|regex| regex.captures(source))
         .and_then(|capture| capture.get(1))
         .map(|value| value.as_str().to_owned())
@@ -119,7 +119,7 @@ fn registration_expression_map(roots: &[PathBuf], source_modid: &str) -> BTreeMa
                 };
                 let args = split_top_level(&args_text, ',');
                 if args.len() >= 2 {
-                    let literals = Regex::new(r#""((?:\\.|[^"\\])*)""#).unwrap();
+                    let literals = crate::parsing::regex_cache::cached_regex(r#""((?:\\.|[^"\\])*)""#).unwrap();
                     if let Some(raw) = literals.captures_iter(&args[1]).last().and_then(|c| c.get(1)) {
                         let registered = raw.as_str();
                         if let Some((namespace, item_path)) = registered.split_once(':') {
@@ -139,7 +139,7 @@ fn registration_expression_map(roots: &[PathBuf], source_modid: &str) -> BTreeMa
 }
 
 fn source_armor_set_piece_item(expression: &str, target_modid: &str) -> Option<String> {
-    let pattern = Regex::new(
+    let pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)^\s*(?:ArmorInit\s*\.\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(helmet|chestplate|leggings|boots)\s*$"
     ).ok()?;
     let capture = pattern.captures(expression.trim())?;
@@ -210,7 +210,7 @@ fn local_stack_aliases(
 ) -> BTreeMap<String, NativeMachineIngredient> {
     use crate::source::java::{extract_balanced, split_top_level};
     let mut aliases = BTreeMap::new();
-    let declaration = Regex::new(r"\bItemStack\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*new\s+ItemStack\s*\(").unwrap();
+    let declaration = crate::parsing::regex_cache::cached_regex(r"\bItemStack\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*new\s+ItemStack\s*\(").unwrap();
     for capture in declaration.captures_iter(source) {
         let Some(name) = capture.get(1).map(|m| m.as_str()) else { continue };
         let Some(open) = capture.get(0).map(|m| m.end().saturating_sub(1)) else { continue };
@@ -224,7 +224,7 @@ fn local_stack_aliases(
 }
 
 fn matching_mode(source: &str, ingredient_count: usize) -> String {
-    let method = Regex::new(r"(?s)\bgetResult\s*\([^)]*\)\s*\{").unwrap()
+    let method = crate::parsing::regex_cache::cached_regex(r"(?s)\bgetResult\s*\([^)]*\)\s*\{").unwrap()
         .captures(source).and_then(|capture| capture.get(0))
         .and_then(|matched| {
             let open = matched.as_str().rfind('{')? + matched.start();
@@ -250,7 +250,7 @@ fn matching_mode(source: &str, ingredient_count: usize) -> String {
 
 fn java_method_body(source: &str, method: &str) -> Option<String> {
     use crate::source::java::extract_balanced;
-    let pattern = Regex::new(&format!(
+    let pattern = crate::parsing::regex_cache::cached_regex(&format!(
         r"(?s)\b{}\s*\([^)]*\)\s*\{{",
         regex::escape(method)
     )).ok()?;
@@ -267,14 +267,14 @@ fn fuel_machine_settings(
     target_modid: &str,
 ) -> Option<(String, u32, u32)> {
     let burn_body = java_method_body(source, "getItemBurnTime")?;
-    let fuel_match = Regex::new(
+    let fuel_match = crate::parsing::regex_cache::cached_regex(
         r"(?s)==\s*(ItemInit\.[A-Za-z_$][A-Za-z0-9_$]*)\s*\?\s*(\d+)\s*:\s*0"
     ).ok()?.captures(&burn_body)?;
     let fuel_expression = fuel_match.get(1)?.as_str();
     let fuel_ticks = fuel_match.get(2)?.as_str().parse::<u32>().ok()?;
     let fuel_item = resolve_item_expression(fuel_expression, fields, exact, source_modid, target_modid)?;
     let cook_body = java_method_body(source, "getCookTime")?;
-    let cook_ticks = Regex::new(r"\breturn\s+(\d+)\s*;").ok()?
+    let cook_ticks = crate::parsing::regex_cache::cached_regex(r"\breturn\s+(\d+)\s*;").ok()?
         .captures(&cook_body)?.get(1)?.as_str().parse::<u32>().ok()?;
     if fuel_ticks == 0 || cook_ticks == 0 { return None; }
     Some((fuel_item, fuel_ticks, cook_ticks))
@@ -430,7 +430,7 @@ pub fn discover_native_machine_recipes(
                 && container_source.contains("InventoryCraftResult")
                 && container_source.contains("updateOutput");
             if has_catalyst_slot {
-                let catalyst_field = Regex::new(r"\bItemInit\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)")
+                let catalyst_field = crate::parsing::regex_cache::cached_regex(r"\bItemInit\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)")
                     .unwrap().captures(container_source)
                     .and_then(|capture| capture.get(1))
                     .map(|capture| format!("ItemInit.{}", capture.as_str()));

@@ -10,9 +10,9 @@ pub fn write(output_root: &Path, package: &str, mod_id: &str, java_files: &BTree
     let (Ok(bunny), Ok(main)) = (fs::read_to_string(bunny_path), fs::read_to_string(main_path)) else { return Ok(0) };
     let Some(start) = bunny.find("LayAnEgg(int") else { return Ok(0) };
     let body = &bunny[start..];
-    let Some(range) = Regex::new(r"i = [\w.$]+\.nextInt\((\d+)\);")?.captures(body).and_then(|c| c[1].parse::<u32>().ok()) else { return Ok(0) };
+    let Some(range) = crate::parsing::regex_cache::cached_regex(r"i = [\w.$]+\.nextInt\((\d+)\);")?.captures(body).and_then(|c| c[1].parse::<u32>().ok()) else { return Ok(0) };
 
-    let registered = Regex::new(r#"GameRegistry\.registerItem\((\w+),\s*"([^"]+)""#)?;
+    let registered = crate::parsing::regex_cache::cached_regex(r#"GameRegistry\.registerItem\((\w+),\s*"([^"]+)""#)?;
     let mut item_path = BTreeMap::new();
     for capture in registered.captures_iter(&main) {
         let name = capture[2].to_ascii_lowercase();
@@ -22,8 +22,8 @@ pub fn write(output_root: &Path, package: &str, mod_id: &str, java_files: &BTree
     let items_java = fs::read_to_string(output_root.join("src/main/java").join(package.replace('.', "/")).join("registry/ModItems.java")).unwrap_or_default();
     let mut table: Vec<(u32, String)> = Vec::new();
     let mut pending: Vec<u32> = Vec::new();
-    let case = Regex::new(r"^case (\d+):$")?;
-    let index = Regex::new(r"^index = (?:OreSpawnMain\.)?(\w+);$")?;
+    let case = crate::parsing::regex_cache::cached_regex(r"^case (\d+):$")?;
+    let index = crate::parsing::regex_cache::cached_regex(r"^index = (?:OreSpawnMain\.)?(\w+);$")?;
     for line in body.lines().map(str::trim) {
         if line.starts_with("default:") { break; }
         if let Some(c) = case.captures(line) { if let Ok(n) = c[1].parse() { pending.push(n); } }

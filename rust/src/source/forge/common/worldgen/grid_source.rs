@@ -84,7 +84,7 @@ pub struct LegacyGridPlacement {
 }
 
 fn java_method_body<'a>(source: &'a str, method_name: &str) -> Option<&'a str> {
-    let signature = Regex::new(&format!(r"\b{}\s*\([^;{{}}]*\)\s*\{{", regex::escape(method_name))).ok()?;
+    let signature = crate::parsing::regex_cache::cached_regex(&format!(r"\b{}\s*\([^;{{}}]*\)\s*\{{", regex::escape(method_name))).ok()?;
     let matched = signature.find(source)?;
     let open = matched.end().checked_sub(1)?;
     let bytes = source.as_bytes();
@@ -133,8 +133,8 @@ fn java_method_body<'a>(source: &'a str, method_name: &str) -> Option<&'a str> {
 }
 
 fn switch_cases(body: &str) -> Vec<(String, Vec<String>)> {
-    let case_re = Regex::new(r#"case\s+"([^"]+)"\s*:"#).unwrap();
-    let return_re = Regex::new(r"return\s+(.+?);").unwrap();
+    let case_re = crate::parsing::regex_cache::cached_regex(r#"case\s+"([^"]+)"\s*:"#).unwrap();
+    let return_re = crate::parsing::regex_cache::cached_regex(r"return\s+(.+?);").unwrap();
     let positions: Vec<_> = case_re.captures_iter(body).filter_map(|capture| {
         let whole = capture.get(0)?;
         let key = capture.get(1)?.as_str().to_owned();
@@ -163,7 +163,7 @@ fn switch_cases(body: &str) -> Vec<(String, Vec<String>)> {
 }
 
 fn candidate_method_names(source: &str) -> Vec<String> {
-    let method_re = Regex::new(
+    let method_re = crate::parsing::regex_cache::cached_regex(
         r"(?:public|private|protected)\s+(?:(?:static|final|synchronized)\s+)*(?:[A-Za-z_$][\w.$<>\[\]?]*\s+)+([A-Za-z_$][\w$]*)\s*\([^;{}]*\)\s*\{"
     ).unwrap();
     let mut names = method_re.captures_iter(source)
@@ -177,7 +177,7 @@ fn candidate_method_names(source: &str) -> Vec<String> {
 fn area_methods(source: &str) -> BTreeMap<i32, String> {
     let mut candidates = vec!["typeToStructureName".to_owned()];
     candidates.extend(candidate_method_names(source));
-    let area_re = Regex::new(r"case\s+(-?\d+)\s*:\s*return\s+(?:this\.)?(\w+)\s*\(\s*pieceType\s*\)").unwrap();
+    let area_re = crate::parsing::regex_cache::cached_regex(r"case\s+(-?\d+)\s*:\s*return\s+(?:this\.)?(\w+)\s*\(\s*pieceType\s*\)").unwrap();
     for name in candidates {
         let Some(body) = java_method_body(source, &name) else { continue };
         let mut output = BTreeMap::new();
@@ -243,24 +243,24 @@ fn strip_outer_parentheses(mut expression: &str) -> &str {
 /// increment in the helper makes the generated resource names one-based.
 fn random_piece_index_start(source: &str) -> usize {
     let Some(body) = java_method_body(source, "randomPiece") else { return 0 };
-    let assignment = Regex::new(
+    let assignment = crate::parsing::regex_cache::cached_regex(
         r"(?:int|long)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:this\.)?rand\.nextInt\s*\("
     ).unwrap();
     if let Some(variable) = assignment.captures(body).and_then(|capture| capture.get(1)) {
         let name = regex::escape(variable.as_str());
-        let increment = Regex::new(&format!(
+        let increment = crate::parsing::regex_cache::cached_regex(&format!(
             r"(?:\+\+\s*{name}\b|\b{name}\s*\+\+|\b{name}\s*\+=\s*1\b|\b{name}\s*=\s*(?:{name}\s*\+\s*1|1\s*\+\s*{name}))"
         )).unwrap();
         if increment.is_match(body) { return 1; }
     }
-    let inline_increment = Regex::new(
+    let inline_increment = crate::parsing::regex_cache::cached_regex(
         r"(?:this\.)?rand\.nextInt\s*\([^)]*\)\s*\+\s*1\b"
     ).unwrap();
     if inline_increment.is_match(body) { 1 } else { 0 }
 }
 
 fn direct_random_piece(source: &str, expression: &str) -> Option<Vec<String>> {
-    let call = Regex::new(r#"randomPiece\s*\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,\s*(\d+)\s*\)"#).unwrap();
+    let call = crate::parsing::regex_cache::cached_regex(r#"randomPiece\s*\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,\s*(\d+)\s*\)"#).unwrap();
     let capture = call.captures(expression)?;
     let folder = capture.get(1)?.as_str().trim_matches('/');
     let stem = capture.get(2)?.as_str();
@@ -276,7 +276,7 @@ fn resolve_templates(source: &str, expression: &str, visited: &mut BTreeSet<Stri
     if expression.starts_with('"') && expression.ends_with('"') && expression.len() >= 2 {
         return vec![expression[1..expression.len()-1].to_owned()];
     }
-    let call_re = Regex::new(r"(?:this\.)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\(\s*\)").unwrap();
+    let call_re = crate::parsing::regex_cache::cached_regex(r"(?:this\.)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\(\s*\)").unwrap();
     if let Some(capture) = call_re.captures(expression) {
         let method = capture[1].to_owned();
         if !visited.insert(method.clone()) { return Vec::new(); }
@@ -290,7 +290,7 @@ fn resolve_templates(source: &str, expression: &str, visited: &mut BTreeSet<Stri
 
 fn resolve_templates_from_body(source: &str, body: &str, visited: &mut BTreeSet<String>) -> Vec<String> {
     let mut output = Vec::new();
-    let random_piece_re = Regex::new(r#"randomPiece\s*\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,\s*(\d+)\s*\)"#).unwrap();
+    let random_piece_re = crate::parsing::regex_cache::cached_regex(r#"randomPiece\s*\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,\s*(\d+)\s*\)"#).unwrap();
     for capture in random_piece_re.captures_iter(body) {
         if let Some(call) = capture.get(0) {
             if let Some(templates) = direct_random_piece(source, call.as_str()) {
@@ -298,8 +298,8 @@ fn resolve_templates_from_body(source: &str, body: &str, visited: &mut BTreeSet<
             }
         }
     }
-    let return_re = Regex::new(r"return\s+(.+?);").unwrap();
-    let dynamic_re = Regex::new(r#"^"([^"]*)"\s*\+\s*([A-Za-z_$][A-Za-z0-9_$]*)$"#).unwrap();
+    let return_re = crate::parsing::regex_cache::cached_regex(r"return\s+(.+?);").unwrap();
+    let dynamic_re = crate::parsing::regex_cache::cached_regex(r#"^"([^"]*)"\s*\+\s*([A-Za-z_$][A-Za-z0-9_$]*)$"#).unwrap();
     for capture in return_re.captures_iter(body) {
         let expression = capture[1].trim();
         if expression.contains("randomPiece") { continue; }
@@ -310,8 +310,8 @@ fn resolve_templates_from_body(source: &str, body: &str, visited: &mut BTreeSet<
         if let Some(dynamic) = dynamic_re.captures(expression) {
             let prefix = dynamic[1].to_owned();
             let variable = &dynamic[2];
-            let count_re = Regex::new(&format!(r"(?:int|long)\s+{}\s*=\s*this\.rand\.nextInt\s*\(\s*(\d+)\s*\)", regex::escape(variable))).unwrap();
-            let increment_re = Regex::new(&format!(r"(?:\+\+{}|{}\+\+|{}\s*\+=\s*1)", regex::escape(variable), regex::escape(variable), regex::escape(variable))).unwrap();
+            let count_re = crate::parsing::regex_cache::cached_regex(&format!(r"(?:int|long)\s+{}\s*=\s*this\.rand\.nextInt\s*\(\s*(\d+)\s*\)", regex::escape(variable))).unwrap();
+            let increment_re = crate::parsing::regex_cache::cached_regex(&format!(r"(?:\+\+{}|{}\+\+|{}\s*\+=\s*1)", regex::escape(variable), regex::escape(variable), regex::escape(variable))).unwrap();
             if let Some(range) = count_re.captures(body).and_then(|c| c.get(1)).and_then(|v| v.as_str().parse::<usize>().ok()) {
                 let start = if increment_re.is_match(body) { 1 } else { 0 };
                 for number in start..(start + range.min(512)) { output.push(format!("{prefix}{number}")); }
@@ -321,7 +321,7 @@ fn resolve_templates_from_body(source: &str, body: &str, visited: &mut BTreeSet<
             continue;
         }
         if let Some(values) = direct_random_piece(source, expression) { output.extend(values); continue; }
-        let call_re = Regex::new(r"(?:this\.)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\(\s*\)").unwrap();
+        let call_re = crate::parsing::regex_cache::cached_regex(r"(?:this\.)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\(\s*\)").unwrap();
         if let Some(call) = call_re.captures(expression) {
             let method = call[1].to_owned();
             if visited.insert(method.clone()) {
@@ -349,8 +349,8 @@ struct ExtraDetail {
 fn extra_details(source: &str) -> BTreeMap<String, Vec<ExtraDetail>> {
     let mut candidates = vec!["extraStructureDetail".to_owned()];
     candidates.extend(candidate_method_names(source));
-    let literal = Regex::new(r#"^"([^"]+),(-?\d+),(-?\d+),(-?\d+),(-?\d+)"$"#).unwrap();
-    let suffix = Regex::new(r#"^(.+?)\s*\+\s*",(-?\d+),(-?\d+),(-?\d+),(-?\d+)"$"#).unwrap();
+    let literal = crate::parsing::regex_cache::cached_regex(r#"^"([^"]+),(-?\d+),(-?\d+),(-?\d+),(-?\d+)"$"#).unwrap();
+    let suffix = crate::parsing::regex_cache::cached_regex(r#"^(.+?)\s*\+\s*",(-?\d+),(-?\d+),(-?\d+),(-?\d+)"$"#).unwrap();
     for name in candidates {
         let Some(body) = java_method_body(source, &name) else { continue };
         let mut output = BTreeMap::new();
@@ -382,7 +382,7 @@ fn parse_cell_alternatives(
     returns: &[String],
     extras: &BTreeMap<String, Vec<ExtraDetail>>,
 ) -> Vec<Vec<LegacyGridPlacement>> {
-    let marker_re = Regex::new(r#"^(.+?)\s*\+\s*",([^"]+)"$"#).unwrap();
+    let marker_re = crate::parsing::regex_cache::cached_regex(r#"^(.+?)\s*\+\s*",([^"]+)"$"#).unwrap();
     let mut alternatives = Vec::new();
     for expression in returns {
         let (primary_expression, extra_marker) = if let Some(capture) = marker_re.captures(expression) {
@@ -463,24 +463,24 @@ pub fn parse_grid_generator_source(
     target_modid: &str,
 ) -> Option<LegacyGridPlan> {
     if !is_empty_chunk_generator(source) { return None; }
-    let grid_file_re = Regex::new(r#"new\s+(?:[A-Za-z_$][A-Za-z0-9_$.]*\.)?(?:GridParse|GridParser|GridReader)\s*\(\s*"([^"]+)"\s*\)"#).ok()?;
+    let grid_file_re = crate::parsing::regex_cache::cached_regex(r#"new\s+(?:[A-Za-z_$][A-Za-z0-9_$.]*\.)?(?:GridParse|GridParser|GridReader)\s*\(\s*"([^"]+)"\s*\)"#).ok()?;
     let grid_file = grid_file_re.captures(source)?.get(1)?.as_str().to_owned();
     let grid_relative = find_csv_relative_path(roots, source_modid, &grid_file)
         .unwrap_or_else(|| format!("predefined/{grid_file}"));
-    let node_re = Regex::new(r"getNodeAtLocation\s*\([^,]+,\s*[^,]+,\s*(-?\d+)\s*,\s*(-?\d+)\s*\)").ok()?;
+    let node_re = crate::parsing::regex_cache::cached_regex(r"getNodeAtLocation\s*\([^,]+,\s*[^,]+,\s*(-?\d+)\s*,\s*(-?\d+)\s*\)").ok()?;
     let node = node_re.captures(source)?;
     let row_offset = node[1].parse().ok()?;
     let column_offset = node[2].parse().ok()?;
 
-    let base_y_from_node = Regex::new(r"int\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*node\.get(?:HeightDiff|HeightOffset)\s*\(\s*\)").ok()?;
-    let direct_base_y = Regex::new(r"new\s+BlockPos\s*\([^,]+,\s*(-?\d+)\s*\+\s*node\.get(?:HeightDiff|HeightOffset)\s*\(\s*\)").ok()?;
+    let base_y_from_node = crate::parsing::regex_cache::cached_regex(r"int\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*node\.get(?:HeightDiff|HeightOffset)\s*\(\s*\)").ok()?;
+    let direct_base_y = crate::parsing::regex_cache::cached_regex(r"new\s+BlockPos\s*\([^,]+,\s*(-?\d+)\s*\+\s*node\.get(?:HeightDiff|HeightOffset)\s*\(\s*\)").ok()?;
     let base_y = if let Some(variable) = base_y_from_node.captures(source).and_then(|c| c.get(1)) {
-        let expression = Regex::new(&format!(r"new\s+BlockPos\s*\(\s*posX\s*,\s*(-?\d+)\s*\+\s*{}\b", regex::escape(variable.as_str()))).ok()?;
+        let expression = crate::parsing::regex_cache::cached_regex(&format!(r"new\s+BlockPos\s*\(\s*posX\s*,\s*(-?\d+)\s*\+\s*{}\b", regex::escape(variable.as_str()))).ok()?;
         expression.captures(source).and_then(|c| c[1].parse().ok()).unwrap_or(0)
     } else {
         direct_base_y.captures(source).and_then(|c| c[1].parse().ok()).unwrap_or(0)
     };
-    let center_re = Regex::new(r"chunk[XYZ]\s*\*\s*16\s*\+\s*(\d+)").ok()?;
+    let center_re = crate::parsing::regex_cache::cached_regex(r"chunk[XYZ]\s*\*\s*16\s*\+\s*(\d+)").ok()?;
     let chunk_center_offset = center_re.captures_iter(source).filter_map(|c| c[1].parse::<i32>().ok()).next().unwrap_or(8);
 
     let extras = extra_details(source);
@@ -552,7 +552,7 @@ pub fn scan_legacy_grid_generators(
 
 
 fn cartographer_method_body<'a>(source: &'a str, method_name: &str) -> Option<&'a str> {
-    let signature = Regex::new(&format!(r"\b{}\s*\([^;{{}}]*\)\s*\{{", regex::escape(method_name))).ok()?;
+    let signature = crate::parsing::regex_cache::cached_regex(&format!(r"\b{}\s*\([^;{{}}]*\)\s*\{{", regex::escape(method_name))).ok()?;
     let matched = signature.find(source)?;
     let open = matched.end().checked_sub(1)?;
     let bytes = source.as_bytes();
@@ -596,11 +596,11 @@ fn cartographer_expand_expression(
         return vec![expression[1..expression.len() - 1].to_owned()];
     }
 
-    let dynamic = Regex::new(r#"^"([^"]*)"\s*\+\s*([A-Za-z_$][A-Za-z0-9_$]*)$"#).unwrap();
+    let dynamic = crate::parsing::regex_cache::cached_regex(r#"^"([^"]*)"\s*\+\s*([A-Za-z_$][A-Za-z0-9_$]*)$"#).unwrap();
     if let Some(capture) = dynamic.captures(expression) {
         let prefix = capture[1].to_owned();
         let variable = regex::escape(&capture[2]);
-        let declaration = Regex::new(&format!(
+        let declaration = crate::parsing::regex_cache::cached_regex(&format!(
             r"(?:int|long)\s+{}\s*=\s*(?:this\.)?rand\.nextInt\s*\(\s*(\d+)\s*\)\s*(?:\+\s*(\d+))?",
             variable
         )).unwrap();
@@ -609,7 +609,7 @@ fn cartographer_expand_expression(
         if let Some(count) = count {
             let base = declaration.as_ref().and_then(|c| c.get(2))
                 .and_then(|m| m.as_str().parse::<usize>().ok()).unwrap_or(0);
-            let increment = Regex::new(&format!(
+            let increment = crate::parsing::regex_cache::cached_regex(&format!(
                 r"(?:\+\+\s*{0}\b|\b{0}\s*\+\+|\b{0}\s*\+=\s*1\b|\b{0}\s*=\s*{0}\s*\+\s*1)",
                 variable
             )).unwrap();
@@ -619,7 +619,7 @@ fn cartographer_expand_expression(
         return vec![prefix];
     }
 
-    let call = Regex::new(r"(?:this\.)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\(\s*\)").unwrap();
+    let call = crate::parsing::regex_cache::cached_regex(r"(?:this\.)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\(\s*\)").unwrap();
     if let Some(capture) = call.captures(expression) {
         let method = capture[1].to_owned();
         if !visited.insert(method.clone()) { return Vec::new(); }
@@ -636,7 +636,7 @@ fn cartographer_expand_method(
     visited: &mut BTreeSet<String>,
 ) -> Vec<String> {
     let Some(body) = cartographer_method_body(source, method_name) else { return Vec::new() };
-    let returns = Regex::new(r"return\s+(.+?);").unwrap();
+    let returns = crate::parsing::regex_cache::cached_regex(r"return\s+(.+?);").unwrap();
     let mut output = Vec::new();
     for capture in returns.captures_iter(body) {
         for value in cartographer_expand_expression(source, body, capture[1].trim(), visited) {
@@ -648,7 +648,7 @@ fn cartographer_expand_method(
 
 fn cartographer_room_pairs(source: &str, method_name: &str) -> Vec<LegacyCartographerRoomPair> {
     let Some(body) = cartographer_method_body(source, method_name) else { return Vec::new() };
-    let assignment = Regex::new(
+    let assignment = crate::parsing::regex_cache::cached_regex(
         r"([A-Za-z_$][A-Za-z0-9_$]*)\s*\[\s*([01])\s*\]\s*=\s*(.+?);"
     ).unwrap();
     let mut pending = BTreeMap::<String, Vec<String>>::new();
@@ -670,13 +670,13 @@ fn cartographer_room_pairs(source: &str, method_name: &str) -> Vec<LegacyCartogr
 fn cartographer_fixed_placements(source: &str) -> Vec<crate::source::forge::common::worldgen::fixed_placements::FixedPlacement> {
     let Some(body) = cartographer_method_body(source, "func_185931_b")
         .or_else(|| cartographer_method_body(source, "populate")) else { return Vec::new() };
-    let condition = Regex::new(
+    let condition = crate::parsing::regex_cache::cached_regex(
         r"if\s*\(\s*chunkX\s*==\s*(-?\d+)\s*&&\s*chunkZ\s*==\s*(-?\d+)\s*\)\s*\{"
     ).unwrap();
-    let placement = Regex::new(
+    let placement = crate::parsing::regex_cache::cached_regex(
         r#"new\s+WorldGenStructure\s*\(\s*"([^"]+)"\s*\)\s*\)*\s*\.\s*(?:func_180709_b|generateStructure|generateWithRotation)\s*\([^;]*?new\s+BlockPos\s*\(\s*([^,]+),\s*([^,]+),\s*([^)]+)\)"#
     ).unwrap();
-    let number = Regex::new(r"[+-]?\d+").unwrap();
+    let number = crate::parsing::regex_cache::cached_regex(r"[+-]?\d+").unwrap();
     let mut output = BTreeSet::new();
     for capture in condition.captures_iter(body) {
         let Some(open) = capture.get(0).map(|m| m.end() - 1) else { continue };
@@ -739,7 +739,7 @@ fn parse_cartographer_generator_source(
         return None;
     }
     let body = cartographer_method_body(interface_source, "doGeneration")?;
-    let y_values = Regex::new(r"new\s+BlockPos\s*\([^,]+,\s*(-?\d+)\s*,").ok()?
+    let y_values = crate::parsing::regex_cache::cached_regex(r"new\s+BlockPos\s*\([^,]+,\s*(-?\d+)\s*,").ok()?
         .captures_iter(body).filter_map(|c| c[1].parse::<i32>().ok()).collect::<Vec<_>>();
     if y_values.len() < 2 { return None; }
     Some(LegacyCartographerPlan {
@@ -795,7 +795,7 @@ pub fn scan_legacy_cartographer_generators(
 
 fn source_coordinate_pair(source: &str, helper: &str) -> Option<(i32, i32)> {
     let body = cartographer_method_body(source, helper)?;
-    let pair = Regex::new(r"new\s+ChunkPairing\s*\(\s*(-?\d+)\s*,\s*(-?\d+)\s*\)").ok()?;
+    let pair = crate::parsing::regex_cache::cached_regex(r"new\s+ChunkPairing\s*\(\s*(-?\d+)\s*,\s*(-?\d+)\s*\)").ok()?;
     let capture = pair.captures(body)?;
     Some((capture[1].parse().ok()?, capture[2].parse().ok()?))
 }
@@ -807,7 +807,7 @@ fn source_integer_expression(expression: &str, chunk_x: i32, chunk_z: i32) -> Op
         .replace("posZ", &(chunk_z * 16).to_string())
         .replace('(', "").replace(')', "").replace(' ', "");
     if expanded.is_empty() { return None; }
-    let terms = Regex::new(r"[+-]?\d+").ok()?;
+    let terms = crate::parsing::regex_cache::cached_regex(r"[+-]?\d+").ok()?;
     let mut total = 0i32;
     let mut matched = false;
     for term in terms.find_iter(&expanded) {
@@ -840,13 +840,13 @@ fn parse_outpost_random_placements(
         let Some(pool_body) = cartographer_method_body(source, pool_method) else { continue };
         let mut templates = cartographer_expand_method(source, pool_method, &mut BTreeSet::new());
         if templates.is_empty() {
-            let returns = Regex::new(r#"return\s+"([^"]+)"\s*;"#).ok()?;
+            let returns = crate::parsing::regex_cache::cached_regex(r#"return\s+"([^"]+)"\s*;"#).ok()?;
             templates = returns.captures_iter(pool_body).map(|c| c[1].to_owned()).collect();
         }
         if templates.is_empty() { continue; }
 
         let Some(body) = cartographer_method_body(source, method) else { continue };
-        let call = Regex::new(
+        let call = crate::parsing::regex_cache::cached_regex(
             r#"new\s+WorldGenStructure\s*\(\s*(?:this\.)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\(\s*\)\s*\)\s*\)*\s*\.\s*(?:func_180709_b|generateWithRotation)\s*\([^;]*?new\s+BlockPos\s*\(\s*([^,]+)\s*,\s*([^,]+)\s*,\s*([^)]+)\)\s*(?:,\s*Rotation\.([A-Z0-9_]+))?"#
         ).ok()?;
         for capture in call.captures_iter(body) {

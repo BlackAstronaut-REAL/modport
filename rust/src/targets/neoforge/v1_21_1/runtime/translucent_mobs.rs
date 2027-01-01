@@ -23,7 +23,7 @@ fn semi_transparent_pixels(path: &Path) -> usize {
 pub fn write(output_root: &Path, package: &str) -> Result<usize> {
     let path = output_root.join("src/main/java").join(package.replace('.', "/")).join("client/ModEntityRenderers.java");
     let Ok(mut text) = fs::read_to_string(&path) else { return Ok(0) };
-    let method = Regex::new(r#"(public ResourceLocation getTextureLocation\((\w+) entity\) \{\s*return ResourceLocation\.fromNamespaceAndPath\("([^"]+)", "(textures/entity/[^"]+)"\);\s*\})"#)?;
+    let method = crate::parsing::regex_cache::cached_regex(r#"(public ResourceLocation getTextureLocation\((\w+) entity\) \{\s*return ResourceLocation\.fromNamespaceAndPath\("([^"]+)", "(textures/entity/[^"]+)"\);\s*\})"#)?;
     let assets = output_root.join("src/main/resources/assets");
     let mut count = 0usize;
     let rewritten = method.replace_all(&text, |c: &regex::Captures| {

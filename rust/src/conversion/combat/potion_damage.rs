@@ -16,48 +16,48 @@ pub fn discover_potion_damage_rules(
 ) -> Vec<NativePotionDamageRule> {
     let effect_fields = discover_potion_field_registry_names(roots, class_files);
     if effect_fields.is_empty() { return Vec::new(); }
-    let effect_check = Regex::new(
+    let effect_check = crate::parsing::regex_cache::cached_regex(
         r"(?is)if\s*\(\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\)[^{}]*?\)\s*\{"
     ).unwrap();
-    let linear_a = Regex::new(
+    let linear_a = crate::parsing::regex_cache::cached_regex(
         r"(?is)([0-9]+(?:\.[0-9]+)?)F?\s*([+-])\s*([0-9]+(?:\.[0-9]+)?)F?\s*\*\s*(?:\(float\)\s*)?(?:level|amp|amplifier)"
     ).unwrap();
-    let linear_b = Regex::new(
+    let linear_b = crate::parsing::regex_cache::cached_regex(
         r"(?is)([0-9]+(?:\.[0-9]+)?)F?\s*([+-])\s*(?:\(float\)\s*)?(?:level|amp|amplifier)\s*\*\s*([0-9]+(?:\.[0-9]+)?)F?"
     ).unwrap();
-    let level_offset = Regex::new(r"(?is)\bint\s+(?:level|amp|amplifier)\s*=\s*([0-9]+)\s*\+").unwrap();
+    let level_offset = crate::parsing::regex_cache::cached_regex(r"(?is)\bint\s+(?:level|amp|amplifier)\s*=\s*([0-9]+)\s*\+").unwrap();
     // Math.max(minimum, expression) is the common recovered clamp shape. Capture
     // the literal first argument without assuming the second argument is literal.
-    let min_clamp_first = Regex::new(r"(?is)Math\s*\.\s*max\s*\(\s*([0-9]+(?:\.[0-9]+)?)F?\s*,").unwrap();
-    let min_clamp_second = Regex::new(r"(?is)Math\s*\.\s*max\s*\(\s*[^,]+,\s*([0-9]+(?:\.[0-9]+)?)F?\s*\)").unwrap();
-    let zero_damage = Regex::new(r"(?is)\b(?:newDmg|newDamage|postReducedDamage|damageAmount)\s*=\s*0(?:\.0+)?F?\s*;").unwrap();
-    let random_boolean = Regex::new(r"(?is)\bnextBoolean\s*\(\s*\)").unwrap();
-    let random_integer = Regex::new(r"(?is)\bnextInt\s*\(\s*(\d+)\s*\)\s*(<=|<)\s*(\d+)\s*\+\s*(\d+)\s*\*\s*(?:\(float\)\s*)?(?:level|amp|amplifier)").unwrap();
-    let required_attacker_effect = Regex::new(
+    let min_clamp_first = crate::parsing::regex_cache::cached_regex(r"(?is)Math\s*\.\s*max\s*\(\s*([0-9]+(?:\.[0-9]+)?)F?\s*,").unwrap();
+    let min_clamp_second = crate::parsing::regex_cache::cached_regex(r"(?is)Math\s*\.\s*max\s*\(\s*[^,]+,\s*([0-9]+(?:\.[0-9]+)?)F?\s*\)").unwrap();
+    let zero_damage = crate::parsing::regex_cache::cached_regex(r"(?is)\b(?:newDmg|newDamage|postReducedDamage|damageAmount)\s*=\s*0(?:\.0+)?F?\s*;").unwrap();
+    let random_boolean = crate::parsing::regex_cache::cached_regex(r"(?is)\bnextBoolean\s*\(\s*\)").unwrap();
+    let random_integer = crate::parsing::regex_cache::cached_regex(r"(?is)\bnextInt\s*\(\s*(\d+)\s*\)\s*(<=|<)\s*(\d+)\s*\+\s*(\d+)\s*\*\s*(?:\(float\)\s*)?(?:level|amp|amplifier)").unwrap();
+    let required_attacker_effect = crate::parsing::regex_cache::cached_regex(
         r"(?is)([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*\.([A-Za-z_$][A-Za-z0-9_$]*)\s*\)"
     ).unwrap();
-    let required_damage_class = Regex::new(
+    let required_damage_class = crate::parsing::regex_cache::cached_regex(
         r#"(?is)damageClass\s*\.\s*contains\s*\(\s*["']([^"']+)["']\s*\)"#
     ).unwrap();
-    let absolute_assignment = Regex::new(
+    let absolute_assignment = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:newDmg|newDamage|postReducedDamage|damageAmount)\s*=\s*([^;]+);"
     ).unwrap();
-    let source_damage_identifier = Regex::new(
+    let source_damage_identifier = crate::parsing::regex_cache::cached_regex(
         r"(?i)\b(?:damage|effective_damage|originalDamage|original_damage|dmg|amount)\b"
     ).unwrap();
-    let random_roll_assignment = Regex::new(
+    let random_roll_assignment = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*[^;]*?\bnextInt\s*\(\s*(\d+)\s*\)"
     ).unwrap();
-    let secondary_call = Regex::new(r"(?is)\bdealTrueDamage\s*\(").unwrap();
-    let consume = Regex::new(r"(?is)\b(?:removePotionEffect|removeEffect|func_184589_d|func_184596_c)\s*\(").unwrap();
-    let guard_health_check = Regex::new(
+    let secondary_call = crate::parsing::regex_cache::cached_regex(r"(?is)\bdealTrueDamage\s*\(").unwrap();
+    let consume = crate::parsing::regex_cache::cached_regex(r"(?is)\b(?:removePotionEffect|removeEffect|func_184589_d|func_184596_c)\s*\(").unwrap();
+    let guard_health_check = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bdamage\s*/\s*2(?:\.0)?F?\s*>\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:getHealth|func_110143_aJ)\s*\("
     ).unwrap();
-    let guard_charge_check = Regex::new(r"(?is)\b(?:amp|amplifier|level)\s*>\s*0\b").unwrap();
-    let guard_restore = Regex::new(
+    let guard_charge_check = crate::parsing::regex_cache::cached_regex(r"(?is)\b(?:amp|amplifier|level)\s*>\s*0\b").unwrap();
+    let guard_restore = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:setHealth|func_70606_j)\s*\([^;]*(?:getMaxHealth|func_110138_aP)\s*\("
     ).unwrap();
-    let guard_reapply = Regex::new(
+    let guard_reapply = crate::parsing::regex_cache::cached_regex(
         r"(?is)new\s+(?:PotionEffect|MobEffectInstance)\s*\([^,]+,\s*(\d+)\s*,\s*(?:amp|amplifier|level)\s*-\s*1\s*\)"
     ).unwrap();
 
@@ -137,7 +137,7 @@ pub fn discover_potion_damage_rules(
                         let variable = regex::escape(roll.get(1)?.as_str());
                         let maximum = roll.get(2)?.as_str().parse::<f32>().ok()?;
                         if maximum <= 0.0 { return None; }
-                        let comparison = Regex::new(&format!(
+                        let comparison = crate::parsing::regex_cache::cached_regex(&format!(
                             r"(?is)\b{variable}\s*(<=|<)\s*(\d+)\s*\+\s*(\d+)\s*\*\s*(?:\(float\)\s*)?(?:level|amp|amplifier)"
                         )).ok()?;
                         let capture = comparison.captures(policy_source)?;

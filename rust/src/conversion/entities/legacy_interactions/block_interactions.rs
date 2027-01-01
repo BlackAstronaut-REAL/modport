@@ -36,12 +36,12 @@ pub(super) fn scan_specific_block_interaction(
         "func_180495_p", "getBlockState", "getCorePositions",
         "getArenaAABB", "func_72872_a", "getEntitiesOfClass",
     ].iter().any(|marker| body.contains(marker));
-    let required_item_expr = Regex::new(
+    let required_item_expr = crate::parsing::regex_cache::cached_regex(
         r"(?:(?:func_77973_b|getItem)\s*\(\s*\)\s*(?:\.\s*equals\s*\(\s*|==\s*)|==\s*)ItemInit\.([A-Za-z_$][A-Za-z0-9_$]*)"
     ).expect("block required item regex");
     let required_item = first_resolved_registry_field(&body, &required_item_expr, fields);
 
-    let output_expr = Regex::new(
+    let output_expr = crate::parsing::regex_cache::cached_regex(
         r"new\s+ItemStack\s*\(\s*ItemInit\.([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:,\s*(\d+)\s*)?"
     ).expect("block reward item regex");
     let output_items = output_expr.captures_iter(&body)
@@ -58,7 +58,7 @@ pub(super) fn scan_specific_block_interaction(
     let output_item = output_items.first().map(|reward| reward.item.clone());
     let output_count = output_items.first().map(|reward| reward.count).unwrap_or(1);
 
-    let replacement_expr = Regex::new(
+    let replacement_expr = crate::parsing::regex_cache::cached_regex(
         r"(?:func_175656_a|setBlockState|setBlock)\s*\([^;]{0,700}?BlockInit\.([A-Za-z_$][A-Za-z0-9_$]*)"
     ).expect("block replacement regex");
     let replacement_block = first_resolved_registry_field(&body, &replacement_expr, fields);
@@ -140,11 +140,11 @@ pub(super) fn legacy_harvest_output_count(source: &str) -> Option<(u32, u32)> {
         "getHarvestCount", "getHarvestAmount", "getHarvestQuantity",
         "quantityDropped", "quantityDroppedWithBonus", "func_149745_a",
     ];
-    let constant = Regex::new(r"(?is)^\s*return\s+(\d+)\s*;\s*$").unwrap();
-    let range = Regex::new(
+    let constant = crate::parsing::regex_cache::cached_regex(r"(?is)^\s*return\s+(\d+)\s*;\s*$").unwrap();
+    let range = crate::parsing::regex_cache::cached_regex(
         r"(?is)^\s*return\s*(\d+)\s*\+\s*[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*(?:nextInt|func_76136_a)\s*\(\s*(\d+)\s*\)\s*;\s*$"
     ).unwrap();
-    let reverse_range = Regex::new(
+    let reverse_range = crate::parsing::regex_cache::cached_regex(
         r"(?is)^\s*return\s*[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*(?:nextInt|func_76136_a)\s*\(\s*(\d+)\s*\)\s*\+\s*(\d+)\s*;\s*$"
     ).unwrap();
     for method in methods {
@@ -187,31 +187,31 @@ pub(super) fn scan_legacy_special_harvests(
     blocks: &[BlockSource],
     source_fields: &RegistryFields,
 ) -> (Vec<LegacySpecialHarvest>, Vec<String>) {
-    let implements_contract = Regex::new(
+    let implements_contract = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bimplements\b[^;{]*\bISpecialHarvest\b"
     ).unwrap();
     let returns_field = |source: &str, method: &str, registry: &str| -> Option<String> {
         let body = first_method_body(source, &[method])?;
-        let pattern = Regex::new(&format!(
+        let pattern = crate::parsing::regex_cache::cached_regex(&format!(
             r"(?is)\breturn\s+{}\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*;",
             regex::escape(registry)
         )).ok()?;
         let field = pattern.captures(&body)?.get(1)?.as_str();
         registry_id(source_fields, field)
     };
-    let metadata_pattern = Regex::new(
+    let metadata_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:func_176201_c|getMetaFromState)\s*\((?:[^()]|\([^()]*\))*\)\s*==\s*(\d+)"
     ).unwrap();
-    let replacement_call = Regex::new(
+    let replacement_call = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:world|worldIn)\s*\.\s*(?:func_175656_a|setBlockState)\s*\(\s*pos\s*,\s*BlockInit\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)(?:\s*\.\s*(?:func_176223_P|defaultBlockState)\s*\(\s*\))?\s*\)\s*;"
     ).unwrap();
-    let random_chance = Regex::new(
+    let random_chance = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)*(?:nextInt|func_76136_a)\s*\(\s*(\d+)\s*\)\s*(==|<)\s*(\d+)"
     ).unwrap();
-    let random_float_chance = Regex::new(
+    let random_float_chance = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)*(?:nextFloat|nextDouble)\s*\(\s*\)\s*<\s*((?:0?\.\d+|1(?:\.0+)?))[fFdD]?"
     ).unwrap();
-    let empty_if = Regex::new(r"(?is)\bif\s*\(\s*\)\s*\{\s*\}").unwrap();
+    let empty_if = crate::parsing::regex_cache::cached_regex(r"(?is)\bif\s*\(\s*\)\s*\{\s*\}").unwrap();
     let mut results = Vec::new();
     let mut warnings = Vec::new();
     for block in blocks {
@@ -233,7 +233,7 @@ pub(super) fn scan_legacy_special_harvests(
         let recovered_output_count = legacy_harvest_output_count(&source);
         let output_count_supported = !has_harvest_count_method || recovered_output_count.is_some();
         let (output_min_count, output_max_count) = recovered_output_count.unwrap_or((1, 1));
-        let always_harvestable = Regex::new(r"(?is)^\s*return\s+true\s*;\s*$")
+        let always_harvestable = crate::parsing::regex_cache::cached_regex(r"(?is)^\s*return\s+true\s*;\s*$")
             .unwrap().is_match(&harvest_body);
         let required_metadata = metadata_pattern.captures(&harvest_body)
             .and_then(|capture| capture.get(1))
@@ -362,17 +362,17 @@ pub(super) fn discover_projectile_block_drops(
         return Vec::new();
     }
 
-    let if_pattern = Regex::new(r"(?is)\bif\s*\(").unwrap();
-    let block_reference = Regex::new(
+    let if_pattern = crate::parsing::regex_cache::cached_regex(r"(?is)\bif\s*\(").unwrap();
+    let block_reference = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(Blocks|BlockInit)\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)"
     ).unwrap();
-    let stack_reference = Regex::new(
+    let stack_reference = crate::parsing::regex_cache::cached_regex(
         r"(?is)new\s+ItemStack\s*\(\s*ItemInit\.([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:,\s*(\d+)\s*)?"
     ).unwrap();
-    let removes_block_pattern = Regex::new(
+    let removes_block_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:func_175698_g|setBlockToAir|removeBlock)\s*\("
     ).unwrap();
-    let spawns_drop_pattern = Regex::new(
+    let spawns_drop_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:func_72838_d|spawnEntity|addFreshEntity)\s*\("
     ).unwrap();
     let vanilla_fields = include_str!("../../../source/forge/v1_7_10/mappings/item_block_fields.csv");
@@ -418,7 +418,7 @@ pub(super) fn discover_projectile_block_drops(
         }
 
         let removes_block = removes_block_pattern.is_match(&branch)
-            || Regex::new(r"(?is)\b(?:setBlock|func_180501_a)\s*\([^;]*?(?:Blocks\.air|Blocks\.field_150350_a)")
+            || crate::parsing::regex_cache::cached_regex(r"(?is)\b(?:setBlock|func_180501_a)\s*\([^;]*?(?:Blocks\.air|Blocks\.field_150350_a)")
                 .unwrap().is_match(&branch);
         let drop_stacks = stack_reference.captures_iter(&branch)
             .filter_map(|stack| {

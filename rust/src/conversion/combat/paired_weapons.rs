@@ -10,13 +10,13 @@ pub fn is_paired_mode_weapon_source(source:&str)->bool{
  let source=crate::source::java::strip_java_comments(source);
  source.contains("IMaxAttack")&&source.contains("IMaxNullable")&&source.contains("IModeSelect")&&source.contains("isPaired")&&source.contains("mode_data")
 }
-fn mode_tag(body:&str)->Option<String>{Regex::new(r#"(?is)(?:getInteger|func_74762_e|getInt)\s*\(\s*"([^"]+)"\s*\)"#).ok()?.captures(body)?.get(1).map(|v|v.as_str().to_owned())}
-fn mode_value(body:&str)->Option<i32>{Regex::new(r"(?is)\bgetMode\s*\(\s*stack\s*\)\s*==\s*(-?\d+)").ok()?.captures(body)?.get(1)?.as_str().parse().ok()}
+fn mode_tag(body:&str)->Option<String>{crate::parsing::regex_cache::cached_regex(r#"(?is)(?:getInteger|func_74762_e|getInt)\s*\(\s*"([^"]+)"\s*\)"#).ok()?.captures(body)?.get(1).map(|v|v.as_str().to_owned())}
+fn mode_value(body:&str)->Option<i32>{crate::parsing::regex_cache::cached_regex(r"(?is)\bgetMode\s*\(\s*stack\s*\)\s*==\s*(-?\d+)").ok()?.captures(body)?.get(1)?.as_str().parse().ok()}
 fn paired_id<'a>(class_name:&str,items:&'a[NativeHeldItemReductionInput])->Option<&'a str>{
  items.iter().find(|i|simple_class_name(&i.class_name)==class_name).map(|i|i.registry_name.rsplit(':').next().unwrap_or(&i.registry_name))
 }
 fn max_health_call(body:&str)->Option<(u32,f32)>{
- let calls=Regex::new(r"(?is)\bdealMaxHealth\s*\(").ok()?;
+ let calls=crate::parsing::regex_cache::cached_regex(r"(?is)\bdealMaxHealth\s*\(").ok()?;
  for call in calls.find_iter(body){
   let open=call.end().checked_sub(1)?;
   let(args,_)=crate::source::java::extract_balanced(body,open,'(',')').ok()?;
@@ -28,11 +28,11 @@ fn max_health_call(body:&str)->Option<(u32,f32)>{
  None
 }
 fn true_damage_multipliers(body:&str)->Vec<f32>{
- let regex=Regex::new(r"(?is)(?:getMaxHealth|func_110138_aP)\s*\(\s*\)\s*\*\s*(?:\(\s*(?:float|double)\s*\)\s*)?([0-9]+(?:\.[0-9]+)?)\s*[fFdD]?").unwrap();
+ let regex=crate::parsing::regex_cache::cached_regex(r"(?is)(?:getMaxHealth|func_110138_aP)\s*\(\s*\)\s*\*\s*(?:\(\s*(?:float|double)\s*\)\s*)?([0-9]+(?:\.[0-9]+)?)\s*[fFdD]?").unwrap();
  regex.captures_iter(body).filter_map(|c|c.get(1)?.as_str().parse::<f32>().ok()).filter(|v|v.is_finite()&&*v>0.0&&*v<=16.0).collect()
 }
 fn guard_chance(body:&str)->Option<f32>{
- let threshold=Regex::new(r"(?is)nextFloat\s*\(\s*\)\s*>\s*([0-9]+(?:\.[0-9]+)?)").ok()?.captures(body)?.get(1)?.as_str().parse::<f32>().ok()?;
+ let threshold=crate::parsing::regex_cache::cached_regex(r"(?is)nextFloat\s*\(\s*\)\s*>\s*([0-9]+(?:\.[0-9]+)?)").ok()?.captures(body)?.get(1)?.as_str().parse::<f32>().ok()?;
  let chance=1.0-threshold;(chance>0.0&&chance<=1.0).then_some(chance)
 }
 fn discover_dusk_behavior(source: &str) -> Option<crate::conversion::combat::plan::NativePairedDuskBehavior> {
@@ -49,7 +49,7 @@ fn discover_dusk_behavior(source: &str) -> Option<crate::conversion::combat::pla
     }
     let multipliers = true_damage_multipliers(hit);
     if multipliers.len() < 3 { return None; }
-    let sweep_box = Regex::new(
+    let sweep_box = crate::parsing::regex_cache::cached_regex(
         r"(?is)func_72314_b\s*\(\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)F?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)F?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)F?"
     ).ok()?.captures(hit)?;
     let range = sweep_box.get(1)?.as_str().parse::<f32>().ok()?;
@@ -58,9 +58,9 @@ fn discover_dusk_behavior(source: &str) -> Option<crate::conversion::combat::pla
     if (range - range_z).abs() > f32::EPSILON || range <= 0.0 || vertical <= 0.0 {
         return None;
     }
-    let half_angle = Regex::new(r"(?is)\bdif\s*>\s*([0-9]+(?:\.[0-9]+)?)")
+    let half_angle = crate::parsing::regex_cache::cached_regex(r"(?is)\bdif\s*>\s*([0-9]+(?:\.[0-9]+)?)")
         .ok()?.captures(hit)?.get(1)?.as_str().parse::<f32>().ok()?;
-    let knockback = Regex::new(r"(?is)func_186678_a\s*\(\s*\(double\)\s*([0-9]+(?:\.[0-9]+)?)F?")
+    let knockback = crate::parsing::regex_cache::cached_regex(r"(?is)func_186678_a\s*\(\s*\(double\)\s*([0-9]+(?:\.[0-9]+)?)F?")
         .ok()?.captures(hit)?.get(1)?.as_str().parse::<f32>().ok()?;
     let hit_reaction = method(&methods, "hitReaction").unwrap_or("");
     let reads_dusk_offhand = hit_reaction.contains("OFF_HAND")
@@ -85,11 +85,11 @@ fn discover_dusk_behavior(source: &str) -> Option<crate::conversion::combat::pla
         && hit.contains("EnumHand.MAIN_HAND")
         && hit.contains("EnumHand.OFF_HAND");
     let particle_field = |body: &str| {
-        Regex::new(r"(?is)setParticle\s*\(\s*ParticleInit\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)")
+        crate::parsing::regex_cache::cached_regex(r"(?is)setParticle\s*\(\s*ParticleInit\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)")
             .ok()?.captures(body)?.get(1).map(|value| value.as_str().to_ascii_lowercase())
     };
     let particle_spread = |body: &str| {
-        let pattern = Regex::new(
+        let pattern = crate::parsing::regex_cache::cached_regex(
             r"(?is)setSpread\s*\(\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?"
         ).ok()?;
         let capture = pattern.captures(body)?;
@@ -100,7 +100,7 @@ fn discover_dusk_behavior(source: &str) -> Option<crate::conversion::combat::pla
         ])
     };
     let ignores_particle_range = |body: &str| {
-        Regex::new(r"(?is)setIgnoreRange\s*\(\s*true\s*\)")
+        crate::parsing::regex_cache::cached_regex(r"(?is)setIgnoreRange\s*\(\s*true\s*\)")
             .is_ok_and(|pattern| pattern.is_match(body))
     };
     Some(NativePairedDuskBehavior {
@@ -125,8 +125,8 @@ fn discover_dusk_behavior(source: &str) -> Option<crate::conversion::combat::pla
 }
 
 pub fn discover_paired_weapon_rules(items:&[NativeHeldItemReductionInput])->Vec<NativePairedWeaponRule>{
- let implements=Regex::new(r"(?is)\bimplements\b[^;{]*\bIMaxAttack\b[^;{]*\bIMaxNullable\b[^;{]*\bIModeSelect\b").unwrap();
- let instance=Regex::new(r"(?is)\binstanceof\s+([A-Za-z_$][A-Za-z0-9_$.]*)").unwrap();
+ let implements=crate::parsing::regex_cache::cached_regex(r"(?is)\bimplements\b[^;{]*\bIMaxAttack\b[^;{]*\bIMaxNullable\b[^;{]*\bIModeSelect\b").unwrap();
+ let instance=crate::parsing::regex_cache::cached_regex(r"(?is)\binstanceof\s+([A-Za-z_$][A-Za-z0-9_$.]*)").unwrap();
  let mut rules=Vec::new();
  for item in items{
   let source=crate::source::java::strip_java_comments(&crate::conversion::items::lore::filter_legacy_registry_variant(&item.source_text,&item.registry_name).unwrap_or_else(||item.source_text.clone()));
@@ -141,7 +141,7 @@ pub fn discover_paired_weapon_rules(items:&[NativeHeldItemReductionInput])->Vec<
    .find(|candidate| simple_class_name(&candidate.class_name) == pair_class)
    .and_then(|candidate| discover_dusk_behavior(&candidate.source_text));
   let Some(tag)=method(&methods,"getMode").and_then(mode_tag)else{continue;};
-  let modulo_two=Regex::new(r"(?is)%\s*2\b").unwrap();
+  let modulo_two=crate::parsing::regex_cache::cached_regex(r"(?is)%\s*2\b").unwrap();
   if !["toggleMode","modeUpdate"].iter().filter_map(|n|method(&methods,n)).any(|b|b.contains(&tag)&&modulo_two.is_match(b)){continue;}
   if !hit.contains("onGround")&&!hit.contains("field_70122_E"){continue;}
   let Some((divisor,multiplier))=max_health_call(hit)else{continue;};
@@ -152,8 +152,8 @@ pub fn discover_paired_weapon_rules(items:&[NativeHeldItemReductionInput])->Vec<
   let Some(normal_mode)=mode_value(normal)else{continue;};let Some(true_mode)=mode_value(true_guard)else{continue;};
   let Some(normal_chance)=guard_chance(normal)else{continue;};
   let true_chance=if true_guard.contains("nextBoolean"){0.5}else if let Some(c)=guard_chance(true_guard){c}else{continue;};
-  let normal_heals=Regex::new(r"(?is)(?:heal|func_70691_i)\s*\([^;]*(?:getMaxHealth|func_110138_aP)\s*\(").unwrap().is_match(normal);
-  let true_airborne=Regex::new(r"(?is)!\s*result\s*\.\s*getAttacker\s*\(\s*\)\s*\.\s*(?:onGround|field_70122_E)").unwrap().is_match(true_guard);
+  let normal_heals=crate::parsing::regex_cache::cached_regex(r"(?is)(?:heal|func_70691_i)\s*\([^;]*(?:getMaxHealth|func_110138_aP)\s*\(").unwrap().is_match(normal);
+  let true_airborne=crate::parsing::regex_cache::cached_regex(r"(?is)!\s*result\s*\.\s*getAttacker\s*\(\s*\)\s*\.\s*(?:onGround|field_70122_E)").unwrap().is_match(true_guard);
   if !normal_heals||!true_airborne{continue;}
   rules.push(NativePairedWeaponRule{
    registry_name:item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name).trim().to_ascii_lowercase(),
@@ -259,9 +259,9 @@ mod tests{
   let dusk_hit = method(&dusk_methods, "func_77644_a").expect("Dusk hit source method should be found");
   assert!(dusk_hit.contains("switch") && dusk_hit.contains("OFF_HAND") && dusk_hit.contains("isPaired"));
   assert!(true_damage_multipliers(dusk_hit).len() >= 3, "Dusk's 0.5, 0.75 and 0.33 damage branches should be parsed");
-  assert!(Regex::new(r"(?is)func_72314_b\s*\(\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)F?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)F?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)F?").unwrap().is_match(dusk_hit), "Dusk sweep bounds should be recoverable");
-  assert!(Regex::new(r"(?is)\bdif\s*>\s*([0-9]+(?:\.[0-9]+)?)").unwrap().is_match(dusk_hit), "Dusk half-angle should be recoverable");
-  assert!(Regex::new(r"(?is)func_186678_a\s*\(\s*\(double\)\s*([0-9]+(?:\.[0-9]+)?)F?").unwrap().is_match(dusk_hit), "Dusk knockback should be recoverable");
+  assert!(crate::parsing::regex_cache::cached_regex(r"(?is)func_72314_b\s*\(\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)F?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)F?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)F?").unwrap().is_match(dusk_hit), "Dusk sweep bounds should be recoverable");
+  assert!(crate::parsing::regex_cache::cached_regex(r"(?is)\bdif\s*>\s*([0-9]+(?:\.[0-9]+)?)").unwrap().is_match(dusk_hit), "Dusk half-angle should be recoverable");
+  assert!(crate::parsing::regex_cache::cached_regex(r"(?is)func_186678_a\s*\(\s*\(double\)\s*([0-9]+(?:\.[0-9]+)?)F?").unwrap().is_match(dusk_hit), "Dusk knockback should be recoverable");
   let rules=discover_paired_weapon_rules(&inputs);assert_eq!(rules.len(),1);assert_eq!(rules[0].paired_item_registry_name,"dusk_of_eternity");
   assert_eq!(rules[0].grounded_target_divisor,2);assert_eq!(rules[0].grounded_target_multiplier,3.0);
   assert_eq!(rules[0].airborne_target_multiplier,1.5);assert_eq!(rules[0].restoring_target_multiplier,0.5);

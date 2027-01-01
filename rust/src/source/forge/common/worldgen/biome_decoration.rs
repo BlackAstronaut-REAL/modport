@@ -120,7 +120,7 @@ fn source_block_id(roots: &[PathBuf], owner: &str, field: &str) -> Option<String
         r#"(?m)\b{}\s*=\s*\(?\s*new\s+[A-Za-z0-9_.$]+\s*\(\s*"([^"]+)""#,
         regex::escape(field)
     );
-    let re = Regex::new(&pattern).ok()?;
+    let re = crate::parsing::regex_cache::cached_regex(&pattern).ok()?;
     let mut paths = Vec::new();
     for root in roots {
         for entry in WalkDir::new(root).follow_links(false).into_iter().filter_map(|e| e.ok()) {

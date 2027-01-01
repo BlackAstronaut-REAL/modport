@@ -980,7 +980,7 @@ fn scan_legacy_mob_drops(
     entries: &mut BTreeMap<(String, String, String, String), AcquisitionEntry>,
 ) -> Result<usize> {
     let entity_dir = output_root.join("src/main/java").join(package.replace('.', "/")).join("entity");
-    let drop_pattern = Regex::new(
+    let drop_pattern = crate::parsing::regex_cache::cached_regex(
         r#"LegacyDrops\.drop\(this,\s*"([^"]+)"\s*,\s*([^)]+)\)"#,
     )?;
     let mut recovered = 0usize;
@@ -1039,7 +1039,7 @@ fn scan_legacy_chest_hooks(
     let Ok(source) = fs::read_to_string(path) else {
         return Ok(0);
     };
-    let pattern = Regex::new(
+    let pattern = crate::parsing::regex_cache::cached_regex(
         r#"add\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\);"#,
     )?;
     let mut rows = Vec::new();

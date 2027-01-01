@@ -3,10 +3,10 @@ use regex::Regex;
 use crate::conversion::combat::java_source::source_method_bodies;
 use crate::conversion::combat::plan::{NativeHeldItemReductionInput,NativeTemporalRewindRule};
 pub fn discover_temporal_rewind_items(items:&[NativeHeldItemReductionInput])->Vec<NativeTemporalRewindRule>{
- let rewind=Regex::new(r"(?is)teleport\s+back\s+to\s+where\s+you\s+were\s+(\d+)\s+seconds?\s+ago").unwrap();
- let health=Regex::new(r"(?is)restores?\s+you\s+to\s+your\s+health").unwrap();
- let timestamp=Regex::new(r#"(?is)(?:putLong|func_74772_a)\s*\(\s*"([^"]+)"\s*,\s*System\.currentTimeMillis\s*\(\s*\)\s*\)"#).unwrap();
- let cooldown=Regex::new(r"(?is)\breturn\s+(\d+)\s*;").unwrap();
+ let rewind=crate::parsing::regex_cache::cached_regex(r"(?is)teleport\s+back\s+to\s+where\s+you\s+were\s+(\d+)\s+seconds?\s+ago").unwrap();
+ let health=crate::parsing::regex_cache::cached_regex(r"(?is)restores?\s+you\s+to\s+your\s+health").unwrap();
+ let timestamp=crate::parsing::regex_cache::cached_regex(r#"(?is)(?:putLong|func_74772_a)\s*\(\s*"([^"]+)"\s*,\s*System\.currentTimeMillis\s*\(\s*\)\s*\)"#).unwrap();
+ let cooldown=crate::parsing::regex_cache::cached_regex(r"(?is)\breturn\s+(\d+)\s*;").unwrap();
  let mut rules=Vec::new();
  for item in items{
   let source=crate::source::java::strip_java_comments(&item.source_text);if source.is_empty(){continue;}

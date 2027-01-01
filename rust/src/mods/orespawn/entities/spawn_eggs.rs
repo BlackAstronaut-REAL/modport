@@ -15,9 +15,9 @@ enum Target { Name(String), Vanilla(&'static str) }
 fn parse_switch(text: &str) -> BTreeMap<i64, Target> {
     let mut out = BTreeMap::new();
     let (case_re, name_re, id_re) = (
-        Regex::new(r"^case (\d+):$").unwrap(),
-        Regex::new(r#"^name = "([^"]+)";$"#).unwrap(),
-        Regex::new(r"^entityID = (\d+);$").unwrap(),
+        crate::parsing::regex_cache::cached_regex(r"^case (\d+):$").unwrap(),
+        crate::parsing::regex_cache::cached_regex(r#"^name = "([^"]+)";$"#).unwrap(),
+        crate::parsing::regex_cache::cached_regex(r"^entityID = (\d+);$").unwrap(),
     );
     let Some(start) = text.find("spawn_something(") else { return out };
     let mut pending: Vec<i64> = Vec::new();
@@ -45,18 +45,18 @@ pub fn write(output_root: &Path, package: &str, mod_id: &str, java_files: &BTree
     let (Ok(egg_src), Ok(main)) = (fs::read_to_string(egg_path), fs::read_to_string(main_path)) else { return Ok((0, 0)) };
     let targets = parse_switch(&egg_src);
 
-    let reg = Regex::new(r#"GameRegistry\.registerItem\((\w+),\s*"([^"]+)""#)?;
+    let reg = crate::parsing::regex_cache::cached_regex(r#"GameRegistry\.registerItem\((\w+),\s*"([^"]+)""#)?;
     let mut item_path = BTreeMap::new();
     for c in reg.captures_iter(&main) {
         let name = c[2].to_ascii_lowercase();
         item_path.insert(c[1].to_owned(), if name.starts_with(&format!("{mod_id}_")) { name } else { format!("{mod_id}_{name}") });
     }
-    let eggs = Regex::new(r"(\w+)\s*=\s*\(?new ItemSpawnEgg\([^,]+,\s*(\d+)\)")?;
+    let eggs = crate::parsing::regex_cache::cached_regex(r"(\w+)\s*=\s*\(?new ItemSpawnEgg\([^,]+,\s*(\d+)\)")?;
 
     let package_path = package.replace('.', "/");
     let registry_dir = output_root.join("src/main/java").join(&package_path).join("registry");
     let entities_java = fs::read_to_string(registry_dir.join("ModEntities.java")).unwrap_or_default();
-    let holder_re = Regex::new(r#"(ENTITY_\w+)\s*=\s*ENTITY_TYPES\.register\("([^"]+)""#)?;
+    let holder_re = crate::parsing::regex_cache::cached_regex(r#"(ENTITY_\w+)\s*=\s*ENTITY_TYPES\.register\("([^"]+)""#)?;
     let holders: Vec<(String, String)> = holder_re.captures_iter(&entities_java).map(|c| (norm(&c[2]), c[1].to_owned())).collect();
     let items_path = registry_dir.join("ModItems.java");
     let Ok(mut items) = fs::read_to_string(&items_path) else { return Ok((0, 0)) };
@@ -75,7 +75,7 @@ pub fn write(output_root: &Path, package: &str, mod_id: &str, java_files: &BTree
             }
             None => { if debug { eprintln!("EGG-MISS {path} id {my_id}"); } missed += 1; continue }
         };
-        let simple = Regex::new(&format!(r#"ITEMS\.registerSimpleItem\("{}",\s*new Item\.Properties\(\)([^;]*)\);"#, regex::escape(path)))?;
+        let simple = crate::parsing::regex_cache::cached_regex(&format!(r#"ITEMS\.registerSimpleItem\("{}",\s*new Item\.Properties\(\)([^;]*)\);"#, regex::escape(path)))?;
         let Some(m) = simple.captures(&items) else { continue };
         let whole = m.get(0).unwrap().range();
         let replacement = format!("ITEMS.register(\"{path}\", () -> new LegacySpawnEggItem({supplier}, new Item.Properties(){}));", &m[1]);

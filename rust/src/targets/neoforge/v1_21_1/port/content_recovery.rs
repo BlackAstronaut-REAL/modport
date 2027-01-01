@@ -65,7 +65,7 @@ pub(super) fn find_compiled_armor_texture_file(
     source: &ArmorSetSource,
 ) -> Option<PathBuf> {
     let textures_root = resources_root.join("assets").join(mod_id).join("textures");
-    let expression = Regex::new(r#"(?i)["']([^"'\r\n]*armor/[^"'\r\n]*\.png)["']"#).ok()?;
+    let expression = crate::parsing::regex_cache::cached_regex(r#"(?i)["']([^"'\r\n]*armor/[^"'\r\n]*\.png)["']"#).ok()?;
     let mut values: Vec<String> = expression.captures_iter(&source.source_text)
         .filter_map(|capture| capture.get(1).map(|value| value.as_str().to_owned()))
         .collect();

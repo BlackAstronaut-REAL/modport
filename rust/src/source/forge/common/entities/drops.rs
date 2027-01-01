@@ -60,15 +60,15 @@ fn convert_getter_lambda<R: ItemExpressionResolver + ?Sized>(class_source: &str,
     let close = matching_close(class_source, open, '{', '}')?;
     let body = class_source[open + 1..close].replace("this.field_70170_p.field_73012_v", "this.getRandom()").replace("this.field_70146_Z", "this.getRandom()")
         .replace("this.killedByPlayer", "recentlyHit").replace("this.field_70718_bc", "recentlyHit");
-    let ret = Regex::new(r"return\s+([^;]+);").ok()?;
+    let ret = crate::parsing::regex_cache::cached_regex(r"return\s+([^;]+);").ok()?;
     let mut failed = false;
     let out = ret.replace_all(&body, |c: &regex::Captures| match resolve_getter_value(&c[1], resolver) {
         Some(v) => format!("return {v};"),
         None => { failed = true; String::new() }
     }).into_owned();
     // Anything still reading entity state (`this.birdtype`, `this.getBirdType()`) has no counterpart in the port.
-    let leftover_state = Regex::new(r"this\.(?:[A-Za-z_]\w*)").ok()?.find_iter(&out).any(|m| m.as_str() != "this.getRandom");
-    if failed || leftover_state || Regex::new(r"\b(?:field|func)_\d+|OreSpawnMain|\bItems\.").ok()?.is_match(&out) { return None; }
+    let leftover_state = crate::parsing::regex_cache::cached_regex(r"this\.(?:[A-Za-z_]\w*)").ok()?.find_iter(&out).any(|m| m.as_str() != "this.getRandom");
+    if failed || leftover_state || crate::parsing::regex_cache::cached_regex(r"\b(?:field|func)_\d+|OreSpawnMain|\bItems\.").ok()?.is_match(&out) { return None; }
     Some(out)
 }
 
@@ -94,10 +94,10 @@ fn convert<R: ItemExpressionResolver + ?Sized>(body: &str, resolver: &R, tameabl
     }
     text = text.replace("spawnCreature(this.field_70170_p, ", "LegacyDrops.spawn(this, ")
         .replace("this.field_70165_t", "this.getX()").replace("this.field_70163_u", "this.getY()").replace("this.field_70161_v", "this.getZ()");
-    text = Regex::new(r"this\.get\w+Scale\(\)").ok()?.replace_all(&text, "1.0F").into_owned();
+    text = crate::parsing::regex_cache::cached_regex(r"this\.get\w+Scale\(\)").ok()?.replace_all(&text, "1.0F").into_owned();
     text = text.replace("this.dropEnchantedGoldenApple();", "LegacyDrops.drop(this, \"minecraft:enchanted_golden_apple\", 1);");
     // new EntityItem(golden apple, damage 1) spawned by hand.
-    let golden = Regex::new(r"EntityItem \w+ = null;\s*\w+ = new ItemStack\(Items\.field_151153_ao, 1, 1\);\s*\w+ = new EntityItem\([^;]*\);\s*if \(\w+ != null\) \{\s*this\.field_70170_p\.func_72838_d\(\w+\);\s*\}").ok()?;
+    let golden = crate::parsing::regex_cache::cached_regex(r"EntityItem \w+ = null;\s*\w+ = new ItemStack\(Items\.field_151153_ao, 1, 1\);\s*\w+ = new EntityItem\([^;]*\);\s*if \(\w+ != null\) \{\s*this\.field_70170_p\.func_72838_d\(\w+\);\s*\}").ok()?;
     text = golden.replace_all(&text, "LegacyDrops.drop(this, \"minecraft:enchanted_golden_apple\", 1);").into_owned();
     // Equipment hand-backs of tamed companions: the port's own equipment drops cover these.
     for needle in ["if (this.func_70909_n()) {", "if (this.isTame()) {"] {
@@ -121,7 +121,7 @@ fn convert<R: ItemExpressionResolver + ?Sized>(body: &str, resolver: &R, tameabl
     }
     // Overridden drop-item getter: inline its return expression.
     if text.contains("this.func_146068_u()") {
-        let getter = Regex::new(r"func_146068_u\(\)\s*\{\s*return ([^;]+);").ok()?;
+        let getter = crate::parsing::regex_cache::cached_regex(r"func_146068_u\(\)\s*\{\s*return ([^;]+);").ok()?;
         let expr = getter.captures(class_source)?[1].replace("this.field_70170_p.field_73012_v", "this.getRandom()");
         text = text.replace("this.func_146068_u()", &format!("({expr})"));
     }
@@ -140,7 +140,7 @@ fn convert<R: ItemExpressionResolver + ?Sized>(body: &str, resolver: &R, tameabl
         resolve_one(expr)
     };
     let mut item_vars: Vec<String> = Vec::new();
-    let decl = Regex::new(r"\b(?:Item|Block)\s+(\w+)\s*=\s*([^;]+);").ok()?;
+    let decl = crate::parsing::regex_cache::cached_regex(r"\b(?:Item|Block)\s+(\w+)\s*=\s*([^;]+);").ok()?;
     let mut declared = String::new();
     let mut last = 0usize;
     for c in decl.captures_iter(&text) {
@@ -157,7 +157,7 @@ fn convert<R: ItemExpressionResolver + ?Sized>(body: &str, resolver: &R, tameabl
     declared.push_str(&text[last..]);
     text = declared;
     for name in &item_vars {
-        let assign = Regex::new(&format!(r"(?m)^(\s*){}\s*=\s*([^;=]+);", regex::escape(name))).ok()?;
+        let assign = crate::parsing::regex_cache::cached_regex(&format!(r"(?m)^(\s*){}\s*=\s*([^;=]+);", regex::escape(name))).ok()?;
         let mut failed = false;
         text = assign.replace_all(&text, |c: &regex::Captures| match resolve_expr(&c[2]) {
             Some(v) => format!("{}{} = {};", &c[1], name, v),
@@ -165,7 +165,7 @@ fn convert<R: ItemExpressionResolver + ?Sized>(body: &str, resolver: &R, tameabl
         }).into_owned();
         if failed { return None; }
     }
-    let super_call = Regex::new(r"super\.func_70628_a\([^)]*\)\s*;").ok()?;
+    let super_call = crate::parsing::regex_cache::cached_regex(r"super\.func_70628_a\([^)]*\)\s*;").ok()?;
     text = super_call.replace_all(&text, "").into_owned();
     for needle in ["this.dropItemRand(", "this.func_145779_a("] {
         while let Some(pos) = text.find(needle) {
@@ -186,7 +186,7 @@ fn convert<R: ItemExpressionResolver + ?Sized>(body: &str, resolver: &R, tameabl
             text.replace_range(pos..=close, &replacement);
         }
     }
-    let enchant = Regex::new(r"(\w+)\.func_77966_a\(Enchantment\.(field_\w+),").ok()?;
+    let enchant = crate::parsing::regex_cache::cached_regex(r"(\w+)\.func_77966_a\(Enchantment\.(field_\w+),").ok()?;
     let mut failed = false;
     text = enchant.replace_all(&text, |c: &regex::Captures| {
         match ENCHANTMENTS.iter().find(|(srg, _)| *srg == &c[2]) {
@@ -195,10 +195,10 @@ fn convert<R: ItemExpressionResolver + ?Sized>(body: &str, resolver: &R, tameabl
         }
     }).into_owned();
     if failed { return None; }
-    text = Regex::new(r"\bItemStack\b").ok()?.replace_all(&text, "net.minecraft.world.item.ItemStack").into_owned();
+    text = crate::parsing::regex_cache::cached_regex(r"\bItemStack\b").ok()?.replace_all(&text, "net.minecraft.world.item.ItemStack").into_owned();
     // Switch cases share one scope: give repeated local ItemStack declarations unique names.
     {
-        let decl = Regex::new(r"net\.minecraft\.world\.item\.ItemStack (\w+) = ").ok()?;
+        let decl = crate::parsing::regex_cache::cached_regex(r"net\.minecraft\.world\.item\.ItemStack (\w+) = ").ok()?;
         let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
         let mut out = String::new();
         let mut last = 0usize;
@@ -206,7 +206,7 @@ fn convert<R: ItemExpressionResolver + ?Sized>(body: &str, resolver: &R, tameabl
         let positions: Vec<(usize, usize, String)> = decl.captures_iter(&text).map(|c| (c.get(0).unwrap().start(), c.get(1).unwrap().end(), c[1].to_owned())).collect();
         for (start, name_end, name) in positions {
             let word = |segment: &str, cur: &Option<(String, String)>| match cur {
-                Some((old, new)) => Regex::new(&format!(r"\b{}\b", regex::escape(old))).map(|re| re.replace_all(segment, new.as_str()).into_owned()).unwrap_or_else(|_| segment.to_owned()),
+                Some((old, new)) => crate::parsing::regex_cache::cached_regex(&format!(r"\b{}\b", regex::escape(old))).map(|re| re.replace_all(segment, new.as_str()).into_owned()).unwrap_or_else(|_| segment.to_owned()),
                 None => segment.to_owned(),
             };
             out.push_str(&word(&text[last..start], &current));
@@ -218,13 +218,13 @@ fn convert<R: ItemExpressionResolver + ?Sized>(body: &str, resolver: &R, tameabl
             last = name_end;
         }
         let tail = match &current {
-            Some((old, new)) => Regex::new(&format!(r"\b{}\b", regex::escape(old))).map(|re| re.replace_all(&text[last..], new.as_str()).into_owned()).unwrap_or_else(|_| text[last..].to_owned()),
+            Some((old, new)) => crate::parsing::regex_cache::cached_regex(&format!(r"\b{}\b", regex::escape(old))).map(|re| re.replace_all(&text[last..], new.as_str()).into_owned()).unwrap_or_else(|_| text[last..].to_owned()),
             None => text[last..].to_owned(),
         };
         out.push_str(&tail);
         text = out;
     }
-    let residue = Regex::new(r"\bEntity[A-Z]\w*|\bItem\b|\b(?:field|func)_\d+|OreSpawnMain|\bItems\.|\bBlocks\.|Enchantment\.|new ItemStack|this\.(?:[a-zA-Z]\w*)").ok()?;
+    let residue = crate::parsing::regex_cache::cached_regex(r"\bEntity[A-Z]\w*|\bItem\b|\b(?:field|func)_\d+|OreSpawnMain|\bItems\.|\bBlocks\.|Enchantment\.|new ItemStack|this\.(?:[a-zA-Z]\w*)").ok()?;
     if let Some(m) = residue.find_iter(&text).find(|m| !matches!(m.as_str(), "this.getRandom" | "this.isTame" | "this.isBaby" | "this.getX" | "this.getY" | "this.getZ")) {
         if std::env::var_os("MODPORT_DROP_DEBUG").is_some() { eprintln!("DROP-WHY residue {}", m.as_str()); }
         return None;
@@ -383,7 +383,7 @@ pub fn write_with_resolver<R: ItemExpressionResolver + ?Sized>(
     let debug = std::env::var_os("MODPORT_DROP_DEBUG").is_some();
     let package_path = package.replace('.', "/");
     let entity_dir = output_root.join("src/main/java").join(&package_path).join("entity");
-    let sig = Regex::new(r"void\s+func_70628_a\(boolean\s+(\w+),\s*int\s+(\w+)\)\s*\{")?;
+    let sig = crate::parsing::regex_cache::cached_regex(r"void\s+func_70628_a\(boolean\s+(\w+),\s*int\s+(\w+)\)\s*\{")?;
     let (mut written, mut skipped) = (0usize, 0usize);
     for (class, path) in java_files {
         let target = entity_dir.join(format!("Converted{class}.java"));
@@ -395,7 +395,7 @@ pub fn write_with_resolver<R: ItemExpressionResolver + ?Sized>(
             let mut current = own_source.clone();
             let mut hops = 0;
             while !current.contains("func_70628_a") && !current.contains("Item func_146068_u()") && hops < 6 {
-                let Some(parent) = Regex::new(r"class\s+\w+\s+extends\s+(\w+)").ok().and_then(|re| re.captures(&current).map(|c| c[1].to_owned())) else { break };
+                let Some(parent) = crate::parsing::regex_cache::cached_regex(r"class\s+\w+\s+extends\s+(\w+)").ok().and_then(|re| re.captures(&current).map(|c| c[1].to_owned())) else { break };
                 if parent == "EntitySpider" {
                     spider_parent = true;
                     current = format!("{current}\n protected Item func_146068_u() {{ return Items.field_151007_F; }}");
@@ -411,7 +411,7 @@ pub fn write_with_resolver<R: ItemExpressionResolver + ?Sized>(
         if java.contains("dropCustomDeathLoot") { continue; }
         // Mobs that only override the drop-item getter (`func_146068_u`) use the vanilla 1.7.10 default:
         // 0-2 of that item, plus one more roll per looting level.
-        let simple_getter = Regex::new(r"Item\s+func_146068_u\(\)\s*\{\s*return\s+([^;]+);\s*\}").ok();
+        let simple_getter = crate::parsing::regex_cache::cached_regex(r"Item\s+func_146068_u\(\)\s*\{\s*return\s+([^;]+);\s*\}").ok();
         let getter_only = if sig.is_match(&source) || !source.contains("Item func_146068_u()") { None } else {
             match simple_getter.as_ref().and_then(|re| re.captures(&source).map(|c| c[1].trim().to_owned())) {
                 Some(expr) if expr == "null" => None,

@@ -23,14 +23,14 @@ pub fn source_render_type(source: &str) -> Option<(&'static str, bool)> {
     use crate::source::java::extract_balanced;
 
     for method in ["getBlockLayer", "getRenderLayer"] {
-        let pattern = regex::Regex::new(&format!(
+        let pattern = crate::parsing::regex_cache::cached_regex(&format!(
             r"(?s)\b{}\s*\([^)]*\)\s*\{{",
             regex::escape(method)
         )).ok()?;
         for matched in pattern.find_iter(source) {
             let open = matched.end().checked_sub(1)?;
             let Ok((body, _)) = extract_balanced(source, open, '{', '}') else { continue };
-            let returned = regex::Regex::new(
+            let returned = crate::parsing::regex_cache::cached_regex(
                 r"(?i)\b(?:BlockRenderLayer|[A-Za-z0-9_$.]*BlockRenderLayer)\s*\.\s*([A-Z_]+)\b"
             ).ok()?;
             let mut layers = returned.captures_iter(&body)
@@ -123,14 +123,14 @@ const CULLING_BASES: [&str; 5] = ["BlockGlass", "BlockStainedGlass", "BlockBreak
 pub fn source_culls_same_neighbor(source: &str) -> bool {
     use crate::source::java::extract_balanced;
     for method in FACE_METHODS {
-        let Ok(pattern) = regex::Regex::new(&format!(r"(?s)\b{}\s*\([^)]*\)\s*\{{", regex::escape(method))) else { continue };
+        let Ok(pattern) = crate::parsing::regex_cache::cached_regex(&format!(r"(?s)\b{}\s*\([^)]*\)\s*\{{", regex::escape(method))) else { continue };
         for matched in pattern.find_iter(source) {
             let Some(open) = matched.end().checked_sub(1) else { continue };
             let Ok((body, _)) = extract_balanced(source, open, '{', '}') else { continue };
-            return regex::Regex::new(r"(==|!=)\s*this\b|\bthis\s*(==|!=)").map(|re| re.is_match(&body)).unwrap_or(false);
+            return crate::parsing::regex_cache::cached_regex(r"(==|!=)\s*this\b|\bthis\s*(==|!=)").map(|re| re.is_match(&body)).unwrap_or(false);
         }
     }
-    regex::Regex::new(r"\bextends\s+(?:[A-Za-z0-9_$.]*\.)?(BlockGlass|BlockStainedGlass|BlockBreakable|BlockIce|BlockPackedIce)\b")
+    crate::parsing::regex_cache::cached_regex(r"\bextends\s+(?:[A-Za-z0-9_$.]*\.)?(BlockGlass|BlockStainedGlass|BlockBreakable|BlockIce|BlockPackedIce)\b")
         .map(|re| re.is_match(source)).unwrap_or(false)
 }
 

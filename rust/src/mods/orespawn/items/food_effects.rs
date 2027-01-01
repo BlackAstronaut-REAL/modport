@@ -35,9 +35,9 @@ fn parse_effects(source: &str) -> Vec<(Option<String>, f32, &'static str, u32, u
     let Some(open) = source[start..].find('{').map(|i| start + i) else { return Vec::new() };
     let Some(close) = close_of(source, open) else { return Vec::new() };
     let body = &source[open..=close];
-    let effect = Regex::new(r"new PotionEffect\(Potion\.(field_\w+)\.field_76415_H,\s*(\d+),\s*(\d+)\)").unwrap();
-    let this_eq = Regex::new(r"this == OreSpawnMain\.(\w+)").unwrap();
-    let chance = Regex::new(r"nextInt\((\d+)\) == 1").unwrap();
+    let effect = crate::parsing::regex_cache::cached_regex(r"new PotionEffect\(Potion\.(field_\w+)\.field_76415_H,\s*(\d+),\s*(\d+)\)").unwrap();
+    let this_eq = crate::parsing::regex_cache::cached_regex(r"this == OreSpawnMain\.(\w+)").unwrap();
+    let chance = crate::parsing::regex_cache::cached_regex(r"nextInt\((\d+)\) == 1").unwrap();
     let mut out = Vec::new();
     let mut pos = 0;
     while let Some(rel) = body[pos..].find("if (") {
@@ -63,7 +63,7 @@ pub fn write(output_root: &Path, package: &str, java_files: &BTreeMap<String, Pa
     let items_path = output_root.join("src/main/java").join(package.replace('.', "/")).join("registry/ModItems.java");
     let Ok(mut items) = fs::read_to_string(&items_path) else { return Ok(0) };
     // field -> registry name
-    let register = Regex::new(r#"registerItem\((\w+), "(\w+)"\)"#)?;
+    let register = crate::parsing::regex_cache::cached_regex(r#"registerItem\((\w+), "(\w+)"\)"#)?;
     let names: BTreeMap<String, String> = register.captures_iter(&main).map(|c| (c[1].to_owned(), c[2].to_ascii_lowercase())).collect();
     let mut patched = 0usize;
     for class in CLASSES {
@@ -71,7 +71,7 @@ pub fn write(output_root: &Path, package: &str, java_files: &BTreeMap<String, Pa
         let Ok(source) = fs::read_to_string(path) else { continue };
         let effects = parse_effects(&source);
         if effects.is_empty() { continue; }
-        let construct = Regex::new(&format!(r"(\w+) = \(*new {class}\("))?;
+        let construct = crate::parsing::regex_cache::cached_regex(&format!(r"(\w+) = \(*new {class}\("))?;
         for c in construct.captures_iter(&main) {
             let field = c[1].to_owned();
             let Some(name) = names.get(&field) else { continue };

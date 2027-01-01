@@ -395,11 +395,11 @@ pub(super) fn legacy_projectile_renderer_rotations(source: &str) -> Vec<[f32; 4]
         crate::source::java::extract_balanced(&source, open, '{', '}')
             .ok().map(|(body, _)| body)
     }).unwrap_or_else(|| source.clone());
-    let Ok(rotations) = regex::Regex::new(
+    let Ok(rotations) = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:GL11\s*\.\s*glRotatef|GlStateManager\s*\.\s*rotatef?)\s*\(([^)]*)\)"
     ) else { return Vec::new(); };
     let mut result = Vec::new();
-    let numeric = regex::Regex::new(r"(?is)^[-+]?\d+(?:\.\d+)?$").expect("static rotation number regex");
+    let numeric = crate::parsing::regex_cache::cached_regex(r"(?is)^[-+]?\d+(?:\.\d+)?$").expect("static rotation number regex");
     for capture in rotations.captures_iter(&render_body) {
         let Some(arguments) = capture.get(1) else { continue; };
         let arguments = crate::source::java::split_top_level(arguments.as_str(), ',');

@@ -937,7 +937,7 @@ fn source_pathfinding_malus(text: &str) -> BTreeMap<String, f64> {
 
 fn source_entity_method_body<'a>(source: &'a str, names: &[&str]) -> Option<String> {
     for name in names {
-        let pattern = Regex::new(&format!(
+        let pattern = crate::parsing::regex_cache::cached_regex(&format!(
             r"(?is)\b(?:public|protected)\s+(?:static\s+)?(?:boolean|void)\s+{}\s*\([^)]*\)\s*\{{",
             regex::escape(name)
         )).ok()?;
@@ -952,7 +952,7 @@ fn source_entity_method_body<'a>(source: &'a str, names: &[&str]) -> Option<Stri
 
 fn source_entity_method_returns_false(source: &str, names: &[&str]) -> bool {
     source_entity_method_body(source, names).is_some_and(|body| {
-        Regex::new(r"(?is)\breturn\s+false\s*;").is_ok_and(|pattern| pattern.is_match(&body))
+        crate::parsing::regex_cache::cached_regex(r"(?is)\breturn\s+false\s*;").is_ok_and(|pattern| pattern.is_match(&body))
     })
 }
 
@@ -964,13 +964,13 @@ fn source_entity_method_is_empty(source: &str, names: &[&str]) -> bool {
 
 fn recover_source_entity_physics(source: &str, behavior: &mut EntityBehavior) {
     let source = crate::source::java::strip_java_comments(source);
-    behavior.no_gravity |= Regex::new(
+    behavior.no_gravity |= crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:func_189654_d|setNoGravity)\s*\(\s*true\s*\)"
     ).is_ok_and(|pattern| pattern.is_match(&source));
-    behavior.no_clip |= Regex::new(
+    behavior.no_clip |= crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:field_70145_X|noClip|noPhysics)\s*=\s*true"
     ).is_ok_and(|pattern| pattern.is_match(&source))
-        || Regex::new(r"(?is)setNoPhysics\s*\(\s*true\s*\)")
+        || crate::parsing::regex_cache::cached_regex(r"(?is)setNoPhysics\s*\(\s*true\s*\)")
             .is_ok_and(|pattern| pattern.is_match(&source));
     behavior.disable_fall_damage |= source_entity_method_is_empty(
         &source, &["func_180430_e", "causeFallDamage"]

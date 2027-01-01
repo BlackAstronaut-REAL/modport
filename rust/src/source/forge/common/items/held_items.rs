@@ -358,7 +358,7 @@ pub struct LegacyEffectTickPlan {
 
 fn declared_method_body(source: &str, name: &str) -> Option<String> {
     let source = crate::source::java::strip_java_comments(source);
-    let pattern = Regex::new(&format!(
+    let pattern = crate::parsing::regex_cache::cached_regex(&format!(
         r"(?is)\b(?:public|protected|private)\s+(?:(?:static|final|synchronized|native)\s+)*(?:[A-Za-z_$][A-Za-z0-9_$.]*(?:\s*<[^;{{}}]+>)?(?:\s*\[\])?\s+)+{}\s*\([^;{{}}]*\)\s*\{{",
         regex::escape(name)
     )).ok()?;
@@ -373,7 +373,7 @@ fn declared_method_body(source: &str, name: &str) -> Option<String> {
 
 fn method_body(source: &str, names: &[&str]) -> Option<String> {
     for name in names {
-        let pattern = Regex::new(&format!(r"(?s)\b{}\s*\(", regex::escape(name))).ok()?;
+        let pattern = crate::parsing::regex_cache::cached_regex(&format!(r"(?s)\b{}\s*\(", regex::escape(name))).ok()?;
         for found in pattern.find_iter(source) {
             let open_paren = source[found.start()..].find('(')? + found.start();
             let mut depth = 0usize;
@@ -419,7 +419,7 @@ fn method_body(source: &str, names: &[&str]) -> Option<String> {
 }
 
 fn sound_call(source: &str) -> Option<(String, String, f32, f32)> {
-    let regex = Regex::new(
+    let regex = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bSoundInit\s*\.\s*([A-Z0-9_]+)\s*,\s*(?:(?:SoundCategory|SoundSource)\s*\.\s*([A-Z0-9_]+)\s*,\s*)?(-?\d+(?:\.\d+)?)[fFdD]?\s*,\s*(-?\d+(?:\.\d+)?)[fFdD]?"
     ).ok()?;
     let capture = regex.captures(source)?;
@@ -433,13 +433,13 @@ fn sound_call(source: &str) -> Option<(String, String, f32, f32)> {
 }
 
 fn int_return(source: &str) -> Option<u32> {
-    Regex::new(r"(?is)\breturn\s+(\d+)\s*;").ok()?
+    crate::parsing::regex_cache::cached_regex(r"(?is)\breturn\s+(\d+)\s*;").ok()?
         .captures(source)?
         .get(1)?.as_str().parse().ok()
 }
 
 fn source_constant_int_return(source: &str) -> Option<u32> {
-    let returns = Regex::new(r"(?is)\breturn\s+([^;]+)\s*;").ok()?;
+    let returns = crate::parsing::regex_cache::cached_regex(r"(?is)\breturn\s+([^;]+)\s*;").ok()?;
     let mut selected = None::<u32>;
     let mut found = false;
     for capture in returns.captures_iter(source) {
@@ -456,17 +456,17 @@ fn source_constant_int_return(source: &str) -> Option<u32> {
 fn source_dynamic_cooldown_field(source: &str) -> Option<String> {
     let getter = declared_method_body(source, "getCooldown")?;
     let setter = declared_method_body(source, "setCooldown")?;
-    let getter_field = Regex::new(
+    let getter_field = crate::parsing::regex_cache::cached_regex(
         r"(?is)\breturn\s+(?:this\s*\.\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\s*;"
     ).ok()?.captures(&getter)?.get(1)?.as_str().to_owned();
-    let setter_field = Regex::new(
+    let setter_field = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:this\s*\.\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*[A-Za-z_$][A-Za-z0-9_$]*\s*;"
     ).ok()?.captures(&setter)?.get(1)?.as_str().to_owned();
     (getter_field == setter_field).then_some(getter_field)
 }
 
 fn source_constant_method_arguments(body: &str, method: &str) -> Option<Vec<u32>> {
-    let pattern = Regex::new(&format!(
+    let pattern = crate::parsing::regex_cache::cached_regex(&format!(
         r"(?is)\b(?:this\s*\.\s*)?{}\s*\(\s*(\d+)\s*\)",
         regex::escape(method)
     )).ok()?;
@@ -479,30 +479,30 @@ fn source_constant_method_arguments(body: &str, method: &str) -> Option<Vec<u32>
 fn source_stack_offhand_cooldown_mode(
     source: &str, use_body: &str, requires_bar_hidden: bool,
 ) -> Option<LegacyStackCooldownMode> {
-    let item_cooldown_base = Regex::new(
+    let item_cooldown_base = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bextends\s+(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)*ItemCooldown\b"
     ).ok()?.is_match(source);
     if !item_cooldown_base || !requires_bar_hidden { return None; }
     let simple_body = declared_method_body(source, "hasSimpleCooldown")?;
     if source_constant_bool_return(&simple_body) != Some(false) { return None; }
-    let writes_last_use = Regex::new(
+    let writes_last_use = crate::parsing::regex_cache::cached_regex(
         r#"(?is)(?:func_74772_a|putLong|setLong)\s*\(\s*"lastUse"\s*,"#
     ).ok()?.is_match(use_body);
     if !writes_last_use { return None; }
 
-    let declaration = Regex::new(
+    let declaration = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:boolean|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*([^;]+);"
     ).ok()?;
     let (condition_variable, expression) = declaration.captures_iter(use_body).find_map(|capture| {
         let expression = capture.get(2)?.as_str();
-        let uses_offhand = Regex::new(r"(?is)(?:func_184592_cb|getHeldItemOffhand|getOffhandItem|getOffhandStack)")
+        let uses_offhand = crate::parsing::regex_cache::cached_regex(r"(?is)(?:func_184592_cb|getHeldItemOffhand|getOffhandItem|getOffhandStack)")
             .ok()?.is_match(expression);
         (uses_offhand && expression.contains("instanceof")).then(|| (
             capture.get(1).unwrap().as_str().to_owned(), expression.to_owned()
         ))
     })?;
 
-    let class_pattern = Regex::new(r"(?is)\binstanceof\s+([A-Za-z_$][A-Za-z0-9_$.]*)").ok()?;
+    let class_pattern = crate::parsing::regex_cache::cached_regex(r"(?is)\binstanceof\s+([A-Za-z_$][A-Za-z0-9_$.]*)").ok()?;
     let mut offhand_item_classes = class_pattern.captures_iter(&expression)
         .filter_map(|capture| capture.get(1).map(|value| {
             value.as_str().rsplit('.').next().unwrap_or(value.as_str()).to_owned()
@@ -511,7 +511,7 @@ fn source_stack_offhand_cooldown_mode(
     offhand_item_classes.dedup();
     if offhand_item_classes.is_empty() { return None; }
 
-    let if_pattern = Regex::new(r"(?is)\bif\s*\(").ok()?;
+    let if_pattern = crate::parsing::regex_cache::cached_regex(r"(?is)\bif\s*\(").ok()?;
     for found in if_pattern.find_iter(use_body) {
         let condition_open = found.end().checked_sub(1)?;
         let (condition, condition_end) =
@@ -527,7 +527,7 @@ fn source_stack_offhand_cooldown_mode(
         let (else_body, _) =
             crate::source::java::extract_balanced(use_body, else_open, '{', '}').ok()?;
         let writes = |body: &str| -> Option<(String, u32)> {
-            let pattern = Regex::new(
+            let pattern = crate::parsing::regex_cache::cached_regex(
                 r#"(?is)(?:func_74768_a|putInt|setInteger)\s*\(\s*"([^"]+)"\s*,\s*(\d+)\s*\)"#
             ).ok()?;
             let values = pattern.captures_iter(body).map(|capture| Some((
@@ -551,7 +551,7 @@ fn source_stack_offhand_cooldown_mode(
 }
 
 fn source_requires_main_hand(use_body: &str) -> bool {
-    Regex::new(
+    crate::parsing::regex_cache::cached_regex(
         r"(?is)\bif\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*\s*==\s*(?:EnumHand|InteractionHand)\s*\.\s*MAIN_HAND\s*\)"
     ).ok().is_some_and(|pattern| pattern.is_match(use_body))
 }
@@ -561,13 +561,13 @@ fn source_stack_cooldown_mode(
     use_body: &str,
     requires_bar_hidden: bool,
 ) -> Option<LegacyStackCooldownMode> {
-    let item_cooldown_base = Regex::new(
+    let item_cooldown_base = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bextends\s+(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)*ItemCooldown\b"
     ).ok()?.is_match(source);
     if !item_cooldown_base || !requires_bar_hidden {
         return None;
     }
-    let writes_last_use = Regex::new(
+    let writes_last_use = crate::parsing::regex_cache::cached_regex(
         r#"(?is)(?:func_74772_a|putLong|setLong)\s*\(\s*"lastUse"\s*,"#
     ).ok()?.is_match(use_body);
     if !writes_last_use || source_dynamic_cooldown_field(source).is_none() {
@@ -579,25 +579,25 @@ fn source_stack_cooldown_mode(
         }
     }
 
-    let mode_variable = Regex::new(
+    let mode_variable = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:int|short|byte)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:this\s*\.\s*)?getFireMode\s*\("
     ).ok()?.captures(use_body)?.get(1)?.as_str().to_owned();
     let getter_body = declared_method_body(source, "getFireMode")?;
-    let mode_tag = Regex::new(
+    let mode_tag = crate::parsing::regex_cache::cached_regex(
         r#"(?is)(?:func_74762_e|getInteger|getInt)\s*\(\s*"([^"]+)"\s*\)"#
     ).ok()?.captures(&getter_body)?.get(1)?.as_str().to_owned();
 
-    let setter_pattern = Regex::new(r"(?is)\b(?:this\s*\.\s*)?setCooldown\s*\(").ok()?;
+    let setter_pattern = crate::parsing::regex_cache::cached_regex(r"(?is)\b(?:this\s*\.\s*)?setCooldown\s*\(").ok()?;
     if setter_pattern.find_iter(use_body).count() != 2 {
         return None;
     }
 
-    let if_pattern = Regex::new(r"(?is)\bif\s*\(").ok()?;
+    let if_pattern = crate::parsing::regex_cache::cached_regex(r"(?is)\bif\s*\(").ok()?;
     for found in if_pattern.find_iter(use_body) {
         let open = found.end().checked_sub(1)?;
         let (condition, condition_end) =
             crate::source::java::extract_balanced(use_body, open, '(', ')').ok()?;
-        let comparison = Regex::new(&format!(
+        let comparison = crate::parsing::regex_cache::cached_regex(&format!(
             r"(?is)^\s*{}\s*(==|!=)\s*(\d+)\s*$",
             regex::escape(&mode_variable)
         )).ok()?.captures(&condition);
@@ -642,7 +642,7 @@ fn source_stack_cooldown_mode(
 }
 
 fn source_mode_update_helper_bodies(source: &str, root_body: &str) -> Vec<String> {
-    let call_pattern = Regex::new(
+    let call_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:this\s*\.\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*"
     ).expect("constant source method-call pattern");
     let mut bodies = vec![root_body.to_owned()];
@@ -676,14 +676,14 @@ fn source_constructor_field_parameter_index(
     source: &str, class_name: &str, field_name: &str,
 ) -> Option<usize> {
     let source = crate::source::java::strip_java_comments(source);
-    let constructor = Regex::new(&format!(r"(?is)\b{}\s*\(", regex::escape(class_name))).ok()?;
+    let constructor = crate::parsing::regex_cache::cached_regex(&format!(r"(?is)\b{}\s*\(", regex::escape(class_name))).ok()?;
     let matches = constructor.find_iter(&source).collect::<Vec<_>>();
     if matches.len() != 1 { return None; }
     let found = matches[0];
     let open = found.end().checked_sub(1)?;
     let (parameters, parameter_end) =
         crate::source::java::extract_balanced(&source, open, '(', ')').ok()?;
-    let parameter_name = Regex::new(r"(?is)([A-Za-z_$][A-Za-z0-9_$]*)\s*$").ok()?;
+    let parameter_name = crate::parsing::regex_cache::cached_regex(r"(?is)([A-Za-z_$][A-Za-z0-9_$]*)\s*$").ok()?;
     let names = if parameters.trim().is_empty() { Vec::new() } else {
         crate::source::java::split_top_level(&parameters, ',').into_iter()
             .map(|parameter| parameter_name.captures(&parameter)
@@ -695,7 +695,7 @@ fn source_constructor_field_parameter_index(
     let body_offset = tail.find('{')?;
     let body_open = parameter_end + body_offset;
     let (body, _) = crate::source::java::extract_balanced(&source, body_open, '{', '}').ok()?;
-    let assignment = Regex::new(&format!(
+    let assignment = crate::parsing::regex_cache::cached_regex(&format!(
         r"(?is)\bthis\s*\.\s*{}\s*=\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*;",
         regex::escape(field_name)
     )).ok()?;
@@ -707,8 +707,8 @@ fn source_constructor_field_parameter_index(
 fn source_registered_integer_constructor_argument(
     roots: &[PathBuf], class_name: &str, registry_name: &str, argument_index: usize,
 ) -> Option<u32> {
-    let constructor = Regex::new(&format!(r"(?is)\bnew\s+{}\s*\(", regex::escape(class_name))).ok()?;
-    let integer = Regex::new(r"(?is)^\s*([+-]?\d+)\s*$").ok()?;
+    let constructor = crate::parsing::regex_cache::cached_regex(&format!(r"(?is)\bnew\s+{}\s*\(", regex::escape(class_name))).ok()?;
+    let integer = crate::parsing::regex_cache::cached_regex(r"(?is)^\s*([+-]?\d+)\s*$").ok()?;
     let mut selected = None::<u32>;
     let mut found = false;
     for root in roots {
@@ -745,7 +745,7 @@ fn source_registered_integer_constructor_argument(
 fn source_mode_cycle_limit(
     roots: &[PathBuf], class_name: &str, source: &str, registry_name: &str, limit_tag: &str,
 ) -> Option<u32> {
-    let setter = Regex::new(&format!(
+    let setter = crate::parsing::regex_cache::cached_regex(&format!(
         r#"(?is)(?:func_74768_a|putInt|setInteger)\s*\(\s*"{}"\s*,\s*this\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\)"#,
         regex::escape(limit_tag)
     )).ok()?;
@@ -761,7 +761,7 @@ fn source_mode_tooltip_lines(source: &str) -> Vec<Vec<String>> {
         .or_else(|| declared_method_body(&source, "appendHoverText")) else {
             return Vec::new();
         };
-    let Ok(switch_pattern) = Regex::new(r"(?is)\bswitch\s*\(") else { return Vec::new(); };
+    let Ok(switch_pattern) = crate::parsing::regex_cache::cached_regex(r"(?is)\bswitch\s*\(") else { return Vec::new(); };
     for matched in switch_pattern.find_iter(&body) {
         let open = matched.end().saturating_sub(1);
         let Ok((condition, after_condition)) =
@@ -775,7 +775,7 @@ fn source_mode_tooltip_lines(source: &str) -> Vec<Vec<String>> {
         let Ok((switch_body, _)) = crate::source::java::extract_balanced(&body, brace, '{', '}') else {
             continue;
         };
-        let Ok(case_pattern) = Regex::new(r"(?m)\bcase\s+(\d+)\s*:") else { return Vec::new(); };
+        let Ok(case_pattern) = crate::parsing::regex_cache::cached_regex(r"(?m)\bcase\s+(\d+)\s*:") else { return Vec::new(); };
         let cases = case_pattern.captures_iter(&switch_body).filter_map(|capture| {
             Some((
                 capture.get(0)?.start(),
@@ -807,11 +807,11 @@ fn source_paired_tooltip_state(source: &str) -> (Option<String>, Vec<String>, Ve
         };
     let paired_class = declared_method_body(&source, "isPaired")
         .and_then(|body| {
-            Regex::new(r"(?is)\binstanceof\s+([A-Za-z_$][A-Za-z0-9_$.]*)").ok()?
+            crate::parsing::regex_cache::cached_regex(r"(?is)\binstanceof\s+([A-Za-z_$][A-Za-z0-9_$.]*)").ok()?
                 .captures(&body)?.get(1).map(|value| value.as_str().rsplit('.').next().unwrap_or(value.as_str()).to_owned())
         });
     let Some(paired_class) = paired_class else { return (None, Vec::new(), Vec::new()); };
-    let Ok(if_pattern) = Regex::new(r"(?is)\bif\s*\(") else {
+    let Ok(if_pattern) = crate::parsing::regex_cache::cached_regex(r"(?is)\bif\s*\(") else {
         return (None, Vec::new(), Vec::new());
     };
     for matched in if_pattern.find_iter(&tooltip_body) {
@@ -861,7 +861,7 @@ fn source_paired_tooltip_state(source: &str) -> (Option<String>, Vec<String>, Ve
         // Legacy sources use both shapes: if (isPaired) ... else ... and
         // if (not paired) ... else ... (including != hand identity checks).
         let then_is_unpaired = condition.contains("!=")
-            || Regex::new(r"(?is)!\s*(?:this\s*\.\s*)?isPaired")
+            || crate::parsing::regex_cache::cached_regex(r"(?is)!\s*(?:this\s*\.\s*)?isPaired")
                 .is_ok_and(|pattern| pattern.is_match(&condition));
         let (unpaired_lines, paired_lines) = if then_is_unpaired {
             (
@@ -884,7 +884,7 @@ fn source_paired_tooltip_state(source: &str) -> (Option<String>, Vec<String>, Ve
 }
 
 fn source_modulo_mode_cycle(bodies: &[String]) -> Option<(String, u32)> {
-    let setters = Regex::new(
+    let setters = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:func_74768_a|putInt|setInteger)\s*\("
     ).ok()?;
     let mut recovered = BTreeSet::<(String, u32)>::new();
@@ -897,17 +897,17 @@ fn source_modulo_mode_cycle(bodies: &[String]) -> Option<(String, u32)> {
             };
             let arguments = crate::source::java::split_top_level(&arguments, ',');
             if arguments.len() < 2 { continue; }
-            let Some(tag) = Regex::new(r#"(?is)^\s*"([^"]+)"\s*$"#).ok()?
+            let Some(tag) = crate::parsing::regex_cache::cached_regex(r#"(?is)^\s*"([^"]+)"\s*$"#).ok()?
                 .captures(arguments[0].trim()).and_then(|capture| capture.get(1))
                 .map(|value| value.as_str().to_owned()) else { continue; };
             let expression = arguments[1].trim();
             if !expression.contains("+ 1") && !expression.contains("+1") { continue; }
-            let modulus = Regex::new(r"(?is)%\s*(\d+)\s*$").ok()?
+            let modulus = crate::parsing::regex_cache::cached_regex(r"(?is)%\s*(\d+)\s*$").ok()?
                 .captures(expression).and_then(|capture| capture.get(1))
                 .and_then(|value| value.as_str().parse::<u32>().ok())
                 .filter(|value| (2..=64).contains(value));
             let Some(modulus) = modulus else { continue; };
-            let getter = Regex::new(&format!(
+            let getter = crate::parsing::regex_cache::cached_regex(&format!(
                 r#"(?is)(?:func_74762_e|getInt|getInteger)\s*\(\s*"{}"\s*\)"#,
                 regex::escape(&tag)
             )).ok()?;
@@ -924,20 +924,20 @@ fn source_modulo_mode_cycle(bodies: &[String]) -> Option<(String, u32)> {
 /// `x = getInt(tag); ++x; if (x == N) x = 0; setInt(tag, x)` and
 /// `t = getInt(tag); if (t < K) n = t + 1; else n = 0; setInt(tag, n)` style cycles.
 fn source_wrap_mode_cycle(joined: &str) -> Option<(String, u32)> {
-    let read = Regex::new(
+    let read = crate::parsing::regex_cache::cached_regex(
         r#"(?is)\b(?:int|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*(?:\([^()]*\))?\s*\.\s*)*(?:func_74762_e|getInteger|getInt)\s*\(\s*"([^"]+)"\s*\)"#
     ).ok()?;
     let mut found = BTreeSet::<(String, u32)>::new();
     for capture in read.captures_iter(joined) {
         let variable = regex::escape(capture.get(1)?.as_str());
         let tag = capture.get(2)?.as_str().to_owned();
-        let equals_wrap = Regex::new(&format!(
+        let equals_wrap = crate::parsing::regex_cache::cached_regex(&format!(
             r"(?is)(?:\+\+\s*{v}|{v}\s*\+\+|{v}\s*\+=\s*1)\s*;.*?if\s*\(\s*{v}\s*(?:==|>=)\s*(\d+)\s*\)\s*\{{?\s*{v}\s*=\s*0\s*;", v = variable
         )).ok()?;
-        let less_wrap = Regex::new(&format!(
+        let less_wrap = crate::parsing::regex_cache::cached_regex(&format!(
             r"(?is)if\s*\(\s*{v}\s*<\s*(\d+)\s*\)\s*\{{?\s*[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*{v}\s*\+\s*1\s*;\s*\}}?\s*else\s*\{{?\s*[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*0\s*;", v = variable
         )).ok()?;
-        let setter = Regex::new(&format!(
+        let setter = crate::parsing::regex_cache::cached_regex(&format!(
             r#"(?is)(?:func_74768_a|putInt|setInteger)\s*\(\s*"{}"\s*,"#, regex::escape(&tag)
         )).ok()?;
         if !setter.is_match(joined) { continue; }
@@ -965,18 +965,18 @@ fn source_item_mode_update_plan(
 
     // N-state cycle: local = getInt(stateTag) + 1; if
     // local >= getInt(limitTag), local = 0; setInt(stateTag, local).
-    let increment = Regex::new(
+    let increment = crate::parsing::regex_cache::cached_regex(
         r#"(?is)\b(?:int|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*(?:\([^()]*\))?\s*\.\s*)*(?:func_74762_e|getInteger|getInt)\s*\(\s*"([^"]+)"\s*\)\s*\+\s*1\s*;"#
     ).ok()?;
     let mut cycles = Vec::<(String, String)>::new();
     for capture in increment.captures_iter(&joined_bodies) {
         let variable = capture.get(1)?.as_str();
         let state_tag = capture.get(2)?.as_str();
-        let wrap = Regex::new(&format!(
+        let wrap = crate::parsing::regex_cache::cached_regex(&format!(
             r#"(?is)\bif\s*\(\s*{}\s*>=\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*(?:\([^()]*\))?\s*\.\s*)*(?:func_74762_e|getInteger|getInt)\s*\(\s*"([^"]+)"\s*\)\s*\)\s*(?:\{{\s*)?{}\s*=\s*0\s*;"#,
             regex::escape(variable), regex::escape(variable)
         )).ok()?;
-        let setter = Regex::new(&format!(
+        let setter = crate::parsing::regex_cache::cached_regex(&format!(
             r#"(?is)(?:func_74768_a|putInt|setInteger)\s*\(\s*"{}"\s*,\s*{}\s*\)"#,
             regex::escape(state_tag), regex::escape(variable)
         )).ok()?;
@@ -1035,16 +1035,16 @@ fn source_item_mode_update_plan(
         });
     }
 
-    let boolean_getter = Regex::new(
+    let boolean_getter = crate::parsing::regex_cache::cached_regex(
         r#"(?is)(?:func_74767_n|getBoolean)\s*\(\s*"([^"]+)"\s*\)"#
     ).ok()?;
-    let boolean_setter = Regex::new(
+    let boolean_setter = crate::parsing::regex_cache::cached_regex(
         r#"(?is)(?:func_74757_a|putBoolean|setBoolean)\s*\(\s*"([^"]+)"\s*,"#
     ).ok()?;
-    let negated_call = Regex::new(
+    let negated_call = crate::parsing::regex_cache::cached_regex(
         r"(?is)!\s*(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*\s*\("
     ).ok()?.is_match(&joined_bodies)
-        || Regex::new(
+        || crate::parsing::regex_cache::cached_regex(
             r"(?is)!\s*[A-Za-z_$][A-Za-z0-9_$.()\s]*?\.\s*(?:func_74767_n|getBoolean)\s*\("
         ).ok()?.is_match(&joined_bodies);
     let mut boolean_reads = BTreeSet::<String>::new();
@@ -1059,10 +1059,10 @@ fn source_item_mode_update_plan(
         boolean_reads.intersection(&boolean_writes).cloned().collect::<Vec<_>>()
     } else { Vec::new() };
 
-    let integer_getter = Regex::new(
+    let integer_getter = crate::parsing::regex_cache::cached_regex(
         r#"(?is)(?:func_74762_e|getInteger|getInt)\s*\(\s*"([^"]+)"\s*\)"#
     ).ok()?;
-    let integer_setter = Regex::new(
+    let integer_setter = crate::parsing::regex_cache::cached_regex(
         r#"(?is)(?:func_74768_a|putInt|setInteger)\s*\(\s*"([^"]+)"\s*,\s*([+-]?\d+)\s*\)"#
     ).ok()?;
     let mut integer_reads = BTreeSet::<String>::new();
@@ -1121,7 +1121,7 @@ fn source_item_mode_update_plan(
     }
 }
 fn source_constant_bool_return(source: &str) -> Option<bool> {
-    let returns = Regex::new(r"(?is)\breturn\s+([^;]+)\s*;").ok()?;
+    let returns = crate::parsing::regex_cache::cached_regex(r"(?is)\breturn\s+([^;]+)\s*;").ok()?;
     let mut selected = None::<bool>;
     let mut found = false;
     for capture in returns.captures_iter(source) {
@@ -1141,7 +1141,7 @@ fn source_constant_bool_return(source: &str) -> Option<bool> {
 
 
 fn source_uses_complex_stack_cooldown(source: &str, use_body: &str) -> bool {
-    let item_cooldown_base = Regex::new(
+    let item_cooldown_base = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bextends\s+(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)*ItemCooldown\b"
     ).is_ok_and(|pattern| pattern.is_match(source));
     if !item_cooldown_base {
@@ -1150,13 +1150,13 @@ fn source_uses_complex_stack_cooldown(source: &str, use_body: &str) -> bool {
     let Some(simple_body) = declared_method_body(source, "hasSimpleCooldown") else {
         return false;
     };
-    let has_complex_cooldown = Regex::new(
+    let has_complex_cooldown = crate::parsing::regex_cache::cached_regex(
         r#"(?is)(?:func_74768_a|putInt|setInteger)\s*\(\s*"ComplexCooldown"\s*,"#
     ).is_ok_and(|pattern| pattern.is_match(use_body));
-    let writes_last_use = Regex::new(
+    let writes_last_use = crate::parsing::regex_cache::cached_regex(
         r#"(?is)(?:func_74772_a|putLong|setLong)\s*\(\s*"lastUse"\s*,"#
     ).is_ok_and(|pattern| pattern.is_match(use_body));
-    let explicitly_complex = Regex::new(r"(?is)\breturn\s+false\s*;")
+    let explicitly_complex = crate::parsing::regex_cache::cached_regex(r"(?is)\breturn\s+false\s*;")
         .is_ok_and(|pattern| pattern.is_match(&simple_body));
     explicitly_complex && has_complex_cooldown && writes_last_use
 }
@@ -1166,13 +1166,13 @@ fn source_stack_cooldown_millis(
     use_body: &str,
     requires_bar_hidden: bool,
 ) -> Option<u32> {
-    let item_cooldown_base = Regex::new(
+    let item_cooldown_base = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bextends\s+(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)*ItemCooldown\b"
     ).ok()?.is_match(source);
     if !item_cooldown_base || !requires_bar_hidden {
         return None;
     }
-    let writes_last_use = Regex::new(
+    let writes_last_use = crate::parsing::regex_cache::cached_regex(
         r#"(?is)(?:func_74772_a|putLong|setLong)\s*\(\s*"lastUse"\s*,"#
     ).ok()?.is_match(use_body);
     if !writes_last_use {
@@ -1203,7 +1203,7 @@ fn legacy_use_animation(value: &str) -> Option<String> {
 
 fn source_item_continue_use_behavior(source: &str) -> Option<String> {
     let source = crate::source::java::strip_java_comments(source);
-    let signature = Regex::new(
+    let signature = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:public|protected|private)\s+(?:final\s+)?boolean\s+canContinueUsing\s*\(\s*(?:[A-Za-z_$][A-Za-z0-9_$.]*\.)?ItemStack\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*(?:[A-Za-z_$][A-Za-z0-9_$.]*\.)?ItemStack\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\)"
     ).ok()?;
     let parameters = signature.captures(&source)?;
@@ -1235,7 +1235,7 @@ fn source_item_continue_use_behavior(source: &str) -> Option<String> {
 /// lifecycle scanners still reject unsupported control flow and side effects.
 fn source_void_helper(source: &str, name: &str) -> Option<(Vec<String>, String)> {
     let source = crate::source::java::strip_java_comments(source);
-    let declaration = Regex::new(&format!(
+    let declaration = crate::parsing::regex_cache::cached_regex(&format!(
         r"(?is)\bvoid\s+{}\s*\(",
         regex::escape(name)
     )).ok()?;
@@ -1250,7 +1250,7 @@ fn source_void_helper(source: &str, name: &str) -> Option<(Vec<String>, String)>
     let parameters = if parameter_text.trim().is_empty() {
         Vec::new()
     } else {
-        let parameter_name = Regex::new(
+        let parameter_name = crate::parsing::regex_cache::cached_regex(
             r"(?is)([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:\[\s*\])?\s*$"
         ).ok()?;
         crate::source::java::split_top_level(&parameter_text, ',')
@@ -1270,7 +1270,7 @@ fn source_void_helper(source: &str, name: &str) -> Option<(Vec<String>, String)>
     let (body, _) = crate::source::java::extract_balanced(&source, body_open, '{', '}').ok()?;
     // A helper-local early exit would become an exit from its caller if
     // inlined, so those helpers remain unresolved.
-    let exits = Regex::new(r"(?is)\b(?:return|break|continue)\b").ok()?;
+    let exits = crate::parsing::regex_cache::cached_regex(r"(?is)\b(?:return|break|continue)\b").ok()?;
     if exits.is_match(&body) {
         return None;
     }
@@ -1278,7 +1278,7 @@ fn source_void_helper(source: &str, name: &str) -> Option<(Vec<String>, String)>
 }
 
 fn replace_java_identifier(source: &str, identifier: &str, replacement: &str) -> String {
-    let token = Regex::new(
+    let token = crate::parsing::regex_cache::cached_regex(
         r#"(?s)"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[A-Za-z_$][A-Za-z0-9_$]*"#
     ).expect("Java identifier replacement token");
     token.replace_all(source, |capture: &regex::Captures<'_>| {
@@ -1297,10 +1297,10 @@ fn expand_source_void_callback_helpers_inner(
         return body.to_owned();
     }
     let body = crate::source::java::strip_java_comments(body);
-    let invocation = Regex::new(
+    let invocation = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:this\s*\.\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\("
     ).expect("source helper invocation pattern");
-    let simple_argument = Regex::new(
+    let simple_argument = crate::parsing::regex_cache::cached_regex(
         r"(?is)^(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*(?:\s*\.\s*[A-Za-z_$][A-Za-z0-9_$]*)?$"
     ).expect("simple helper argument pattern");
     let controls = ["if", "for", "while", "switch", "catch", "synchronized", "new", "return", "throw", "super"];
@@ -1314,7 +1314,7 @@ fn expand_source_void_callback_helpers_inner(
         // eligible. Do not replace SomeOther.helper() with this class's helper
         // body just because the method names happen to match.
         let prefix = body[..full.start()].trim_end();
-        let unbraced_control = Regex::new(
+        let unbraced_control = crate::parsing::regex_cache::cached_regex(
             r"(?is)(?:\b(?:if|for|while|else|do)\s*(?:\([^{}]*\))?|\bcase\s+[^:]+:|\bdefault:)\s*$"
         ).expect("unbraced control-flow prefix");
         if prefix.ends_with('.')
@@ -1378,7 +1378,7 @@ fn source_item_release_behavior(
     source: &str,
     effect_fields: &BTreeSet<String>,
 ) -> Option<LegacyUseReleasePlan> {
-    let signature = Regex::new(
+    let signature = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bvoid\s+(?:onPlayerStoppedUsing|func_77615_a)\s*\(\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)*ItemStack\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)*World\s+[A-Za-z_$][A-Za-z0-9_$]*\s*,\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)*EntityLivingBase\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*int\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\)"
     ).ok()?;
     let parameters = signature.captures(source)?;
@@ -1392,12 +1392,12 @@ fn source_item_release_behavior(
     // action body. No else branch, compound predicate, or mixed gated/ungated
     // action is accepted.
     let mut time_left_condition = None::<(String, u32)>;
-    let action_body = if let Some(found) = Regex::new(r"(?is)^\s*if\s*\(")
+    let action_body = if let Some(found) = crate::parsing::regex_cache::cached_regex(r"(?is)^\s*if\s*\(")
         .ok()?.find(&body) {
         let condition_open = found.end().checked_sub(1)?;
         let (condition, condition_end) =
             crate::source::java::extract_balanced(&body, condition_open, '(', ')').ok()?;
-        let condition_pattern = Regex::new(&format!(
+        let condition_pattern = crate::parsing::regex_cache::cached_regex(&format!(
             r"(?is)^\s*{}\s*(==|!=|<=|>=|<|>)\s*(\d+)\s*$",
             regex::escape(time_left_name)
         )).ok()?;
@@ -1422,7 +1422,7 @@ fn source_item_release_behavior(
     };
     let action_body = expand_source_void_callback_helpers(source, &action_body);
 
-    let effect_pattern = Regex::new(&format!(
+    let effect_pattern = crate::parsing::regex_cache::cached_regex(&format!(
         r"(?is)\b{}\s*\.\s*(?:addPotionEffect|func_70690_d)\s*\(\s*new\s+PotionEffect\s*\(\s*PotionInit\s*\.\s*([A-Z0-9_]+)\s*,\s*(\d+)(?:\s*,\s*(\d+))?\s*\)\s*\)\s*;?",
         regex::escape(entity_name)
     )).ok()?;
@@ -1457,16 +1457,16 @@ fn source_item_release_behavior(
     };
     if consumes_item {
         let stack_name = regex::escape(stack_name);
-        let shrink = Regex::new(&format!(
+        let shrink = crate::parsing::regex_cache::cached_regex(&format!(
             r"(?is)\b{stack_name}\s*\.\s*(?:func_190918_g|shrink)\s*\(\s*\d+\s*\)\s*;?"
         )).ok()?;
         remainder = shrink.replace_all(&remainder, "").into_owned();
-        let stack_size = Regex::new(&format!(
+        let stack_size = crate::parsing::regex_cache::cached_regex(&format!(
             r"(?is)(?:\b{stack_name}\s*\.\s*stackSize\s*(?:--|-\s*=\s*\d+|=\s*{stack_name}\s*\.\s*stackSize\s*-\s*\d+)\s*;?|--\s*{stack_name}\s*\.\s*stackSize\s*;?)"
         )).ok()?;
         remainder = stack_size.replace_all(&remainder, "").into_owned();
     }
-    let residue = Regex::new(r"[\s{};]+").ok()?
+    let residue = crate::parsing::regex_cache::cached_regex(r"[\s{};]+").ok()?
         .replace_all(&remainder, "");
     if !residue.is_empty() || (effects.is_empty() && !consumes_item) {
         return None;
@@ -1488,7 +1488,7 @@ fn source_item_use_tick_behavior(
     source: &str,
     effect_fields: &BTreeSet<String>,
 ) -> Option<LegacyUseTickPlan> {
-    let signature = Regex::new(
+    let signature = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bvoid\s+onUsingTick\s*\(\s*(?:[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*)*ItemStack\s+[A-Za-z_$][A-Za-z0-9_$]*\s*,\s*(?:[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*)*(?:EntityLivingBase|EntityPlayer)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*int\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\)"
     ).ok()?;
     let parameters = signature.captures(source)?;
@@ -1497,7 +1497,7 @@ fn source_item_use_tick_behavior(
     let body = declared_method_body(source, "onUsingTick")?;
     let body = expand_source_void_callback_helpers(source, &body);
 
-    let effect_pattern = Regex::new(&format!(
+    let effect_pattern = crate::parsing::regex_cache::cached_regex(&format!(
         r"(?is)\b{}\s*\.\s*(?:addPotionEffect|func_70690_d)\s*\(\s*new\s+PotionEffect\s*\(\s*PotionInit\s*\.\s*([A-Z0-9_]+)\s*,\s*(\d+)(?:\s*,\s*(\d+))?\s*\)\s*\)\s*;?",
         regex::escape(entity_name)
     )).ok()?;
@@ -1537,16 +1537,16 @@ fn source_item_use_tick_behavior(
         None
     } else {
         let escaped_count = regex::escape(count_name);
-        let forward = Regex::new(&format!(
+        let forward = crate::parsing::regex_cache::cached_regex(&format!(
             r"(?is)^if\(\(?{escaped_count}%(\d+)\)?==0\)\{{\}}$"
         )).ok()?;
-        let reversed = Regex::new(&format!(
+        let reversed = crate::parsing::regex_cache::cached_regex(&format!(
             r"(?is)^if\(0==\(?{escaped_count}%(\d+)\)?\)\{{\}}$"
         )).ok()?;
-        let forward_inline = Regex::new(&format!(
+        let forward_inline = crate::parsing::regex_cache::cached_regex(&format!(
             r"(?is)^if\(\(?{escaped_count}%(\d+)\)?==0\)$"
         )).ok()?;
-        let reversed_inline = Regex::new(&format!(
+        let reversed_inline = crate::parsing::regex_cache::cached_regex(&format!(
             r"(?is)^if\(0==\(?{escaped_count}%(\d+)\)?\)$"
         )).ok()?;
         let interval = forward.captures(&compact)
@@ -1578,7 +1578,7 @@ fn source_item_finish_effects(
     effect_fields: &BTreeSet<String>,
 ) -> Option<(Vec<LegacyUseEffect>, Option<u32>)> {
     let source = crate::source::java::strip_java_comments(source);
-    let signature = Regex::new(
+    let signature = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bItemStack\s+(?:onItemUseFinish|func_77654_b|finishUsingItem)\s*\(\s*(?:[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*)*ItemStack\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*(?:[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*)*World\s+[A-Za-z_$][A-Za-z0-9_$]*\s*,\s*(?:[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*)*(?:EntityLivingBase|EntityPlayer)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\)"
     ).ok()?;
     let parameters = signature.captures(&source)?;
@@ -1586,14 +1586,14 @@ fn source_item_finish_effects(
     let entity_name = parameters.get(2)?.as_str();
     let body = expand_source_void_callback_helpers(&source, body);
 
-    let control_flow = Regex::new(
+    let control_flow = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:if|for|while|switch|catch|try)\s*\("
     ).ok()?;
     if control_flow.is_match(&body) {
         return None;
     }
 
-    let effect_pattern = Regex::new(&format!(
+    let effect_pattern = crate::parsing::regex_cache::cached_regex(&format!(
         r"(?is)\b{}\s*\.\s*(?:addPotionEffect|func_70690_d)\s*\(\s*new\s+PotionEffect\s*\(\s*PotionInit\s*\.\s*([A-Z0-9_]+)\s*,\s*(\d+)(?:\s*,\s*(\d+))?\s*\)\s*\)\s*;?",
         regex::escape(entity_name)
     )).ok()?;
@@ -1617,7 +1617,7 @@ fn source_item_finish_effects(
 
     let mut remainder = effect_pattern.replace_all(&body, "").into_owned();
     let stack = regex::escape(stack_name);
-    let stack_consumption = Regex::new(&format!(
+    let stack_consumption = crate::parsing::regex_cache::cached_regex(&format!(
         r"(?is)(?:\b{stack}\s*\.\s*(?:func_190918_g|shrink)\s*\(\s*\d+\s*\)\s*;?|\b{stack}\s*\.\s*stackSize\s*(?:--|-\s*=\s*\d+|=\s*{stack}\s*\.\s*stackSize\s*-\s*\d+)\s*;?|--\s*{stack}\s*\.\s*stackSize\s*;?)"
     )).ok()?;
     let consume_operations = stack_consumption.find_iter(&remainder).count();
@@ -1640,11 +1640,11 @@ fn source_item_finish_effects(
         remainder = stack_consumption.replace_all(&remainder, "").into_owned();
     }
 
-    let return_stack = Regex::new(&format!(
+    let return_stack = crate::parsing::regex_cache::cached_regex(&format!(
         r"(?is)\breturn\s+(?:{stack}|null|ItemStack\s*\.\s*(?:EMPTY|field_190927_a)|ItemStack\s*\.\s*empty\s*\(\s*\))\s*;?"
     )).ok()?;
     remainder = return_stack.replace_all(&remainder, "").into_owned();
-    let residue = Regex::new(r"[\s{};]+").ok()?
+    let residue = crate::parsing::regex_cache::cached_regex(r"[\s{};]+").ok()?
         .replace_all(&remainder, "");
     if !residue.is_empty() {
         return None;
@@ -1657,8 +1657,8 @@ fn source_item_use_animation(source: &str) -> Option<String> {
         source,
         &["getItemUseAction", "func_77661_b", "getUseAnimation"],
     )?;
-    let returns = Regex::new(r"(?is)\breturn\s+([^;]+)\s*;").ok()?;
-    let constant = Regex::new(
+    let returns = crate::parsing::regex_cache::cached_regex(r"(?is)\breturn\s+([^;]+)\s*;").ok()?;
+    let constant = crate::parsing::regex_cache::cached_regex(
         r"(?is)^\s*(?:EnumAction|UseAnim)\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*$"
     ).ok()?;
     let mut selected = None::<String>;
@@ -1681,7 +1681,7 @@ fn source_item_use_duration(source: &str) -> Option<u32> {
         source,
         &["getMaxItemUseDuration", "func_77626_a", "getUseDuration"],
     )?;
-    let returns = Regex::new(r"(?is)\breturn\s+([^;]+)\s*;").ok()?;
+    let returns = crate::parsing::regex_cache::cached_regex(r"(?is)\breturn\s+([^;]+)\s*;").ok()?;
     let mut selected = None::<u32>;
     let mut found_return = false;
     for capture in returns.captures_iter(&body) {
@@ -2325,7 +2325,7 @@ fn legacy_registered_block_for_field<'a>(
 
 
 fn source_has_stack_consumption(body: &str) -> bool {
-    Regex::new(
+    crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:func_190918_g|shrink)\s*\(|\.\s*stackSize\s*(?:--|-=)|--\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*stackSize|\.\s*stackSize\s*=\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*stackSize\s*-\s*\d+"
     ).ok().is_some_and(|pattern| pattern.is_match(body))
 }
@@ -2333,7 +2333,7 @@ fn source_has_stack_consumption(body: &str) -> bool {
 fn source_stack_consume_count(body: &str) -> Option<u32> {
     let mut total_amount = 0u32;
     let mut operation_count = 0usize;
-    let shrink = Regex::new(
+    let shrink = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:func_190918_g|shrink)\s*\(\s*([^)]+?)\s*\)"
     ).ok()?;
     for capture in shrink.captures_iter(body) {
@@ -2345,7 +2345,7 @@ fn source_stack_consume_count(body: &str) -> Option<u32> {
         total_amount = total_amount.checked_add(amount)?;
     }
 
-    let stack_size = Regex::new(
+    let stack_size = crate::parsing::regex_cache::cached_regex(
         r"(?is)\.\s*stackSize\s*(--|-=\s*(\d+))"
     ).ok()?;
     for capture in stack_size.captures_iter(body) {
@@ -2357,7 +2357,7 @@ fn source_stack_consume_count(body: &str) -> Option<u32> {
         total_amount = total_amount.checked_add(amount)?;
     }
 
-    let prefix_decrement = Regex::new(
+    let prefix_decrement = crate::parsing::regex_cache::cached_regex(
         r"(?is)--\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*stackSize\b"
     ).ok()?;
     for _ in prefix_decrement.find_iter(body) {
@@ -2365,7 +2365,7 @@ fn source_stack_consume_count(body: &str) -> Option<u32> {
         total_amount = total_amount.checked_add(1)?;
     }
 
-    let subtraction_assignment = Regex::new(
+    let subtraction_assignment = crate::parsing::regex_cache::cached_regex(
         r"(?is)\.\s*stackSize\s*=\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*stackSize\s*-\s*(\d+)"
     ).ok()?;
     for capture in subtraction_assignment.captures_iter(body) {
@@ -2383,7 +2383,7 @@ fn source_stack_consume_count(body: &str) -> Option<u32> {
     // Different or repeated decrements in a conditional body may belong to
     // alternate paths. Sum multiple operations only when the source is
     // straight-line; preserve the old one-operation behavior under guards.
-    let control_flow = Regex::new(
+    let control_flow = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:if|else|for|while|switch|try|catch)\b|&&|\|\||\?"
     ).ok()?;
     if operation_count > 1 && control_flow.is_match(body) {
@@ -2396,8 +2396,8 @@ fn source_block_use_sneak_requirement(
     body: &str,
     placement_calls: &Regex,
 ) -> Option<(bool, bool)> {
-    let if_pattern = Regex::new(r"(?is)\bif\s*\(").ok()?;
-    let sneak_condition = Regex::new(
+    let if_pattern = crate::parsing::regex_cache::cached_regex(r"(?is)\bif\s*\(").ok()?;
+    let sneak_condition = crate::parsing::regex_cache::cached_regex(
         r"(?is)^\s*(!\s*)?(?:[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*)?(?:isSneaking|isShiftKeyDown|func_70093_af)\s*\(\s*\)\s*$"
     ).ok()?;
     let mut requirements = BTreeSet::<bool>::new();
@@ -2459,7 +2459,7 @@ fn source_item_entity_interaction(
     effect_fields: &BTreeSet<String>,
 ) -> Option<LegacyEntityInteractionPlan> {
     let source = crate::source::java::strip_java_comments(source);
-    let signature = Regex::new(
+    let signature = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bboolean\s+itemInteractionForEntity\s*\(\s*(?:[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*)*ItemStack\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*(?:[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*)*(?:EntityPlayer|Player)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*(?:[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*)*(?:EntityLivingBase|LivingEntity)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*(?:[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*)*(?:EnumHand|InteractionHand)\s+[A-Za-z_$][A-Za-z0-9_$]*\s*\)"
     ).ok()?;
     let parameters = signature.captures(&source)?;
@@ -2469,13 +2469,13 @@ fn source_item_entity_interaction(
     let body = declared_method_body(&source, "itemInteractionForEntity")?;
     let body = expand_source_void_callback_helpers(&source, &body);
 
-    let control_flow = Regex::new(
+    let control_flow = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:if|for|while|switch|catch|try)\s*\("
     ).ok()?;
     if control_flow.is_match(&body) {
         return None;
     }
-    let return_pattern = Regex::new(r"(?is)\breturn\s+(true|false)\s*;").ok()?;
+    let return_pattern = crate::parsing::regex_cache::cached_regex(r"(?is)\breturn\s+(true|false)\s*;").ok()?;
     let returns = return_pattern.captures_iter(&body).collect::<Vec<_>>();
     if returns.len() != 1 {
         return None;
@@ -2483,7 +2483,7 @@ fn source_item_entity_interaction(
     let succeeds = returns[0].get(1)?.as_str().eq_ignore_ascii_case("true");
 
     let effects_for = |actor: &str| -> Option<Vec<LegacyUseEffect>> {
-        let effect_pattern = Regex::new(&format!(
+        let effect_pattern = crate::parsing::regex_cache::cached_regex(&format!(
             r"(?is)\b{}\s*\.\s*(?:addPotionEffect|func_70690_d)\s*\(\s*new\s+PotionEffect\s*\(\s*PotionInit\s*\.\s*([A-Z0-9_]+)\s*,\s*(\d+)(?:\s*,\s*(\d+))?\s*\)\s*\)\s*;?",
             regex::escape(actor)
         )).ok()?;
@@ -2507,7 +2507,7 @@ fn source_item_entity_interaction(
     let player_effects = effects_for(player_name)?;
 
     let stack = regex::escape(stack_name);
-    let consumption = Regex::new(&format!(
+    let consumption = crate::parsing::regex_cache::cached_regex(&format!(
         r"(?is)(?:\b{stack}\s*\.\s*(?:func_190918_g|shrink)\s*\(\s*\d+\s*\)\s*;?|\b{stack}\s*\.\s*stackSize\s*(?:--|-\s*=\s*\d+|=\s*{stack}\s*\.\s*stackSize\s*-\s*\d+)\s*;?|--\s*{stack}\s*\.\s*stackSize\s*;?)"
     )).ok()?;
     let consume_matches = consumption.find_iter(&body).count();
@@ -2522,7 +2522,7 @@ fn source_item_entity_interaction(
         return None;
     }
 
-    let damage_pattern = Regex::new(&format!(
+    let damage_pattern = crate::parsing::regex_cache::cached_regex(&format!(
         r"(?is)\b{stack}\s*\.\s*(?:damageItem|func_77972_a)\s*\(\s*(\d+)\s*,\s*{}\s*\)\s*;?",
         regex::escape(player_name)
     )).ok()?;
@@ -2538,7 +2538,7 @@ fn source_item_entity_interaction(
 
     let mut remainder = body.clone();
     for actor in [target_name, player_name] {
-        let effect_pattern = Regex::new(&format!(
+        let effect_pattern = crate::parsing::regex_cache::cached_regex(&format!(
             r"(?is)\b{}\s*\.\s*(?:addPotionEffect|func_70690_d)\s*\(\s*new\s+PotionEffect\s*\(\s*PotionInit\s*\.\s*[A-Z0-9_]+\s*,\s*\d+(?:\s*,\s*\d+)?\s*\)\s*\)\s*;?",
             regex::escape(actor)
         )).ok()?;
@@ -2551,7 +2551,7 @@ fn source_item_entity_interaction(
         remainder = damage_pattern.replace_all(&remainder, "").into_owned();
     }
     remainder = return_pattern.replace_all(&remainder, "").into_owned();
-    let residue = Regex::new(r"[\s{};]+").ok()?
+    let residue = crate::parsing::regex_cache::cached_regex(r"[\s{};]+").ok()?
         .replace_all(&remainder, "");
     if !residue.is_empty() {
         return None;
@@ -2575,7 +2575,7 @@ pub(crate) fn source_item_hit_entity_interaction(
     effect_fields: &BTreeSet<String>,
 ) -> Option<LegacyHitEntityPlan> {
     let source = crate::source::java::strip_java_comments(source);
-    let signature = Regex::new(
+    let signature = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bboolean\s+(?:hitEntity|func_77644_a)\s*\(\s*(?:[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*)*ItemStack\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*(?:[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*)*EntityLivingBase\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*(?:[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*)*EntityLivingBase\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\)"
     ).ok()?;
     let matched = signature.find(&source)?;
@@ -2603,7 +2603,7 @@ pub(crate) fn source_item_left_click_entity_interaction(
     effect_fields: &BTreeSet<String>,
 ) -> Option<LegacyLeftClickEntityPlan> {
     let source = crate::source::java::strip_java_comments(source);
-    let signature = Regex::new(
+    let signature = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bboolean\s+(?:onLeftClickEntity|func_184609_a)\s*\(\s*(?:[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*)*ItemStack\s+[A-Za-z_$][A-Za-z0-9_$]*\s*,\s*(?:[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*)*(?:EntityPlayer|Player)\s+[A-Za-z_$][A-Za-z0-9_$]*\s*,\s*(?:[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*)*(?:Entity|EntityLivingBase|LivingEntity)\s+[A-Za-z_$][A-Za-z0-9_$]*\s*\)"
     ).ok()?;
     let matched = signature.find(&source)?;
@@ -2613,7 +2613,7 @@ pub(crate) fn source_item_left_click_entity_interaction(
         .replacen("func_184609_a", "itemInteractionForEntity", 1);
     let close = normalized_signature.rfind(')')?;
     normalized_signature.insert_str(close, ", EnumHand syntheticHand");
-    let entity_parameter = Regex::new(
+    let entity_parameter = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bEntity\s+([A-Za-z_$][A-Za-z0-9_$]*)"
     ).ok()?;
     normalized_signature = entity_parameter.replace(
@@ -2638,7 +2638,7 @@ fn source_item_block_placement(
 ) -> Option<LegacyItemBlockPlacement> {
     if blocks.is_empty() { return None; }
     let source = crate::source::java::strip_java_comments(source);
-    let calls = Regex::new(r"(?is)\b(?:setBlockState|func_180501_a)\s*\(").ok()?;
+    let calls = crate::parsing::regex_cache::cached_regex(r"(?is)\b(?:setBlockState|func_180501_a)\s*\(").ok()?;
     let first_body = expanded_method_body(&source, &["onItemUseFirst"])
         .filter(|body| calls.is_match(body));
     let normal_body = expanded_method_body(&source, &["onItemUse"])
@@ -2649,7 +2649,7 @@ fn source_item_block_placement(
         (None, Some(body)) => (body, false),
         (None, None) => return None,
     };
-    let state_ref = Regex::new(
+    let state_ref = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:BlockInit|BlocksInit)\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)"
     ).ok()?;
     for matched in calls.find_iter(&body) {
@@ -2668,19 +2668,19 @@ fn source_item_block_placement(
             || body.contains(".offset(")
             || body.contains(".relative(")
             || body.contains("func_177972_a");
-        let require_air = Regex::new(r"(?is)\b(?:isAirBlock|isEmptyBlock|isAir)\s*\(")
+        let require_air = crate::parsing::regex_cache::cached_regex(r"(?is)\b(?:isAirBlock|isEmptyBlock|isAir)\s*\(")
             .ok().is_some_and(|pattern| pattern.is_match(&body));
         let (requires_sneaking, requires_not_sneaking) =
             source_block_use_sneak_requirement(&body, &calls)?;
         let consumes_item = source_has_stack_consumption(&body);
         let consume_count = source_stack_consume_count(&body).unwrap_or(1);
-        let damage_amount = Regex::new(
+        let damage_amount = crate::parsing::regex_cache::cached_regex(
             r"(?is)(?:damageItem|func_77972_a|attemptDamageItem)\s*\(\s*(\d+)"
         ).ok().and_then(|pattern| pattern.captures(&body))
             .and_then(|capture| capture.get(1))
             .and_then(|value| value.as_str().parse::<u32>().ok())
             .filter(|value| (1..=10_000).contains(value)).unwrap_or(0);
-        let enum_result_pattern = Regex::new(
+        let enum_result_pattern = crate::parsing::regex_cache::cached_regex(
             r"(?is)\breturn\s+(?:[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*)*EnumActionResult\s*\.\s*(SUCCESS|PASS|FAIL)\s*;"
         ).ok()?;
         let enum_results = enum_result_pattern.captures_iter(&body)
@@ -2693,7 +2693,7 @@ fn source_item_block_placement(
         }
         let success_result = enum_results.iter().next()
             .cloned().unwrap_or_else(|| "SUCCESS".to_owned());
-        let conditions = Regex::new(r"(?is)\bif\s*\(").ok()?;
+        let conditions = crate::parsing::regex_cache::cached_regex(r"(?is)\bif\s*\(").ok()?;
         let unsupported_condition = conditions.find_iter(&body).any(|condition| {
             let Some(open) = condition.end().checked_sub(1) else { return true; };
             let Ok((expression, _)) = crate::source::java::extract_balanced(&body, open, '(', ')') else {
@@ -2736,13 +2736,13 @@ fn source_tick_boolean_guard(
     mutated_boolean_tag: Option<&str>,
     mutated_integer_tag: Option<&str>,
 ) -> Result<Option<(String, bool)>, ()> {
-    let if_pattern = Regex::new(r"(?is)\bif\s*\(").map_err(|_| ())?;
-    let read_pattern = Regex::new(
+    let if_pattern = crate::parsing::regex_cache::cached_regex(r"(?is)\bif\s*\(").map_err(|_| ())?;
+    let read_pattern = crate::parsing::regex_cache::cached_regex(
         r#"(?is)(?:func_74767_n|getBoolean)\s*\(\s*"([^"]+)"\s*\)"#
     ).map_err(|_| ())?;
-    let call_pattern = Regex::new(r"(?is)(?:func_74767_n|getBoolean)\s*\(")
+    let call_pattern = crate::parsing::regex_cache::cached_regex(r"(?is)(?:func_74767_n|getBoolean)\s*\(")
         .map_err(|_| ())?;
-    let negated_pattern = Regex::new(
+    let negated_pattern = crate::parsing::regex_cache::cached_regex(
         r#"(?is)!\s*(?:[A-Za-z_$][A-Za-z0-9_$.]*\s*\([^()]*\)\s*\.\s*)*(?:[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*)?(?:func_74767_n|getBoolean)\s*\(\s*"([^"]+)"\s*\)"#
     ).map_err(|_| ())?;
 
@@ -2762,7 +2762,7 @@ fn source_tick_boolean_guard(
         // There is no integer state mutation for a read-only boolean gate to guard.
         return Ok(None);
     };
-    let mutation_pattern = Regex::new(&format!(
+    let mutation_pattern = crate::parsing::regex_cache::cached_regex(&format!(
         r#"(?is)(?:func_74768_a|putInt|setInteger)\s*\(\s*"{}"\s*,"#,
         regex::escape(integer_tag)
     )).map_err(|_| ())?;
@@ -2855,8 +2855,8 @@ fn source_tick_state_plan_from_body(body: &str) -> Option<LegacyInventoryTickPla
 
     let mut interval_ticks = 1u32;
     let mut requires_player = false;
-    let if_pattern = Regex::new(r"(?is)\bif\s*\(").ok()?;
-    let tick_pattern = Regex::new(
+    let if_pattern = crate::parsing::regex_cache::cached_regex(r"(?is)\bif\s*\(").ok()?;
+    let tick_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:field_70173_aa|ticksExisted|tickCount)\s*%\s*(\d+)\s*==\s*0"
     ).ok()?;
     for found in if_pattern.find_iter(body) {
@@ -2875,7 +2875,7 @@ fn source_tick_state_plan_from_body(body: &str) -> Option<LegacyInventoryTickPla
         let checks_side = lower.contains("isremote") || lower.contains("isclientside")
             || lower.contains("field_72995_k");
         if checks_side {
-            let excludes_client = Regex::new(
+            let excludes_client = crate::parsing::regex_cache::cached_regex(
                 r"(?is)!\s*(?:[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*)?(?:isRemote|isClientSide|field_72995_K)"
             ).ok()?.is_match(&condition);
             let returns_for_client = body[condition_end..].trim_start().starts_with("return");
@@ -2886,7 +2886,7 @@ fn source_tick_state_plan_from_body(body: &str) -> Option<LegacyInventoryTickPla
             requires_player = true;
             recognized = true;
         }
-        if Regex::new(r#"(?is)(?:func_74767_n|getBoolean)\s*\(\s*"[^"]+"\s*\)"#)
+        if crate::parsing::regex_cache::cached_regex(r#"(?is)(?:func_74767_n|getBoolean)\s*\(\s*"[^"]+"\s*\)"#)
             .ok().is_some_and(|pattern| pattern.is_match(&condition)) {
             recognized = true;
         }
@@ -2907,11 +2907,11 @@ fn source_tick_state_plan_from_body(body: &str) -> Option<LegacyInventoryTickPla
 
 
 fn source_sneaking_requirements(body: &str) -> (bool, bool) {
-    let if_pattern = Regex::new(r"(?is)\bif\s*\(").expect("constant if regex");
-    let sneaking_pattern = Regex::new(
+    let if_pattern = crate::parsing::regex_cache::cached_regex(r"(?is)\bif\s*\(").expect("constant if regex");
+    let sneaking_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:isSneaking|isShiftKeyDown|func_70093_af)\s*\(\s*\)"
     ).expect("constant sneaking regex");
-    let negated_pattern = Regex::new(
+    let negated_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)!\s*(?:[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*)?(?:isSneaking|isShiftKeyDown|func_70093_af)\s*\(\s*\)"
     ).expect("constant negated sneaking regex");
 
@@ -2958,34 +2958,34 @@ fn source_held_effect_list_plan(
     // Require an actual NBT-list loader on the same item plus a heldTick
     // consumer. This is intentionally generic and does not depend on item IDs.
     let getter = method_body(source, &["getPotionEffects"])?;
-    let list_tag = Regex::new(
+    let list_tag = crate::parsing::regex_cache::cached_regex(
         r#"(?is)(?:func_150295_c|getTagList)\s*\(\s*"([^"]+)"\s*,\s*(?:10|Tag\.TAG_COMPOUND)"#
     ).ok()?.captures(&getter)?.get(1)?.as_str().to_owned();
-    let list_read = Regex::new(
+    let list_read = crate::parsing::regex_cache::cached_regex(
         &format!(r#"(?is)(?:func_150295_c|getTagList)\s*\(\s*"{0}"\s*,"#, regex::escape(&list_tag))
     ).ok()?;
     if !list_read.is_match(&getter)
-        || !Regex::new(r"(?is)getPotionEffects\s*\(\s*(?:stack|itemStack)\s*\)")
+        || !crate::parsing::regex_cache::cached_regex(r"(?is)getPotionEffects\s*\(\s*(?:stack|itemStack)\s*\)")
             .ok()?.is_match(held_body)
     {
         return None;
     }
 
-    let effect_loop = Regex::new(
+    let effect_loop = crate::parsing::regex_cache::cached_regex(
         r"(?is)for\s*\(\s*PotionEffect\s+[A-Za-z_$][A-Za-z0-9_$]*\s*:"
     ).ok()?.is_match(held_body);
-    let applies_loaded_effect = Regex::new(
+    let applies_loaded_effect = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:func_70690_d|addPotionEffect|addEffect)\s*\(\s*new\s+PotionEffect\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:func_188419_a|getPotion)\s*\(\s*\)\s*,\s*400\s*,"
     ).ok()?.is_match(held_body);
     if !effect_loop || !applies_loaded_effect {
         return None;
     }
 
-    let interval = Regex::new(
+    let interval = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:field_70173_aa|ticksExisted|tickCount)\s*%\s*(\d+)\s*==\s*0"
     ).ok()?.captures(held_body)?.get(1)?.as_str().parse::<u32>().ok()
         .filter(|value| (1..=72_000).contains(value))?;
-    let radius_call = Regex::new(
+    let radius_call = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:func_72314_b|grow|inflate)\s*\("
     ).ok()?;
     let mut radius = None;
@@ -2994,7 +2994,7 @@ fn source_held_effect_list_plan(
         let (args, _) = crate::source::java::extract_balanced(held_body, open, '(', ')').ok()?;
         let args = crate::source::java::split_top_level(&args, ',');
         if args.len() != 3 { continue; }
-        let number = Regex::new(r"(?is)(-?\d+(?:\.\d+)?)").ok()?;
+        let number = crate::parsing::regex_cache::cached_regex(r"(?is)(-?\d+(?:\.\d+)?)").ok()?;
         let values = args.iter().map(|arg| {
             number.captures(arg)
                 .and_then(|capture| capture.get(1))
@@ -3009,7 +3009,7 @@ fn source_held_effect_list_plan(
         }
     }
     let radius = radius.filter(|value| *value <= 4096.0)?;
-    let offhand_only = Regex::new(
+    let offhand_only = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:EnumHand|InteractionHand)\s*\.\s*OFF_HAND"
     ).ok()?.is_match(held_body);
     if !offhand_only {
@@ -3026,10 +3026,10 @@ fn source_held_effect_list_plan(
 }
 
 fn source_held_tick_requires_active_use(body: &str) -> bool {
-    let active_stack = Regex::new(
+    let active_stack = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)?(?:func_184607_cu|getItemInUse|getUseItem)\s*\(\s*\)\s*==\s*(?:stack|heldStack|itemStack)\b"
     ).is_ok_and(|pattern| pattern.is_match(body));
-    let reverse_stack = Regex::new(
+    let reverse_stack = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:stack|heldStack|itemStack)\s*==\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*(?:func_184607_cu|getItemInUse|getUseItem)\s*\(\s*\)"
     ).is_ok_and(|pattern| pattern.is_match(body));
     active_stack || reverse_stack
@@ -3037,8 +3037,8 @@ fn source_held_tick_requires_active_use(body: &str) -> bool {
 
 fn source_enclosing_modulo_interval(source: &str, marker: &str) -> Option<u32> {
     let marker_at = source.find(marker)?;
-    let if_pattern = Regex::new(r"(?is)\bif\s*\(").ok()?;
-    let modulo_pattern = Regex::new(
+    let if_pattern = crate::parsing::regex_cache::cached_regex(r"(?is)\bif\s*\(").ok()?;
+    let modulo_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b[A-Za-z_$][A-Za-z0-9_$]*\s*%\s*(\d+)\s*==\s*0"
     ).ok()?;
     let mut selected = None::<(usize, u32)>;
@@ -3067,19 +3067,19 @@ fn source_enclosing_modulo_interval(source: &str, marker: &str) -> Option<u32> {
 }
 
 fn source_held_movement_plan(held_body: &str) -> Option<LegacyHeldMovementPlan> {
-    if !Regex::new(r"(?is)\b(?:func_70024_g|addVelocity)\s*\(").ok()?.is_match(held_body) || !held_body.contains("Math.signum")
+    if !crate::parsing::regex_cache::cached_regex(r"(?is)\b(?:func_70024_g|addVelocity)\s*\(").ok()?.is_match(held_body) || !held_body.contains("Math.signum")
         || !held_body.contains("getDeltaMovement") && !held_body.contains("field_70159_w")
     {
         return None;
     }
-    let bounds = Regex::new(
+    let bounds = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:func_174813_aQ|getEntityBoundingBox|getBoundingBox)\s*\([^)]*\)\s*\.\s*(?:func_72314_b|inflate)\s*\(\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*\)"
     ).ok()?;
     let bounds = bounds.captures(held_body)?;
     let radius_x = bounds.get(1)?.as_str().parse::<f32>().ok()?;
     let radius_y = bounds.get(2)?.as_str().parse::<f32>().ok()?;
     let radius_z = bounds.get(3)?.as_str().parse::<f32>().ok()?;
-    let cadence_pattern = Regex::new(
+    let cadence_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:field_70173_aa|ticksExisted|tickCount)\s*%\s*(\d+)\s*==\s*0"
     ).ok()?;
     let cadence_matches = cadence_pattern.captures_iter(held_body).collect::<Vec<_>>();
@@ -3097,12 +3097,12 @@ fn source_held_movement_plan(held_body: &str) -> Option<LegacyHeldMovementPlan> 
     if cadence == 0 || radius_x <= 0.0 || radius_y <= 0.0 || radius_z <= 0.0 {
         return None;
     }
-    let push_call = Regex::new(r"(?is)(?:func_70024_g|addVelocity)\s*\(").ok()?.find(held_body)?;
+    let push_call = crate::parsing::regex_cache::cached_regex(r"(?is)(?:func_70024_g|addVelocity)\s*\(").ok()?.find(held_body)?;
     let open = push_call.end().checked_sub(1)?;
     let (arguments, _) = crate::source::java::extract_balanced(held_body, open, '(', ')').ok()?;
     let arguments = crate::source::java::split_top_level(&arguments, ',');
     if arguments.len() != 3 { return None; }
-    let horizontal_pattern = Regex::new(r"(?is)Math\s*\.\s*signum\s*\([^)]*\)\s*\*\s*\(double\)\s*(-?[0-9]+(?:\.[0-9]+)?)").ok()?;
+    let horizontal_pattern = crate::parsing::regex_cache::cached_regex(r"(?is)Math\s*\.\s*signum\s*\([^)]*\)\s*\*\s*\(double\)\s*(-?[0-9]+(?:\.[0-9]+)?)").ok()?;
     let horizontal_values = horizontal_pattern.captures_iter(&arguments[0])
         .filter_map(|capture| capture.get(1)?.as_str().parse::<f32>().ok())
         .collect::<Vec<_>>();
@@ -3110,20 +3110,20 @@ fn source_held_movement_plan(held_body: &str) -> Option<LegacyHeldMovementPlan> 
         return None;
     }
     let push_horizontal = horizontal_values[0].abs();
-    let push_vertical_pattern = Regex::new(r"(?is)^\s*(?:\(double\)\s*)?(-?[0-9]+(?:\.[0-9]+)?)[fFdD]?\s*$").ok()?;
+    let push_vertical_pattern = crate::parsing::regex_cache::cached_regex(r"(?is)^\s*(?:\(double\)\s*)?(-?[0-9]+(?:\.[0-9]+)?)[fFdD]?\s*$").ok()?;
     let push_vertical = push_vertical_pattern.captures(&arguments[1])?.get(1)?.as_str().parse::<f32>().ok()?;
     if (push_vertical - 0.2).abs() > 0.001 || !horizontal_pattern.is_match(&arguments[2]) {
         return None;
     }
-    let base_max_speed = Regex::new(r"(?is)float\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*([0-9]+(?:\.[0-9]+)?)[fFdD]?").ok()?
+    let base_max_speed = crate::parsing::regex_cache::cached_regex(r"(?is)float\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*([0-9]+(?:\.[0-9]+)?)[fFdD]?").ok()?
         .captures(held_body)?.get(1)?.as_str().parse::<f32>().ok()?;
-    let sprint_max_speed = Regex::new(r"(?is)(?:func_70051_ag|isSprinting)\s*\([^)]*\)\s*\)\s*\{[^}]*?=\s*([0-9]+(?:\.[0-9]+)?)[fFdD]?").ok()?
+    let sprint_max_speed = crate::parsing::regex_cache::cached_regex(r"(?is)(?:func_70051_ag|isSprinting)\s*\([^)]*\)\s*\)\s*\{[^}]*?=\s*([0-9]+(?:\.[0-9]+)?)[fFdD]?").ok()?
         .captures(held_body)?.get(1)?.as_str().parse::<f32>().ok()?;
-    let sneak_max_speed = Regex::new(r"(?is)(?:func_70093_af|isSneaking|isShiftKeyDown)\s*\([^)]*\)\s*\)\s*\{[^}]*?=\s*([0-9]+(?:\.[0-9]+)?)[fFdD]?").ok()?
+    let sneak_max_speed = crate::parsing::regex_cache::cached_regex(r"(?is)(?:func_70093_af|isSneaking|isShiftKeyDown)\s*\([^)]*\)\s*\)\s*\{[^}]*?=\s*([0-9]+(?:\.[0-9]+)?)[fFdD]?").ok()?
         .captures(held_body)?.get(1)?.as_str().parse::<f32>().ok()?;
-    let acceleration = Regex::new(r"(?is)field_70159_w\s*\*=\s*\(double\)\s*([0-9]+(?:\.[0-9]+)?)[fFdD]?").ok()?
+    let acceleration = crate::parsing::regex_cache::cached_regex(r"(?is)field_70159_w\s*\*=\s*\(double\)\s*([0-9]+(?:\.[0-9]+)?)[fFdD]?").ok()?
         .captures(held_body)?.get(1)?.as_str().parse::<f32>().ok()?;
-    let vertical_acceleration = Regex::new(r"(?is)field_70181_x\s*\*=\s*\(double\)\s*([0-9]+(?:\.[0-9]+)?)[fFdD]?").ok()?
+    let vertical_acceleration = crate::parsing::regex_cache::cached_regex(r"(?is)field_70181_x\s*\*=\s*\(double\)\s*([0-9]+(?:\.[0-9]+)?)[fFdD]?").ok()?
         .captures(held_body)?.get(1)?.as_str().parse::<f32>().ok()?;
     Some(LegacyHeldMovementPlan {
         interval_ticks: cadence,
@@ -3176,18 +3176,18 @@ fn source_marked_block_action_plan(
         return None;
     }
 
-    let trace_call = Regex::new(r"(?is)\bsimpleBlockTrace\s*\(").ok()?.find(&use_body)?;
+    let trace_call = crate::parsing::regex_cache::cached_regex(r"(?is)\bsimpleBlockTrace\s*\(").ok()?.find(&use_body)?;
     let open = trace_call.end().checked_sub(1)?;
     let (arguments, _) = crate::source::java::extract_balanced(&use_body, open, '(', ')').ok()?;
     let arguments = crate::source::java::split_top_level(&arguments, ',');
     let trace_distance = arguments.last()?.trim().parse::<u32>().ok()
         .filter(|value| (1..=256).contains(value))?;
 
-    let marker_count = Regex::new(r"(?is)\bMAX_BOMB\s*=\s*(\d+)")
+    let marker_count = crate::parsing::regex_cache::cached_regex(r"(?is)\bMAX_BOMB\s*=\s*(\d+)")
         .ok()?.captures(&source)
         .and_then(|capture| capture.get(1))
         .and_then(|value| value.as_str().parse::<u32>().ok())
-        .or_else(|| Regex::new(r"(?is)\bfor\s*\(\s*(?:int|var)\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*0\s*;\s*[A-Za-z_$][A-Za-z0-9_$]*\s*<\s*(\d+)")
+        .or_else(|| crate::parsing::regex_cache::cached_regex(r"(?is)\bfor\s*\(\s*(?:int|var)\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*0\s*;\s*[A-Za-z_$][A-Za-z0-9_$]*\s*<\s*(\d+)")
             .ok()?.captures(&mode_body).and_then(|capture| capture.get(1))
             .and_then(|value| value.as_str().parse::<u32>().ok()))
         .filter(|value| (1..=8).contains(value))?;
@@ -3195,13 +3195,13 @@ fn source_marked_block_action_plan(
     for prefix in ["BombX", "BombY", "BombZ"] {
         if !source.contains(&format!("\"{prefix}\"")) { return None; }
     }
-    if !Regex::new(r#"(?is)(?:func_74768_a|putInt|setInteger)\s*\(\s*"Bomb[XYZ]"\s*\+\s*[A-Za-z_$][A-Za-z0-9_$]*\s*,\s*-10\s*\)"#)
+    if !crate::parsing::regex_cache::cached_regex(r#"(?is)(?:func_74768_a|putInt|setInteger)\s*\(\s*"Bomb[XYZ]"\s*\+\s*[A-Za-z_$][A-Za-z0-9_$]*\s*,\s*-10\s*\)"#)
         .ok()?.is_match(&source)
     {
         return None;
     }
 
-    let block_field = Regex::new(r"(?is)\bBlockInit\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)")
+    let block_field = crate::parsing::regex_cache::cached_regex(r"(?is)\bBlockInit\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)")
         .ok()?.captures(&source)
         .and_then(|capture| capture.get(1))
         .map(|value| value.as_str().to_owned())?;
@@ -3216,7 +3216,7 @@ fn source_marked_block_action_plan(
         });
 
     let int_write = |body: &str, tag: &str| -> Option<u32> {
-        let pattern = Regex::new(&format!(
+        let pattern = crate::parsing::regex_cache::cached_regex(&format!(
             r#"(?is)(?:func_74768_a|putInt|setInteger)\s*\(\s*"{tag}"\s*,\s*(\d+)\s*\)"#
         )).ok()?;
         pattern.captures(body).and_then(|capture| capture.get(1))
@@ -3295,7 +3295,7 @@ fn source_held_plan_with_blocks(
         held_body.as_str()
     };
     let held_sound = sound_call(held_sound_body);
-    let interval_match = Regex::new(
+    let interval_match = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:field_70173_aa|ticksExisted|tickCount)\s*%\s*(\d+)"
     ).ok()?.captures(&held_body).and_then(|capture| {
         capture.get(1)?.as_str().parse::<u32>().ok()
@@ -3317,7 +3317,7 @@ fn source_held_plan_with_blocks(
     let mode_use_body = ["func_77659_a", "onItemRightClick", "use"].iter()
         .find_map(|name| declared_method_body(&source, name))
         .unwrap_or_else(|| use_body.clone());
-    let use_starts_active_use = use_duration_ticks.is_some() && Regex::new(
+    let use_starts_active_use = use_duration_ticks.is_some() && crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:func_184598_c|setActiveHand|startUsingItem)\s*\("
     ).ok()?.is_match(&use_body);
     let finish_body = method_body(
@@ -3344,7 +3344,7 @@ fn source_held_plan_with_blocks(
     let marked_block_action = source_marked_block_action_plan(registry_name, &source, blocks);
     let stack_uses_complex_cooldown = source_uses_complex_stack_cooldown(&source, &use_body);
     let use_sound = sound_call(&use_body);
-    let use_requires_bar_hidden = Regex::new(
+    let use_requires_bar_hidden = crate::parsing::regex_cache::cached_regex(
         r"(?is)!\s*(?:this\s*\.\s*)?showDurabilityBar\s*\("
     ).ok()?.is_match(&use_body);
     let stack_cooldown_mode =
@@ -3361,13 +3361,13 @@ fn source_held_plan_with_blocks(
     // Right-click potion effects are self effects only when the receiver is
     // the player parameter. Ray-traced target applications are recovered by
     // the combat target-effect planner and must never be copied onto the user.
-    let player_parameter = Regex::new(
+    let player_parameter = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:func_77659_a|onItemRightClick|use)\s*\(\s*[^,]+,\s*(?:EntityPlayer(?:MP)?|Player|PlayerEntity)\s+([A-Za-z_$][A-Za-z0-9_$]*)"
     ).ok()?.captures(&source).and_then(|capture| capture.get(1))
         .map(|capture| capture.as_str().to_owned());
     let effect_field = player_parameter.as_deref().and_then(|player| {
         let player = regex::escape(player);
-        let pattern = Regex::new(&format!(
+        let pattern = crate::parsing::regex_cache::cached_regex(&format!(
             r"(?is)\b{}\s*\.\s*(?:func_70690_d|addPotionEffect|addEffect)\s*\(\s*new\s+(?:PotionEffect|MobEffectInstance)\s*\(\s*(?:PotionInit\s*\.\s*)?([A-Z0-9_]+)",
             player
         )).ok()?;
@@ -3378,7 +3378,7 @@ fn source_held_plan_with_blocks(
     });
     let (effect_duration_ticks, effect_amplifier) = if effect_field.is_some() {
         let player = regex::escape(player_parameter.as_deref()?);
-        let values = Regex::new(&format!(
+        let values = crate::parsing::regex_cache::cached_regex(&format!(
             r"(?is)\b{}\s*\.\s*(?:func_70690_d|addPotionEffect|addEffect)\s*\(\s*new\s+(?:PotionEffect|MobEffectInstance)\s*\(\s*(?:PotionInit\s*\.\s*)?[A-Z0-9_]+\s*,\s*(\d+)(?:\s*,\s*(\d+))?",
             player
         )).ok()?.captures(&use_body);
@@ -3389,33 +3389,33 @@ fn source_held_plan_with_blocks(
     } else { (0, 0) };
     // Some held items refresh vanilla effects rather than mod-registered effects.
     // Pair the heldTick's effect and NBT predicate with the right-click toggle.
-    let held_effect_field = Regex::new(r"(?is)\bMobEffects\s*\.\s*([A-Za-z0-9_$]+)")
+    let held_effect_field = crate::parsing::regex_cache::cached_regex(r"(?is)\bMobEffects\s*\.\s*([A-Za-z0-9_$]+)")
         .ok()?.captures(&held_body).and_then(|capture| capture.get(1))
         .map(|capture| capture.as_str().to_owned());
     let held_effect_registry_id = held_effect_field.as_deref()
         .and_then(legacy_vanilla_effect_id).map(str::to_owned);
-    let held_effect_values = Regex::new(
+    let held_effect_values = crate::parsing::regex_cache::cached_regex(
         r"(?is)new\s+PotionEffect\s*\(\s*MobEffects\s*\.\s*[A-Za-z0-9_$]+\s*,\s*(\d+)(?:\s*,\s*(\d+))?"
     ).ok()?.captures(&held_body);
     let held_effect_duration_ticks = held_effect_values.as_ref()
         .and_then(|capture| capture.get(1)).and_then(|value| value.as_str().parse().ok()).unwrap_or(0);
     let held_effect_amplifier = held_effect_values.as_ref()
         .and_then(|capture| capture.get(2)).and_then(|value| value.as_str().parse().ok()).unwrap_or(0);
-    let held_effect_tag = Regex::new(
+    let held_effect_tag = crate::parsing::regex_cache::cached_regex(
         r#"(?is)(?:func_74767_n|getBoolean)\s*\(\s*"([^"]+)"\s*\)"#
     ).ok()?.captures(&held_body).and_then(|capture| capture.get(1))
         .map(|capture| capture.as_str().to_owned());
-    let use_toggle_boolean_tag = Regex::new(
+    let use_toggle_boolean_tag = crate::parsing::regex_cache::cached_regex(
         r#"(?is)(?:func_74757_a|putBoolean|setBoolean)\s*\(\s*"([^"]+)"\s*,"#
     ).ok().and_then(|setter| setter.captures_iter(&use_body).find_map(|capture| {
         let tag = capture.get(1)?.as_str();
-        let toggle = Regex::new(&format!(
+        let toggle = crate::parsing::regex_cache::cached_regex(&format!(
             r#"(?is)(?:func_74757_a|putBoolean|setBoolean)\s*\(\s*"{0}"\s*,\s*!\s*[^;]*?(?:func_74767_n|getBoolean)\s*\(\s*"{0}"\s*\)"#,
             regex::escape(tag)
         )).ok()?;
         toggle.is_match(&use_body).then_some(tag.to_owned())
     })).or_else(|| held_effect_tag.as_deref().and_then(|tag| {
-        let toggle = Regex::new(&format!(
+        let toggle = crate::parsing::regex_cache::cached_regex(&format!(
             r#"(?is)(?:func_74757_a|putBoolean|setBoolean)\s*\(\s*"{0}"\s*,\s*!\s*[^;]*?(?:func_74767_n|getBoolean)\s*\(\s*"{0}"\s*\)"#,
             regex::escape(tag)
         )).ok()?;
@@ -3423,13 +3423,13 @@ fn source_held_plan_with_blocks(
     }));
     let use_consumes_item = source_has_stack_consumption(&use_body);
     let use_consume_count = source_stack_consume_count(&use_body).unwrap_or(1);
-    let use_damage_amount = Regex::new(
+    let use_damage_amount = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:damageItem|func_77972_a|attemptDamageItem)\s*\(\s*(\d+)"
     ).ok().and_then(|pattern| pattern.captures(&use_body))
         .and_then(|capture| capture.get(1))
         .and_then(|value| value.as_str().parse::<u32>().ok())
         .filter(|value| (1..=10_000).contains(value)).unwrap_or(0);
-    let integer_mode_setter = Regex::new(
+    let integer_mode_setter = crate::parsing::regex_cache::cached_regex(
         r#"(?is)(?:func_74768_a|putInt|setInteger)\s*\(\s*"([^"]+)"\s*,"#
     ).ok();
     let mut use_integer_mode_tag = None;
@@ -3439,14 +3439,14 @@ fn source_held_plan_with_blocks(
         for capture in setter.captures_iter(&use_body) {
             let Some(tag) = capture.get(1).map(|value| value.as_str()) else { continue; };
             let escaped = regex::escape(tag);
-            let Some(increment) = Regex::new(&format!(
+            let Some(increment) = crate::parsing::regex_cache::cached_regex(&format!(
                 r#"(?is)(?:func_74768_a|putInt|setInteger)\s*\(\s*"{escaped}"\s*,\s*[^;]*?(?:func_74762_e|getInteger|getInt)\s*\(\s*"{escaped}"\s*\)\s*([+-])\s*(\d+)"#
             )).ok() else { continue; };
             let Some(change) = increment.captures(&use_body) else { continue; };
             let Some(amount) = change.get(2).and_then(|value| value.as_str().parse::<i32>().ok())
                 .filter(|value| (1..=64).contains(value)) else { continue; };
             use_integer_mode_step = if change.get(1).is_some_and(|value| value.as_str() == "-") { -amount } else { amount };
-            use_integer_mode_wrap = Regex::new(&format!(
+            use_integer_mode_wrap = crate::parsing::regex_cache::cached_regex(&format!(
                 r#"(?is)(?:func_74762_e|getInteger|getInt)\s*\(\s*"{escaped}"\s*\)\s*(>=|>)\s*(\d+)"#
             )).ok().and_then(|pattern| pattern.captures(&use_body))
                 .and_then(|found| Some((
@@ -3475,7 +3475,7 @@ fn source_held_plan_with_blocks(
         return None;
     }
     let use_toggle_default_value = use_toggle_boolean_tag.as_deref().and_then(|tag| {
-        let pattern = Regex::new(&format!(
+        let pattern = crate::parsing::regex_cache::cached_regex(&format!(
             r#"(?is)(?:func_74757_a|putBoolean|setBoolean)\s*\(\s*"{}"\s*,\s*(true|false)\s*\)"#,
             regex::escape(tag)
         )).ok()?;
@@ -5102,7 +5102,7 @@ fn compiled_state_tick_fallback_is_unconditional(
 }
 
 fn source_finish_returns_empty(body: &str) -> bool {
-    let Ok(returns) = Regex::new(r"(?is)\breturn\s+([^;]+)\s*;") else {
+    let Ok(returns) = crate::parsing::regex_cache::cached_regex(r"(?is)\breturn\s+([^;]+)\s*;") else {
         return false;
     };
     let mut found_return = false;
@@ -5111,7 +5111,7 @@ fn source_finish_returns_empty(body: &str) -> bool {
         let Some(expression) = capture.get(1).map(|value| value.as_str().trim()) else {
             return false;
         };
-        let Ok(empty_expression) = Regex::new(
+        let Ok(empty_expression) = crate::parsing::regex_cache::cached_regex(
             r"(?is)^(?:null|ItemStack\s*\.\s*(?:EMPTY|field_190927_a)|ItemStack\s*\.\s*empty\s*\(\s*\))$"
         ) else {
             return false;
@@ -5466,7 +5466,7 @@ pub fn scan_legacy_held_items(
 
 fn source_class_superclass(source: &str) -> Option<String> {
     let source = crate::source::java::strip_java_comments(source);
-    let class_pattern = Regex::new(
+    let class_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bclass\s+[A-Za-z_$][A-Za-z0-9_$]*(?:\s*<[^{}]+>)?[^{}]*?\bextends\s+([A-Za-z_$][A-Za-z0-9_$.]*)"
     ).ok()?;
     class_pattern.captures(&source)
@@ -5810,22 +5810,22 @@ pub fn scan_legacy_effect_tick_runtime(
     projectile_classes: &BTreeMap<String, String>,
 ) -> Vec<LegacyEffectTickPlan> {
     let mut discovered = BTreeMap::<String, LegacyEffectTickPlan>::new();
-    let sound_regex = Regex::new(
+    let sound_regex = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bSoundInit\s*\.\s*([A-Z0-9_]+)\s*,\s*(?:SoundCategory|SoundSource)\s*\.\s*([A-Z0-9_]+)\s*,\s*(-?\d+(?:\.\d+)?)[fFdD]?\s*,\s*(-?\d+(?:\.\d+)?)[fFdD]?"
     ).unwrap();
-    let pitch_regex = Regex::new(
+    let pitch_regex = crate::parsing::regex_cache::cached_regex(
         r"(?is)(-?\d+(?:\.\d+)?)[fF]?\s*\+\s*[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*nextFloat\s*\(\s*\)\s*\*\s*(-?\d+(?:\.\d+)?)[fF]?"
     ).unwrap();
-    let refresh_regex = Regex::new(
+    let refresh_regex = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:field_70173_aa|ticksExisted|tickCount)\s*%\s*(\d+)\s*==\s*0"
     ).unwrap();
-    let burst_regex = Regex::new(
+    let burst_regex = crate::parsing::regex_cache::cached_regex(
         r"(?is)%\s*\(\s*(\d+)\s*-\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\*\s*(\d+)\s*\)"
     ).unwrap();
-    let max_level_regex = Regex::new(
+    let max_level_regex = crate::parsing::regex_cache::cached_regex(
         r"(?is)Math\s*\.\s*min\s*\([^,]+,\s*(\d+)\s*\)"
     ).unwrap();
-    let shoot_regex = Regex::new(
+    let shoot_regex = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bshootNoVel\s*\([^)]*?,\s*(-?\d+(?:\.\d+)?)[fF]?\s*,\s*(-?\d+(?:\.\d+)?)[fF]?\s*,\s*(-?\d+(?:\.\d+)?)[fF]?\s*\)"
     ).unwrap();
 
@@ -5848,7 +5848,7 @@ pub fn scan_legacy_effect_tick_runtime(
         let Ok(raw) = fs::read_to_string(&path) else { continue };
         let source = crate::source::java::strip_java_comments(&raw);
         for field in effect_fields {
-            let condition = Regex::new(&format!(
+            let condition = crate::parsing::regex_cache::cached_regex(&format!(
                 r"(?is)if\s*\([^{{}}]*\bPotionInit\s*\.\s*{}\s*\)[^{{}}]*\{{",
                 regex::escape(field)
             )).unwrap();

@@ -141,7 +141,7 @@ public final class LegacyCraftEnchants {{
     let mut entry = fs::read_to_string(&entry_path)?;
     // The constructor may already have been widened to take the ModContainer, so match any parameter list.
     if !entry.contains("LegacyCraftEnchants.register();") {
-        if let Some(found) = regex::Regex::new(r"public NeoForgeMod\([^)]*\) \{")?.find(&entry) {
+        if let Some(found) = crate::parsing::regex_cache::cached_regex(r"public NeoForgeMod\([^)]*\) \{")?.find(&entry) {
             let end = found.end();
             entry.insert_str(end, &format!("\n        {package}.registry.LegacyCraftEnchants.register();"));
             fs::write(&entry_path, entry)?;

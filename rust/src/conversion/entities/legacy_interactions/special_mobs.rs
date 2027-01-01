@@ -16,7 +16,7 @@ pub(super) fn resolve_deviator_transforms(classes: &BTreeMap<String, JavaClassSo
     let Some(body) = first_method_body(&source.source, &["getDeviant"]) else {
         return Vec::new();
     };
-    let expression = Regex::new(
+    let expression = crate::parsing::regex_cache::cached_regex(
         r"instanceof\s+([A-Za-z_$][A-Za-z0-9_$.]*)[\s\S]{0,260}?\bnew\s+([A-Za-z_$][A-Za-z0-9_$.]*)\s*\("
     ).expect("deviant transform regex");
     let mut transforms = Vec::new();
@@ -40,7 +40,7 @@ pub(super) fn resolve_deviator_transforms(classes: &BTreeMap<String, JavaClassSo
 }
 
 pub(super) fn parse_linear_mutation_expression(expression: &str) -> Option<(f64, f64)> {
-    let linear = Regex::new(
+    let linear = crate::parsing::regex_cache::cached_regex(
         r"(?is)^\s*(-?(?:\d+(?:\.\d+)?|\.\d+))[fFdD]?\s*([+-])\s*((?:\d+(?:\.\d+)?|\.\d+))?[fFdD]?\s*\*?\s*(?:\(\s*(?:double|int|float)\s*\)\s*)?(?:this\s*\.\s*)?getMutation\s*\(\s*\)\s*$"
     ).ok()?;
     let capture = linear.captures(expression.trim())?;
@@ -51,7 +51,7 @@ pub(super) fn parse_linear_mutation_expression(expression: &str) -> Option<(f64,
 }
 
 pub(super) fn legacy_float_attack_factory(source: &str) -> Option<LegacyRangedProjectileFactory> {
-    let constructor = Regex::new(
+    let constructor = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bnew\s+([A-Za-z_$][A-Za-z0-9_$.]*)\s*\("
     ).ok()?;
     for body in method_bodies(source, "createShootAI") {
@@ -86,7 +86,7 @@ pub(super) fn legacy_float_attack_factory(source: &str) -> Option<LegacyRangedPr
 }
 
 pub(super) fn legacy_float_attack_sound_profile(source: &str) -> (Option<String>, Option<String>) {
-    let constructor = Regex::new(
+    let constructor = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bnew\s+(?:[A-Za-z_$][A-Za-z0-9_$.]*\.)?EntityAIFloatAttack\s*\("
     ).ok();
     let Some(constructor) = constructor else { return (None, None); };
@@ -117,7 +117,7 @@ pub(super) fn legacy_float_attack_sound_profile(source: &str) -> (Option<String>
 }
 
 pub(super) fn legacy_float_attack_delay_default(source: &str) -> Option<f64> {
-    let constructor = Regex::new(
+    let constructor = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bnew\s+(?:[A-Za-z_$][A-Za-z0-9_$.]*\.)?EntityAIFloatAttack\s*\("
     ).ok()?;
     for body in method_bodies(source, "createShootAI") {
@@ -144,13 +144,13 @@ pub(super) fn supermutation_ai_behavior(
     source: &str,
 ) -> Option<LegacySupermutationAiBehavior> {
     let body = first_method_body(source, &["updateSupermutationAI"])?;
-    let speed_setter = Regex::new(
+    let speed_setter = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:field_111263_d|MOVEMENT_SPEED)[^;{}]*?(?:func_111128_a|setBaseValue)\s*\(\s*([^;]+?)\s*\)\s*;"
     ).ok()?;
     let movement_speed = speed_setter.captures(&body)
         .and_then(|capture| capture.get(1))
         .and_then(|expression| parse_linear_mutation_expression(expression.as_str()));
-    let attack_delay = Regex::new(r"(?is)\bupdateDelay\s*\(\s*([^;]+?)\s*\)\s*;").ok()?
+    let attack_delay = crate::parsing::regex_cache::cached_regex(r"(?is)\bupdateDelay\s*\(\s*([^;]+?)\s*\)\s*;").ok()?
         .captures(&body)
         .and_then(|capture| capture.get(1))
         .and_then(|expression| parse_linear_mutation_expression(expression.as_str()));
@@ -177,7 +177,7 @@ pub(super) fn supermutation_ai_behavior(
 }
 
 pub(super) fn parse_target_max_health_fraction(expression: &str) -> Option<(f64, f64)> {
-    let fraction = Regex::new(
+    let fraction = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:getMaxHealth|func_110138_aP)\s*\(\s*\)\s*\*\s*\((.*)\)\s*$"
     ).ok()?;
     let inner = fraction.captures(expression)?.get(1)?.as_str();
@@ -185,8 +185,8 @@ pub(super) fn parse_target_max_health_fraction(expression: &str) -> Option<(f64,
 }
 
 pub(super) fn source_mutation_attack_behavior(entity_class: &str, source: &str) -> Option<LegacyMutationAttackBehavior> {
-    let max_health_call = Regex::new(r"(?is)\bdealMaxHealth\s*\(").ok()?;
-    let true_damage_call = Regex::new(r"(?is)\bdealTrueDamage\s*\(").ok()?;
+    let max_health_call = crate::parsing::regex_cache::cached_regex(r"(?is)\bdealMaxHealth\s*\(").ok()?;
+    let true_damage_call = crate::parsing::regex_cache::cached_regex(r"(?is)\bdealTrueDamage\s*\(").ok()?;
     for name in ["func_70652_k", "attackEntityAsMob", "doHurtTarget", "hitEntity", "hit"] {
         for body in method_bodies(source, name) {
             let mut calls = max_health_call.find_iter(&body)
@@ -536,7 +536,7 @@ pub(super) fn compiled_sound_field_names(compiled: &HashMap<String, ClassFile>) 
 }
 
 pub(super) fn source_sound_field_names(classes: &BTreeMap<String, JavaClassSource>) -> HashMap<String, String> {
-    let pattern = Regex::new(
+    let pattern = crate::parsing::regex_cache::cached_regex(
         r#"(?is)\b(?:SoundEvent|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:registerCustomSound|registerSound)\s*\(\s*"([^"]+)"\s*\)"#
     ).unwrap();
     let mut names = HashMap::new();
@@ -742,14 +742,14 @@ pub(super) fn scan_analyzer(
     if !body.contains("ItemStack") || !(body.contains("getEntities") || body.contains("func_72872_a")) {
         return None;
     }
-    let charged_field = Regex::new(
+    let charged_field = crate::parsing::regex_cache::cached_regex(
         r"new\s+ItemStack\s*\(\s*ItemInit\.([A-Za-z_$][A-Za-z0-9_$]*)"
     ).expect("analyzer output item regex")
         .captures(&body)?
         .get(1)?.as_str().to_owned();
     let charged_item = registry_id(fields, &charged_field)?;
 
-    let radius = Regex::new(
+    let radius = crate::parsing::regex_cache::cached_regex(
         r"(?:func_72314_b\s*\(\s*\(double\)|inflate\s*\()\s*([0-9]+(?:\.[0-9]+)?)"
     ).expect("analyzer radius regex")
         .captures(&body)
@@ -758,7 +758,7 @@ pub(super) fn scan_analyzer(
         .unwrap_or(8.0)
         .clamp(1.0, 64.0);
 
-    let entity_test = Regex::new(r"\binstanceof\s+([A-Za-z_$][A-Za-z0-9_$]*)")
+    let entity_test = crate::parsing::regex_cache::cached_regex(r"\binstanceof\s+([A-Za-z_$][A-Za-z0-9_$]*)")
         .expect("analyzer entity requirement regex");
     let mut required = BTreeSet::new();
     for capture in entity_test.captures_iter(&body) {
@@ -773,7 +773,7 @@ pub(super) fn scan_analyzer(
         return None;
     }
 
-    let entity_constructor = Regex::new(r"\bnew\s+(Entity[A-Za-z0-9_$]+)\s*\(")
+    let entity_constructor = crate::parsing::regex_cache::cached_regex(r"\bnew\s+(Entity[A-Za-z0-9_$]+)\s*\(")
         .expect("analyzer spawned entity regex");
     let mut spawned = entity_constructor.captures_iter(&body)
         .filter_map(|capture| capture.get(1).map(|value| value.as_str().to_owned()))
@@ -781,18 +781,18 @@ pub(super) fn scan_analyzer(
     spawned.sort();
     spawned.dedup();
 
-    let position_var = Regex::new(r"(?:func_70107_b\s*\(\s*(?:\(double\)\s*)?[A-Za-z_$][A-Za-z0-9_$]*\.field_70165_t|setPos\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*\.getX\s*\()")
+    let position_var = crate::parsing::regex_cache::cached_regex(r"(?:func_70107_b\s*\(\s*(?:\(double\)\s*)?[A-Za-z_$][A-Za-z0-9_$]*\.field_70165_t|setPos\s*\(\s*[A-Za-z_$][A-Za-z0-9_$]*\.getX\s*\()")
         .expect("analyzer replacement position regex");
     let replaces_each = position_var.is_match(&body);
     let replace_each_entity = replaces_each.then(|| spawned.first().cloned()).flatten();
     let spawn_entity = if replaces_each { None } else { spawned.first().cloned() };
-    let spawn_y_offset = if Regex::new(r"field_70163_u\s*\+\s*\(double\)\s*([0-9]+(?:\.[0-9]+)?)")
+    let spawn_y_offset = if crate::parsing::regex_cache::cached_regex(r"field_70163_u\s*\+\s*\(double\)\s*([0-9]+(?:\.[0-9]+)?)")
         .expect("legacy analyzer y offset regex")
         .captures(&body)
         .and_then(|capture| capture.get(1))
         .is_some()
     {
-        Regex::new(r"field_70163_u\s*\+\s*\(double\)\s*([0-9]+(?:\.[0-9]+)?)")
+        crate::parsing::regex_cache::cached_regex(r"field_70163_u\s*\+\s*\(double\)\s*([0-9]+(?:\.[0-9]+)?)")
             .expect("legacy analyzer y offset regex")
             .captures(&body)
             .and_then(|capture| capture.get(1))

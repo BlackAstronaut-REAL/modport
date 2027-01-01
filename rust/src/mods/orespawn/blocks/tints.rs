@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 pub fn write(output_root: &Path, package: &str, mod_id: &str, java_files: &BTreeMap<String, PathBuf>) -> Result<usize> {
     let Some(main_path) = java_files.get("OreSpawnMain") else { return Ok(0) };
     let Ok(main) = fs::read_to_string(main_path) else { return Ok(0) };
-    let register = Regex::new(r#"registerBlock\((\w+), "(\w+)"\)"#)?;
+    let register = crate::parsing::regex_cache::cached_regex(r#"registerBlock\((\w+), "(\w+)"\)"#)?;
     let names: BTreeMap<String, String> = register.captures_iter(&main).map(|c| (c[1].to_owned(), c[2].to_ascii_lowercase())).collect();
 
     // (kind, id): kind 0 = foliage, 1 = grass, 2 = fixed colour (value)
@@ -20,8 +20,8 @@ pub fn write(output_root: &Path, package: &str, mod_id: &str, java_files: &BTree
     for (class, source) in java_files.iter().filter_map(|(c, p)| fs::read_to_string(p).ok().map(|s| (c.clone(), s))) {
         let kind = if source.contains("extends BlockLeaves") || source.contains("extends BlockLeavesBase") { 0 }
             else if class == "AntBlock" || source.contains("ColorizerGrass.func_77480_a") { 1 } else { continue };
-        let fixed_color = Regex::new(r"func_149720_d\([^)]*\)\s*\{\s*return (\d+);")?.captures(&source).and_then(|c| c[1].parse::<i64>().ok());
-        let construct = Regex::new(&format!(r"(\w+) = \(*(?:\w+\))?\(*new {class}\("))?;
+        let fixed_color = crate::parsing::regex_cache::cached_regex(r"func_149720_d\([^)]*\)\s*\{\s*return (\d+);")?.captures(&source).and_then(|c| c[1].parse::<i64>().ok());
+        let construct = crate::parsing::regex_cache::cached_regex(&format!(r"(\w+) = \(*(?:\w+\))?\(*new {class}\("))?;
         for c in construct.captures_iter(&main) {
             let Some(name) = names.get(&c[1]) else { continue };
             match (fixed_color, kind) {

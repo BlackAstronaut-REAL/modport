@@ -907,10 +907,10 @@ pub fn migrate_legacy_language_entries(
     // packaging an en_us.lang resource. Recover those calls too, but only
     // accept keys which belong to known game translation categories.
     let field_registry_map = crate::targets::mcreator::recipes::source_field_registered_names(roots, source_mod_id);
-    let add_string = Regex::new(
+    let add_string = crate::parsing::regex_cache::cached_regex(
         r#"(?is)\baddStringLocalization\s*\(\s*["']([^"']+)["']\s*,\s*["'](?:en_US|en_us)["']\s*,\s*["']((?:\\.|[^"'\\])*)["']\s*\)"#
     ).unwrap();
-    let add_name = Regex::new(
+    let add_name = crate::parsing::regex_cache::cached_regex(
         r#"(?is)\baddNameForObject\s*\(\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*["'](?:en_US|en_us)["']\s*,\s*["']((?:\\.|[^"'\\])*)["']\s*\)"#
     ).unwrap();
     let mut java_paths = Vec::new();

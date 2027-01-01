@@ -69,7 +69,7 @@ let armor_aura_inputs = native_armors.iter().map(|armor| {
 
     // Armor bases can own the active-set gate shared by all four pieces.
     // Walk source superclasses so effects such as Nullified suppress inherited auras.
-    let extends = regex::Regex::new(
+    let extends = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bclass\s+[A-Za-z_$][A-Za-z0-9_$]*[^;{]*?\bextends\s+([A-Za-z_$][A-Za-z0-9_$.]*)"
     ).unwrap();
     let mut pending = source_texts.clone();

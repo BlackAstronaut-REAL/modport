@@ -585,7 +585,24 @@ fn render_info_for_parent(parent: &str) -> Option<BlockModelRenderInfo> {
     Some(info)
 }
 
-fn source_texture_index(base: &Path) -> BTreeMap<String, PathBuf> {
+fn source_texture_index(base: &Path) -> std::sync::Arc<BTreeMap<String, PathBuf>> {
+    // Called once per block; the walk is identical for every block of a mod, so cache it.
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<PathBuf, std::sync::Arc<BTreeMap<String, PathBuf>>>>> =
+        std::sync::OnceLock::new();
+    if cfg!(test) {
+        // Tests mutate one source tree between calls.
+        return std::sync::Arc::new(build_source_texture_index(base));
+    }
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some(hit) = cache.lock().unwrap().get(base) {
+        return hit.clone();
+    }
+    let built = std::sync::Arc::new(build_source_texture_index(base));
+    cache.lock().unwrap().insert(base.to_path_buf(), built.clone());
+    built
+}
+
+fn build_source_texture_index(base: &Path) -> BTreeMap<String, PathBuf> {
     let textures_root = base.join("textures");
     let mut index = BTreeMap::new();
     if !textures_root.is_dir() {

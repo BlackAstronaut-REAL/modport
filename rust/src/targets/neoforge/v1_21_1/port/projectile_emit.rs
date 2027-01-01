@@ -77,7 +77,7 @@ fn source_else_branch(source: &str, body_end: usize) -> Option<String> {
 }
 
 fn single_branch_projectile_class(body: &str) -> Option<String> {
-    let constructors = Regex::new(r"(?is)\bnew\s+([A-Za-z_$][A-Za-z0-9_$.]*)\s*\(").ok()?;
+    let constructors = crate::parsing::regex_cache::cached_regex(r"(?is)\bnew\s+([A-Za-z_$][A-Za-z0-9_$.]*)\s*\(").ok()?;
     let matches = constructors.captures_iter(body).collect::<Vec<_>>();
     if matches.len() != 1 {
         return None;
@@ -98,7 +98,7 @@ fn source_launcher_projectile_variants<'a>(
         return None;
     }
     let source = crate::source::java::strip_java_comments(&item.source_text);
-    let method = Regex::new(
+    let method = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:func_77659_a|onItemRightClick|use)\s*\("
     ).ok()?.find(&source)?;
     let signature_open = method.end().checked_sub(1)?;
@@ -112,7 +112,7 @@ fn source_launcher_projectile_variants<'a>(
     ).ok()?;
 
     let mut integer_tags = BTreeMap::<String, String>::new();
-    let tag_declarations = Regex::new(
+    let tag_declarations = crate::parsing::regex_cache::cached_regex(
         r#"(?is)\b(?:int|Integer)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*[^;]{0,400}?(?:func_74762_e|getInt)\s*\(\s*"([^"]+)"\s*\)"#
     ).ok()?;
     for capture in tag_declarations.captures_iter(&method_body) {
@@ -121,14 +121,14 @@ fn source_launcher_projectile_variants<'a>(
         }
     }
 
-    let if_pattern = Regex::new(r"(?is)\bif\s*\(").ok()?;
-    let condition_pattern = Regex::new(
+    let if_pattern = crate::parsing::regex_cache::cached_regex(r"(?is)\bif\s*\(").ok()?;
+    let condition_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)^\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*(>=|<=|==|!=|>|<)\s*(-?\d+)\s*$"
     ).ok()?;
-    let reset_pattern = Regex::new(
+    let reset_pattern = crate::parsing::regex_cache::cached_regex(
         r#"(?is)(?:func_74768_a|putInt|setInteger)\s*\(\s*"([^"]+)"\s*,\s*0\s*\)"#
     ).ok()?;
-    let upgraded_pattern = Regex::new(r"(?is)\.\s*setUpgraded\s*\(\s*\)").ok()?;
+    let upgraded_pattern = crate::parsing::regex_cache::cached_regex(r"(?is)\.\s*setUpgraded\s*\(\s*\)").ok()?;
 
     for matched in if_pattern.find_iter(&method_body) {
         let Some((when_true, body_end)) = source_if_branch(&method_body, matched.start()) else {
@@ -521,7 +521,7 @@ pub(super) fn generate_projectile_launcher_java_with_classes(
     projectile: &ProjectileRecord,
     class_files: &BTreeMap<String, PathBuf>,
 ) -> String {
-    let has_source_use_hook = Regex::new(
+    let has_source_use_hook = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:func_77659_a|onItemRightClick|use|chargeStart)\s*\("
     ).is_ok_and(|pattern| pattern.is_match(&item.source_text));
     let source_profile = projectile_launch_profile(&item.id, &item.source_text);
@@ -544,7 +544,7 @@ pub(super) fn generate_projectile_launcher_java_for_item_with_projectiles(
     projectiles: &[ProjectileRecord],
     class_files: &BTreeMap<String, PathBuf>,
 ) -> String {
-    let has_source_use_hook = Regex::new(
+    let has_source_use_hook = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:func_77659_a|onItemRightClick|use|chargeStart)\s*\("
     ).is_ok_and(|pattern| pattern.is_match(&item.source_text));
     let source_profile = projectile_launch_profile(&item.id, &item.source_text);
@@ -854,7 +854,7 @@ pub(super) fn generate_tool_projectile_launcher_java_with_classes(
     projectile: &ProjectileRecord,
     class_files: &BTreeMap<String, PathBuf>,
 ) -> String {
-    let has_source_use_hook = Regex::new(
+    let has_source_use_hook = crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:func_77659_a|onItemRightClick|use|chargeStart)\s*\("
     ).is_ok_and(|pattern| pattern.is_match(&tool.source_text));
     let source_profile = projectile_launch_profile(&tool.id, &tool.source_text);

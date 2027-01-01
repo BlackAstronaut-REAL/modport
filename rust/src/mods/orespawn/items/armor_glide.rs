@@ -51,7 +51,7 @@ pub fn write(output_root: &Path, package: &str, mod_id: &str) -> Result<usize> {
     fs::write(root.join("registry/LegacyArmorGlide.java"), TEMPLATE.replace("__PACKAGE__", package).replace("__MODID__", mod_id))?;
     let call = format!("{package}.registry.LegacyArmorGlide.register();");
     if !entry.contains(&call) {
-        if let Some(found) = regex::Regex::new(r"public NeoForgeMod\([^)]*\) \{")?.find(&entry) {
+        if let Some(found) = crate::parsing::regex_cache::cached_regex(r"public NeoForgeMod\([^)]*\) \{")?.find(&entry) {
             entry.insert_str(found.end(), &format!("\n        {call}"));
             fs::write(&entry_path, entry)?;
         }

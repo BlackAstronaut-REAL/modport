@@ -169,7 +169,7 @@ fn java_sources(roots: &[PathBuf]) -> Vec<JavaSource> {
 }
 
 fn all_method_bodies(source: &str) -> Vec<String> {
-    let Ok(signature) = Regex::new(
+    let Ok(signature) = crate::parsing::regex_cache::cached_regex(
         r"\b(?:public|private|protected)\s+(?:(?:static|final|synchronized|abstract)\s+)*[\w.$<>\[\],?]+\s+[\w$]+\s*\([^)]*\)\s*\{"
     ) else { return Vec::new() };
     signature.find_iter(source).filter_map(|matched| {
@@ -181,7 +181,7 @@ fn all_method_bodies(source: &str) -> Vec<String> {
 fn named_method_bodies(source: &str, names: &[&str]) -> Vec<String> {
     let mut output = Vec::new();
     for name in names {
-        let Ok(signature) = Regex::new(&format!(r"\b{}\s*\([^)]*\)\s*\{{", regex::escape(name))) else { continue };
+        let Ok(signature) = crate::parsing::regex_cache::cached_regex(&format!(r"\b{}\s*\([^)]*\)\s*\{{", regex::escape(name))) else { continue };
         for matched in signature.find_iter(source) {
             let open = matched.end().saturating_sub(1);
             if let Ok((body, _)) = extract_balanced(source, open, '{', '}') {
@@ -195,7 +195,7 @@ fn named_method_bodies(source: &str, names: &[&str]) -> Vec<String> {
 fn calls_named(source: &str, names: &[&str]) -> Vec<(String, Vec<String>)> {
     let mut output = Vec::new();
     for name in names {
-        let Ok(call) = Regex::new(&format!(r"\b{}\s*\(", regex::escape(name))) else { continue };
+        let Ok(call) = crate::parsing::regex_cache::cached_regex(&format!(r"\b{}\s*\(", regex::escape(name))) else { continue };
         for matched in call.find_iter(source) {
             let open = matched.end().saturating_sub(1);
             let Ok((arguments, _)) = extract_balanced(source, open, '(', ')') else { continue };
@@ -208,7 +208,7 @@ fn calls_named(source: &str, names: &[&str]) -> Vec<(String, Vec<String>)> {
 }
 
 fn if_else_bodies(source: &str) -> Vec<(String, String, Option<String>)> {
-    let Ok(if_regex) = Regex::new(r"\bif\s*\(") else { return Vec::new() };
+    let Ok(if_regex) = crate::parsing::regex_cache::cached_regex(r"\bif\s*\(") else { return Vec::new() };
     let mut output = Vec::new();
     for matched in if_regex.find_iter(source) {
         let open = matched.end().saturating_sub(1);
@@ -247,7 +247,7 @@ fn remap_dimension(value: &str, source_mod_id: &str, target_mod_id: &str) -> Str
 
 fn dimension_registrations(sources: &[JavaSource], source_mod_id: &str, target_mod_id: &str) -> BTreeMap<String, String> {
     let mut dimensions = BTreeMap::new();
-    let Ok(registration) = Regex::new(
+    let Ok(registration) = crate::parsing::regex_cache::cached_regex(
         r#"(?s)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*DimensionType\s*\.\s*register\s*\(\s*"([^"]+)""#
     ) else { return dimensions };
     for source in sources {
@@ -276,7 +276,7 @@ fn dimension_from_expression(
     if upper.contains("DIMENSIONTYPE.THE_END") || upper.contains("DIMENSIONTYPE.END") {
         return Some("minecraft:the_end".to_owned());
     }
-    let quoted = Regex::new(r#"["']([a-z0-9_.-]+:[a-z0-9_./-]+)["']"#).ok()?;
+    let quoted = crate::parsing::regex_cache::cached_regex(r#"["']([a-z0-9_.-]+:[a-z0-9_./-]+)["']"#).ok()?;
     if let Some(value) = quoted.captures(text).and_then(|capture| capture.get(1)) {
         return Some(remap_dimension(value.as_str(), source_mod_id, target_mod_id));
     }
@@ -322,7 +322,7 @@ fn dimension_condition(
         || condition.contains("dimensionType")) {
         return None;
     }
-    let reference = Regex::new(r"\b(DimensionInit|[A-Za-z_$][A-Za-z0-9_$]*Init|DimensionType)\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)").ok()?;
+    let reference = crate::parsing::regex_cache::cached_regex(r"\b(DimensionInit|[A-Za-z_$][A-Za-z0-9_$]*Init|DimensionType)\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)").ok()?;
     let capture = reference.captures(condition)?;
     let matched = capture.get(0)?;
     let owner = capture.get(1)?.as_str();
@@ -391,8 +391,8 @@ fn resolve_block_position(
     arguments: &[String],
     sources: &[JavaSource],
 ) -> Option<[i32; 3]> {
-    let variable = Regex::new(r"\bBlockPos\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*([A-Za-z_$][A-Za-z0-9_$.]*)\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\(").ok()?;
-    let direct = Regex::new(r"(?s)new\s+BlockPos\s*\(\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*\)").ok();
+    let variable = crate::parsing::regex_cache::cached_regex(r"\bBlockPos\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*([A-Za-z_$][A-Za-z0-9_$.]*)\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\(").ok()?;
+    let direct = crate::parsing::regex_cache::cached_regex(r"(?s)new\s+BlockPos\s*\(\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*\)").ok();
     for capture in variable.captures_iter(method_body) {
         let local_name = capture.get(1)?.as_str();
         if !arguments.iter().any(|argument| argument.contains(&format!("{local_name}.")) || argument.trim() == local_name) {
@@ -417,7 +417,7 @@ fn resolve_block_position(
     if arguments.len() >= 5 {
         let mut coords = [0i32; 3];
         for (index, argument) in arguments[2..5].iter().enumerate() {
-            let number = Regex::new(r"^\s*\(?\s*(?:(?:double|float|int)\s*\)?\s*)?(-?\d+)(?:\.0+)?[dDfF]?\s*$").ok()?;
+            let number = crate::parsing::regex_cache::cached_regex(r"^\s*\(?\s*(?:(?:double|float|int)\s*\)?\s*)?(-?\d+)(?:\.0+)?[dDfF]?\s*$").ok()?;
             coords[index] = number.captures(argument)
                 .and_then(|capture| capture.get(1))
                 .and_then(|value| value.as_str().parse().ok())?;
@@ -436,7 +436,7 @@ fn resolve_local_initializer(body: &str, expression: &str) -> String {
         && name.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '$')
         && !name.chars().next().is_some_and(|ch| ch.is_ascii_digit());
     if !is_identifier { return name.to_owned(); }
-    let Ok(declaration) = Regex::new(&format!(
+    let Ok(declaration) = crate::parsing::regex_cache::cached_regex(&format!(
         r"\b[A-Za-z_$][A-Za-z0-9_$.<>]*\s+{}\s*=\s*([^;]+);", regex::escape(name)
     )) else { return name.to_owned() };
     declaration.captures(body)
@@ -522,7 +522,7 @@ fn guarded_transfer_routes(
                         || lower.contains("issneaking")
                         || lower.contains("iscrouching"));
                 if let Some(test) = dimension_test {
-                    let nested_if = Regex::new(r"\bif\s*\(").ok();
+                    let nested_if = crate::parsing::regex_cache::cached_regex(r"\bif\s*\(").ok();
                     if if_has_transfer {
                         if nested_if.as_ref().is_some_and(|regex| regex.is_match(if_body)) {
                             unsupported_guard = true;
@@ -552,7 +552,7 @@ fn guarded_transfer_routes(
                     } else {
                         else_body.as_deref().filter(|body| body.contains("transferEntity"))
                     };
-                    let nested_if = Regex::new(r"\\bif\\s*\\(").ok();
+                    let nested_if = crate::parsing::regex_cache::cached_regex(r"\\bif\\s*\\(").ok();
                     if let Some(selected) = selected_body {
                         if nested_if.as_ref().is_some_and(|regex| regex.is_match(selected)) {
                             // Let nested requirement branches be analyzed on their own.
@@ -573,7 +573,7 @@ fn guarded_transfer_routes(
                     }
                 } else if side_guard {
                     let positive_is_server = is_logical_server_guard(condition);
-                    let nested_if = Regex::new(r"\bif\s*\(").ok();
+                    let nested_if = crate::parsing::regex_cache::cached_regex(r"\bif\s*\(").ok();
                     if if_has_transfer
                         && !nested_if.as_ref().is_some_and(|regex| regex.is_match(if_body))
                         && positive_is_server
@@ -600,7 +600,7 @@ fn guarded_transfer_routes(
             }
 
             if !guarded_transfer_branch && body.contains("transferEntity") {
-                let condition_regex = Regex::new(r"(?is)\bif\s*\(([^)]*)\)").ok();
+                let condition_regex = crate::parsing::regex_cache::cached_regex(r"(?is)\bif\s*\(([^)]*)\)").ok();
                 let conditions = condition_regex
                     .as_ref()
                     .map(|regex| {
@@ -721,7 +721,7 @@ fn constructor_integer_for_registry(
     class_name: &str,
     registry_name: &str,
 ) -> Option<i32> {
-    let pattern = Regex::new(&format!(
+    let pattern = crate::parsing::regex_cache::cached_regex(&format!(
         r#"new\s+{}\s*\(\s*["']{}["']\s*,\s*(-?\d+)"#,
         regex::escape(class_name), regex::escape(registry_name)
     )).ok()?;
@@ -764,7 +764,7 @@ fn scan_galaxy_portal_position(
             .is_some_and(|name| normalized(name) == "galaxycoordinates")
     })?;
     let method = named_method_bodies(&helper.text, &["getGalaxyTeleporter"]).into_iter().next()?;
-    let positions = Regex::new(
+    let positions = crate::parsing::regex_cache::cached_regex(
         r"new\s+BlockPos\s*\(\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*\)"
     ).ok()?;
     let found = positions.captures_iter(&method).collect::<Vec<_>>();
@@ -793,15 +793,15 @@ fn scan_labyrinth_grid(
         return None;
     }
     let portal_location = constructor_integer_for_registry(sources, &block.class_name, &block.registry_name)?;
-    let bound = Regex::new(r"\bint\s+bound\s*=\s*(\d+)\s*;").ok()?
+    let bound = crate::parsing::regex_cache::cached_regex(r"\bint\s+bound\s*=\s*(\d+)\s*;").ok()?
         .captures(source)?.get(1)?.as_str().parse().ok()?;
-    let base = Regex::new(r"\(\s*(\d+)\s*\+\s*(\d+)\s*\*\s*roomRand_[XZ]\s*\)").ok()?;
+    let base = crate::parsing::regex_cache::cached_regex(r"\(\s*(\d+)\s*\+\s*(\d+)\s*\*\s*roomRand_[XZ]\s*\)").ok()?;
     let base_match = base.captures(source)?;
     let coordinate_base = base_match.get(1)?.as_str().parse().ok()?;
     let coordinate_spacing = base_match.get(2)?.as_str().parse().ok()?;
-    let equal_y = Regex::new(r"roomRand_X\s*==\s*roomRand_Z\s*\)\s*\{\s*yPlace\s*=\s*\(double\)\s*(\d+)").ok()?
+    let equal_y = crate::parsing::regex_cache::cached_regex(r"roomRand_X\s*==\s*roomRand_Z\s*\)\s*\{\s*yPlace\s*=\s*\(double\)\s*(\d+)").ok()?
         .captures(source)?.get(1)?.as_str().parse().ok()?;
-    let unequal_y = Regex::new(r"else\s*\{\s*yPlace\s*=\s*\(double\)\s*(\d+)").ok()?
+    let unequal_y = crate::parsing::regex_cache::cached_regex(r"else\s*\{\s*yPlace\s*=\s*\(double\)\s*(\d+)").ok()?
         .captures(source)?.get(1)?.as_str().parse().ok()?;
     let mid_dimension = dimension_from_expression(
         "DimensionInit.cartographerRealmMid", dimensions, source_mod_id, target_mod_id
@@ -817,10 +817,10 @@ fn scan_labyrinth_grid(
 
 fn scan_random_same_dimension_grid(block: &BlockSource) -> Option<LegacyRandomSameDimensionGrid> {
     let position_methods = ["func_70634_a", "setPos", "setPosition"];
-    let random_declaration = Regex::new(
+    let random_declaration = crate::parsing::regex_cache::cached_regex(
         r"\bint\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*[^;]*?\.nextInt\s*\(\s*(\d+)\s*\)\s*;"
     ).ok()?;
-    let equality = Regex::new(r"\b([A-Za-z_$][A-Za-z0-9_$]*)\s*==\s*([A-Za-z_$][A-Za-z0-9_$]*)").ok()?;
+    let equality = crate::parsing::regex_cache::cached_regex(r"\b([A-Za-z_$][A-Za-z0-9_$]*)\s*==\s*([A-Za-z_$][A-Za-z0-9_$]*)").ok()?;
 
     for method in named_method_bodies(
         &block.source_text,
@@ -893,7 +893,7 @@ fn scan_random_same_dimension_grid(block: &BlockSource) -> Option<LegacyRandomSa
                 continue;
             };
             let coordinate = |expression: &str, variable: &str| -> Option<(i32, i32)> {
-                let pattern = Regex::new(&format!(
+                let pattern = crate::parsing::regex_cache::cached_regex(&format!(
                     r"(?is)(-?\d+)(?:\.0+)?[fFdD]?\s*\+\s*(?:\(\s*(?:double|float|int)\s*\)\s*)?\(?\s*(\d+)\s*\*\s*{}\b",
                     regex::escape(variable)
                 )).ok()?;
@@ -908,13 +908,13 @@ fn scan_random_same_dimension_grid(block: &BlockSource) -> Option<LegacyRandomSa
             let Some((coordinate_base_z, coordinate_spacing_z)) =
                 coordinate(&arguments[2], &z_name) else { continue };
 
-            let y_identifier = Regex::new(r"([A-Za-z_$][A-Za-z0-9_$]*)\s*$").ok()?;
+            let y_identifier = crate::parsing::regex_cache::cached_regex(r"([A-Za-z_$][A-Za-z0-9_$]*)\s*$").ok()?;
             let Some(y_variable) = y_identifier.captures(&arguments[1])
                 .and_then(|capture| capture.get(1)).map(|value| value.as_str()) else {
                 continue;
             };
             let y_assignment = |body: &str| -> Option<i32> {
-                let pattern = Regex::new(&format!(
+                let pattern = crate::parsing::regex_cache::cached_regex(&format!(
                     r"\b{}\s*=\s*(?:\(\s*(?:double|float|int)\s*\)\s*)?(-?\d+)(?:\.0+)?[fFdD]?",
                     regex::escape(y_variable)
                 )).ok()?;
@@ -964,7 +964,7 @@ fn scan_jump_routes(
 ) -> (Vec<LegacyJumpTeleport>, Vec<String>) {
     let mut routes = Vec::new();
     let mut warnings = Vec::new();
-    let field_pattern = Regex::new(r"BlockInit\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)").ok();
+    let field_pattern = crate::parsing::regex_cache::cached_regex(r"BlockInit\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)").ok();
     for event_source in sources.iter().filter(|source| source.text.contains("LivingJumpEvent")) {
         for event_body in named_method_bodies(&event_source.text, &["onPlayerJump", "onLivingJump"]) {
             for (trigger_condition, trigger_body, _) in if_else_bodies(&event_body) {
@@ -1032,7 +1032,7 @@ fn scan_dimensionalizer_puzzle(
         .and_then(|value| value.to_str()).is_some_and(|name| name.eq_ignore_ascii_case("ItemInit.java")))?;
     let block_init = sources.iter().find(|entry| entry.path.file_name()
         .and_then(|value| value.to_str()).is_some_and(|name| name.eq_ignore_ascii_case("BlockInit.java")))?;
-    let map_pattern = Regex::new(
+    let map_pattern = crate::parsing::regex_cache::cached_regex(
         r#"([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*new\s+ItemComplexLostMap\s*\(\s*["']([^"']+)["']"#
     ).ok()?;
     let mut map_items = map_pattern.captures_iter(&item_init.text)
@@ -1041,11 +1041,11 @@ fn scan_dimensionalizer_puzzle(
     map_items.sort();
     map_items.dedup();
     if map_items.is_empty() { return None; }
-    let token_item = Regex::new(r#"mazeToken\s*=\s*new\s+\w+\s*\(\s*["']([^"']+)["']"#).ok()?
+    let token_item = crate::parsing::regex_cache::cached_regex(r#"mazeToken\s*=\s*new\s+\w+\s*\(\s*["']([^"']+)["']"#).ok()?
         .captures(&item_init.text)?.get(1)?.as_str().to_owned();
-    let map_progress_value = Regex::new(r#"MapProgress["']?\s*\)?\s*==\s*(\d+)"#).ok()?
+    let map_progress_value = crate::parsing::regex_cache::cached_regex(r#"MapProgress["']?\s*\)?\s*==\s*(\d+)"#).ok()?
         .captures(source)?.get(1)?.as_str().parse().ok()?;
-    let tag_pattern = Regex::new(r#"["'](Map(?:South|North|East|West))["']"#).ok()?;
+    let tag_pattern = crate::parsing::regex_cache::cached_regex(r#"["'](Map(?:South|North|East|West))["']"#).ok()?;
     let mut goal_tags = Vec::new();
     for tag in tag_pattern.captures_iter(source).filter_map(|capture| capture.get(1)) {
         let value = tag.as_str().to_owned();
@@ -1057,7 +1057,7 @@ fn scan_dimensionalizer_puzzle(
     }
     if ordered.len() != 4 { return None; }
 
-    let coordinator_pattern = Regex::new(
+    let coordinator_pattern = crate::parsing::regex_cache::cached_regex(
         r#"new\s+BlockLaunchCoordinator\s*\(\s*["']([^"']+)["']\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*\)"#
     ).ok()?;
     let mut coordinators = coordinator_pattern.captures_iter(&block_init.text)
@@ -1070,11 +1070,11 @@ fn scan_dimensionalizer_puzzle(
     coordinators.dedup_by(|a,b| a.registry_name == b.registry_name);
     if coordinators.is_empty() { return None; }
 
-    let row_length = Regex::new(r"j\s*<\s*(\d+)").ok()?
+    let row_length = crate::parsing::regex_cache::cached_regex(r"j\s*<\s*(\d+)").ok()?
         .captures(source)?.get(1)?.as_str().parse().ok()?;
-    let row_half_span = Regex::new(r"-\s*(\d+)\s*\+\s*j").ok()?
+    let row_half_span = crate::parsing::regex_cache::cached_regex(r"-\s*(\d+)\s*\+\s*j").ok()?
         .captures(source)?.get(1)?.as_str().parse().ok()?;
-    let row_distance = Regex::new(r"\?\s*(\d+)\s*:\s*-\s*\d+").ok()?
+    let row_distance = crate::parsing::regex_cache::cached_regex(r"\?\s*(\d+)\s*:\s*-\s*\d+").ok()?
         .captures(source)?.get(1)?.as_str().parse().ok()?;
     let (_, arguments) = calls_named(source, &["transferEntityWithCoords"]).into_iter().next()?;
     if arguments.len() < 5 { return None; }
@@ -1082,7 +1082,7 @@ fn scan_dimensionalizer_puzzle(
         &arguments[1], dimensions, source_mod_id, target_mod_id
     )?;
     let coordinate = |expression: &str| -> Option<i32> {
-        Regex::new(r"-?\d+").ok()?.find(expression)?.as_str().parse().ok()
+        crate::parsing::regex_cache::cached_regex(r"-?\d+").ok()?.find(expression)?.as_str().parse().ok()
     };
     let destination_position = [
         coordinate(&arguments[2])?, coordinate(&arguments[3])?, coordinate(&arguments[4])?
@@ -1106,7 +1106,7 @@ fn scan_dimensionalizer_puzzle(
 
 fn constructor_argument_lists(sources: &[JavaSource], class_name: &str) -> Vec<Vec<String>> {
     let wanted = normalized(class_name.rsplit('.').next().unwrap_or(class_name));
-    let Ok(constructor) = Regex::new(r"\bnew\s+([A-Za-z_$][A-Za-z0-9_$.]*)\s*\(") else {
+    let Ok(constructor) = crate::parsing::regex_cache::cached_regex(r"\bnew\s+([A-Za-z_$][A-Za-z0-9_$.]*)\s*\(") else {
         return Vec::new();
     };
     let mut arguments = Vec::new();
@@ -1128,12 +1128,12 @@ fn constructor_argument_lists(sources: &[JavaSource], class_name: &str) -> Vec<V
 }
 
 fn first_string_literal(expression: &str) -> Option<String> {
-    let pattern = Regex::new(r#""([^"]+)""#).ok()?;
+    let pattern = crate::parsing::regex_cache::cached_regex(r#""([^"]+)""#).ok()?;
     pattern.captures(expression)?.get(1).map(|value| value.as_str().to_owned())
 }
 
 fn integer_literal(expression: &str) -> Option<i32> {
-    let pattern = Regex::new(
+    let pattern = crate::parsing::regex_cache::cached_regex(
         r"^\s*(?:\(\s*(?:int|short|byte|long)\s*\)\s*)?(-?\d+)\s*[lLfFdD]?\s*$"
     ).ok()?;
     pattern.captures(expression)?.get(1)?.as_str().parse().ok()
@@ -1146,13 +1146,13 @@ fn scan_tiered_security_gate(
 ) -> Option<LegacyTieredGatePlan> {
     let source = crate::source::java::strip_java_comments(&block.source_text);
     let pass_type_pattern =
-        Regex::new(r"\binstanceof\s+([A-Za-z_$][A-Za-z0-9_$.]*)").ok()?;
+        crate::parsing::regex_cache::cached_regex(r"\binstanceof\s+([A-Za-z_$][A-Za-z0-9_$.]*)").ok()?;
     let pass_type = pass_type_pattern.captures(&source)?.get(1)?.as_str();
     let pass_class = pass_type.rsplit('.').next().unwrap_or(pass_type);
 
     // Recover the pass-level getter and the gate field it is compared against.
     // The parser deliberately recognizes behavior, not LIS-specific class names.
-    let getter_pattern = Regex::new(
+    let getter_pattern = crate::parsing::regex_cache::cached_regex(
         r"\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\("
     ).ok()?;
     // Do not assume the first method-valued assignment belongs to the pass:
@@ -1163,7 +1163,7 @@ fn scan_tiered_security_gate(
         .find_map(|getter| {
             let variable = getter.get(1)?.as_str();
             let method = getter.get(2)?.as_str();
-            let comparison_pattern = Regex::new(&format!(
+            let comparison_pattern = crate::parsing::regex_cache::cached_regex(&format!(
                 r"\b{}\s*>=\s*this\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)",
                 regex::escape(variable)
             )).ok()?;
@@ -1195,7 +1195,7 @@ fn scan_tiered_security_gate(
     // Also read the common (registry name, numeric tier) constructor form directly.
     // This intentionally avoids parsing the rest of an argument list, which may
     // contain decompiler-specific nested expressions unrelated to the pass level.
-    let pass_constructor = Regex::new(&format!(
+    let pass_constructor = crate::parsing::regex_cache::cached_regex(&format!(
         r#"(?is)\bnew\s+(?:[A-Za-z_$][A-Za-z0-9_$.]*\.)?{}\s*\(\s*"([^"]+)"\s*,\s*(-?\d+)\b"#,
         regex::escape(pass_class)
     )).ok()?;
@@ -1219,7 +1219,7 @@ fn scan_tiered_security_gate(
         .into_iter()
         .find(|(_, arguments)| arguments.len() >= 3)?;
     let effect_reference = &effect_call.1[0];
-    let field_pattern = Regex::new(
+    let field_pattern = crate::parsing::regex_cache::cached_regex(
         r"\b[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)\b"
     ).ok()?;
     let effect_field_name = field_pattern.captures(effect_reference)?
@@ -1364,13 +1364,13 @@ fn parse_break_action(
     let source_dimension = dimension_condition(
         body, dimensions, source_mod_id, target_mod_id
     ).map(|value| value.0).or_else(|| {
-        let biome = Regex::new(r"\b(?:DimensionInit|[A-Za-z_$][A-Za-z0-9_$]*Init)\s*\.\s*(biome[A-Za-z_$][A-Za-z0-9_$]*)").ok()?;
+        let biome = crate::parsing::regex_cache::cached_regex(r"\b(?:DimensionInit|[A-Za-z_$][A-Za-z0-9_$]*Init)\s*\.\s*(biome[A-Za-z_$][A-Za-z0-9_$]*)").ok()?;
         let field = biome.captures(body)?.get(1)?.as_str();
         dimension_from_expression(
             &format!("DimensionInit.{field}"), dimensions, source_mod_id, target_mod_id
         )
     });
-    let block = Regex::new(r"\bBlocks\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)").ok()?
+    let block = crate::parsing::regex_cache::cached_regex(r"\bBlocks\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)").ok()?
         .captures(body).and_then(|capture| capture.get(1))
         .and_then(|field| block_registry_id(field.as_str()));
     let destination_position = if calls.first().is_some_and(|(name, _)| name == "transferEntityWithCoords") {
@@ -1521,7 +1521,7 @@ pub fn scan_legacy_item_actions(
             if let Some(route) = parse_lava_contact(
                 &body, &sources, &dimensions, source_mod_id, target_mod_id
             ) {
-                let field_re = Regex::new(
+                let field_re = crate::parsing::regex_cache::cached_regex(
                     r"\b[A-Za-z_$][A-Za-z0-9_$]*Init\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)"
                 ).unwrap();
                 let mut matched = Vec::new();
@@ -1551,7 +1551,7 @@ pub fn scan_legacy_item_actions(
             let Some(block_break) = parse_break_action(
                 &body, &sources, &dimensions, source_mod_id, target_mod_id
             ) else { continue };
-            let field_re = Regex::new(r"\b[A-Za-z_$][A-Za-z0-9_$]*Init\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)").unwrap();
+            let field_re = crate::parsing::regex_cache::cached_regex(r"\b[A-Za-z_$][A-Za-z0-9_$]*Init\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)").unwrap();
             let mut matched = Vec::new();
             for capture in field_re.captures_iter(&body) {
                 let Some(field) = capture.get(1) else { continue };

@@ -22,11 +22,11 @@ fn body_after<'a>(text: &'a str, signature: &Regex) -> Option<&'a str> {
 /// `(min, max)` dropped for this field, `None` when the shape is not understood.
 fn quantity(body: &str, field: &str) -> Option<(i64, i64)> {
     let body = body.trim();
-    let plain = Regex::new(r"^return\s+(\d+)\s*;$").ok()?;
+    let plain = crate::parsing::regex_cache::cached_regex(r"^return\s+(\d+)\s*;$").ok()?;
     if let Some(c) = plain.captures(body) { let n: i64 = c[1].parse().ok()?; return Some((n, n)); }
-    let range = Regex::new(r"^return\s+(\d+)\s*\+\s*\w+\.nextInt\((\d+)\)\s*;$").ok()?;
+    let range = crate::parsing::regex_cache::cached_regex(r"^return\s+(\d+)\s*\+\s*\w+\.nextInt\((\d+)\)\s*;$").ok()?;
     if let Some(c) = range.captures(body) { let (a, b): (i64, i64) = (c[1].parse().ok()?, c[2].parse().ok()?); return Some((a, a + b - 1)); }
-    let ternary = Regex::new(r"^return\s+this\s*==\s*(?:OreSpawnMain\.)?(\w+)\s*\?\s*(\d+)(?:\s*\+\s*\w+\.nextInt\((\d+)\))?\s*:\s*(\d+)\s*;$").ok()?;
+    let ternary = crate::parsing::regex_cache::cached_regex(r"^return\s+this\s*==\s*(?:OreSpawnMain\.)?(\w+)\s*\?\s*(\d+)(?:\s*\+\s*\w+\.nextInt\((\d+)\))?\s*:\s*(\d+)\s*;$").ok()?;
     if let Some(c) = ternary.captures(body) {
         let hit = &c[1] == field;
         let (a, b): (i64, i64) = (c[2].parse().ok()?, c.get(3).and_then(|m| m.as_str().parse().ok()).unwrap_or(1));
@@ -44,8 +44,8 @@ pub fn write_block_drops(
     let Some(main_path) = java_files.get("OreSpawnMain") else { return 0 };
     let Ok(main) = fs::read_to_string(main_path) else { return 0 };
     let (Ok(reg), Ok(assign)) = (
-        Regex::new(r#"GameRegistry\.register(Item|Block)\((\w+),\s*"([^"]+)""#),
-        Regex::new(r"(\w+)\s*=\s*\(?new\s+(\w+)\("),
+        crate::parsing::regex_cache::cached_regex(r#"GameRegistry\.register(Item|Block)\((\w+),\s*"([^"]+)""#),
+        crate::parsing::regex_cache::cached_regex(r"(\w+)\s*=\s*\(?new\s+(\w+)\("),
     ) else { return 0 };
 
     let mut id_of = BTreeMap::<String, String>::new();
@@ -60,11 +60,11 @@ pub fn write_block_drops(
     }
 
     let dir = resources_root.join("data").join(mod_id).join("loot_table/blocks");
-    let item_sig = Regex::new(r"Item\s+func_149650_a\([^)]*\)\s*\{").unwrap();
-    let qty_sig = Regex::new(r"int\s+func_149745_a\([^)]*\)\s*\{").unwrap();
-    let fortune_sig = Regex::new(r"int\s+func_149679_a\([^)]*\)\s*\{").unwrap();
-    let item_ref = Regex::new(r"^return\s+(?:OreSpawnMain\.)?(\w+)\s*;$").unwrap();
-    let block_item_ref = Regex::new(r"^return\s+Item\.func_150898_a\((?:OreSpawnMain\.)?(\w+)\)\s*;$").unwrap();
+    let item_sig = crate::parsing::regex_cache::cached_regex(r"Item\s+func_149650_a\([^)]*\)\s*\{").unwrap();
+    let qty_sig = crate::parsing::regex_cache::cached_regex(r"int\s+func_149745_a\([^)]*\)\s*\{").unwrap();
+    let fortune_sig = crate::parsing::regex_cache::cached_regex(r"int\s+func_149679_a\([^)]*\)\s*\{").unwrap();
+    let item_ref = crate::parsing::regex_cache::cached_regex(r"^return\s+(?:OreSpawnMain\.)?(\w+)\s*;$").unwrap();
+    let block_item_ref = crate::parsing::regex_cache::cached_regex(r"^return\s+Item\.func_150898_a\((?:OreSpawnMain\.)?(\w+)\)\s*;$").unwrap();
 
     let mut written = 0usize;
     for (class, fields) in &fields_of_class {

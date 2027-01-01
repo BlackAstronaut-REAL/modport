@@ -591,7 +591,7 @@ fn find_declared_armor_texture_file(
     source_roots: &[PathBuf],
     source: &ArmorSetSource,
 ) -> Option<PathBuf> {
-    let expression = Regex::new(r#"(?i)["']([^"'\r\n]*armor/[^"'\r\n]*\.png)["']"#).ok()?;
+    let expression = crate::parsing::regex_cache::cached_regex(r#"(?i)["']([^"'\r\n]*armor/[^"'\r\n]*\.png)["']"#).ok()?;
     let mut declared = Vec::<String>::new();
     for capture in expression.captures_iter(&source.source_text) {
         if let Some(value) = capture.get(1) {

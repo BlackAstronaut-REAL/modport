@@ -14,7 +14,7 @@ pub fn write(output_root: &Path, package: &str) -> Result<Vec<String>> {
     let mut entry = fs::read_to_string(&entry_path)?;
     let call = format!("{package}.registry.LegacyDryDimensions.register();");
     if !entry.contains(&call) {
-        if let Some(found) = regex::Regex::new(r"public NeoForgeMod\([^)]*\) \{")?.find(&entry) {
+        if let Some(found) = crate::parsing::regex_cache::cached_regex(r"public NeoForgeMod\([^)]*\) \{")?.find(&entry) {
             let at = found.end();
             entry.insert_str(at, &format!("\n        {call}"));
             fs::write(&entry_path, entry)?;

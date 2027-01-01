@@ -71,13 +71,13 @@ fn extract_component_lore_expression(expression: &str) -> Vec<String> {
 }
 
 fn java_registry_selector_field(source_text: &str) -> Option<String> {
-    let class_pattern = Regex::new(r"(?is)\bclass\s+([A-Za-z_$][A-Za-z0-9_$]*)").ok()?;
+    let class_pattern = crate::parsing::regex_cache::cached_regex(r"(?is)\bclass\s+([A-Za-z_$][A-Za-z0-9_$]*)").ok()?;
     let class_name = class_pattern.captures(source_text)?.get(1)?.as_str();
-    let constructor_pattern = Regex::new(&format!(
+    let constructor_pattern = crate::parsing::regex_cache::cached_regex(&format!(
         r"(?is)\b{}\s*\(([^)]*)\)\s*\{{",
         regex::escape(class_name)
     )).ok()?;
-    let assignment_pattern = Regex::new(
+    let assignment_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bthis\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*;"
     ).ok()?;
     for constructor in constructor_pattern.captures_iter(source_text) {
@@ -91,7 +91,7 @@ fn java_registry_selector_field(source_text: &str) -> Option<String> {
             let (Some(field), Some(parameter)) = (assignment.get(1), assignment.get(2)) else {
                 continue;
             };
-            let parameter_pattern = Regex::new(&format!(
+            let parameter_pattern = crate::parsing::regex_cache::cached_regex(&format!(
                 r"(?m)\b{}\b",
                 regex::escape(parameter.as_str())
             )).ok()?;
@@ -229,7 +229,7 @@ fn filter_legacy_registry_variant_uncached(source_text: &str, registry_name: &st
     let source = crate::source::java::strip_java_comments(source_text);
     let field = java_registry_selector_field(&source)?;
     let registry = registry_name.rsplit(':').next().unwrap_or(registry_name).trim();
-    let switch_pattern = Regex::new(&format!(
+    let switch_pattern = crate::parsing::regex_cache::cached_regex(&format!(
         r"(?is)\bswitch\s*\(\s*this\s*\.\s*{}\s*\)\s*\{{",
         regex::escape(&field)
     )).ok()?;

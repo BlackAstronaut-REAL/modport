@@ -112,7 +112,7 @@ fn simple_name(name: &str) -> &str {
 }
 
 fn superclass(source: &str) -> Option<String> {
-    let regex = Regex::new(r"(?is)\bclass\s+[A-Za-z_$][A-Za-z0-9_$]*\b[^{};]*?\bextends\s+([A-Za-z_$][A-Za-z0-9_$.]*)").ok()?;
+    let regex = crate::parsing::regex_cache::cached_regex(r"(?is)\bclass\s+[A-Za-z_$][A-Za-z0-9_$]*\b[^{};]*?\bextends\s+([A-Za-z_$][A-Za-z0-9_$.]*)").ok()?;
     regex.captures(source).and_then(|capture| capture.get(1))
         .map(|value| simple_name(value.as_str()).to_owned())
 }
@@ -124,15 +124,15 @@ fn is_multi_life_base(source: &str) -> bool {
         r"(?i)\btakewayLife\s*\(",
         r"(?is)\bonFinalLife\s*\([^)]*\)\s*\{[^}]*getLivesCount\s*\([^)]*\)\s*==\s*[^;]*numberOfLives\s*\(",
     ];
-    patterns.iter().all(|pattern| Regex::new(pattern).is_ok_and(|regex| regex.is_match(source)))
+    patterns.iter().all(|pattern| crate::parsing::regex_cache::cached_regex(pattern).is_ok_and(|regex| regex.is_match(source)))
         && source.contains("LivesUsed")
 }
 
 fn lives_limit(source: &str) -> Option<u32> {
-    let method = Regex::new(r"(?is)\bnumberOfLives\s*\([^)]*\)\s*\{([^}]*)\}").ok()?;
+    let method = crate::parsing::regex_cache::cached_regex(r"(?is)\bnumberOfLives\s*\([^)]*\)\s*\{([^}]*)\}").ok()?;
     let body = method.captures(source)?.get(1)?.as_str();
-    let returned = Regex::new(r"(?is)\breturn\s+([^;]+);").ok()?;
-    let integer = Regex::new(r"\b(\d+)\b").ok()?;
+    let returned = crate::parsing::regex_cache::cached_regex(r"(?is)\breturn\s+([^;]+);").ok()?;
+    let integer = crate::parsing::regex_cache::cached_regex(r"\b(\d+)\b").ok()?;
     returned.captures_iter(body)
         .filter_map(|capture| capture.get(1))
         .flat_map(|expression| integer.captures_iter(expression.as_str()))
@@ -141,7 +141,7 @@ fn lives_limit(source: &str) -> Option<u32> {
 }
 
 fn persistent_getter_fields(source: &str) -> BTreeMap<String, String> {
-    let pattern = Regex::new(
+    let pattern = crate::parsing::regex_cache::cached_regex(
         r#"(?is)(?:putInt|func_74768_a)\s*\(\s*["']([^"']+)["']\s*,\s*this\.([A-Za-z_$][A-Za-z0-9_$]*)\s*\(\s*\)"#
     ).unwrap();
     let mut fields = pattern.captures_iter(source)
@@ -154,7 +154,7 @@ fn persistent_getter_fields(source: &str) -> BTreeMap<String, String> {
     // generated supermutation rod and interaction adapters share this key.
     // Prefer that runtime key for the mutation getter so numberOfLives() and
     // other recovered formulas observe the same state as the rod.
-    let mutation_getter_uses_synced_data = Regex::new(
+    let mutation_getter_uses_synced_data = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bgetMutation\s*\([^)]*\)\s*\{[^}]*\bMUTATION\b"
     ).unwrap().is_match(source);
     if mutation_getter_uses_synced_data {
@@ -164,12 +164,12 @@ fn persistent_getter_fields(source: &str) -> BTreeMap<String, String> {
 }
 
 fn lives_expression(source: &str, persistent_fields: &BTreeMap<String, String>) -> Option<String> {
-    let method = Regex::new(r"(?is)\bnumberOfLives\s*\([^)]*\)\s*\{([^}]*)\}").ok()?;
+    let method = crate::parsing::regex_cache::cached_regex(r"(?is)\bnumberOfLives\s*\([^)]*\)\s*\{([^}]*)\}").ok()?;
     let body = method.captures(source)?.get(1)?.as_str();
-    let returned = Regex::new(r"(?is)\breturn\s+([^;]+);").ok()?;
+    let returned = crate::parsing::regex_cache::cached_regex(r"(?is)\breturn\s+([^;]+);").ok()?;
     let mut expression = returned.captures(body)?.get(1)?.as_str().trim().to_owned();
 
-    let getter = Regex::new(r"(?i)(?:this\.)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\(\s*\)").ok()?;
+    let getter = crate::parsing::regex_cache::cached_regex(r"(?i)(?:this\.)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\(\s*\)").ok()?;
     let mut unresolved = false;
     expression = getter.replace_all(&expression, |capture: &regex::Captures| {
         let method_name = capture.get(1).map(|value| value.as_str()).unwrap_or_default();
@@ -223,7 +223,7 @@ fn compiled_integer_constant(class: &ClassFile, instruction: &crate::bytecode::I
 /// increment helper to agree on the same getter/setter lifecycle.
 fn source_mutation_progression(source: &str) -> Option<(u32, u32)> {
     let method_body = |name: &str| -> Option<String> {
-        let pattern = Regex::new(&format!(
+        let pattern = crate::parsing::regex_cache::cached_regex(&format!(
             r"(?is)\b{}\s*\([^)]*\)\s*\{{",
             regex::escape(name)
         )).ok()?;
@@ -233,21 +233,21 @@ fn source_mutation_progression(source: &str) -> Option<(u32, u32)> {
         extract_balanced(source, open, '{', '}').ok().map(|(body, _)| body)
     };
     let max_body = method_body("atMaxMutation")?;
-    if !Regex::new(r"(?is)\bgetMutation\s*\(").ok()?.is_match(&max_body) {
+    if !crate::parsing::regex_cache::cached_regex(r"(?is)\bgetMutation\s*\(").ok()?.is_match(&max_body) {
         return None;
     }
-    let max_value = Regex::new(
+    let max_value = crate::parsing::regex_cache::cached_regex(
         r"(?is)(?:getMutation\s*\(\s*\)\s*==\s*(\d+)|(\d+)\s*==\s*getMutation\s*\(\s*\))"
     ).ok()?.captures(&max_body)?;
     let maximum_stage = max_value.get(1).or_else(|| max_value.get(2))?
         .as_str().parse::<u32>().ok()?;
     let increment_body = method_body("increaseMutation")?;
-    if !Regex::new(r"(?is)\bgetMutation\s*\(").ok()?.is_match(&increment_body)
-        || !Regex::new(r"(?is)\bsetMutation\s*\(").ok()?.is_match(&increment_body)
+    if !crate::parsing::regex_cache::cached_regex(r"(?is)\bgetMutation\s*\(").ok()?.is_match(&increment_body)
+        || !crate::parsing::regex_cache::cached_regex(r"(?is)\bsetMutation\s*\(").ok()?.is_match(&increment_body)
     {
         return None;
     }
-    let increment = Regex::new(
+    let increment = crate::parsing::regex_cache::cached_regex(
         r"(?is)setMutation\s*\(\s*(?:this\s*\.\s*)?getMutation\s*\(\s*\)\s*\+\s*(\d+)\s*\)"
     ).ok()?.captures(&increment_body)?.get(1)?.as_str()
         .parse::<u32>().ok()?;
@@ -480,15 +480,15 @@ fn compiled_final_death_effects(
 fn source_final_death_spawn(source: &str) -> Option<(
     String, u32, i32, bool, bool, Option<NativeFinalDeathParticle>, Option<NativeFinalDeathChat>
 )> {
-    let method = Regex::new(r"(?is)\btrueDeathAction\s*\([^)]*\)\s*\{").ok()?;
+    let method = crate::parsing::regex_cache::cached_regex(r"(?is)\btrueDeathAction\s*\([^)]*\)\s*\{").ok()?;
     let found = method.find(source)?;
     let open = source[found.start()..found.end()].rfind('{').map(|offset| found.start() + offset)?;
     let (body, _) = extract_balanced(source, open, '{', '}').ok()?;
-    if !Regex::new(r"(?is)\b(?:func_72838_d|spawnEntity|addFreshEntity|addEntity)\s*\(")
+    if !crate::parsing::regex_cache::cached_regex(r"(?is)\b(?:func_72838_d|spawnEntity|addFreshEntity|addEntity)\s*\(")
         .ok()?.is_match(&body) { return None; }
-    let spawned = Regex::new(r"\bnew\s+([A-Za-z_$][A-Za-z0-9_$.]*Entity[A-Za-z0-9_$]*)\s*\(")
+    let spawned = crate::parsing::regex_cache::cached_regex(r"\bnew\s+([A-Za-z_$][A-Za-z0-9_$.]*Entity[A-Za-z0-9_$]*)\s*\(")
         .ok()?.captures(&body)?.get(1)?.as_str().to_owned();
-    let random = Regex::new(
+    let random = crate::parsing::regex_cache::cached_regex(
         r"(?is)\bif\s*\([^)]*nextInt\s*\(\s*(\d+)\s*\)\s*(==|!=)\s*(-?\d+)[^)]*\)\s*\{"
     ).ok()?.captures(&body);
     let (chance, roll, succeeds_when_equal) = if let Some(check) = random {

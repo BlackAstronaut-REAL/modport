@@ -339,7 +339,7 @@ pub fn write_legacy_potion_effects(
             source = source.replacen(&package_line, &format!("{package_line}\n{import}"), 1);
         }
         if !source.contains("ModEffects.register(modEventBus);") {
-            let constructor = regex::Regex::new(r"public NeoForgeMod\([^)]*\) \{")?
+            let constructor = crate::parsing::regex_cache::cached_regex(r"public NeoForgeMod\([^)]*\) \{")?
                 .find(&source)
                 .ok_or_else(|| anyhow::anyhow!("Could not locate NeoForgeMod constructor for custom effect registration"))?;
             source.insert_str(constructor.end(), "\n        ModEffects.register(modEventBus);");

@@ -11,10 +11,10 @@ use crate::conversion::combat::bytecode::compiled_method_strings;
 use crate::conversion::combat::plan::{NativeBiomeDamageClassPlan, NativeDamageTypePlan};
 
 pub(crate) fn collect_custom_damage_types(roots: &[std::path::PathBuf]) -> Vec<NativeDamageTypePlan> {
-    let class_decl = Regex::new(r"(?is)\bclass\s+([A-Za-z_$][A-Za-z0-9_$]*)\s+extends\s+DamageSource\b").unwrap();
-    let dynamic_id = Regex::new(r#"(?is)super\s*\(\s*["']([^"']*\.)["']\s*\+\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\)"#).unwrap();
-    let base_message = Regex::new(r#"(?is)\bbaseMsg\s*=\s*["']([^"']+)["']"#).unwrap();
-    let player_suffix = Regex::new(r#"(?is)baseMsg\s*\+\s*["']([^"']*)["']"#).unwrap();
+    let class_decl = crate::parsing::regex_cache::cached_regex(r"(?is)\bclass\s+([A-Za-z_$][A-Za-z0-9_$]*)\s+extends\s+DamageSource\b").unwrap();
+    let dynamic_id = crate::parsing::regex_cache::cached_regex(r#"(?is)super\s*\(\s*["']([^"']*\.)["']\s*\+\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\)"#).unwrap();
+    let base_message = crate::parsing::regex_cache::cached_regex(r#"(?is)\bbaseMsg\s*=\s*["']([^"']+)["']"#).unwrap();
+    let player_suffix = crate::parsing::regex_cache::cached_regex(r#"(?is)baseMsg\s*\+\s*["']([^"']*)["']"#).unwrap();
     let mut files = Vec::new();
     for root in roots {
         for entry in walkdir::WalkDir::new(root).follow_links(false).into_iter().filter_map(|entry| entry.ok()) {
@@ -43,7 +43,7 @@ pub(crate) fn collect_custom_damage_types(roots: &[std::path::PathBuf]) -> Vec<N
             .unwrap_or_else(|| ", caused by %2$s".to_owned());
         let player = format!("{base}{suffix}");
 
-        let instantiation = Regex::new(&format!(
+        let instantiation = crate::parsing::regex_cache::cached_regex(&format!(
             r#"(?is)new\s+{}\s*\(\s*["']([A-Za-z0-9_.-]+)["']"#,
             regex::escape(class_name)
         )).unwrap();
@@ -74,8 +74,8 @@ pub fn discover_biome_damage_classes(
     roots: &[std::path::PathBuf],
     biomes: &[crate::source::forge::common::worldgen::biomes::LegacyBiome],
 ) -> Vec<NativeBiomeDamageClassPlan> {
-    let method = Regex::new(r"(?is)\ballowedTypes\s*\([^)]*\)\s*\{([^}]*)\}").unwrap();
-    let returned_string = Regex::new(r#"(?is)\breturn\s+["']([^"']+)["']"#).unwrap();
+    let method = crate::parsing::regex_cache::cached_regex(r"(?is)\ballowedTypes\s*\([^)]*\)\s*\{([^}]*)\}").unwrap();
+    let returned_string = crate::parsing::regex_cache::cached_regex(r#"(?is)\breturn\s+["']([^"']+)["']"#).unwrap();
     let mut plans = Vec::new();
 
     for root in roots {

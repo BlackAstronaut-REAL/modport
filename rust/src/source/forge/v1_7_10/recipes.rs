@@ -111,7 +111,7 @@ fn ingredient(id: &str, tag: bool) -> Value { if tag { json!({"tag": id.trim_sta
 
 /// Item resolver over every `GameRegistry` registration found in `texts` and the items that exist in the generated mod.
 pub(crate) fn build_resolver(texts: &str, output_root: &Path, mod_id: &str) -> Result<Resolver> {
-    let reg = Regex::new(r#"GameRegistry\.register(?:Item|Block)\((\w+),\s*"([^"]+)""#)?;
+    let reg = crate::parsing::regex_cache::cached_regex(r#"GameRegistry\.register(?:Item|Block)\((\w+),\s*"([^"]+)""#)?;
     let mut fields = BTreeMap::new();
     for c in reg.captures_iter(texts) {
         let name = c[2].to_ascii_lowercase();
@@ -124,16 +124,16 @@ pub(crate) fn build_resolver(texts: &str, output_root: &Path, mod_id: &str) -> R
         .filter(|e| e.file_name() == "ModItems.java")
     {
         if let Ok(text) = fs::read_to_string(entry.path()) {
-            let re = Regex::new(r#"\.register[A-Za-z]*\("([a-z0-9_./-]+)""#)?;
+            let re = crate::parsing::regex_cache::cached_regex(r#"\.register[A-Za-z]*\("([a-z0-9_./-]+)""#)?;
             existing.extend(re.captures_iter(&text).map(|c| c[1].to_owned()));
         }
     }
     Ok(Resolver {
         mod_id: mod_id.to_owned(), fields, existing,
-        vanilla_hit: Regex::new(r"(?:Items|Blocks)\.(field_\d+_\w+)")?,
-        new_stack: Regex::new(r"^$")?,
+        vanilla_hit: crate::parsing::regex_cache::cached_regex(r"(?:Items|Blocks)\.(field_\d+_\w+)")?,
+        new_stack: crate::parsing::regex_cache::cached_regex(r"^$")?,
         stack_vars: {
-            let var_re = Regex::new(r"ItemStack\s+(\w+)\s*=\s*(new ItemStack\([^;]*\))\s*;")?;
+            let var_re = crate::parsing::regex_cache::cached_regex(r"ItemStack\s+(\w+)\s*=\s*(new ItemStack\([^;]*\))\s*;")?;
             let mut vars = BTreeMap::new();
             for c in var_re.captures_iter(texts) { vars.entry(c[1].to_owned()).or_insert_with(|| c[2].to_owned()); }
             vars
@@ -256,7 +256,7 @@ pub fn clean_recipes(output_root: &Path, resources_root: &Path, mod_id: &str) ->
     let dir = resources_root.join("data").join(mod_id).join("recipe");
     let Ok(entries) = fs::read_dir(&dir) else { return 0; };
     let mut registered = std::collections::BTreeSet::<String>::new();
-    let id_regex = regex::Regex::new(r#"\.register(?:Simple\w*)?\(\s*"([a-z0-9_./-]+)""#).expect("register id regex");
+    let id_regex = crate::parsing::regex_cache::cached_regex(r#"\.register(?:Simple\w*)?\(\s*"([a-z0-9_./-]+)""#).expect("register id regex");
     let mut stack = vec![output_root.join("src/main/java")];
     while let Some(folder) = stack.pop() {
         let Ok(read) = fs::read_dir(&folder) else { continue; };

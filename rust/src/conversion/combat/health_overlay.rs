@@ -30,18 +30,18 @@ pub struct NativeHealthOverlayPlan {
 }
 
 fn capture_u(source: &str, pattern: &str) -> Option<u32> {
-    Regex::new(pattern).ok()?.captures(source)?.get(1)?.as_str().parse().ok()
+    crate::parsing::regex_cache::cached_regex(pattern).ok()?.captures(source)?.get(1)?.as_str().parse().ok()
 }
 
 fn find_texture(source: &str) -> Option<String> {
-    let regex = Regex::new(r#"(?i)["']([^"']*textures/gui/[^"']+\.png)["']"#).ok()?;
+    let regex = crate::parsing::regex_cache::cached_regex(r#"(?i)["']([^"']*textures/gui/[^"']+\.png)["']"#).ok()?;
     let raw = regex.captures(source)?.get(1)?.as_str().replace('\\', "/");
     let start = raw.to_ascii_lowercase().find("textures/gui/")?;
     Some(raw[start..].to_owned())
 }
 
 fn sprite_mapping(source: &str) -> (Option<u32>, u32, Option<u32>, Option<u32>, Option<u32>) {
-    let digit = Regex::new(r"(?is)(\d+)\s*\+\s*Character\s*\.\s*getNumericValue\s*\([^)]*\)\s*\*\s*(\d+)")
+    let digit = crate::parsing::regex_cache::cached_regex(r"(?is)(\d+)\s*\+\s*Character\s*\.\s*getNumericValue\s*\([^)]*\)\s*\*\s*(\d+)")
         .ok().and_then(|regex| regex.captures(source));
     let start = digit.as_ref().and_then(|m| m.get(1)?.as_str().parse().ok());
     let step = digit.as_ref().and_then(|m| m.get(2)?.as_str().parse().ok()).unwrap_or(9);
@@ -76,8 +76,8 @@ fn referenced_offset_field(source: &str, width: bool) -> Option<String> {
     } else {
         r"(?is)\bint\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*[^;]*(?:getGuiScaledHeight|getScaledHeight|func_78328_b)[^;]*;"
     };
-    let assignment = Regex::new(coordinate).ok()?.captures(source)?.get(0)?.as_str().to_owned();
-    let fields = Regex::new(r"\b[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)").ok()?;
+    let assignment = crate::parsing::regex_cache::cached_regex(coordinate).ok()?.captures(source)?.get(0)?.as_str().to_owned();
+    let fields = crate::parsing::regex_cache::cached_regex(r"\b[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)").ok()?;
     fields.captures_iter(&assignment).filter_map(|capture| capture.get(1))
         .last().map(|value| value.as_str().to_owned())
 }
@@ -87,8 +87,8 @@ fn configured_integer_default(roots: &[PathBuf], field: &str) -> i32 {
         r"(?is)\b{}\s*=\s*[^;]*?\bget\s*\([^,]+,[^,]+,\s*(-?\d+)\s*\)",
         regex::escape(field)
     );
-    let configured = Regex::new(&pattern).ok();
-    let direct = Regex::new(&format!(r"(?is)\b{}\s*=\s*(-?\d+)\s*;", regex::escape(field))).ok();
+    let configured = crate::parsing::regex_cache::cached_regex(&pattern).ok();
+    let direct = crate::parsing::regex_cache::cached_regex(&format!(r"(?is)\b{}\s*=\s*(-?\d+)\s*;", regex::escape(field))).ok();
     for root in roots {
         for entry in WalkDir::new(root).follow_links(false).into_iter().filter_map(|entry| entry.ok()) {
             if !entry.file_type().is_file()
@@ -108,11 +108,11 @@ fn configured_integer_default(roots: &[PathBuf], field: &str) -> i32 {
 
 /// Find a HUD that reads both living-health values and renders them as a ratio.
 pub fn discover_health_overlay(roots: &[PathBuf]) -> Option<NativeHealthOverlayPlan> {
-    let current = Regex::new(r"(?i)(?:func_110143_aJ|getHealth)\s*\(").ok()?;
-    let maximum = Regex::new(r"(?i)(?:func_110138_aP|getMaxHealth)\s*\(").ok()?;
-    let event = Regex::new(r"(?i)(?:RenderGameOverlayEvent|RegisterGuiLayersEvent|RenderGuiLayerEvent)").ok()?;
-    let renderer = Regex::new(r"(?i)(?:func_73729_b|drawTexturedModalRect|\.blit\s*\(|drawString\s*\()").ok()?;
-    let ratio = Regex::new(r#"(?s)(?:\+\s*["'][^"']*/[^"']*["']\s*\+|format\s*\([^)]*/[^)]*)"#).ok()?;
+    let current = crate::parsing::regex_cache::cached_regex(r"(?i)(?:func_110143_aJ|getHealth)\s*\(").ok()?;
+    let maximum = crate::parsing::regex_cache::cached_regex(r"(?i)(?:func_110138_aP|getMaxHealth)\s*\(").ok()?;
+    let event = crate::parsing::regex_cache::cached_regex(r"(?i)(?:RenderGameOverlayEvent|RegisterGuiLayersEvent|RenderGuiLayerEvent)").ok()?;
+    let renderer = crate::parsing::regex_cache::cached_regex(r"(?i)(?:func_73729_b|drawTexturedModalRect|\.blit\s*\(|drawString\s*\()").ok()?;
+    let ratio = crate::parsing::regex_cache::cached_regex(r#"(?s)(?:\+\s*["'][^"']*/[^"']*["']\s*\+|format\s*\([^)]*/[^)]*)"#).ok()?;
     let mut candidates = Vec::new();
 
     for root in roots {

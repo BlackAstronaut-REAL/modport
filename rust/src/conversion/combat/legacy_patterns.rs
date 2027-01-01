@@ -3,9 +3,9 @@
 use regex::Regex;
 
 pub(crate) fn source_max_health_attack_parameters(body: &str) -> Option<(u32, f32)> {
-    let call = Regex::new(r"\bdealMaxHealth\s*\(").ok()?;
-    let divisor_literal = Regex::new(r"(?is)^\(?\s*(\d+)\s*\)?[lL]?$").ok()?;
-    let multiplier_literal = Regex::new(r"(?is)^\(?\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*[fF]?\s*\)?$").ok()?;
+    let call = crate::parsing::regex_cache::cached_regex(r"\bdealMaxHealth\s*\(").ok()?;
+    let divisor_literal = crate::parsing::regex_cache::cached_regex(r"(?is)^\(?\s*(\d+)\s*\)?[lL]?$").ok()?;
+    let multiplier_literal = crate::parsing::regex_cache::cached_regex(r"(?is)^\(?\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*[fF]?\s*\)?$").ok()?;
     for matched in call.find_iter(body) {
         let open = matched.end().checked_sub(1)?;
         let (arguments, _) = crate::source::java::extract_balanced(body, open, '(', ')').ok()?;

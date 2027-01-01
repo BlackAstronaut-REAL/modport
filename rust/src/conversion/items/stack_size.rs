@@ -90,63 +90,63 @@ fn is_code_span(mask: &[bool], start: usize, end: usize) -> bool {
 
 fn item_stack_variable_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| Regex::new(
+    REGEX.get_or_init(|| crate::parsing::regex_cache::cached_regex(
         r"\b(?:(?:final|volatile)\s+)*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)*ItemStack\s+([A-Za-z_$][A-Za-z0-9_$]*)\b"
     ).expect("ItemStack local/parameter declaration regex"))
 }
 
 fn stack_field_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| Regex::new(
+    REGEX.get_or_init(|| crate::parsing::regex_cache::cached_regex(
         r"(?P<receiver>(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?:stackSize|field_77994_a)\b"
     ).expect("legacy ItemStack count-field regex"))
 }
 
 fn stack_method_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| Regex::new(
+    REGEX.get_or_init(|| crate::parsing::regex_cache::cached_regex(
         r"(?P<receiver>(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?P<name>getItemDamage|func_77960_j|hasTagCompound|func_77942_o|getTagCompound|func_77978_p|hasDisplayName|func_82837_s|clearCustomName|getRepairCost|func_82838_A|func_135074_t|isItemDamaged|func_77951_h|isItemStackDamageable|func_77984_f|isItemEnchantable|func_77956_u|isItemEnchanted|func_77948_v)\s*\(\s*\)"
     ).expect("legacy ItemStack method-alias regex"))
 }
 
 fn stack_full_equality_static_call_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| Regex::new(
+    REGEX.get_or_init(|| crate::parsing::regex_cache::cached_regex(
         r"\b(?:net\.minecraft\.item\.)?ItemStack\s*\.\s*areItemStacksEqual\s*\("
     ).expect("legacy ItemStack full equality helper regex"))
 }
 
 fn stack_copy_static_call_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| Regex::new(
+    REGEX.get_or_init(|| crate::parsing::regex_cache::cached_regex(
         r"\b(?:net\.minecraft\.item\.)?ItemStack\s*\.\s*copyItemStack\s*\("
     ).expect("legacy ItemStack static copy helper regex"))
 }
 
 fn stack_repair_cost_setter_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| Regex::new(
+    REGEX.get_or_init(|| crate::parsing::regex_cache::cached_regex(
         r"(?P<receiver>(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?P<name>setRepairCost|func_82841_c)\s*\("
     ).expect("legacy ItemStack repair-cost setter regex"))
 }
 
 fn stack_damage_setter_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| Regex::new(
+    REGEX.get_or_init(|| crate::parsing::regex_cache::cached_regex(
         r"(?P<receiver>(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?P<name>setItemDamage|func_77964_b)\s*\("
     ).expect("legacy ItemStack damage-setter regex"))
 }
 
 fn stack_name_setter_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| Regex::new(
+    REGEX.get_or_init(|| crate::parsing::regex_cache::cached_regex(
         r"(?P<receiver>(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?P<name>setStackDisplayName|func_151001_c|setTranslatableName|func_190924_f)\s*\("
     ).expect("legacy ItemStack name-setter regex"))
 }
 
 fn stack_split_method_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| Regex::new(
+    REGEX.get_or_init(|| crate::parsing::regex_cache::cached_regex(
         r"(?P<receiver>(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?P<name>splitStack|func_77979_a)\s*\("
     ).expect("legacy ItemStack split-method regex"))
 }
@@ -385,7 +385,7 @@ fn rewrite_field_accesses(source: &mut String, variables: &BTreeSet<String>, hel
 
 
 fn rewrite_legacy_compound_tag_methods(source: &mut String) -> usize {
-    let uses_legacy_stack_tag = Regex::new(
+    let uses_legacy_stack_tag = crate::parsing::regex_cache::cached_regex(
         r"\b(?:getTagCompound|func_77978_p)\s*\("
     ).is_ok_and(|pattern| pattern.is_match(source));
     if !uses_legacy_stack_tag { return 0; }
@@ -409,7 +409,7 @@ fn rewrite_legacy_compound_tag_methods(source: &mut String) -> usize {
     ];
     let mut rewritten = 0usize;
     for (legacy, modern) in aliases {
-        let pattern = Regex::new(&format!(r"\b{}\b", regex::escape(legacy)))
+        let pattern = crate::parsing::regex_cache::cached_regex(&format!(r"\b{}\b", regex::escape(legacy)))
             .expect("static NBTTagCompound method alias regex");
         let mask = code_mask(source);
         let matches = pattern.find_iter(source)
@@ -492,7 +492,7 @@ fn rewrite_item_stack_method_calls(
 
 fn rewrite_item_stack_copy_static_calls(source: &mut String, variables: &BTreeSet<String>) -> usize {
     let mask = code_mask(source);
-    let argument_pattern = Regex::new(
+    let argument_pattern = crate::parsing::regex_cache::cached_regex(
         r"^(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*$"
     ).expect("static ItemStack copy argument regex");
     let mut rewrites = Vec::new();
@@ -676,7 +676,7 @@ fn rewrite_item_stack_full_equality_calls(
     variables: &BTreeSet<String>,
 ) -> usize {
     let mask = code_mask(source);
-    let variable_pattern = Regex::new(
+    let variable_pattern = crate::parsing::regex_cache::cached_regex(
         r"^(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*$"
     ).expect("ItemStack equality variable regex");
     let mut rewrites = Vec::new();
@@ -792,7 +792,7 @@ pub(crate) fn rewrite_legacy_item_stack_accesses(
 
 fn stack_limit_method_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| Regex::new(
+    REGEX.get_or_init(|| crate::parsing::regex_cache::cached_regex(
         r"(?is)\b(?:(?:public|protected)\s+)?(?:final\s+)?(?:int|Integer)\s+(?P<name>getItemStackLimit|func_77639_j)\s*\((?P<params>[^;{}]*)\)\s*\{"
     ).expect("legacy stack-limit method declaration regex"))
 }
@@ -804,7 +804,7 @@ fn has_unsupported_stack_copy_static_call(
     variables: &BTreeSet<String>,
 ) -> bool {
     let mask = code_mask(body);
-    let argument_pattern = Regex::new(
+    let argument_pattern = crate::parsing::regex_cache::cached_regex(
         r"^(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*$"
     ).expect("static ItemStack copy argument regex");
 
@@ -835,7 +835,7 @@ fn has_unsupported_get_tag_compound_mutation(
     variables: &BTreeSet<String>,
 ) -> bool {
     let mask = code_mask(body);
-    let tag_accessor = Regex::new(
+    let tag_accessor = crate::parsing::regex_cache::cached_regex(
         r"(?P<receiver>(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*(?:getTagCompound|func_77978_p)\s*\(\s*\)"
     ).expect("legacy ItemStack tag access pattern");
     let reads_legacy_tag = tag_accessor.captures_iter(body).any(|capture| {
@@ -853,7 +853,7 @@ fn has_unsupported_get_tag_compound_mutation(
     // references) without reconstructing the complete object/alias graph.
     // Conservatively refuse this adapter whenever the same method body both
     // reads a legacy stack tag and invokes a recognized CompoundTag mutator.
-    let mutator_pattern = Regex::new(
+    let mutator_pattern = crate::parsing::regex_cache::cached_regex(
         r"\.\s*(?:setTag|func_74782_a|setTagList|setBoolean|func_74757_a|setByte|func_74774_a|setShort|func_74762_e|setInteger|func_74768_a|setInt|putInt|setLong|setFloat|setDouble|setString|func_74778_a|setByteArray|setIntArray|setLongArray|removeTag|func_82580_o|merge)\s*\("
     ).expect("legacy NBTTagCompound mutator regex");
     let has_mutator = mutator_pattern.find_iter(body).any(|found| {
@@ -864,7 +864,7 @@ fn has_unsupported_get_tag_compound_mutation(
 
 fn has_unqualified_method_calls(body: &str) -> bool {
     static CALL: OnceLock<Regex> = OnceLock::new();
-    let call = CALL.get_or_init(|| Regex::new(
+    let call = CALL.get_or_init(|| crate::parsing::regex_cache::cached_regex(
         r"\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\("
     ).expect("unqualified method-call scan regex"));
     let mask = code_mask(body);
@@ -885,7 +885,7 @@ fn has_unqualified_method_calls(body: &str) -> bool {
 fn parameter_name(parameters: &str) -> Option<Option<String>> {
     let parameters = parameters.trim();
     if parameters.is_empty() { return Some(None); }
-    let item_stack = Regex::new(
+    let item_stack = crate::parsing::regex_cache::cached_regex(
         r"(?is)^(?:(?:final)\s+)?(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)*ItemStack\s+([A-Za-z_$][A-Za-z0-9_$]*)$"
     ).ok()?;
     let capture = item_stack.captures(parameters)?;
