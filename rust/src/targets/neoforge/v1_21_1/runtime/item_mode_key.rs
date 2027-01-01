@@ -100,11 +100,9 @@ public record LegacyItemModePayload() implements CustomPacketPayload {{
                         data.putInt(rule.tag(), nextMode);
                         stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(nextMode));
                     }} else {{
-                        boolean nextMode = !data.getBoolean(rule.tag());
-                        data.putBoolean(rule.tag(), nextMode);
-                        int visibleMode = data.contains("characters_data")
-                            ? Math.max(0, data.getInt("characters_data")) : (nextMode ? 1 : 0);
-                        stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(visibleMode));
+                        int nextMode = data.getInt(rule.tag()) == 0 ? 1 : 0;
+                        data.putInt(rule.tag(), nextMode);
+                        stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(nextMode));
                     }}
                 }} else {{
                     boolean nextMode = !data.getBoolean(rule.tag());
@@ -183,9 +181,11 @@ public final class LegacyItemModeClient {{
     let sync_entries = plans.iter().map(|plan| {
         let id = plan.registry_name.rsplit(':').next().unwrap_or(&plan.registry_name);
         format!(
-            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), {}, {}, {})",
+            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), {}, {}, {}, {})",
             java_string(mod_id), java_string(id), java_string(&plan.tag),
-            plan.integer_mode, plan.cycle_limit.unwrap_or(0)
+            plan.integer_mode,
+            plan.cycle_limit_tag.as_deref().map(java_string).unwrap_or_else(|| "\\"\\"".to_owned()),
+            plan.cycle_limit.unwrap_or(0)
         )
     }).collect::<Vec<_>>().join(",\n");
     let sync = format!(r#"package {package}.event;
@@ -207,7 +207,8 @@ import {package}.NeoForgeMod;
 /** Initializes the modern model component from persisted legacy item-mode state. */
 @EventBusSubscriber(modid = NeoForgeMod.MOD_ID)
 public final class LegacyItemModeModelSync {{
-    private record Rule(ResourceLocation item, String tag, boolean integerMode, int cycleLimit) {{}}
+    private record Rule(ResourceLocation item, String tag, boolean integerMode,
+                        String cycleLimitTag, int cycleLimit) {{}}
     private static final List<Rule> RULES = List.of(
 {sync_entries}
     );
@@ -239,7 +240,12 @@ public final class LegacyItemModeModelSync {{
                     dataChanged = true;
                 }}
                 int mode = Math.max(0, data.getInt(rule.tag()));
-                if (rule.cycleLimit() > 0) mode = Math.min(mode, rule.cycleLimit() - 1);
+                int limit = rule.cycleLimit();
+                if (!rule.cycleLimitTag().isEmpty() && data.contains(rule.cycleLimitTag())) {{
+                    int storedLimit = data.getInt(rule.cycleLimitTag());
+                    if (storedLimit > 0) limit = storedLimit;
+                }}
+                if (limit > 0) mode = Math.min(mode, limit - 1);
                 model = mode;
             }} else {{
                 if (!data.contains(rule.tag())) {{
@@ -517,15 +523,19 @@ mod tests {
         assert!(model_sync.contains("!stack.has(DataComponents.CUSTOM_MODEL_DATA)"));
         assert!(model_sync.contains("new CustomModelData(model)"));
         assert!(model_sync.contains("data.getBoolean(rule.tag()) ? 1 : 0"));
+        assert!(model_sync.contains("String cycleLimitTag, int cycleLimit"));
+        assert!(model_sync.contains("data.getInt(rule.cycleLimitTag())"));
+        assert!(model_sync.contains("if (limit > 0) mode = Math.min(mode, limit - 1);"));
         let payload = generated.iter().find(|(path, _)| path.contains("Payload"))
             .map(|(_, source)| source).expect("payload source");
         assert!(payload.contains("registrar.playToServer(TYPE, STREAM_CODEC, LegacyItemModePayload::handle)"));
         assert!(payload.contains("player.getMainHandItem()"));
         assert!(payload.contains("new Rule(ResourceLocation.fromNamespaceAndPath(\"lostinfinity\", \"comet_cannon\"), \"firemode_data\", true, \"\", 0)"));
         assert!(payload.contains("new Rule(ResourceLocation.fromNamespaceAndPath(\"lostinfinity\", \"cane_of_venoms\"), \"bane_mode\", false, \"\", 0)"));
+        assert!(payload.contains("int nextMode = data.getInt(rule.tag()) == 0 ? 1 : 0"));
+        assert!(payload.contains("data.putInt(rule.tag(), nextMode)"));
         assert!(payload.contains("boolean nextMode = !data.getBoolean(rule.tag())"));
         assert!(payload.contains("data.putBoolean(rule.tag(), nextMode)"));
-        assert!(!payload.contains("data.putInt(rule.tag(), nextMode)"));
         assert!(payload.contains("nextMode ? 1 : 0"));
         for (registry_name, limit) in [
             ("elementium_bow_mk1", 4),
