@@ -940,7 +940,7 @@ fn source_item_potion_effect_menu_plan(
     }
 
     let list_tag = crate::parsing::regex_cache::cached_regex(
-        r#"(?is)(?:func_150295_c|getList)\s*\(\s*"([^"]+)"\s*,"#
+        r#"(?is)(?:func_150295_c|getList|getTagList)\s*\(\s*"([^"]+)"\s*,"#
     ).ok()?.captures(&item_source)?.get(1)?.as_str().to_owned();
     let capacity_set = crate::parsing::regex_cache::cached_regex(
         r#"(?is)(?:func_74768_a|putInt|setInteger)\s*\(\s*"Capacity"\s*,\s*(\d+)\s*\)"#
@@ -1279,7 +1279,7 @@ mod tests {
         let item = r#"
             class ItemPortableBeacon {
                 public Collection<PotionEffect> getPotionEffects(ItemStack stack) {
-                    NBTTagList effects = stack.getTagCompound().getList("PotionEffects", 10);
+                    NBTTagList effects = stack.getTagCompound().getTagList("PotionEffects", 10);
                     return effects;
                 }
                 public int getLimit(ItemStack stack) {
