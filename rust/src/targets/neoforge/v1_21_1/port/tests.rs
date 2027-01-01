@@ -3450,7 +3450,7 @@ use crate::conversion::blocks::gui::NativeGuiSlot;
         assert!(menu.contains("this.addDataSlots(gridData);"));
         assert!(menu.contains("mayPlace(ItemStack stack) { return false; }"));
         assert!(menu.contains("public int getGridData(int index)"));
-        let first_input_slot = menu.find("this.addSlot(new Slot(backing, 0, 18, 12))")
+        let first_input_slot = menu.find("this.addSlot(new Slot(backing, 0, 19, 10))")
             .expect("machine input slot belongs to generated menu constructor");
         let get_grid_data_method = menu.find("public int getGridData(int index)")
             .expect("grid data accessor follows the constructor");
