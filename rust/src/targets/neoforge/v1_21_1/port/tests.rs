@@ -6614,6 +6614,52 @@ mod legacy_item_override_predicate_tests {
     }
 
     #[test]
+    fn model_switch_items_recover_default_sprite_after_predicate_normalization() {
+        let temp = tempfile::tempdir().unwrap();
+        let resources = temp.path().join("resources");
+        let namespace = resources.join("assets/demo");
+        let models = namespace.join("models/item");
+        let textures = namespace.join("textures/items");
+        fs::create_dir_all(&models).unwrap();
+        fs::create_dir_all(&textures).unwrap();
+        fs::write(textures.join("ionic_chakram.png"), b"sprite").unwrap();
+
+        let model_path = models.join("ionic_chakram.json");
+        fs::write(
+            &model_path,
+            serde_json::to_vec_pretty(&json!({
+                "parent": "minecraft:item/generated",
+                "overrides": [{
+                    "predicate": { "custom_model_data": 1 },
+                    "model": "demo:item/ionic_chakram_empty"
+                }]
+            })).unwrap(),
+        ).unwrap();
+
+        let texture_index = TextureIndex::build(&namespace.join("textures"));
+        let mut written = Vec::new();
+        write_one_mode_item_model(
+            &resources,
+            &namespace,
+            &texture_index,
+            "demo",
+            "ionic_chakram",
+            "ItemIonicChakram",
+            "ItemIonicChakram.java",
+            "",
+            "minecraft:item/generated",
+            1,
+            &mut written,
+        ).unwrap();
+
+        let generated: Value = serde_json::from_slice(&fs::read(&model_path).unwrap()).unwrap();
+        assert_eq!(generated["parent"], "minecraft:item/generated");
+        assert_eq!(generated["textures"]["layer0"], "demo:items/ionic_chakram");
+        assert_eq!(generated["overrides"][0]["predicate"]["custom_model_data"], json!(1));
+        assert_eq!(generated["overrides"][0]["model"], "demo:item/ionic_chakram_empty");
+    }
+
+    #[test]
     fn recovers_full_health_true_damage_for_razor_of_infinity() {
         let source = r#"
             class EntityRecursor {
