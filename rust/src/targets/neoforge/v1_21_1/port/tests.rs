@@ -149,7 +149,7 @@ mod tests {
         );
         assert!(potion_generated.contains("player.getMainHandItem().is(ModItems."));
         assert!(potion_generated.contains("new ModMenus.ItemPotionEffectContainer(player.getMainHandItem(), inventory"));
-        assert!(potion_generated.contains("ResourceLocation.fromNamespaceAndPath(\\\"example\\\", \\\"ultrapowered_capacitor\\\")"));
+        assert!(potion_generated.contains("ResourceLocation.fromNamespaceAndPath(\"example\", \"ultrapowered_capacitor\")"));
         let potion_menu = generate_menu_registry_java("com.example", "example", &[potion_gui], &[], &[]);
         assert!(potion_menu.contains("mayPlacePotion(stack)"));
         assert!(potion_menu.contains("mayPlaceUtility(stack)"));

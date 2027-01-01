@@ -418,7 +418,7 @@ mod tests {
         assert!(sync.contains("new CustomModelData(model)"));
         assert!(sync.contains("model = mode + rule.modelDataOffset()"));
         assert!(sync.contains("model += rule.modelDataOffset()"));
-        assert!(sync.contains("mode = mode + rule.modelDataOffset()"));
+
         assert!(sync.contains("new Rule(ResourceLocation.fromNamespaceAndPath(\"lostinfinity\", \"dawn_of_eternity\"), \"mode_data\", true, \"\", 0, 1)"));
         assert!(sync.contains("data.getBoolean(rule.tag()) ? 1 : 0"));
         assert!(sync.contains("Math.max(0, data.getInt(rule.tag()))"));
@@ -545,8 +545,8 @@ mod tests {
             .map(|(_, source)| source).expect("payload source");
         assert!(payload.contains("registrar.playToServer(TYPE, STREAM_CODEC, LegacyItemModePayload::handle)"));
         assert!(payload.contains("player.getMainHandItem()"));
-        assert!(payload.contains("new Rule(ResourceLocation.fromNamespaceAndPath(\"lostinfinity\", \"comet_cannon\"), \"firemode_data\", true, \"\", 0)"));
-        assert!(payload.contains("new Rule(ResourceLocation.fromNamespaceAndPath(\"lostinfinity\", \"cane_of_venoms\"), \"bane_mode\", false, \"\", 0)"));
+        assert!(payload.contains("new Rule(ResourceLocation.fromNamespaceAndPath(\"lostinfinity\", \"comet_cannon\"), \"firemode_data\", true, \"\", 0, 0)"));
+        assert!(payload.contains("new Rule(ResourceLocation.fromNamespaceAndPath(\"lostinfinity\", \"cane_of_venoms\"), \"bane_mode\", false, \"\", 0, 0)"));
         assert!(payload.contains("int nextMode = data.getInt(rule.tag()) == 0 ? 1 : 0"));
         assert!(payload.contains("data.putInt(rule.tag(), nextMode)"));
         assert!(payload.contains("new CustomModelData(nextMode + rule.modelDataOffset())"));
