@@ -20,6 +20,7 @@ use crate::{
     conversion::recipes::machine_recipes::NativeMachineRecipePlan,
     discovery::mod_graph::EntityMetadata,
     conversion::entities::legacy_interactions::LegacyMobInteractionReport,
+    targets::mcreator::elements::block::BlockRecord,
 };
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -437,7 +438,21 @@ fn visit_loot_entry(
     }
 }
 
-fn source_item_for_loot_group(group: &str, source_id: &str) -> (String, String) {
+fn content_display_name(
+    registry_id: &str,
+    content_names: &BTreeMap<String, String>,
+) -> String {
+    content_names.get(registry_id)
+        .filter(|name| !name.trim().is_empty())
+        .cloned()
+        .unwrap_or_else(|| title_case(registry_id.rsplit(':').next().unwrap_or(registry_id)))
+}
+
+fn source_item_for_loot_group(
+    group: &str,
+    source_id: &str,
+    content_names: &BTreeMap<String, String>,
+) -> (String, String) {
     match group {
         "entities" => (
             format!("{source_id}_spawn_egg"),
@@ -445,7 +460,7 @@ fn source_item_for_loot_group(group: &str, source_id: &str) -> (String, String) 
         ),
         "blocks" => (
             source_id.to_owned(),
-            format!("Block drops · {}", title_case(source_id.rsplit(':').next().unwrap_or(source_id))),
+            format!("Block drops · {}", content_display_name(source_id, content_names)),
         ),
         "fishing" => ("minecraft:fishing_rod".to_owned(), "Fishing loot".to_owned()),
         "archaeology" => ("minecraft:brush".to_owned(), "Archaeology loot".to_owned()),
@@ -458,6 +473,7 @@ fn source_item_for_loot_group(group: &str, source_id: &str) -> (String, String) 
 fn scan_loot_tables(
     resources_root: &Path,
     entity_names: &BTreeMap<String, String>,
+    content_names: &BTreeMap<String, String>,
     entries: &mut BTreeMap<(String, String, String, String), AcquisitionEntry>,
 ) -> Result<()> {
     let data_root = resources_root.join("data");
@@ -517,7 +533,7 @@ fn scan_loot_tables(
             )
         } else {
             let (source_item_id, fallback_label) =
-                source_item_for_loot_group(group, &source_registry_id);
+                source_item_for_loot_group(group, &source_registry_id, content_names);
             let label = if group == "blocks" {
                 fallback_label
             } else {
@@ -560,6 +576,7 @@ fn scan_legacy_flat_loot_tables(
     resources_root: &Path,
     entity_names: &BTreeMap<String, String>,
     block_names: &BTreeSet<String>,
+    content_names: &BTreeMap<String, String>,
     entries: &mut BTreeMap<(String, String, String, String), AcquisitionEntry>,
 ) -> Result<usize> {
     let root = resources_root.join("assets");
@@ -591,7 +608,7 @@ fn scan_legacy_flat_loot_tables(
                 ("mob_drop", format!("{registry_id}_spawn_egg"), format!("Mob drops · {name}"))
             }
             "blocks" | "block" => (
-                "block_drop", registry_id.clone(), format!("Block drops · {}", title_case(&table_name))
+                "block_drop", registry_id.clone(), format!("Block drops · {}", content_display_name(&registry_id, content_names))
             ),
             _ => (
                 "other_loot", "minecraft:chest".to_owned(), format!("Loot table · {}", title_case(&table_name))
@@ -620,11 +637,12 @@ fn scan_legacy_flat_loot_tables(
 fn legacy_acquisition_block_ids(
     resources_root: &Path,
     mod_id: &str,
+    blocks: &[BlockRecord],
     mining_bonus_drops: &[crate::conversion::combat::plan::NativeMiningBonusDropRule],
     interactions: &LegacyMobInteractionReport,
 ) -> BTreeSet<String> {
     let qualify = |value: &str| if value.contains(':') { value.to_owned() } else { format!("{mod_id}:{value}") };
-    let mut result = BTreeSet::new();
+    let mut result = blocks.iter().map(|block| qualify(&block.id)).collect::<BTreeSet<_>>();
     for rule in mining_bonus_drops { result.extend(rule.block_registry_names.iter().map(|value| qualify(value))); }
     for harvest in &interactions.special_harvests { result.insert(qualify(&harvest.registry_name)); }
     for interaction in &interactions.block_interactions { result.insert(qualify(&interaction.registry_name)); }
@@ -1053,6 +1071,7 @@ fn scan_legacy_chest_hooks(
 
 fn add_mining_bonus_drops(
     mod_id: &str,
+    content_names: &BTreeMap<String, String>,
     rules: &[crate::conversion::combat::plan::NativeMiningBonusDropRule],
     entries: &mut BTreeMap<(String, String, String, String), AcquisitionEntry>,
 ) {
@@ -1067,7 +1086,7 @@ fn add_mining_bonus_drops(
         };
         for block in &rule.block_registry_names {
             let block_id = qualified_id(block, mod_id);
-            let source_name = title_case(block_id.rsplit(':').next().unwrap_or(&block_id));
+            let source_name = content_display_name(&block_id, content_names);
             merge_acquisition(entries, AcquisitionEntry {
                 id: safe_path(&format!("mining_bonus/{block_id}/{tool_id}/{drop_id}")),
                 kind: "block_drop".to_owned(),
@@ -1087,6 +1106,7 @@ fn add_mining_bonus_drops(
 
 fn add_legacy_block_acquisitions(
     mod_id: &str,
+    content_names: &BTreeMap<String, String>,
     interactions: &LegacyMobInteractionReport,
     entries: &mut BTreeMap<(String, String, String, String), AcquisitionEntry>,
 ) {
@@ -1106,7 +1126,7 @@ fn add_legacy_block_acquisitions(
             source_id: source_id.clone(),
             source_label: format!(
                 "Special harvest · {}",
-                title_case(source_id.rsplit(':').next().unwrap_or(&source_id))
+                content_display_name(&source_id, content_names)
             ),
             source_item_id: source_id,
             required_item_id,
@@ -1154,7 +1174,7 @@ fn add_legacy_block_acquisitions(
                 source_id: source_id.clone(),
                 source_label: format!(
                     "Block interaction · {}",
-                    title_case(source_id.rsplit(':').next().unwrap_or(&source_id))
+                    content_display_name(&source_id, content_names)
                 ),
                 source_item_id: source_id.clone(),
                 required_item_id: required_item_id.clone(),
@@ -1179,7 +1199,7 @@ fn add_legacy_block_acquisitions(
             source_id: source_id.clone(),
             source_label: format!(
                 "Projectile block drop · {}",
-                title_case(source_id.rsplit(':').next().unwrap_or(&source_id))
+                content_display_name(&source_id, content_names)
             ),
             source_item_id: source_id,
             required_item_id: String::new(),
@@ -1999,6 +2019,7 @@ pub fn write_recipe_viewer_plugins(
     fluids: &[NativeFluidSource],
     registered_content_candidates: &BTreeMap<String, String>,
     entities: &[EntityMetadata],
+    blocks: &[BlockRecord],
     mining_bonus_drops: &[crate::conversion::combat::plan::NativeMiningBonusDropRule],
     legacy_mob_interactions: &LegacyMobInteractionReport,
 ) -> Result<RecipeViewerWriteResult> {
@@ -2006,14 +2027,14 @@ pub fn write_recipe_viewer_plugins(
     let entity_names = entities.iter()
         .map(|entity| (qualified_id(&entity.registry_name, mod_id), entity.display_name.clone()))
         .collect::<BTreeMap<_, _>>();
-    let block_names = legacy_acquisition_block_ids(resources_root, mod_id, mining_bonus_drops, legacy_mob_interactions);
-    scan_loot_tables(resources_root, &entity_names, &mut acquisitions)?;
-    scan_legacy_flat_loot_tables(resources_root, &entity_names, &block_names, &mut acquisitions)?;
+    let block_names = legacy_acquisition_block_ids(resources_root, mod_id, blocks, mining_bonus_drops, legacy_mob_interactions);
+    scan_loot_tables(resources_root, &entity_names, registered_content_candidates, &mut acquisitions)?;
+    scan_legacy_flat_loot_tables(resources_root, &entity_names, &block_names, registered_content_candidates, &mut acquisitions)?;
     scan_legacy_jei_descriptions(resources_root, fluids, registered_content_candidates, &mut acquisitions)?;
     scan_legacy_mob_drops(output_root, package, mod_id, entities, &mut acquisitions)?;
     scan_legacy_chest_hooks(output_root, package, mod_id, &mut acquisitions)?;
-    add_mining_bonus_drops(mod_id, mining_bonus_drops, &mut acquisitions);
-    add_legacy_block_acquisitions(mod_id, legacy_mob_interactions, &mut acquisitions);
+    add_mining_bonus_drops(mod_id, registered_content_candidates, mining_bonus_drops, &mut acquisitions);
+    add_legacy_block_acquisitions(mod_id, registered_content_candidates, legacy_mob_interactions, &mut acquisitions);
     let acquisitions = acquisitions.into_values().collect::<Vec<_>>();
     let definitions = machine_definitions(mod_id, machine_recipes);
     let supported_machine_recipes = machine_recipes.iter().filter(|recipe| recipe.runtime_supported).count();
@@ -2083,6 +2104,25 @@ mod tests {
     use super::*;
     use crate::conversion::recipes::machine_recipes::NativeMachineIngredient;
     use tempfile::tempdir;
+
+    #[test]
+    fn block_loot_sources_use_recovered_display_names() {
+        let names = BTreeMap::from([
+            ("lostinfinity:emberium_ore".to_owned(), "Emberium Ore".to_owned()),
+        ]);
+        assert_eq!(
+            content_display_name("lostinfinity:emberium_ore", &names),
+            "Emberium Ore"
+        );
+        assert_eq!(
+            source_item_for_loot_group("blocks", "lostinfinity:emberium_ore", &names),
+            ("lostinfinity:emberium_ore".to_owned(), "Block drops · Emberium Ore".to_owned())
+        );
+        assert_eq!(
+            content_display_name("lostinfinity:unknown_ore", &names),
+            "Unknown Ore"
+        );
+    }
 
     #[test]
     fn placeholder_filter_keeps_ordinary_item_and_block_parentheticals() {
@@ -2695,7 +2735,7 @@ mod tests {
             },
         ];
         let result = write_recipe_viewer_plugins(
-            &output, &resources, "example.ported", "lostinfinity", &recipes, &[], &BTreeMap::new(), &[], &[],
+            &output, &resources, "example.ported", "lostinfinity", &recipes, &[], &BTreeMap::new(), &[], &[], &[],
             &LegacyMobInteractionReport::default(),
         ).unwrap();
 

@@ -586,6 +586,7 @@ pub fn port_to_neoforge(
         &native_fluids,
         &recipe_viewer_content_candidates,
         &native_entities,
+        &block_records,
         native_combat.as_ref().map(|combat| combat.mining_bonus_drops.as_slice()).unwrap_or(&[]),
         &legacy_mob_interactions,
     )?;
