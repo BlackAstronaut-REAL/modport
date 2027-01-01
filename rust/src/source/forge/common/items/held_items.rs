@@ -11774,11 +11774,12 @@ mod marked_block_action_tests {
         assert_eq!(plan.trace_distance, 60);
         assert_eq!(plan.placement_cooldown_millis, 150);
         assert_eq!(plan.detonation_cooldown_millis, 14_000);
-        assert!(plan.stack_uses_complex_cooldown);
+        let held_plan = source_held_plan(
+            "lostinfinity:nuclear_receiver", "ItemNuclearReceiver", source, &BTreeSet::new()
+        ).expect("held cooldown plan");
+        assert!(held_plan.stack_uses_complex_cooldown);
         let generated_item = generate_held_item_java(
-            "com.example", "HeldNuclearReceiver", &source_held_plan(
-                "lostinfinity:nuclear_receiver", "ItemNuclearReceiver", source, &BTreeSet::new()
-            ).expect("held cooldown plan"), &[]
+            "com.example", "HeldNuclearReceiver", &held_plan, &[]
         );
         assert!(generated_item.contains("public boolean isBarVisible(ItemStack stack)"));
         assert!(generated_item.contains(r#"cooldownData.getInt("ComplexCooldown")"#));
