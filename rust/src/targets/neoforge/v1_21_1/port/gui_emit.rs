@@ -112,8 +112,10 @@ import {package}.NeoForgeMod;
 import {package}.blockentity.ModSequenceMenuTarget;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.Container;
 import net.minecraft.world.SimpleContainer;
@@ -130,6 +132,47 @@ import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
 
 public final class ModMenus {{
+    public static final class ItemBackedContainer extends SimpleContainer {{
+        private final ItemStack host;
+        private final HolderLookup.Provider registries;
+        private final String dataKey;
+        private boolean restoring;
+
+        public ItemBackedContainer(ItemStack host, int size, HolderLookup.Provider registries, String dataKey) {{
+            super(size);
+            this.host = host;
+            this.registries = registries;
+            this.dataKey = dataKey;
+            CompoundTag root = host.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+            this.restoring = true;
+            try {{
+                this.fromTag(root.getList(dataKey, Tag.TAG_COMPOUND), registries);
+            }} finally {{
+                this.restoring = false;
+            }}
+        }}
+
+        @Override
+        public void setChanged() {{
+            super.setChanged();
+            if (!this.restoring && this.host != null) {{
+                CompoundTag root = this.host.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+                root.put(this.dataKey, this.createTag(this.registries));
+                this.host.set(DataComponents.CUSTOM_DATA, CustomData.of(root));
+            }}
+        }}
+
+        public boolean stillValid(Player player) {{
+            for (ItemStack candidate : player.getInventory().items) {{
+                if (candidate == this.host) return true;
+            }}
+            for (ItemStack candidate : player.getInventory().offhand) {{
+                if (candidate == this.host) return true;
+            }}
+            return false;
+        }}
+    }}
+
     public static final DeferredRegister<MenuType<?>> MENUS = DeferredRegister.create(Registries.MENU, NeoForgeMod.MOD_ID);
 "#);
     for gui in guis {
@@ -250,12 +293,15 @@ public final class ModMenus {{
         };
         // GUIs no block opens (recovered from the handler alone) stay open for
         // anyone who reaches them through the generated recovery command.
-        let still_valid = match gui.associated_blocks.first() {
-            Some(block) => format!(
+        let still_valid = if let Some(block) = gui.associated_blocks.first() {
+            format!(
                 "AbstractContainerMenu.stillValid(this.access, player, ModBlocks.{}.get())",
                 java_field_name(block, "BLOCK")
-            ),
-            None => "true".to_owned(),
+            )
+        } else if !gui.associated_items.is_empty() {
+            "this.backing instanceof ItemBackedContainer itemBacking && itemBacking.stillValid(player)".to_owned()
+        } else {
+            "true".to_owned()
         };
         body.push_str(&format!(r#"
     public static final DeferredHolder<MenuType<?>, MenuType<{menu_class}>> {field} =
