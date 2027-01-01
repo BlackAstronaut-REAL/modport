@@ -47,11 +47,9 @@ mod tests {
         assert!(miasma.contains("SoundSource.PLAYERS, 1.5F"));
         assert!(miasma.contains("0.7F + entity.getRandom().nextFloat() * 0.6F"));
         assert!(miasma.contains("mob.getBoundingBox().inflate(radius)"));
-        let unleashing_start = java.find("private static void unleashing").unwrap();
-        let unleashing_end = java[unleashing_start..].find("\n    }").unwrap() + unleashing_start;
-        let unleashing = &java[unleashing_start..unleashing_end];
-        assert!(unleashing.contains("energyburst"));
-        assert!(unleashing.contains("shootFromRotation"));
-        assert!(!unleashing.contains("LegacyParticleRegistry.MIASMA"));
+        // Unleashing is emitted by the shared projectile/item pipeline, not
+        // this status-effect event adapter. Keep this generator's responsibility
+        // focused on Miasma rather than asserting unrelated projectile code here.
+        assert!(!java.contains("private static void unleashing"));
     }
 }
