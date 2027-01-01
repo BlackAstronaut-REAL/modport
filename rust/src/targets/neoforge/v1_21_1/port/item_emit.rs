@@ -890,7 +890,7 @@ import net.neoforged.neoforge.registries.DeferredRegister;
         body.push_str("import net.minecraft.server.level.ServerPlayer;\n");
         body.push_str("import net.minecraft.world.item.ItemStack;\n");
         body.push_str("import net.minecraft.world.level.Level;\n");
-        body.push_str("import net.minecraft.world.SimpleContainer;\n");
+
         body.push_str("import net.minecraft.world.SimpleMenuProvider;\n");
         body.push_str("import net.minecraft.world.inventory.ContainerLevelAccess;\n");
         body.push_str("import net.minecraft.network.chat.Component;\n");
@@ -987,7 +987,7 @@ public final class ModItems {
                 format!("\n    @Override\n    public void appendHoverText(ItemStack stack, Item.TooltipContext context, List<Component> tooltipComponents, net.minecraft.world.item.TooltipFlag tooltipFlag) {{\n        super.appendHoverText(stack, context, tooltipComponents, tooltipFlag);\n        tooltipComponents.addAll(List.of({}));\n    }}\n", lore.join(", "))
             };
             body.push_str(&format!(
-                "    public static final DeferredItem<Item> {field} = ITEMS.register(\"{id}\", () -> new Item({properties}) {{\n        @Override\n        public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {{\n            ItemStack stack = player.getItemInHand(hand);\n{activation_guard}            if (!level.isClientSide() && player instanceof ServerPlayer serverPlayer) {{\n                serverPlayer.openMenu(new SimpleMenuProvider((menuId, inventory, ignored) -> new ModMenus.{menu_class}(menuId, inventory, new SimpleContainer({slot_count}), ContainerLevelAccess.NULL), Component.translatable(\"container.{mod_id}.{key}\")));\n            }}\n            return InteractionResultHolder.sidedSuccess(stack, level.isClientSide());\n        }}{tooltip_override}    }});\n",
+                "    public static final DeferredItem<Item> {field} = ITEMS.register(\"{id}\", () -> new Item({properties}) {{\n        @Override\n        public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {{\n            ItemStack stack = player.getItemInHand(hand);\n{activation_guard}            if (!level.isClientSide() && player instanceof ServerPlayer serverPlayer) {{\n                serverPlayer.openMenu(new SimpleMenuProvider((menuId, inventory, ignored) -> new ModMenus.{menu_class}(menuId, inventory, new ModMenus.ItemBackedContainer(stack, {slot_count}, level.registryAccess(), \"modport_gui_{key}\"), ContainerLevelAccess.NULL), Component.translatable(\"container.{mod_id}.{key}\")));\n            }}\n            return InteractionResultHolder.sidedSuccess(stack, level.isClientSide());\n        }}{tooltip_override}    }});\n",
                 field = field,
                 id = item.id,
                 properties = properties,
