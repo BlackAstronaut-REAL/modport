@@ -106,6 +106,17 @@ pub(super) fn generate_menu_registry_java(
     tool_charge_systems: &[crate::conversion::items::tool_charges::NativeToolChargePlan],
     machine_recipes: &[crate::conversion::recipes::machine_recipes::NativeMachineRecipePlan],
 ) -> String {
+    generate_menu_registry_java_with_grid_sync(package, mod_id, guis, tool_charge_systems, machine_recipes, &[])
+}
+
+pub(super) fn generate_menu_registry_java_with_grid_sync(
+    package: &str,
+    mod_id: &str,
+    guis: &[NativeGuiPlan],
+    tool_charge_systems: &[crate::conversion::items::tool_charges::NativeToolChargePlan],
+    machine_recipes: &[crate::conversion::recipes::machine_recipes::NativeMachineRecipePlan],
+    block_entities: &[crate::targets::neoforge::v1_21_1::port::report_types::NativeBlockEntityPlan],
+) -> String {
     let mut body = format!(r#"package {package}.registry;
 
 import {package}.NeoForgeMod;
@@ -122,6 +133,8 @@ import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.ContainerData;
+import net.minecraft.world.inventory.SimpleContainerData;
 import net.minecraft.world.inventory.ContainerLevelAccess;
 import net.minecraft.world.inventory.MenuType;
 import net.minecraft.world.inventory.Slot;
@@ -182,6 +195,10 @@ public final class ModMenus {{
         let menu_class = generated_gui_menu_class(gui);
         let field = generated_gui_menu_field(gui);
         let slot_count = generated_gui_slot_count(gui);
+        let grid_sync = block_entities.iter().find(|entity| {
+            entity.gui.as_ref().is_some_and(|entity_gui| entity_gui.key == gui.key)
+        }).and_then(|entity| entity.integer_grid_sync.as_ref());
+        let grid_data_count = grid_sync.map(|sync| sync.data_count).unwrap_or(0);
         let compact_id = |value: &str| -> String {
             value.rsplit_once(':').map(|(_, path)| path).unwrap_or(value)
                 .chars().filter(|character| character.is_ascii_alphanumeric())
@@ -314,15 +331,28 @@ public final class ModMenus {{
         private final Container backing;
         private final ContainerLevelAccess access;
 {charging_helpers}
+        private final ContainerData gridData;
         public {menu_class}(int containerId, Inventory playerInventory) {{
-            this(containerId, playerInventory, new SimpleContainer({slot_count}), ContainerLevelAccess.NULL);
+            this(containerId, playerInventory, new SimpleContainer({slot_count}), ContainerLevelAccess.NULL,
+                new SimpleContainerData({grid_data_count}));
         }}
 
         public {menu_class}(int containerId, Inventory playerInventory, Container backing, ContainerLevelAccess access) {{
+            this(containerId, playerInventory, backing, access, new SimpleContainerData({grid_data_count}));
+        }}
+
+        public {menu_class}(int containerId, Inventory playerInventory, Container backing, ContainerLevelAccess access, ContainerData gridData) {{
             super({field}.get(), containerId);
             this.backing = backing;
             this.access = access;
-"#, key = gui.key));
+            this.gridData = gridData;
+            this.addDataSlots(gridData);
+        }}
+
+        public int getGridData(int index) {{
+            return this.gridData.get(index);
+        }}
+"#, key = gui.key, grid_data_count = grid_data_count));
         let has_explicit_output_slot = gui.slots.iter().any(|slot| slot.is_output);
         let inferred_output_slot = if !has_explicit_output_slot && machine_recipe_enabled && slot_count > 0 {
             Some(slot_count - 1)
@@ -444,8 +474,34 @@ CHARGING_ON_TAKE_REPLACE
             .replace("INPUT_SLOT_LIMIT_REPLACE", &output_slot_limit.to_string());
         body.push_str(&player_inventory_slots);
         body.push_str(&refresh_override);
-        if crate::conversion::blocks::gui::has_selection_sequence_buttons(gui) {
-            body.push_str(r#"
+        let grid_click_handler = grid_sync.map(|sync| {
+            let shape_check = sync.shapes.iter().map(|shape| format!("currentShape == {}", shape.id))
+                .collect::<Vec<_>>().join(" || ");
+            format!(r#"
+        @Override
+        public boolean clickMenuButton(Player player, int id) {{
+            if (id < 0 || id >= {board_size}) return false;
+            int currentShape = this.gridData.get({board_field_start} + id);
+            if ({shape_check}) return false;
+            int piece = this.gridData.get({active_piece_field});
+            if (piece <= 0) return false;
+            this.gridData.set({board_field_start} + id, piece);
+            this.gridData.set({active_piece_field}, this.gridData.get({next_piece_field}));
+            this.gridData.set({next_piece_field}, java.util.concurrent.ThreadLocalRandom.current().nextInt({random_min}, {random_max}));
+            return true;
+        }}
+"#,
+                board_size = sync.board_rows * sync.board_columns,
+                board_field_start = sync.board_field_start,
+                shape_check = if shape_check.is_empty() { "false".to_owned() } else { shape_check },
+                active_piece_field = sync.next_piece_fields[0],
+                next_piece_field = sync.next_piece_fields[1],
+                random_min = sync.random_piece_min,
+                random_max = sync.random_piece_max_exclusive,
+            )
+        });
+        let sequence_click_handler = if crate::conversion::blocks::gui::has_selection_sequence_buttons(gui) {
+            r#"
         @Override
         public boolean clickMenuButton(Player player, int id) {
             if (id == 9) {
@@ -468,7 +524,12 @@ CHARGING_ON_TAKE_REPLACE
             });
             return handled[0];
         }
-"#);
+"#.to_owned()
+        } else { String::new() };
+        if let Some(handler) = grid_click_handler {
+            body.push_str(&handler);
+        } else {
+            body.push_str(&sequence_click_handler);
         }
         body.push_str("    }\n");
     }
