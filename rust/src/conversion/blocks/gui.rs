@@ -873,6 +873,94 @@ mod tests {
     use super::*;
     use tempfile::tempdir;
     #[test]
+    fn recovers_packet_backed_integer_grid_gui_state_and_geometry() {
+        let temp = tempdir().unwrap();
+        let root = temp.path().join("src");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("TileEntityFusionTable.java"), r#"
+            import java.util.List;
+            class TileEntityFusionTable {
+                public static final int BOARD_ROWS = 4;
+                public static final int BOARD_COLUMNS = 6;
+                public static final int BOARD_SIZE = 24;
+                private List<BoardPiece> board;
+                private List<Integer> upcomingPieces;
+                private int progress;
+                public int func_174887_a_(int id) {
+                    if (!upcomingPieces.isEmpty() && !board.isEmpty()) {
+                        if (id >= 0 && id < 24) return board.get(id).getShapeId();
+                        else if (id == 24) return (Integer)upcomingPieces.get(0);
+                        else if (id == 25) return (Integer)upcomingPieces.get(1);
+                        else return id == 27 ? this.progress : 0;
+                    }
+                    return 0;
+                }
+                public void func_174885_b(int id, int value) {}
+                public enum Shapes {
+                    SQUARE(1, 0, 166), VERTICAL_RECTANGLE(2, 12, 166),
+                    DIAGONAL_RECTANGLE(3, 24, 166), TRIANGLE(4, 36, 166),
+                    HORIZONTAL_RECTANGLE(5, 48, 166);
+                    private Shapes(int id, int x, int y) {}
+                }
+            }
+        "#).unwrap();
+        fs::write(root.join("ContainerFusionTable.java"), r#"
+            class ContainerFusionTable {
+                private TileEntityFusionTable tileEntity;
+                public void func_75137_b(int id, int data) {
+                    this.tileEntity.func_174885_b(id, data);
+                }
+            }
+        "#).unwrap();
+        fs::write(root.join("GuiFusionTable.java"), r#"
+            class GuiFusionTable {
+                private TileEntityFusionTable tileEntity;
+                void renderAndClick(int mouseX, int mouseY) {
+                    int boardX = this.left + 40;
+                    int boardY = this.top + 16;
+                    int gap = 5;
+                    for (int i = 0; i < 4; ++i) {
+                        for (int j = 0; j < 6; ++j) {
+                            int offsetX = boardX + 12 * j + gap * j;
+                            int offsetY = boardY + 12 * i + gap * i;
+                            int boardIndex = i * 6 + j;
+                            if (isInRect(offsetX, offsetY, 12, 12, mouseX, mouseY)) {
+                                send(new PacketFusionTable(pos, this.tileEntity.func_174887_a_(24), boardIndex));
+                            }
+                        }
+                    }
+                    int upcomingX1 = this.left + 21;
+                    int upcomingY1 = this.top + 65;
+                    int upcomingX2 = this.left + 21;
+                    int upcomingY2 = this.top + 50;
+                    int progressX = this.left + 39;
+                    int progressY = this.top + 5;
+                    int progressWidth = 14;
+                    int progressHeight = 8;
+                    int gap3 = 3;
+                }
+            }
+        "#).unwrap();
+
+        let plan = discover_gui_integer_grid_sync(
+            &[root], "TileEntityFusionTable", "GuiFusionTable", "ContainerFusionTable"
+        ).expect("integer-grid GUI sync should be recovered");
+        assert_eq!(plan.data_count, 28);
+        assert_eq!(plan.board_rows, 4);
+        assert_eq!(plan.board_columns, 6);
+        assert_eq!(plan.next_piece_fields, [24, 25]);
+        assert_eq!(plan.progress_field, 27);
+        assert_eq!((plan.board_x, plan.board_y), (40, 16));
+        assert_eq!((plan.cell_width, plan.cell_height), (12, 12));
+        assert_eq!((plan.cell_gap_x, plan.cell_gap_y), (5, 5));
+        assert_eq!(plan.next_piece_positions, [(21, 65), (21, 50)]);
+        assert_eq!(plan.progress_position, (39, 5));
+        assert_eq!(plan.progress_size, (14, 8));
+        assert_eq!(plan.progress_gap, 3);
+        assert_eq!(plan.shapes.len(), 5);
+    }
+
+    #[test]
     fn recovers_non_sneaking_gui_activation_guard() {
         let temp = tempdir().unwrap(); let root = temp.path().join("src"); fs::create_dir_all(&root).unwrap();
         let source = r#"class BlockFusionTable { public boolean onBlockActivated(World world, BlockPos pos, EntityPlayer player) { if (player.isSneaking()) return false; player.openGui(Main.instance, 7, player.world, 0, 0, 0); return true; } }"#;
