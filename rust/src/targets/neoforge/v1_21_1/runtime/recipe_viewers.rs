@@ -23,6 +23,14 @@ use crate::{
     targets::mcreator::elements::block::BlockRecord,
 };
 
+#[derive(Debug, Clone, Default)]
+pub struct RecipeViewerBlock {
+    pub id: String,
+    pub destroy_tool: Option<String>,
+    pub harvest_level: Option<u64>,
+    pub requires_correct_tool: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct NativeRecipeViewerReport {
     pub jei_categories: usize,
@@ -637,7 +645,7 @@ fn scan_legacy_flat_loot_tables(
 fn legacy_acquisition_block_ids(
     resources_root: &Path,
     mod_id: &str,
-    blocks: &[BlockRecord],
+    blocks: &[RecipeViewerBlock],
     mining_bonus_drops: &[crate::conversion::combat::plan::NativeMiningBonusDropRule],
     interactions: &LegacyMobInteractionReport,
 ) -> BTreeSet<String> {
@@ -2010,10 +2018,9 @@ public final class ModportEmiPlugin implements EmiPlugin {
         .replace("@DATA_BUILDERS@", &data_builders)
 }
 
-fn block_mining_requirement_label(block: &BlockRecord) -> Option<String> {
-    let requires_correct_tool = block.properties.get("requires_correct_tool")
-        .and_then(Value::as_bool).unwrap_or(false);
-    let raw_tool = block.properties.get("destroy_tool").and_then(Value::as_str)
+fn block_mining_requirement_label(block: &RecipeViewerBlock) -> Option<String> {
+    let requires_correct_tool = block.requires_correct_tool;
+    let raw_tool = block.destroy_tool.as_deref()
         .map(str::to_ascii_lowercase)
         .or_else(|| requires_correct_tool.then(|| "pickaxe".to_owned()))?;
     let tool = match raw_tool.as_str() {
@@ -2023,8 +2030,7 @@ fn block_mining_requirement_label(block: &BlockRecord) -> Option<String> {
         "hoe" => "Hoe",
         _ => return None,
     };
-    let harvest_level = block.properties.get("harvest_level")
-        .and_then(Value::as_u64).unwrap_or(0);
+    let harvest_level = block.harvest_level.unwrap_or(0);
     let tier = match harvest_level {
         0 => None,
         1 => Some("Stone"),
@@ -2159,19 +2165,11 @@ mod tests {
 
     #[test]
     fn block_drop_catalog_entries_explain_required_mining_tools_and_tiers() {
-        let block = BlockRecord {
+        let block = RecipeViewerBlock {
             id: "emberium_ore".to_owned(),
-            class_name: "BlockEmberiumOre".to_owned(),
-            source_path: String::new(),
-            properties: serde_json::Map::from_iter([
-                ("destroy_tool".to_owned(), json!("Pickaxe")),
-                ("harvest_level".to_owned(), json!(3)),
-                ("requires_correct_tool".to_owned(), json!(true)),
-            ]),
-            plant_like: false,
-            shape: "cube".to_owned(),
-            source_text: String::new(),
-            warnings: Vec::new(),
+            destroy_tool: Some("Pickaxe".to_owned()),
+            harvest_level: Some(3),
+            requires_correct_tool: true,
         };
         let mut entries = BTreeMap::new();
         merge_acquisition(&mut entries, AcquisitionEntry {
@@ -2318,7 +2316,7 @@ mod tests {
             ("lostinfinity:crabulon".to_owned(), "Abyssal Crabulon".to_owned()),
         ]);
         let mut entries = BTreeMap::new();
-        let scanned = scan_legacy_flat_loot_tables(&resources, &entities, &BTreeSet::new(), &mut entries).unwrap();
+        let scanned = scan_legacy_flat_loot_tables(&resources, &entities, &BTreeSet::new(), &BTreeMap::new(), &mut entries).unwrap();
         assert_eq!(scanned, 1);
         let entry = entries.values().next().unwrap();
         assert_eq!(entry.kind, "mob_drop");
@@ -2349,7 +2347,7 @@ mod tests {
         ]);
         let blocks = BTreeSet::from(["lostinfinity:ancient_ore".to_owned()]);
         let mut entries = BTreeMap::new();
-        let tables = scan_legacy_flat_loot_tables(&resources, &entities, &blocks, &mut entries).unwrap();
+        let tables = scan_legacy_flat_loot_tables(&resources, &entities, &blocks, &BTreeMap::new(), &mut entries).unwrap();
         let values = entries.into_values().collect::<Vec<_>>();
 
         assert_eq!(tables, 3);
@@ -2576,7 +2574,7 @@ mod tests {
             ("lostinfinity:void_stalker".to_owned(), "Void Stalker".to_owned()),
         ]);
         let mut entries = BTreeMap::new();
-        scan_loot_tables(&resources, &entity_names, &mut entries).unwrap();
+        scan_loot_tables(&resources, &entity_names, &BTreeMap::new(), &mut entries).unwrap();
         let values = entries.into_values().collect::<Vec<_>>();
         assert_eq!(values.iter().filter(|entry| entry.kind == "mob_drop").count(), 1);
         assert_eq!(values.iter().filter(|entry| entry.kind == "block_drop").count(), 1);
@@ -2612,7 +2610,7 @@ mod tests {
         );
 
         let mut entries = BTreeMap::new();
-        scan_loot_tables(&resources, &BTreeMap::new(), &mut entries).unwrap();
+        scan_loot_tables(&resources, &BTreeMap::new(), &BTreeMap::new(), &mut entries).unwrap();
         let values = entries.into_values().collect::<Vec<_>>();
         assert_eq!(values.len(), 2);
         assert!(values.iter().any(|entry| entry.item_id == "lostinfinity:direct_shard"));
@@ -2645,7 +2643,7 @@ mod tests {
         );
 
         let mut entries = BTreeMap::new();
-        scan_loot_tables(&resources, &BTreeMap::new(), &mut entries).unwrap();
+        scan_loot_tables(&resources, &BTreeMap::new(), &BTreeMap::new(), &mut entries).unwrap();
         let values = entries.into_values().collect::<Vec<_>>();
         assert_eq!(values.len(), 2);
         assert!(values.iter().any(|entry| entry.item_id == "sharedtags:shard_a"));

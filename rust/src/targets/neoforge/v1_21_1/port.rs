@@ -577,6 +577,14 @@ pub fn port_to_neoforge(
             ),
         );
     }
+    let recipe_viewer_blocks = block_records.iter().map(|block| {
+        crate::targets::neoforge::v1_21_1::runtime::recipe_viewers::RecipeViewerBlock {
+            id: block.id.clone(),
+            destroy_tool: block.properties.get("destroy_tool").and_then(Value::as_str).map(str::to_owned),
+            harvest_level: block.properties.get("harvest_level").and_then(Value::as_u64),
+            requires_correct_tool: block.properties.get("requires_correct_tool").and_then(Value::as_bool).unwrap_or(false),
+        }
+    }).collect::<Vec<_>>();
     let viewer_output = write_recipe_viewer_plugins(
         output_root,
         &resources_root,
@@ -586,7 +594,7 @@ pub fn port_to_neoforge(
         &native_fluids,
         &recipe_viewer_content_candidates,
         &native_entities,
-        &block_records,
+        &recipe_viewer_blocks,
         native_combat.as_ref().map(|combat| combat.mining_bonus_drops.as_slice()).unwrap_or(&[]),
         &legacy_mob_interactions,
     )?;
