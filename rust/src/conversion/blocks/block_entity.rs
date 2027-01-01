@@ -118,7 +118,7 @@ fn nbt_accessors(kind: &str) -> (&'static str, &'static str) {
 
 fn recover_block_entity_state_fields(source: &str, class_name: &str) -> Vec<BlockEntityStateField> {
     let class_pattern = crate::parsing::regex_cache::cached_regex(&format!(
-        r"(?s)\bclass\s+{}\b[^{]*\{{",
+        r"(?s)\bclass\s+{}\b[^{{]*\{{",
         regex::escape(class_name)
     )).expect("static block-entity class regex");
     let Some(class_match) = class_pattern.find(source) else { return Vec::new() };
