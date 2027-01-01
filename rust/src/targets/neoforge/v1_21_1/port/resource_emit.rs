@@ -699,10 +699,13 @@ pub(super) fn write_native_resources(
         }
 
         let item_model = namespace_root.join(format!("models/item/{}.json", block.id));
-        if !item_model.exists() {
-            // Legacy blocks with a non-cube render type (crosses, crops, custom shapes) show their flat icon as an
-            // item; only plain cube models are held and dropped as the block model.
-            let flat_texture = fs::read_to_string(&block_model).ok()
+        // A copied legacy item model can still point at the placed-block geometry.
+        // Plants/crosses/crops must always use the flat sprite in inventory, hand,
+        // and dropped-item rendering, even when an item model already exists.
+        let force_flat_plant_icon = block.plant_like || matches!(block.shape.as_str(), "cross" | "crop");
+        if force_flat_plant_icon || !item_model.exists() {
+            let block_texture = (texture != "minecraft:missingno").then(|| texture.clone());
+            let model_texture = fs::read_to_string(&block_model).ok()
                 .and_then(|text| serde_json::from_str::<Value>(&text).ok())
                 .and_then(|model| {
                     let parent = model.get("parent").and_then(Value::as_str).unwrap_or("");
@@ -715,9 +718,19 @@ pub(super) fn write_native_resources(
                             .find(|v| !v.contains("missingno") && !v.starts_with('#')).map(str::to_owned)
                     })
                 });
+            let flat_texture = if force_flat_plant_icon {
+                block_texture.or(model_texture)
+            } else {
+                model_texture
+            };
             match flat_texture {
-                Some(texture) => write_json_file(&item_model, &json!({"parent":"minecraft:item/generated","textures":{"layer0":texture}}))?,
-                None => write_json_file(&item_model, &json!({"parent":format!("{mod_id}:block/{}", block.id)}))?,
+                Some(texture) => write_json_file(&item_model, &json!({
+                    "parent":"minecraft:item/generated",
+                    "gui_light":"front",
+                    "textures":{"layer0":texture}
+                }))?,
+                None if !item_model.exists() => write_json_file(&item_model, &json!({"parent":format!("{mod_id}:block/{}", block.id)}))?,
+                None => continue,
             }
             written.push(relative_to(resources_root, &item_model));
         }
@@ -948,6 +961,56 @@ pub(super) fn write_json_file(path: &Path, value: &Value) -> Result<()> {
         .with_context(|| format!("writing resource JSON {}", path.display()))
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn existing_cross_plant_item_model_is_replaced_with_a_flat_sprite() {
+        let temp = tempdir().unwrap();
+        let resources = temp.path().join("resources");
+        let namespace = resources.join("assets/example");
+        fs::create_dir_all(namespace.join("textures/block")).unwrap();
+        fs::create_dir_all(namespace.join("blockstates")).unwrap();
+        fs::create_dir_all(namespace.join("models/block")).unwrap();
+        fs::create_dir_all(namespace.join("models/item")).unwrap();
+        fs::write(namespace.join("textures/block/emberleaf.png"), b"texture").unwrap();
+        fs::write(
+            namespace.join("blockstates/emberleaf.json"),
+            r#"{"variants":{"":{"model":"example:block/emberleaf"}}}"#,
+        ).unwrap();
+        fs::write(
+            namespace.join("models/block/emberleaf.json"),
+            r#"{"parent":"minecraft:block/cross","textures":{"cross":"example:block/emberleaf"}}"#,
+        ).unwrap();
+        // A copied item model incorrectly using the placed cross geometry must be normalized.
+        fs::write(
+            namespace.join("models/item/emberleaf.json"),
+            r#"{"parent":"example:block/emberleaf"}"#,
+        ).unwrap();
+
+        let block = BlockRecord {
+            id: "emberleaf".to_owned(),
+            class_name: "BlockEmberleaf".to_owned(),
+            source_path: String::new(),
+            properties: Map::new(),
+            plant_like: true,
+            shape: "cross".to_owned(),
+            source_text: String::new(),
+            warnings: Vec::new(),
+        };
+        write_native_resources(&resources, "example", &[], &[], &[block], &[], &[]).unwrap();
+
+        let generated: Value = serde_json::from_slice(
+            &fs::read(namespace.join("models/item/emberleaf.json")).unwrap()
+        ).unwrap();
+        assert_eq!(generated["parent"], "minecraft:item/generated");
+        assert_eq!(generated["gui_light"], "front");
+        assert_eq!(generated["textures"]["layer0"], "example:block/emberleaf");
+    }
+}
 
 /// Growth-stage textures `<prefix>_0..N` for a legacy crop, found from `"prefix_" + i`
 /// icon registration in its source, or from the block id (`orespawn_mothplant` -> `moth_N`).
