@@ -415,6 +415,8 @@ mod tests {
         assert!(sync.contains("data.getInt(\"modport_mode_model\") != model"));
         assert!(sync.contains("if (dataChanged) stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data))"));
         assert!(sync.contains("new CustomModelData(model)"));
+        assert!(sync.contains("mode = mode + rule.modelDataOffset()"));
+        assert!(sync.contains("new Rule(ResourceLocation.fromNamespaceAndPath(\"lostinfinity\", \"dawn_of_eternity\"), \"mode_data\", true, \"\", 0, 1)"));
         assert!(sync.contains("data.getBoolean(rule.tag()) ? 1 : 0"));
         assert!(sync.contains("Math.max(0, data.getInt(rule.tag()))"));
         let tooltip = generated.iter().find(|(path, _)| path.ends_with("LegacyItemModeTooltip.java"))
@@ -533,7 +535,7 @@ mod tests {
         assert!(model_sync.contains("!stack.has(DataComponents.CUSTOM_MODEL_DATA)"));
         assert!(model_sync.contains("new CustomModelData(model)"));
         assert!(model_sync.contains("data.getBoolean(rule.tag()) ? 1 : 0"));
-        assert!(model_sync.contains("String cycleLimitTag, int cycleLimit"));
+        assert!(model_sync.contains("String cycleLimitTag, int cycleLimit, int modelDataOffset"));
         assert!(model_sync.contains("data.getInt(rule.cycleLimitTag())"));
         assert!(model_sync.contains("if (limit > 0) mode = Math.min(mode, limit - 1);"));
         let payload = generated.iter().find(|(path, _)| path.contains("Payload"))
@@ -544,6 +546,7 @@ mod tests {
         assert!(payload.contains("new Rule(ResourceLocation.fromNamespaceAndPath(\"lostinfinity\", \"cane_of_venoms\"), \"bane_mode\", false, \"\", 0)"));
         assert!(payload.contains("int nextMode = data.getInt(rule.tag()) == 0 ? 1 : 0"));
         assert!(payload.contains("data.putInt(rule.tag(), nextMode)"));
+        assert!(payload.contains("new CustomModelData(nextMode + rule.modelDataOffset())"));
         assert!(payload.contains("boolean nextMode = !data.getBoolean(rule.tag())"));
         assert!(payload.contains("data.putBoolean(rule.tag(), nextMode)"));
         assert!(payload.contains("nextMode ? 1 : 0"));
