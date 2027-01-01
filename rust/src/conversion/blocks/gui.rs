@@ -1007,7 +1007,7 @@ mod tests {
                     int progressWidth = 14;
                     int progressHeight = 8;
                     int gap3 = 3;
-                    draw(offsetX, progressY, 0, 178, progressWidth, progressHeight);
+                    func_73729_b(offsetX, progressY, 0, 178, progressWidth, progressHeight);
                 }
             }
         "#).unwrap();
