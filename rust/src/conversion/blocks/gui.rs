@@ -1197,11 +1197,15 @@ mod tests {
         let sneaking_class = ClassFile::parse(&compiled_block_class(0x99)).unwrap();
         let not_sneaking_class = ClassFile::parse(&compiled_block_class(0x9a)).unwrap();
         assert_eq!(
-            compiled_gui_activation_requirements(&sneaking_class, 42),
+            compiled_gui_activation_requirements(&sneaking_class, Some(42)),
             (true, false)
         );
         assert_eq!(
-            compiled_gui_activation_requirements(&not_sneaking_class, 42),
+            compiled_gui_activation_requirements(&not_sneaking_class, Some(42)),
+            (false, true)
+        );
+        assert_eq!(
+            compiled_gui_activation_requirements(&not_sneaking_class, None),
             (false, true)
         );
     }
@@ -1805,7 +1809,7 @@ fn compiled_open_gui_ids(class: &ClassFile) -> BTreeSet<i32> {
     ids
 }
 
-fn compiled_gui_activation_requirements(class: &ClassFile, gui_id: i32) -> (bool, bool) {
+fn compiled_gui_activation_requirements(class: &ClassFile, gui_id: Option<i32>) -> (bool, bool) {
     let mut recovered = BTreeSet::<(bool, bool)>::new();
     for method in &class.methods {
         let Some(code) = method.code.as_ref() else { continue };
@@ -1823,7 +1827,9 @@ fn compiled_gui_activation_requirements(class: &ClassFile, gui_id: i32) -> (bool
             let Some((_, method_name, _)) = class.member_reference(constant_index) else {
                 continue;
             };
-            if method_name != "openGui" || bc_int(class, &instructions[open_index - 5]) != Some(gui_id) {
+            if method_name != "openGui"
+                || gui_id.is_some_and(|id| bc_int(class, &instructions[open_index - 5]) != Some(id))
+            {
                 continue;
             }
 
@@ -2048,7 +2054,7 @@ pub fn discover_compiled_block_guis(
                 "Bytecode-recovered GUI: only constant slot positions, texture and size are reconstructed; buttons, progress bars and machine logic need dedicated adapters.".to_owned()
             );
             let (requires_sneaking, requires_not_sneaking) =
-                compiled_gui_activation_requirements(block, gui_id);
+                compiled_gui_activation_requirements(block, Some(gui_id));
             output.push(NativeGuiPlan {
                 key,
                 source_gui_id: gui_key,
@@ -2146,6 +2152,21 @@ fn discover_enum_registered_guis(
                 if linked.is_empty() {
                     warnings.push(format!("No registered block matched GUI {}; it has a menu and screen but nothing opens it yet.", field.name));
                 }
+                let linked_activation = linked.iter()
+                    .filter_map(|block_id| {
+                        let class_name = block_bindings.iter()
+                            .find(|(candidate_id, _)| candidate_id == block_id)
+                            .map(|(_, class_name)| class_name)?;
+                        by_simple(class_name)
+                            .map(|class| compiled_gui_activation_requirements(class, None))
+                    })
+                    .collect::<BTreeSet<_>>();
+                let (requires_sneaking, requires_not_sneaking) =
+                    if linked_activation.len() == 1 {
+                        linked_activation.iter().next().copied().unwrap_or((false, false))
+                    } else {
+                        (false, false)
+                    };
                 output.push(NativeGuiPlan {
                     key,
                     source_gui_id: field.name.clone(),
@@ -2160,8 +2181,8 @@ fn discover_enum_registered_guis(
                     buttons: Vec::new(),
                     associated_blocks: linked,
                     associated_items: Vec::new(),
-                    requires_sneaking: false,
-                    requires_not_sneaking: false,
+                    requires_sneaking,
+                    requires_not_sneaking,
                     item_potion_effects: None,
                     warnings,
                 });
