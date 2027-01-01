@@ -16,6 +16,7 @@ use std::{
 use walkdir::WalkDir;
 
 use crate::{
+    conversion::blocks::fluid::NativeFluidSource,
     conversion::recipes::machine_recipes::NativeMachineRecipePlan,
     discovery::mod_graph::EntityMetadata,
     conversion::entities::legacy_interactions::LegacyMobInteractionReport,
@@ -663,10 +664,32 @@ fn resolve_jei_description_items(
     namespace: &str,
     hint: &str,
     category: &str,
+    description: &str,
+    fluids: &[NativeFluidSource],
     candidates: &BTreeMap<String, String>,
 ) -> Vec<String> {
     let compact_hint = compact_identifier(hint);
     if compact_hint.is_empty() { return Vec::new(); }
+
+    // The Acid collection entry is an item-backed fluid container, not the
+    // fluid block. Resolve it from the recovered fluid record so custom bucket
+    // registry names remain intact and never synthesize a guessed item ID.
+    if category == "misc" && hint == "acidbucket" {
+        let description = compact_identifier(description);
+        let matching_buckets = fluids.iter().filter_map(|fluid| {
+            let fluid_tokens = identifier_tokens(&fluid.registry_name);
+            if fluid_tokens.len() < 2 || !fluid_tokens.iter().all(|token| description.contains(token)) {
+                return None;
+            }
+            let bucket_id = qualified_id(&fluid.bucket_registry_name, namespace);
+            candidates.contains_key(&bucket_id).then_some(bucket_id)
+        }).collect::<BTreeSet<_>>();
+        return if matching_buckets.len() == 1 {
+            matching_buckets.into_iter().collect()
+        } else {
+            Vec::new()
+        };
+    }
 
     if category == "chemistryclays" {
         return candidate_with_path(candidates, namespace, &format!("{hint}_catenation_pouch")).into_iter().collect();
@@ -744,6 +767,7 @@ fn resolve_jei_description_items(
 /// Turns the source mod's own description.<namespace>.jei.* keys into obtaining recipes.
 fn scan_legacy_jei_descriptions(
     resources_root: &Path,
+    fluids: &[NativeFluidSource],
     entries: &mut BTreeMap<(String, String, String, String), AcquisitionEntry>,
 ) -> Result<usize> {
     let root = resources_root.join("assets");
@@ -827,7 +851,7 @@ fn scan_legacy_jei_descriptions(
         let Some(hint) = parts.pop() else { continue };
         if hint.is_empty() || parts.is_empty() { continue; }
         let category = parts.join(".");
-        let item_ids = resolve_jei_description_items(source_namespace, hint, &category, &candidates);
+        let item_ids = resolve_jei_description_items(source_namespace, hint, &category, &description, fluids, &candidates);
         for item_id in item_ids {
             let display = candidates.get(&item_id).cloned().unwrap_or_else(|| title_case(item_id.rsplit(':').next().unwrap_or(&item_id)));
             merge_acquisition(entries, AcquisitionEntry {
@@ -1793,6 +1817,7 @@ pub fn write_recipe_viewer_plugins(
     package: &str,
     mod_id: &str,
     machine_recipes: &[NativeMachineRecipePlan],
+    fluids: &[NativeFluidSource],
     entities: &[EntityMetadata],
     mining_bonus_drops: &[crate::conversion::combat::plan::NativeMiningBonusDropRule],
     legacy_mob_interactions: &LegacyMobInteractionReport,
@@ -1804,7 +1829,7 @@ pub fn write_recipe_viewer_plugins(
     let block_names = legacy_acquisition_block_ids(resources_root, mod_id, mining_bonus_drops, legacy_mob_interactions);
     scan_loot_tables(resources_root, &entity_names, &mut acquisitions)?;
     scan_legacy_flat_loot_tables(resources_root, &entity_names, &block_names, &mut acquisitions)?;
-    scan_legacy_jei_descriptions(resources_root, &mut acquisitions)?;
+    scan_legacy_jei_descriptions(resources_root, fluids, &mut acquisitions)?;
     scan_legacy_mob_drops(output_root, package, mod_id, entities, &mut acquisitions)?;
     scan_legacy_chest_hooks(output_root, package, mod_id, &mut acquisitions)?;
     add_mining_bonus_drops(mod_id, mining_bonus_drops, &mut acquisitions);
@@ -1924,26 +1949,42 @@ mod tests {
             item.colixium.name=Colixium
             description.lostinfinity.jei.misc.knifeincarnation=Click the Knife Icon, then defeat the Galaxy Spire.
             description.lostinfinity.jei.chemistryclays.colixium=Drop the ingredients into Concentrated Acid, then use the Colixium Catenation Pouch.
+            description.lostinfinity.jei.misc.acidbucket=Collect Concentrated Acid in Nonexistence near Mossy Astro Rock.
         "#).unwrap();
         let knife_model = resources.join("assets/lostinfinity/models/item/incarnation_of_the_knife.json");
         let pouch_model = resources.join("assets/lostinfinity/models/item/colixium_catenation_pouch.json");
         let clay_model = resources.join("assets/lostinfinity/models/item/colixium.json");
-        for path in [&knife_model, &pouch_model, &clay_model] {
+        let acid_bucket_model = resources.join("assets/lostinfinity/models/item/concentrated_acid_bucket.json");
+        for path in [&knife_model, &pouch_model, &clay_model, &acid_bucket_model] {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, "{}").unwrap();
         }
 
+        let fluids = vec![NativeFluidSource {
+            registry_name: "concentrated_acid".into(),
+            block_registry_name: "acid".into(),
+            bucket_registry_name: "concentrated_acid_bucket".into(),
+            source_class: "AcidFluidBlock".into(),
+            source_path: "FluidInit.java".into(),
+            still_texture: "blocks/concentrated_acid_still".into(),
+            flowing_texture: "blocks/concentrated_acid_flow".into(),
+            overlay_texture: None,
+            warnings: Vec::new(),
+        }];
         let mut entries = BTreeMap::new();
-        let recovered = scan_legacy_jei_descriptions(&resources, &mut entries).unwrap();
+        let recovered = scan_legacy_jei_descriptions(&resources, &fluids, &mut entries).unwrap();
         let values = entries.into_values().collect::<Vec<_>>();
-        assert_eq!(recovered, 2);
-        assert_eq!(values.len(), 2);
+        assert_eq!(recovered, 3);
+        assert_eq!(values.len(), 3);
         let knife = values.iter().find(|entry| entry.item_id == "lostinfinity:incarnation_of_the_knife").unwrap();
         assert_eq!(knife.kind, "special_method");
         assert!(knife.chance_description.contains("Galaxy Spire"));
         let pouch = values.iter().find(|entry| entry.item_id == "lostinfinity:colixium_catenation_pouch").unwrap();
         assert_eq!(pouch.kind, "special_method");
         assert!(pouch.chance_description.contains("Concentrated Acid"));
+        let acid_bucket = values.iter().find(|entry| entry.source_id.ends_with(".acidbucket")).unwrap();
+        assert_eq!(acid_bucket.item_id, "lostinfinity:concentrated_acid_bucket");
+        assert!(acid_bucket.chance_description.contains("Mossy Astro Rock"));
     }
 
     #[test]
