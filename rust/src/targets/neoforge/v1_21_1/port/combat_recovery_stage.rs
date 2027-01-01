@@ -471,8 +471,13 @@ if !pickle_man_buff_items.is_empty() {
     }
     combat.phantom_blade_items = phantom_blade_items;
 
+    let registered_mining_blocks = block_sources.iter()
+        .map(|block| (block.registry_name.clone(), block.class_name.clone()))
+        .collect::<Vec<_>>();
     combat.mining_bonus_drops =
-        crate::conversion::combat::recovery::discover_mining_bonus_drops(roots, &held_item_reduction_inputs);
+        crate::conversion::combat::recovery::discover_mining_bonus_drops(
+            roots, &held_item_reduction_inputs, &registered_mining_blocks
+        );
     if !combat.mining_bonus_drops.is_empty() {
         warnings.push(format!(
             "Recovered {} generic tool-specific block-harvest bonus drop rule(s).",

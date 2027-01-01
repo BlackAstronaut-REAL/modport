@@ -2582,18 +2582,19 @@ fn legacy_vanilla_block_registry_id(field: &str) -> Option<&'static str> {
 pub fn discover_mining_bonus_drops(
     roots: &[PathBuf],
     registered_items: &[NativeHeldItemReductionInput],
+    registered_blocks: &[(String, String)],
 ) -> Vec<NativeMiningBonusDropRule> {
     let Ok(drop_pattern) = Regex::new(
-        r"(?is)\bgetDrops\s*\(\s*\)\s*\.add\s*\(\s*new\s+ItemStack\s*\(\s*ItemInit\.([A-Za-z_$][A-Za-z0-9_$]*)"
+        r"(?is)\bgetDrops\s*\(\s*\)\s*\.add\s*\(\s*new\s+ItemStack\s*\(\s*(ItemInit|BlockInit)\.([A-Za-z_$][A-Za-z0-9_$]*)"
     ) else { return Vec::new(); };
     let Ok(tool_pattern) = Regex::new(
-        r"(?is)\b[A-Za-z_$][A-Za-z0-9_$]*\s*==\s*ItemInit\.([A-Za-z_$][A-Za-z0-9_$]*)"
+        r"(?is)\b[A-Za-z_$][A-Za-z0-9_$.]*\s*(?:\.\s*getItem\s*\(\s*\))?\s*==\s*(?:ItemInit|ToolInit)\.([A-Za-z_$][A-Za-z0-9_$]*)"
     ) else { return Vec::new(); };
     let Ok(chance_pattern) = Regex::new(
         r"(?is)\bnextInt\s*\(\s*(\d+)\s*\)\s*==\s*(\d+)"
     ) else { return Vec::new(); };
     let Ok(block_pattern) = Regex::new(
-        r"(?is)\bgetState\s*\(\s*\)\s*\.\s*(?:func_177230_c|getBlock)\s*\(\s*\)\s*(==|!=)\s*Blocks\.([A-Za-z_$][A-Za-z0-9_$]*)"
+        r"(?is)\bgetState\s*\(\s*\)\s*\.\s*(?:func_177230_c|getBlock)\s*\(\s*\)\s*(==|!=)\s*(Blocks|BlockInit)\.([A-Za-z_$][A-Za-z0-9_$]*)"
     ) else { return Vec::new(); };
     let Ok(quantity_pattern) = Regex::new(
         r"(?is)new\s+ItemStack\s*\(\s*ItemInit\.[A-Za-z_$][A-Za-z0-9_$]*\s*,\s*(\d+)"
@@ -2606,8 +2607,21 @@ pub fn discover_mining_bonus_drops(
                 let registry_path = item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name);
                 compact_legacy_identifier(registry_path) == key
                     || compact_legacy_identifier(item.class_name.strip_prefix("Item").unwrap_or(&item.class_name)) == key
+                    || compact_legacy_identifier(item.class_name.strip_prefix("Tool").unwrap_or(&item.class_name)) == key
             })
             .map(|item| item.registry_name.rsplit(':').next().unwrap_or(&item.registry_name).to_owned())
+    };
+    let resolve_block = |owner: &str, field: &str| -> Option<String> {
+        if owner == "Blocks" {
+            return legacy_vanilla_block_registry_id(field).map(|name| format!("minecraft:{name}"));
+        }
+        let key = compact_legacy_identifier(field);
+        registered_blocks.iter()
+            .find(|(registry_name, class_name)| {
+                compact_legacy_identifier(registry_name.rsplit(':').next().unwrap_or(registry_name)) == key
+                    || compact_legacy_identifier(class_name.strip_prefix("Block").unwrap_or(class_name)) == key
+            })
+            .map(|(registry_name, _)| registry_name.clone())
     };
 
     let mut rules = Vec::new();
@@ -2626,8 +2640,10 @@ pub fn discover_mining_bonus_drops(
                 if !body.contains("getDrops") { continue; }
                 let drops = drop_pattern.captures_iter(&body).collect::<Vec<_>>();
                 for (index, drop_match) in drops.iter().enumerate() {
-                    let Some(drop_field) = drop_match.get(1).map(|value| value.as_str()) else { continue; };
-                    let Some(drop_id) = resolve_item(drop_field) else { continue; };
+                    let Some(drop_owner) = drop_match.get(1).map(|value| value.as_str()) else { continue; };
+                    let Some(drop_field) = drop_match.get(2).map(|value| value.as_str()) else { continue; };
+                    let drop_id = resolve_item(drop_field).or_else(|| resolve_block(drop_owner, drop_field));
+                    let Some(drop_id) = drop_id else { continue; };
                     let Some(drop_match_text) = drop_match.get(0).map(|value| value.as_str()) else { continue; };
                     let Some(drop_start) = drop_match.get(0).map(|value| value.start()) else { continue; };
                     let previous_drop_end = if index == 0 { 0 } else {
@@ -2650,8 +2666,7 @@ pub fn discover_mining_bonus_drops(
                     let mut block_names = block_pattern.captures_iter(segment)
                         .filter_map(|capture| {
                             if capture.get(1)?.as_str() != "==" { return None; }
-                            legacy_vanilla_block_registry_id(capture.get(2)?.as_str())
-                                .map(|name| format!("minecraft:{name}"))
+                            resolve_block(capture.get(2)?.as_str(), capture.get(3)?.as_str())
                         })
                         .collect::<Vec<_>>();
                     // A final else branch often represents the complement of
@@ -2660,8 +2675,7 @@ pub fn discover_mining_bonus_drops(
                         block_names = block_pattern.captures_iter(&body[..drop_start])
                             .filter_map(|capture| {
                                 if capture.get(1)?.as_str() != "!=" { return None; }
-                                legacy_vanilla_block_registry_id(capture.get(2)?.as_str())
-                                    .map(|name| format!("minecraft:{name}"))
+                                resolve_block(capture.get(2)?.as_str(), capture.get(3)?.as_str())
                             })
                             .collect::<Vec<_>>();
                     }

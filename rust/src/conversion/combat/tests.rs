@@ -3683,7 +3683,8 @@ mod tests {
             NativeHeldItemReductionInput { registry_name: "celestial_iron".into(), class_name: "ItemCelestialIron".into(), source_text: String::new() },
             NativeHeldItemReductionInput { registry_name: "celestial_redstone".into(), class_name: "ItemCelestialRedstone".into(), source_text: String::new() },
         ];
-        let rules = discover_mining_bonus_drops(&[dir.path().to_path_buf()], &registered_items);
+        let registered_blocks = Vec::new();
+        let rules = discover_mining_bonus_drops(&[dir.path().to_path_buf()], &registered_items, &registered_blocks);
         assert_eq!(rules.len(), 5);
         let lookup = |id: &str| rules.iter().find(|rule| rule.drop_registry_name == id).unwrap();
         assert_eq!(lookup("celestial_diamond").block_registry_names, vec!["minecraft:diamond_ore"]);
@@ -3704,6 +3705,52 @@ mod tests {
         assert!(java.contains("ModItems.ITEM_CELESTIAL_DIAMOND.get()"));
     }
 
+
+    #[test]
+    fn mining_bonus_recovery_supports_registered_ores_and_multiple_tool_classes() {
+        let dir = tempdir().unwrap();
+        let source = r#"
+            class RegisteredHarvestHooks {
+                void onHarvestBlock(BlockEvent.HarvestDropsEvent event) {
+                    if (event.getState().getBlock() == BlockInit.emberleaf_ore) {
+                        if (held.getItem() == ToolInit.starforgePickaxe && world.rand.nextInt(9) == 0) {
+                            event.getDrops().add(new ItemStack(ItemInit.emberleaf_shard, 2));
+                        }
+                    } else if (event.getState().getBlock() == BlockInit.radion_ore) {
+                        if (held == ItemInit.celestialMinersPickaxe && world.rand.nextInt(5) == 0) {
+                            event.getDrops().add(new ItemStack(BlockInit.radion_fragment));
+                        }
+                    }
+                }
+            }
+        "#;
+        fs::write(dir.path().join("RegisteredHarvestHooks.java"), source).unwrap();
+
+        let registered_items = vec![
+            NativeHeldItemReductionInput { registry_name: "lostinfinity:starforge_pickaxe".into(), class_name: "ToolStarforgePickaxe".into(), source_text: String::new() },
+            NativeHeldItemReductionInput { registry_name: "lostinfinity:celestial_miners_pickaxe".into(), class_name: "ItemCelestialMinersPickaxe".into(), source_text: String::new() },
+            NativeHeldItemReductionInput { registry_name: "lostinfinity:emberleaf_shard".into(), class_name: "ItemEmberleafShard".into(), source_text: String::new() },
+        ];
+        let registered_blocks = vec![
+            ("lostinfinity:emberleaf_ore".to_owned(), "BlockEmberleafOre".to_owned()),
+            ("lostinfinity:radion_ore".to_owned(), "BlockRadionOre".to_owned()),
+            ("lostinfinity:radion_fragment".to_owned(), "BlockRadionFragment".to_owned()),
+        ];
+        let rules = discover_mining_bonus_drops(
+            &[dir.path().to_path_buf()], &registered_items, &registered_blocks
+        );
+
+        assert_eq!(rules.len(), 2);
+        let shard = rules.iter().find(|rule| rule.drop_registry_name == "emberleaf_shard").unwrap();
+        assert_eq!(shard.tool_registry_name, "starforge_pickaxe");
+        assert_eq!(shard.block_registry_names, vec!["lostinfinity:emberleaf_ore"]);
+        assert_eq!(shard.chance_denominator, 9);
+        assert_eq!(shard.quantity, 2);
+
+        let fragment = rules.iter().find(|rule| rule.drop_registry_name == "lostinfinity:radion_fragment").unwrap();
+        assert_eq!(fragment.tool_registry_name, "celestial_miners_pickaxe");
+        assert_eq!(fragment.block_registry_names, vec!["lostinfinity:radion_ore"]);
+    }
 
     #[test]
     fn extracts_color_specific_tooltip_damage_thresholds_for_right_click_weapons() {
