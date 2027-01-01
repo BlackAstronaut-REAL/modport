@@ -1261,6 +1261,19 @@ pub fn discover_compiled_block_guis(
     output
 }
 
+/// Compiled-bytecode counterpart for item classes which open legacy GUI handlers.
+pub fn discover_compiled_item_guis(index: &CompiledRegistryIndex, item_bindings: &[(String, String)]) -> Vec<NativeGuiPlan> {
+    let mut guis = discover_compiled_block_guis(index, item_bindings);
+    guis.retain(|gui| !gui.associated_blocks.is_empty());
+    for gui in &mut guis {
+        let Some(item_id) = gui.associated_blocks.first().cloned() else { continue };
+        gui.associated_blocks.clear();
+        gui.associated_items = vec![item_id.clone()];
+        gui.key = format!("item_{}_{}", snake(&item_id), snake(&gui.source_gui_id));
+        gui.warnings.push("Recovered the item-backed menu binding from compiled bytecode. Player/item-specific data synchronization and custom packet behavior still require a source-specific adapter.".to_owned());
+    }
+    guis
+}
 fn pascal_case(constant: &str) -> String {
     constant.split('_').filter(|p| !p.is_empty()).map(|part| {
         let lower = part.to_ascii_lowercase();
