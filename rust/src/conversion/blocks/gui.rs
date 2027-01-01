@@ -488,7 +488,12 @@ pub fn discover_gui_integer_grid_sync(
     let progress_pattern = crate::parsing::regex_cache::cached_regex(
         r"(?s)\b([A-Za-z_$][A-Za-z0-9_$]*)\s*==\s*(\d+)\s*\)\s*\{\s*return\s+this\.progress\b"
     ).ok()?;
-    let progress_field = progress_pattern.captures(&getter_body)?.get(2)?.as_str().parse::<usize>().ok()?;
+    let progress_ternary = crate::parsing::regex_cache::cached_regex(
+        r"\b[A-Za-z_$][A-Za-z0-9_$]*\s*==\s*(\d+)\s*\?\s*this\.progress\b"
+    ).ok()?;
+    let progress_field = progress_pattern.captures(&getter_body).and_then(|capture| capture.get(2))
+        .or_else(|| progress_ternary.captures(&getter_body).and_then(|capture| capture.get(1)))?
+        .as_str().parse::<usize>().ok()?;
     let board_field_start = 0usize;
     let data_count = board_size.max(next_piece_fields[0] + 1)
         .max(next_piece_fields[1] + 1).max(progress_field + 1);
