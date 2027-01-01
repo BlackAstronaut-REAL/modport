@@ -146,11 +146,22 @@ pub(super) fn write_one_mode_item_model(
         mode_item_texture_exists(resources_root, mod_id, textures, texture)
     });
 
+    // The resource pre-pass may already have rewritten legacy property
+    // predicates (for example lostinfinity:empty) to custom_model_data before
+    // this writer runs. Recognize both untouched legacy keys and normalized
+    // CMD overrides when recovering the model's default state.
+    let has_model_state_overrides = !legacy_predicate_counts.is_empty()
+        || overrides.iter().any(|entry| {
+            entry.get("predicate").and_then(Value::as_object)
+                .is_some_and(|predicate| predicate.contains_key("custom_model_data"))
+        });
+
     // Mode overrides are not necessarily present on stacks in chests or in the
     // creative menu: the inventory synchronizer only updates player inventory
-    // stacks. If an override-only model has no default texture, use its first
-    // recovered mode as the parent so it remains visible without CUSTOM_MODEL_DATA.
-    if !legacy_predicate_counts.is_empty() && !root_texture_exists {
+    // stacks. A stack without its CMD gets state zero, so its root model must
+    // have a usable default texture regardless of whether the pre-pass already
+    // translated the original legacy property predicate.
+    if has_model_state_overrides && !root_texture_exists {
         // A legacy item-property override describes an alternate state, not the
         // default icon. ISwitchModels properties return zero for ordinary stacks,
         // so a root model without its own texture disappears until a thrown/empty
