@@ -3450,6 +3450,12 @@ use crate::conversion::blocks::gui::NativeGuiSlot;
         assert!(menu.contains("this.addDataSlots(gridData);"));
         assert!(menu.contains("mayPlace(ItemStack stack) { return false; }"));
         assert!(menu.contains("public int getGridData(int index)"));
+        let first_input_slot = menu.find("this.addSlot(new Slot(backing, 0, 18, 12))")
+            .expect("machine input slot belongs to generated menu constructor");
+        let get_grid_data_method = menu.find("public int getGridData(int index)")
+            .expect("grid data accessor follows the constructor");
+        assert!(first_input_slot < get_grid_data_method,
+            "all backing and player slots must be emitted inside the menu constructor");
         assert!(menu.contains("this.gridData instanceof IntegerGridState grid && grid.clickGridCell(id)"));
         assert!(block_entity.contains("public boolean clickGridCell(int index)"));
         assert!(block_entity.contains("this.guiData[0 + index] = piece;"));
