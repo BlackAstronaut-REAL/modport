@@ -746,19 +746,21 @@ pub(super) fn write_native_resources(
                 .and_then(|text| serde_json::from_str::<Value>(&text).ok())
                 .and_then(|model| {
                     let parent = model.get("parent").and_then(Value::as_str).unwrap_or("");
-                    let flat = matches!(parent, "minecraft:block/cross" | "minecraft:block/crop" | "minecraft:block/tinted_cross" | "minecraft:block/block")
+                    let flat = block.plant_like
+                        || matches!(block.shape.as_str(), "cross" | "crop")
+                        || matches!(parent, "minecraft:block/cross" | "minecraft:block/crop" | "minecraft:block/tinted_cross" | "minecraft:block/block")
                         || parent.ends_with(":block/cross")
                         || parent.ends_with(":block/crop")
                         || parent.ends_with(":block/tinted_cross");
                     // A `block/block` parent with its own elements is a real (tinted) cube, not a flat icon.
                     let has_elements = model.get("elements").and_then(Value::as_array).is_some_and(|elements| !elements.is_empty());
                     if !flat || has_elements { return None; }
-                    let preferred = if parent.ends_with("/crop") || parent.ends_with(":block/crop") {
+                    let preferred = if block.shape == "crop" || parent.ends_with("/crop") || parent.ends_with(":block/crop") {
                         &["crop", "cross", "all", "particle"][..]
                     } else {
                         &["cross", "crop", "all", "particle"][..]
                     };
-                    flat_block_model_texture(resources_root, mod_id, &block_model, preferred)
+                    flat_block_model_texture(resources_root, &block_model, preferred)
                 });
             let flat_texture = if force_flat_plant_icon {
                 block_texture.or(model_texture)
@@ -1006,7 +1008,6 @@ pub(super) fn write_json_file(path: &Path, value: &Value) -> Result<()> {
 
 fn merge_model_texture_maps(
     resources_root: &Path,
-    mod_id: &str,
     model_path: &Path,
     visited: &mut BTreeSet<PathBuf>,
     textures: &mut Map<String, Value>,
@@ -1025,12 +1026,11 @@ fn merge_model_texture_maps(
             let parent_path = resources_root.join("assets").join(namespace)
                 .join("models").join(format!("{}.json", path));
             if parent_path.is_file() {
-                merge_model_texture_maps(resources_root, mod_id, &parent_path, visited, textures);
+                merge_model_texture_maps(resources_root, &parent_path, visited, textures);
             }
         }
     }
 
-    let _ = mod_id;
     if let Some(source) = model.get("textures").and_then(Value::as_object) {
         for (key, value) in source {
             textures.insert(key.clone(), value.clone());
@@ -1054,16 +1054,19 @@ fn resolve_model_texture_alias(
 
 fn flat_block_model_texture(
     resources_root: &Path,
-    mod_id: &str,
     model_path: &Path,
     preferred_keys: &[&str],
 ) -> Option<String> {
     let mut textures = Map::new();
     merge_model_texture_maps(
-        resources_root, mod_id, model_path, &mut BTreeSet::new(), &mut textures
+        resources_root, model_path, &mut BTreeSet::new(), &mut textures
     );
     let mut keys = preferred_keys.iter().map(|key| (*key).to_owned()).collect::<Vec<_>>();
-    keys.extend(textures.keys().filter(|key| !keys.iter().any(|existing| existing == *key)).cloned());
+    let extra_keys = textures.keys()
+        .filter(|key| !keys.iter().any(|existing| existing == *key))
+        .cloned()
+        .collect::<Vec<_>>();
+    keys.extend(extra_keys);
     keys.into_iter().find_map(|key| {
         resolve_model_texture_alias(&textures, &key, &mut BTreeSet::new())
     })
@@ -1086,7 +1089,7 @@ mod tests {
         for id in ["inherited_cross", "inherited_crop"] {
             fs::write(
                 namespace.join(format!("blockstates/{id}.json")),
-                format!(r#"{{"variants":{{"{{}}":{{"model":"example:block/{id}"}}}}}}"#),
+                format!(r#"{{"variants":{{"":{{"model":"example:block/{id}"}}}}}}"#),
             ).unwrap();
             fs::write(
                 namespace.join(format!("models/item/{id}.json")),
@@ -1099,7 +1102,7 @@ mod tests {
         ).unwrap();
         fs::write(
             namespace.join("models/block/inherited_cross.json"),
-            r#"{"parent":"example:block/cross_base","textures":{"cross":"#plant"}}"#,
+            r##"{"parent":"example:block/cross_base","textures":{"cross":"#plant"}}"##,
         ).unwrap();
         fs::write(
             namespace.join("models/block/crop_base.json"),
