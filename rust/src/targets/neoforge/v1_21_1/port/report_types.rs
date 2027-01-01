@@ -48,6 +48,7 @@ pub struct NativeBlockEntityPlan {
     pub source_class: String,
     pub source_path: String,
     pub associated_blocks: Vec<String>,
+    pub state_fields: Vec<crate::conversion::blocks::block_entity::BlockEntityStateField>,
     pub generated_class: String,
     pub generated_as: String,
     pub gui: Option<NativeGuiPlan>,
