@@ -48,6 +48,8 @@ pub struct NativeGuiIntegerGridSyncPlan {
     pub board_field_start: usize,
     pub next_piece_fields: [usize; 2],
     pub progress_field: usize,
+    pub random_piece_min: i32,
+    pub random_piece_max_exclusive: i32,
     pub board_x: i32,
     pub board_y: i32,
     pub cell_width: i32,
@@ -494,6 +496,46 @@ pub fn discover_gui_integer_grid_sync(
     let progress_field = progress_pattern.captures(&getter_body).and_then(|capture| capture.get(2))
         .or_else(|| progress_ternary.captures(&getter_body).and_then(|capture| capture.get(1)))?
         .as_str().parse::<usize>().ok()?;
+    // Recover the client-side click payload and its subsequent preview rotation.
+    let packet_pattern = crate::parsing::regex_cache::cached_regex(
+        r"new\s+Packet[A-Za-z_$][A-Za-z0-9_$]*\s*\("
+    ).ok()?;
+    let packet_match = packet_pattern.find(&screen_source)?;
+    let packet_open = packet_match.end().checked_sub(1)?;
+    let (packet_arguments, _) = extract_balanced(&screen_source, packet_open, '(', ')').ok()?;
+    let packet_arguments = crate::source::java::split_top_level(&packet_arguments, ',');
+    if packet_arguments.len() < 3 { return None; }
+    let payload = packet_arguments.get(packet_arguments.len() - 2)?;
+    let payload_field_pattern = crate::parsing::regex_cache::cached_regex(
+        r"(?:func_174887_a_|getField)\s*\(\s*(\d+)\s*\)"
+    ).ok()?;
+    let payload_field = payload_field_pattern.captures(payload)?.get(1)?.as_str().parse::<usize>().ok()?;
+    if payload_field != next_piece_fields[0] { return None; }
+
+    let roll_forward = crate::parsing::regex_cache::cached_regex(
+        r"(?s)\b(?:func_174885_b|setField)\s*\(\s*(\d+)\s*,\s*[^;]*?(?:func_174887_a_|getField)\s*\(\s*(\d+)\s*\)"
+    ).ok()?;
+    let roll_forward_matches = roll_forward.captures_iter(&screen_source).filter_map(|capture| {
+        Some((
+            capture.get(1)?.as_str().parse::<usize>().ok()?,
+            capture.get(2)?.as_str().parse::<usize>().ok()?,
+        ))
+    }).collect::<BTreeSet<_>>();
+    if !roll_forward_matches.contains(&(next_piece_fields[0], next_piece_fields[1])) {
+        return None;
+    }
+    let random_range = crate::parsing::regex_cache::cached_regex(
+        r"(?s)\b(?:func_174885_b|setField)\s*\(\s*(\d+)\s*,\s*[^;]*?\.nextInt\s*\(\s*(\d+)\s*,\s*(\d+)\s*\)"
+    ).ok()?;
+    let random_bounds = random_range.captures_iter(&screen_source).find_map(|capture| {
+        let field = capture.get(1)?.as_str().parse::<usize>().ok()?;
+        (field == next_piece_fields[1]).then(|| Some((
+            capture.get(2)?.as_str().parse::<i32>().ok()?,
+            capture.get(3)?.as_str().parse::<i32>().ok()?,
+        )))?
+    })?;
+    if random_bounds.0 >= random_bounds.1 { return None; }
+
     let board_field_start = 0usize;
     let data_count = board_size.max(next_piece_fields[0] + 1)
         .max(next_piece_fields[1] + 1).max(progress_field + 1);
@@ -552,6 +594,8 @@ pub fn discover_gui_integer_grid_sync(
         board_field_start,
         next_piece_fields,
         progress_field,
+        random_piece_min: random_bounds.0,
+        random_piece_max_exclusive: random_bounds.1,
         board_x,
         board_y,
         cell_width,
@@ -929,6 +973,8 @@ mod tests {
                             }
                         }
                     }
+                    this.tileEntity.func_174885_b(24, this.tileEntity.func_174887_a_(25));
+                    this.tileEntity.func_174885_b(25, ThreadLocalRandom.current().nextInt(1, 6));
                     int upcomingX1 = this.left + 21;
                     int upcomingY1 = this.top + 65;
                     int upcomingX2 = this.left + 21;
@@ -949,6 +995,8 @@ mod tests {
         assert_eq!(plan.board_rows, 4);
         assert_eq!(plan.board_columns, 6);
         assert_eq!(plan.next_piece_fields, [24, 25]);
+        assert_eq!(plan.random_piece_min, 1);
+        assert_eq!(plan.random_piece_max_exclusive, 6);
         assert_eq!(plan.progress_field, 27);
         assert_eq!((plan.board_x, plan.board_y), (40, 16));
         assert_eq!((plan.cell_width, plan.cell_height), (12, 12));
