@@ -3004,13 +3004,13 @@ fn source_enclosing_modulo_interval(source: &str, marker: &str) -> Option<u32> {
 }
 
 fn source_held_movement_plan(held_body: &str) -> Option<LegacyHeldMovementPlan> {
-    if !held_body.contains("func_70024_g") || !held_body.contains("Math.signum")
+    if !Regex::new(r"(?is)\\b(?:func_70024_g|addVelocity)\\s*\\(").ok()?.is_match(held_body) || !held_body.contains("Math.signum")
         || !held_body.contains("getDeltaMovement") && !held_body.contains("field_70159_w")
     {
         return None;
     }
     let bounds = Regex::new(
-        r"(?is)(?:func_174813_aQ|getBoundingBox)\s*\([^)]*\)\s*\.\s*(?:func_72314_b|inflate)\s*\(\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*\)"
+        r"(?is)(?:func_174813_aQ|getEntityBoundingBox|getBoundingBox)\s*\([^)]*\)\s*\.\s*(?:func_72314_b|inflate)\s*\(\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*,\s*(?:\(double\)\s*)?([0-9]+(?:\.[0-9]+)?)[fFdD]?\s*\)"
     ).ok()?;
     let bounds = bounds.captures(held_body)?;
     let radius_x = bounds.get(1)?.as_str().parse::<f32>().ok()?;
@@ -5654,8 +5654,9 @@ pub fn generate_held_item_java_with_projectile(
         || plan.left_click_entity.as_ref().is_some_and(|interaction| {
             !interaction.target_effects.is_empty() || interaction.damage_amount > 0
         })
-        || plan.use_duration_ticks.is_some() || plan.use_damage_amount > 0
-        || plan.use_on_block.as_ref().is_some_and(|placement| placement.damage_amount > 0) {
+        || plan.use_duration_ticks.is_some() || plan.use_damage_amount > 0 || plan.held_movement.is_some()
+        || plan.use_on_block.as_ref().is_some_and(|placement| placement.damage_amount > 0)
+        || plan.held_movement.is_some() {
         imports.push_str("import net.minecraft.world.entity.LivingEntity;\n");
     }
     if plan.left_click_entity.is_some() {
@@ -11299,11 +11300,11 @@ mod wrap_mode_cycle_tests {
                     float maxSpd = 1.5F;
                     if (player.isSprinting()) { maxSpd = 2.0F; }
                     else if (player.isSneaking()) { maxSpd = 1.0F; }
-                    if (player.motionX > (double)(-maxSpd) && player.motionX < (double)maxSpd
-                            && player.motionZ > (double)(-maxSpd) && player.motionZ < (double)maxSpd) {
-                        player.motionX *= (double)1.2F;
-                        player.motionZ *= (double)1.2F;
-                        player.motionY *= (double)1.02F;
+                    if (player.field_70159_w > (double)(-maxSpd) && player.field_70159_w < (double)maxSpd
+                            && player.field_70179_y > (double)(-maxSpd) && player.field_70179_y < (double)maxSpd) {
+                        player.field_70159_w *= (double)1.2F;
+                        player.field_70179_y *= (double)1.2F;
+                        player.field_70181_x *= (double)1.02F;
                     }
                 }
             }
