@@ -14,13 +14,14 @@ pub fn generate_item_mode_key_java(
     let entries = plans.iter().map(|plan| {
         let id = plan.registry_name.rsplit(':').next().unwrap_or(&plan.registry_name);
         format!(
-            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), {}, {}, {}, {})",
+            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), {}, {}, {}, {}, {})",
             java_string(mod_id),
             java_string(id),
             java_string(&plan.tag),
             plan.integer_mode,
             plan.cycle_limit_tag.as_deref().map(java_string).unwrap_or_else(|| "\"\"".to_owned()),
-            plan.cycle_limit.unwrap_or(0)
+            plan.cycle_limit.unwrap_or(0),
+            plan.model_data_offset
         )
     }).collect::<Vec<_>>().join(",\n");
     if entries.is_empty() {
@@ -98,11 +99,11 @@ public record LegacyItemModePayload() implements CustomPacketPayload {{
                         int nextMode = data.getInt(rule.tag()) + 1;
                         if (nextMode >= limit) nextMode = 0;
                         data.putInt(rule.tag(), nextMode);
-                        stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(nextMode));
+                        stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(nextMode + rule.modelDataOffset()));
                     }} else {{
                         int nextMode = data.getInt(rule.tag()) == 0 ? 1 : 0;
                         data.putInt(rule.tag(), nextMode);
-                        stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(nextMode));
+                        stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(nextMode + rule.modelDataOffset()));
                     }}
                 }} else {{
                     boolean nextMode = !data.getBoolean(rule.tag());
@@ -181,11 +182,12 @@ public final class LegacyItemModeClient {{
     let sync_entries = plans.iter().map(|plan| {
         let id = plan.registry_name.rsplit(':').next().unwrap_or(&plan.registry_name);
         format!(
-            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), {}, {}, {}, {})",
+            "        new Rule(ResourceLocation.fromNamespaceAndPath({}, {}), {}, {}, {}, {}, {})",
             java_string(mod_id), java_string(id), java_string(&plan.tag),
             plan.integer_mode,
             plan.cycle_limit_tag.as_deref().map(java_string).unwrap_or_else(|| "\"\"".to_owned()),
-            plan.cycle_limit.unwrap_or(0)
+            plan.cycle_limit.unwrap_or(0),
+            plan.model_data_offset
         )
     }).collect::<Vec<_>>().join(",\n");
     let sync = format!(r#"package {package}.event;
@@ -392,6 +394,7 @@ mod tests {
             registry_name: "dawn_of_eternity".to_owned(),
             tag: "mode_data".to_owned(),
             integer_mode: true,
+            model_data_offset: 1,
             cycle_limit_tag: None,
             cycle_limit: None,
             mode_tooltip_lines: vec![
@@ -431,6 +434,7 @@ mod tests {
                 registry_name: "dawn_of_eternity".to_owned(),
                 tag: "mode_data".to_owned(),
                 integer_mode: true,
+                model_data_offset: 1,
                 cycle_limit_tag: None,
                 cycle_limit: Some(2),
                 mode_tooltip_lines: vec![vec!["Ascentrum".to_owned()], vec!["Restorum".to_owned()]],
@@ -442,6 +446,7 @@ mod tests {
                 registry_name: "dusk_of_eternity".to_owned(),
                 tag: "mode_data".to_owned(),
                 integer_mode: true,
+                model_data_offset: 1,
                 cycle_limit_tag: None,
                 cycle_limit: Some(2),
                 mode_tooltip_lines: vec![vec!["Harmonic".to_owned()], vec!["Null".to_owned()]],
