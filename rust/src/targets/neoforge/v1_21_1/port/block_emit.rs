@@ -80,6 +80,58 @@ pub(super) fn generate_block_entity_java(package: &str, mod_id: &str, entity: &N
             "        if (tag.contains({nbt_key})) this.{java_field} = tag.{get}({nbt_key});\n",
         ));
     }
+    let grid_sync = entity.integer_grid_sync.as_ref();
+    let grid_implements = if grid_sync.is_some() { ", ContainerData" } else { "" };
+    let grid_field_declaration = grid_sync.map(|sync| format!(
+        "    private final int[] guiData = new int[{}];\n", sync.data_count
+    )).unwrap_or_default();
+    let grid_constructor_init = grid_sync.map(|sync| format!(
+        "        this.guiData[{}] = java.util.concurrent.ThreadLocalRandom.current().nextInt({}, {});\n        this.guiData[{}] = java.util.concurrent.ThreadLocalRandom.current().nextInt({}, {});\n",
+        sync.next_piece_fields[0], sync.random_piece_min, sync.random_piece_max_exclusive,
+        sync.next_piece_fields[1], sync.random_piece_min, sync.random_piece_max_exclusive,
+    )).unwrap_or_default();
+    let grid_save = grid_sync.map(|_| "        tag.putIntArray(\"GuiData\", this.guiData);\n".to_owned()).unwrap_or_default();
+    let grid_load = grid_sync.map(|sync| {
+        let progress_field = entity.state_fields.iter()
+            .find(|field| field.name == sync.progress_field_name)
+            .map(|field| format!("        this.legacy_{} = this.guiData[{}];\n", field.name, sync.progress_field))
+            .unwrap_or_default();
+        format!(
+            "        int[] savedGuiData = tag.getIntArray(\"GuiData\");\n        System.arraycopy(savedGuiData, 0, this.guiData, 0, Math.min(savedGuiData.length, this.guiData.length));\n{progress_field}"
+        )
+    }).unwrap_or_default();
+    let grid_methods = grid_sync.map(|sync| {
+        let progress_set = entity.state_fields.iter()
+            .find(|field| field.name == sync.progress_field_name)
+            .map(|field| format!("        if (index == {}) this.legacy_{} = value;\n", sync.progress_field, field.name))
+            .unwrap_or_default();
+        format!(
+            r#"
+    @Override
+    public int get(int index) {{
+        return index >= 0 && index < this.guiData.length ? this.guiData[index] : 0;
+    }}
+
+    @Override
+    public void set(int index, int value) {{
+        if (index < 0 || index >= this.guiData.length) return;
+        this.guiData[index] = value;
+{progress_set}        this.setChanged();
+    }}
+
+    @Override
+    public int getCount() {{
+        return this.guiData.length;
+    }}
+"#,
+            progress_set = progress_set
+        )
+    }).unwrap_or_default();
+    let create_menu_call = if grid_sync.is_some() {
+        "return new ModMenus.{menu_class}(containerId, playerInventory, this.guiInventory, access, this);"
+    } else {
+        "return new ModMenus.{menu_class}(containerId, playerInventory, this.guiInventory, access);"
+    };
     if entity.gui.is_none() {
         return format!(r#"package {package}.blockentity;
 
@@ -94,7 +146,7 @@ public final class {class_name} extends BlockEntity {{
 {state_field_declarations}
     public {class_name}(BlockEntityType<?> type, BlockPos pos, BlockState state) {{
         super(type, pos, state);
-    }}
+{grid_constructor_init}    }}
 
     @Override
     protected void saveAdditional(CompoundTag tag, HolderLookup.Provider registries) {{
@@ -169,13 +221,14 @@ import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.ContainerData;
 import net.minecraft.world.inventory.ContainerLevelAccess;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 
-public final class {class_name} extends BlockEntity implements MenuProvider{sequence_implements} {{
-{state_field_declarations}
+public final class {class_name} extends BlockEntity implements MenuProvider{sequence_implements}{grid_implements} {{
+{state_field_declarations}{grid_field_declaration}
     private final SimpleContainer guiInventory = new SimpleContainer({slot_count}) {{
         @Override
         public void setChanged() {{
@@ -200,7 +253,7 @@ public final class {class_name} extends BlockEntity implements MenuProvider{sequ
         ContainerLevelAccess access = this.level == null
             ? ContainerLevelAccess.NULL
             : ContainerLevelAccess.create(this.level, this.worldPosition);
-        return new ModMenus.{menu_class}(containerId, playerInventory, this.guiInventory, access);
+        {create_menu_call}
     }}
 
     @Override
@@ -208,7 +261,7 @@ public final class {class_name} extends BlockEntity implements MenuProvider{sequ
         super.saveAdditional(tag, registries);
         tag.put("GuiInventory", this.guiInventory.createTag(registries));
         tag.putIntArray("MachineState", this.machineState);
-{state_field_save}{sequence_save}
+{state_field_save}{grid_save}{sequence_save}
     }}
 
     @Override
@@ -217,10 +270,10 @@ public final class {class_name} extends BlockEntity implements MenuProvider{sequ
         this.guiInventory.fromTag(tag.getList("GuiInventory", 10), registries);
         int[] savedMachineState = tag.getIntArray("MachineState");
         System.arraycopy(savedMachineState, 0, this.machineState, 0, Math.min(savedMachineState.length, this.machineState.length));
-{state_field_load}{sequence_load}
+{state_field_load}{grid_load}{sequence_load}
     }}
 
-{sequence_methods}
+{sequence_methods}{grid_methods}
     public void serverTick() {{
         if (this.level != null && !this.level.isClientSide()) {{
 {sequence_tick}
@@ -233,7 +286,11 @@ public final class {class_name} extends BlockEntity implements MenuProvider{sequ
        sequence_save = sequence_save, sequence_load = sequence_load,
        sequence_methods = sequence_methods, sequence_tick = sequence_tick,
         state_field_declarations = state_field_declarations,
-        state_field_save = state_field_save, state_field_load = state_field_load)
+        state_field_save = state_field_save, state_field_load = state_field_load,
+        grid_implements = grid_implements, grid_field_declaration = grid_field_declaration,
+        grid_constructor_init = grid_constructor_init, grid_save = grid_save,
+        grid_load = grid_load, grid_methods = grid_methods,
+        create_menu_call = create_menu_call)
 }
 
 
