@@ -619,7 +619,7 @@ public final class ModBlocks {{
                 light_opacity_override = light_opacity_override
             ));
             if entity.gui.is_some() {
-                let gui = entity.and_then(|entity| entity.gui.as_ref()).expect("GUI block entity plan");
+                let gui = entity.gui.as_ref().expect("GUI block entity plan");
                 let activation_guard = if gui.requires_sneaking {
                     "            if (!player.isCrouching()) return InteractionResult.PASS;\n"
                 } else if gui.requires_not_sneaking {
