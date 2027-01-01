@@ -573,17 +573,30 @@ fn scan_legacy_flat_loot_tables(
         let namespace = &parts[0];
         let mut table_parts = parts[2..].to_vec();
         if let Some(last) = table_parts.last_mut() { *last = last.trim_end_matches(".json").to_owned(); }
+        let group = table_parts.first().filter(|part| matches!(
+            part.as_str(), "entities" | "entity" | "blocks" | "block" | "chests" | "fishing" | "archaeology" | "gameplay"
+        )).cloned();
+        if group.is_some() { table_parts.remove(0); }
         let table_name = table_parts.join("/");
         if table_name.is_empty() { continue; }
         let registry_id = format!("{namespace}:{table_name}");
-        let (kind, group, source_item_id, source_label) =
-            if let Some(name) = entity_names.get(&registry_id) {
-                ("mob_drop", "entities", format!("{registry_id}_spawn_egg"), format!("Mob drops · {name}"))
-            } else if block_names.contains(&registry_id) {
-                ("block_drop", "blocks", registry_id.clone(), format!("Block drops · {}", title_case(&table_name)))
-            } else {
-                ("other_loot", "loot_tables", "minecraft:chest".to_owned(), format!("Loot table · {}", title_case(&table_name)))
-            };
+        let group = group.unwrap_or_else(|| {
+            if entity_names.contains_key(&registry_id) { "entities".to_owned() }
+            else if block_names.contains(&registry_id) { "blocks".to_owned() }
+            else { "loot_tables".to_owned() }
+        });
+        let (kind, source_item_id, source_label) = match group.as_str() {
+            "entities" | "entity" => {
+                let name = entity_names.get(&registry_id).cloned().unwrap_or_else(|| title_case(&table_name));
+                ("mob_drop", format!("{registry_id}_spawn_egg"), format!("Mob drops · {name}"))
+            }
+            "blocks" | "block" => (
+                "block_drop", registry_id.clone(), format!("Block drops · {}", title_case(&table_name))
+            ),
+            _ => (
+                "other_loot", "minecraft:chest".to_owned(), format!("Loot table · {}", title_case(&table_name))
+            ),
+        };
         let source_id = format!("{namespace}:{group}/{table_name}");
         let Ok(bytes) = fs::read(file.path()) else { continue };
         let Ok(table) = serde_json::from_slice::<Value>(&bytes) else { continue };
@@ -1514,7 +1527,7 @@ public final class ModportJeiPlugin implements IModPlugin {
                          net.minecraft.client.gui.GuiGraphics graphics, double mouseX, double mouseY) {
             graphics.drawString(Minecraft.getInstance().font, Component.literal(recipe.sourceLabel), 8, 7, 0x404040, false);
             if (recipe.kind.equals("special_method")) {
-                List<String> lines = wrapDescription(recipe.chanceDescription, 58);
+                List<String> lines = wrapDescription(recipe.chanceDescription, 26);
                 for (int index = 0; index < lines.size() && index < 6; index++) {
                     graphics.drawString(Minecraft.getInstance().font, Component.literal(lines.get(index)), 8, 48 + index * 11, 0x404040, false);
                 }
@@ -1933,6 +1946,27 @@ mod tests {
     use super::*;
     use crate::conversion::recipes::machine_recipes::NativeMachineIngredient;
     use tempfile::tempdir;
+
+    #[test]
+    fn legacy_grouped_entity_loot_tables_are_exposed_as_mob_drops() {
+        let temp = tempdir().unwrap();
+        let resources = temp.path().join("resources");
+        let path = resources.join("assets/lostinfinity/loot_tables/entities/crabulon.json");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, r#"{"pools":[{"entries":[{"type":"minecraft:item","name":"lostinfinity:crabulon_chitin"}]}]}"#).unwrap();
+        let entities = BTreeMap::from([
+            ("lostinfinity:crabulon".to_owned(), "Abyssal Crabulon".to_owned()),
+        ]);
+        let mut entries = BTreeMap::new();
+        let scanned = scan_legacy_flat_loot_tables(&resources, &entities, &BTreeSet::new(), &mut entries).unwrap();
+        assert_eq!(scanned, 1);
+        let entry = entries.values().next().unwrap();
+        assert_eq!(entry.kind, "mob_drop");
+        assert_eq!(entry.source_id, "lostinfinity:entities/crabulon");
+        assert_eq!(entry.source_item_id, "lostinfinity:crabulon_spawn_egg");
+        assert_eq!(entry.item_id, "lostinfinity:crabulon_chitin");
+        assert!(entry.source_label.contains("Abyssal Crabulon"));
+    }
 
     #[test]
     fn legacy_flat_loot_tables_are_classified_using_entity_and_block_registries() {
