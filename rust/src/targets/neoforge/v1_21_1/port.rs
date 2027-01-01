@@ -552,6 +552,19 @@ pub fn port_to_neoforge(
     }
 
     crate::timing::lap("recipe_viewers");
+    let mut recipe_viewer_content_candidates = BTreeMap::new();
+    for item in &item_records {
+        recipe_viewer_content_candidates.insert(
+            format!("{source_mod_id}:{}", item.id),
+            item.id.clone(),
+        );
+    }
+    for block in &block_records {
+        recipe_viewer_content_candidates.insert(
+            format!("{source_mod_id}:{}", block.id),
+            block.id.clone(),
+        );
+    }
     let viewer_output = write_recipe_viewer_plugins(
         output_root,
         &resources_root,
@@ -559,6 +572,7 @@ pub fn port_to_neoforge(
         &target_mod_id,
         &native_machine_recipes,
         &native_fluids,
+        &recipe_viewer_content_candidates,
         &native_entities,
         native_combat.as_ref().map(|combat| combat.mining_bonus_drops.as_slice()).unwrap_or(&[]),
         &legacy_mob_interactions,

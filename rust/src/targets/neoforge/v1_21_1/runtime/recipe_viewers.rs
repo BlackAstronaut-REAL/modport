@@ -787,6 +787,7 @@ fn is_placeholder_jei_overview(value: &str) -> bool {
 fn scan_legacy_jei_descriptions(
     resources_root: &Path,
     fluids: &[NativeFluidSource],
+    registered_content_candidates: &BTreeMap<String, String>,
     entries: &mut BTreeMap<(String, String, String, String), AcquisitionEntry>,
 ) -> Result<usize> {
     let root = resources_root.join("assets");
@@ -862,6 +863,14 @@ fn scan_legacy_jei_descriptions(
                 .or_insert_with(|| display.clone());
         }
     }
+    // Include registered items and blocks even when no model JSON or language
+    // key was recovered; otherwise their obtaining methods disappear entirely.
+    for (id, display) in registered_content_candidates {
+        let path = id.rsplit(':').next().unwrap_or(id);
+        let fallback = if display == path { title_case(path) } else { display.clone() };
+        candidates.entry(id.clone()).or_insert(fallback);
+    }
+
     let mut category_overviews = BTreeMap::<(String, String), String>::new();
     let mut individual_descriptions = Vec::<(String, String, String, String, String)>::new();
     for (key, description) in descriptions {
@@ -1957,6 +1966,7 @@ pub fn write_recipe_viewer_plugins(
     mod_id: &str,
     machine_recipes: &[NativeMachineRecipePlan],
     fluids: &[NativeFluidSource],
+    registered_content_candidates: &BTreeMap<String, String>,
     entities: &[EntityMetadata],
     mining_bonus_drops: &[crate::conversion::combat::plan::NativeMiningBonusDropRule],
     legacy_mob_interactions: &LegacyMobInteractionReport,
@@ -1968,7 +1978,7 @@ pub fn write_recipe_viewer_plugins(
     let block_names = legacy_acquisition_block_ids(resources_root, mod_id, mining_bonus_drops, legacy_mob_interactions);
     scan_loot_tables(resources_root, &entity_names, &mut acquisitions)?;
     scan_legacy_flat_loot_tables(resources_root, &entity_names, &block_names, &mut acquisitions)?;
-    scan_legacy_jei_descriptions(resources_root, fluids, &mut acquisitions)?;
+    scan_legacy_jei_descriptions(resources_root, fluids, registered_content_candidates, &mut acquisitions)?;
     scan_legacy_mob_drops(output_root, package, mod_id, entities, &mut acquisitions)?;
     scan_legacy_chest_hooks(output_root, package, mod_id, &mut acquisitions)?;
     add_mining_bonus_drops(mod_id, mining_bonus_drops, &mut acquisitions);
@@ -2098,6 +2108,31 @@ mod tests {
     }
 
     #[test]
+    fn legacy_jei_descriptions_resolve_registered_content_without_assets_or_translations() {
+        let temp = tempfile::tempdir().unwrap();
+        let resources = temp.path().join("assets/lostinfinity/lang");
+        fs::create_dir_all(&resources).unwrap();
+        fs::write(
+            resources.join("en_us.lang"),
+            "description.lostinfinity.jei.unknown.translationbook=Win the ancient symbol interpreter game",
+        ).unwrap();
+        let registry = BTreeMap::from([(
+            "lostinfinity:translation_book".to_owned(),
+            "Translation Book".to_owned(),
+        )]);
+        let mut entries = BTreeMap::new();
+
+        let recovered = scan_legacy_jei_descriptions(
+            temp.path(), &[], &registry, &mut entries
+        ).unwrap();
+
+        assert_eq!(recovered, 1);
+        let entry = entries.values().next().unwrap();
+        assert_eq!(entry.item_id, "lostinfinity:translation_book");
+        assert_eq!(entry.kind, "special_method");
+    }
+
+    #[test]
     fn legacy_jei_description_keys_become_special_method_entries_for_the_matching_items() {
         let temp = tempdir().unwrap();
         let resources = temp.path().join("resources");
@@ -2132,7 +2167,7 @@ mod tests {
             warnings: Vec::new(),
         }];
         let mut entries = BTreeMap::new();
-        let recovered = scan_legacy_jei_descriptions(&resources, &fluids, &mut entries).unwrap();
+        let recovered = scan_legacy_jei_descriptions(&resources, &fluids, &BTreeMap::new(), &mut entries).unwrap();
         let values = entries.into_values().collect::<Vec<_>>();
         assert_eq!(recovered, 3);
         assert_eq!(values.len(), 3);
@@ -2189,7 +2224,7 @@ mod tests {
         fs::write(&resources.join("assets/lostinfinity/lang/en_us.lang"), lang).unwrap();
 
         let mut entries = BTreeMap::new();
-        let recovered = scan_legacy_jei_descriptions(&resources, &[], &mut entries).unwrap();
+        let recovered = scan_legacy_jei_descriptions(&resources, &[], &BTreeMap::new(), &mut entries).unwrap();
         let values = entries.into_values().collect::<Vec<_>>();
         let ids = values.iter().map(|entry| entry.item_id.as_str()).collect::<BTreeSet<_>>();
         assert_eq!(recovered, 21);
@@ -2495,7 +2530,7 @@ mod tests {
             },
         ];
         let result = write_recipe_viewer_plugins(
-            &output, &resources, "example.ported", "lostinfinity", &recipes, &[], &[], &[],
+            &output, &resources, "example.ported", "lostinfinity", &recipes, &[], &BTreeMap::new(), &[], &[],
             &LegacyMobInteractionReport::default(),
         ).unwrap();
 
