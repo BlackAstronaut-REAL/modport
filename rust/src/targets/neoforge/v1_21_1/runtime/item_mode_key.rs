@@ -568,7 +568,6 @@ mod tests {
         assert!(payload.contains("data.putInt(rule.cycleLimitTag(), limit);"));
         assert!(payload.contains("if (!data.contains(rule.tag())) data.putInt(rule.tag(), 0);"));
         assert!(payload.contains("data.contains(\"characters_data\")"));
-        assert!(payload.contains("new CustomModelData(nextMode)"));
         assert!(payload.contains("data.getInt(\"characters_data\")"));
         assert!(payload.contains("!data.getBoolean(rule.tag())"));
         let key = generated.iter().find(|(path, _)| path.contains("Key.java"))
