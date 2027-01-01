@@ -128,9 +128,9 @@ pub(super) fn generate_block_entity_java(package: &str, mod_id: &str, entity: &N
         )
     }).unwrap_or_default();
     let create_menu_call = if grid_sync.is_some() {
-        "return new ModMenus.{menu_class}(containerId, playerInventory, this.guiInventory, access, this);"
+        format!("return new ModMenus.{menu_class}(containerId, playerInventory, this.guiInventory, access, this);", menu_class = menu_class)
     } else {
-        "return new ModMenus.{menu_class}(containerId, playerInventory, this.guiInventory, access);"
+        format!("return new ModMenus.{menu_class}(containerId, playerInventory, this.guiInventory, access);", menu_class = menu_class)
     };
     if entity.gui.is_none() {
         return format!(r#"package {package}.blockentity;
