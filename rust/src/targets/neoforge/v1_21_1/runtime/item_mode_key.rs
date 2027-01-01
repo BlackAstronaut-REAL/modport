@@ -111,7 +111,7 @@ public record LegacyItemModePayload() implements CustomPacketPayload {{
                     data.putBoolean(rule.tag(), nextMode);
                     int visibleMode = data.contains("characters_data")
                         ? data.getInt("characters_data") : (nextMode ? 1 : 0);
-                    stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(visibleMode));
+                    stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(visibleMode + rule.modelDataOffset()));
                 }}
                 stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
                 return;
@@ -553,6 +553,7 @@ mod tests {
         assert!(payload.contains("boolean nextMode = !data.getBoolean(rule.tag())"));
         assert!(payload.contains("data.putBoolean(rule.tag(), nextMode)"));
         assert!(payload.contains("nextMode ? 1 : 0"));
+        assert!(payload.contains("new CustomModelData(visibleMode + rule.modelDataOffset())"));
         for (registry_name, limit) in [
             ("elementium_bow_mk1", 4),
             ("elementium_bow_mk2", 5),
