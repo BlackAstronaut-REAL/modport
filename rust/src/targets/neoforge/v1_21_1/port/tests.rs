@@ -81,7 +81,7 @@ mod tests {
             id: "portable_beacon".to_owned(),
             class_name: "ItemPortableBeacon".to_owned(),
             source_path: "ItemPortableBeacon.java".to_owned(),
-            source_text: String::new(),
+            source_text: "public int getItemStackLimit(ItemStack stack) { return stack.getItemDamage() == 0 ? 16 : 1; }".to_owned(),
             stack_size: 1,
             kind: "item".to_owned(),
             lore: Vec::new(),
@@ -119,6 +119,8 @@ mod tests {
         );
         let menu_class = generated_gui_menu_class(&gui);
         assert!(generated.contains("InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand)"));
+        assert!(generated.contains("() -> new Item(new Item.Properties().stacksTo(1)) {"));
+        assert!(!generated.contains("new com.example.item.StackLimitPortableBeacon("));
         assert!(generated.contains("if (player.isCrouching()) return InteractionResultHolder.pass(stack);"));
         assert!(generated.contains(&format!("new ModMenus.{menu_class}(menuId, inventory")));
         assert!(generated.contains("container.example.item_portable_beacon_85"));
