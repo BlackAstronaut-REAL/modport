@@ -359,7 +359,7 @@ public final class ModMenus {{
             let crystal_cases = plan.materials.iter().map(|material| {
                 let id = serde_json::to_string(&format!("{mod_id}:{}", material.crystal_registry_name)).unwrap();
                 let key = serde_json::to_string(&material.material).unwrap();
-                format!("            if ({id}.equals(id)) return {key};\n")
+                format!("            if ({id}.equals(id.toString())) return {key};\n")
             }).collect::<String>();
             format!(r#"
         private static final String MODPORT_CHARGE_TOOL = {tool_literal};

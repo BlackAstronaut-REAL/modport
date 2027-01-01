@@ -3767,6 +3767,8 @@ use crate::conversion::blocks::gui::NativeGuiSlot;
         let menu = generate_menu_registry_java("com.example", "ported", &[gui], &[charge_plan], &[]);
         assert!(menu.contains("MODPORT_CHARGE_TOOL = \"ported:forgefirepickaxe\""));
         assert!(menu.contains("return \"emberium\""));
+        assert!(menu.contains("\\"ported:reactive_crystal_emberium\\".equals(id.toString())"));
+        assert!(!menu.contains("\\"ported:reactive_crystal_emberium\\".equals(id))");
         assert!(menu.contains("modportRefreshChargeOutput()"));
         assert!(menu.contains("modportIsChargeTool(stack)"));
         assert!(menu.contains("modportCrystalMaterial(stack) != null"));
