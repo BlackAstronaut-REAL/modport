@@ -193,6 +193,7 @@ public final class LegacyMarkedBlockActions {{
         if (coolingDown(data)) return false;
         Block block = BuiltInRegistries.BLOCK.getOptional(rule.block()).orElse(null);
         BlockPos resultPos = tracePosition(level, player, rule.traceDistance());
+        boolean placed = false;
         if (resultPos != null && block != null) {{
             if (!data.contains(rule.yPrefix() + "0")) initializeMarkers(data, rule);
             int slot = -1;
@@ -221,10 +222,11 @@ public final class LegacyMarkedBlockActions {{
                 data.putInt(rule.zPrefix() + slot, resultPos.getZ());
                 play(level, resultPos, rule.placementSound(), SoundSource.MASTER,
                     1.5F, 0.9F + level.getRandom().nextFloat() * 0.2F);
+                placed = true;
             }}
         }}
         setCooldown(stack, data, rule.placementCooldown());
-        return true;
+        return placed;
     }}
 
     private static BlockPos tracePosition(ServerLevel level, Player player, int distance) {{
