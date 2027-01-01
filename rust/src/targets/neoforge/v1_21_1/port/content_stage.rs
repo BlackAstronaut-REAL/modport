@@ -389,6 +389,7 @@ pub(super) fn discover_target_content(
                 source_class: record.source_class.clone(),
                 source_path: prepared.display_source_path(&record.source_path),
                 associated_blocks: record.associated_blocks.clone(),
+                state_fields: record.state_fields.clone(),
                 generated_class: generated_block_entity_class(&record.source_class),
                 generated_as: if record.associated_blocks.is_empty() {
                     "inventoried only; no matching block registration".to_owned()
@@ -415,6 +416,7 @@ pub(super) fn discover_target_content(
                         source_class: "GeneratedGuiBlockEntity".to_owned(),
                         source_path: gui.source_path.clone(),
                         associated_blocks: vec![block_id.clone()],
+                        state_fields: Vec::new(),
                         generated_class: generated_gui_block_entity_class(block_id),
                         generated_as: "synthetic MenuProvider block entity backing a recovered legacy GUI".to_owned(),
                         gui: Some(gui.clone()),
