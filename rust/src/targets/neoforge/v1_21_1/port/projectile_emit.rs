@@ -1843,7 +1843,7 @@ pub(super) fn generate_projectile_java(package: &str, projectile: &ProjectileRec
     let default_lifetime_tick = if has_return_tick || has_split_tick {
         String::new()
     } else {
-        "    @Override\\n    public void tick() {\\n        super.tick();\\n        if (!this.level().isClientSide() && this.modportLifetimeExpired()) {\\n            this.discard();\\n        }\\n    }\\n\\n".to_owned()
+        "    @Override\n    public void tick() {\n        super.tick();\n        if (!this.level().isClientSide() && this.modportLifetimeExpired()) {\n            this.discard();\n        }\n    }\n\n".to_owned()
     };
     format!(r#"package {package}.entity;
 
