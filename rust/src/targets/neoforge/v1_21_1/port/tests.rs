@@ -147,9 +147,10 @@ mod tests {
         let potion_generated = generate_items_java(
             "com.example", "example", std::slice::from_ref(&item), &[], &[], &[], &[], &[], &[], &[], &[potion_gui.clone()]
         );
-        assert!(potion_generated.contains("player.getMainHandItem().is(ModItems."));
+        assert!(potion_generated.contains("player.getItemInHand(hand).is(ModItems."));
         assert!(potion_generated.contains("return InteractionResultHolder.pass(stack);\n            if (!level.isClientSide()"));
-        assert!(potion_generated.contains("new ModMenus.ItemPotionEffectContainer(player.getMainHandItem(), inventory"));
+        assert!(potion_generated.contains("new ModMenus.ItemPotionEffectContainer(player.getItemInHand(hand), inventory"));
+        assert!(!potion_generated.contains("ItemPotionEffectContainer(player.getMainHandItem()"));
         assert!(potion_generated.contains("ResourceLocation.fromNamespaceAndPath(\"example\", \"ultrapowered_capacitor\")"));
         let potion_menu = generate_menu_registry_java("com.example", "example", &[potion_gui], &[], &[]);
         assert!(potion_menu.contains("mayPlacePotion(stack)"));

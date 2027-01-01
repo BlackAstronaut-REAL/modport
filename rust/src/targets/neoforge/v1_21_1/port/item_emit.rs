@@ -975,11 +975,11 @@ public final class ModItems {
             let mut activation_guard = String::new();
             let backing = if let Some(potion_plan) = gui.item_potion_effects.as_ref() {
                 activation_guard.push_str(&format!(
-                    "        if (!player.getMainHandItem().is(ModItems.{field}.get())) return InteractionResultHolder.pass(stack);\n",
+                    "        if (!player.getItemInHand(hand).is(ModItems.{field}.get())) return InteractionResultHolder.pass(stack);\n",
                     field = field
                 ));
                 format!(
-                    "new ModMenus.ItemPotionEffectContainer(player.getMainHandItem(), inventory, {}, {}, {}, {}, net.minecraft.resources.ResourceLocation.fromNamespaceAndPath({}, {}))",
+                    "new ModMenus.ItemPotionEffectContainer(player.getItemInHand(hand), inventory, {}, {}, {}, {}, net.minecraft.resources.ResourceLocation.fromNamespaceAndPath({}, {}))",
                     serde_json::to_string(&potion_plan.effect_list_tag).unwrap(),
                     serde_json::to_string(&potion_plan.capacity_tag).unwrap(),
                     potion_plan.default_capacity,
