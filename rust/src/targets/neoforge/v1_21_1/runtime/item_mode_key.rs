@@ -560,7 +560,7 @@ mod tests {
             ("elementium_bow_mk3", 7),
         ] {
             assert!(payload.contains(&format!(
-                "\"{registry_name}\"), \"elements_data\", true, \"elements_stored\", {limit})"
+                "\"{registry_name}\"), \"elements_data\", true, \"elements_stored\", {limit}, 0)"
             )));
         }
         assert!(payload.contains("int nextMode = data.getInt(rule.tag()) + 1"));
