@@ -2055,6 +2055,7 @@ mod tests {
                     default_value: "\"default\"".to_owned(), nbt_key: "Mode".to_owned(),
                 },
             ],
+            integer_grid_sync: None,
             generated_class: "ConvertedRubyMachineBlockEntity".to_owned(),
             generated_as: "native BlockEntity placeholder".to_owned(),
             gui: None,
