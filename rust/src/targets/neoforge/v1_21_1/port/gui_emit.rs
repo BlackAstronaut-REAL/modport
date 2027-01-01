@@ -588,6 +588,15 @@ public final class ModGuiCommands {{
 }
 
 pub(super) fn generate_screens_java(package: &str, mod_id: &str, guis: &[NativeGuiPlan]) -> String {
+    generate_screens_java_with_grid_sync(package, mod_id, guis, &[])
+}
+
+pub(super) fn generate_screens_java_with_grid_sync(
+    package: &str,
+    mod_id: &str,
+    guis: &[NativeGuiPlan],
+    block_entities: &[crate::targets::neoforge::v1_21_1::port::report_types::NativeBlockEntityPlan],
+) -> String {
     let mut body = format!(r#"package {package}.client;
 
 import {package}.NeoForgeMod;
@@ -621,6 +630,9 @@ public final class ModScreens {{
     for gui in guis {
         let menu_class = generated_gui_menu_class(gui);
         let screen_class = generated_gui_screen_class(gui);
+        let grid_sync = block_entities.iter().find(|entity| {
+            entity.gui.as_ref().is_some_and(|entity_gui| entity_gui.key == gui.key)
+        }).and_then(|entity| entity.integer_grid_sync.as_ref());
         let texture = gui.texture_path.as_ref().map(|path| {
             let (namespace, path) = path.split_once(':').unwrap_or((mod_id, path.as_str()));
             format!("    private static final ResourceLocation TEXTURE_{} = ResourceLocation.fromNamespaceAndPath(\"{}\", \"{}\");\n",
@@ -680,6 +692,83 @@ public final class ModScreens {{
             ));
         } else {
             body.push_str("            graphics.fill(this.leftPos, this.topPos, this.leftPos + this.imageWidth, this.topPos + this.imageHeight, 0xFF202020);\n");
+        }
+        if let Some(sync) = grid_sync {
+            if gui.texture_path.is_some() {
+                let texture_name = format!("TEXTURE_{}", java_field_name(&gui.key, "GUI"));
+                let mut grid_render = String::new();
+                for row in 0..sync.board_rows {
+                    for column in 0..sync.board_columns {
+                        let index = sync.board_field_start + row * sync.board_columns + column;
+                        let x = sync.board_x + column as i32 * (sync.cell_width + sync.cell_gap_x);
+                        let y = sync.board_y + row as i32 * (sync.cell_height + sync.cell_gap_y);
+                        grid_render.push_str(&format!(
+                            "            this.renderGridShape(graphics, this.menu.getGridData({index}), this.leftPos + {x}, this.topPos + {y});\n"
+                        ));
+                    }
+                }
+                for ordinal in 0..2 {
+                    let (x, y) = sync.next_piece_positions[ordinal];
+                    let field = sync.next_piece_fields[ordinal];
+                    grid_render.push_str(&format!(
+                        "            this.renderGridShape(graphics, this.menu.getGridData({field}), this.leftPos + {x}, this.topPos + {y});\n"
+                    ));
+                }
+                let (progress_x, progress_y) = sync.progress_position;
+                let (progress_w, progress_h) = sync.progress_size;
+                grid_render.push_str(&format!(
+                    "            for (int progress = 0; progress < Math.max(0, this.menu.getGridData({field})); progress++) graphics.blit({texture_name}, this.leftPos + {progress_x} + progress * {stride}, this.topPos + {progress_y}, {texture_x}, {texture_y}, {progress_w}, {progress_h});\n",
+                    field = sync.progress_field,
+                    stride = progress_w + sync.progress_gap,
+                    texture_x = sync.progress_texture.0,
+                    texture_y = sync.progress_texture.1
+                ));
+                body.push_str(&grid_render);
+                let shape_cases = sync.shapes.iter().map(|shape| format!(
+                    "            case {} -> graphics.blit({}, x, y, {}, {}, {}, {});\n",
+                    shape.id, texture_name, shape.texture_x, shape.texture_y, sync.cell_width, sync.cell_height
+                )).collect::<String>();
+                body.push_str(&format!(
+                    "        }}\n\n        private void renderGridShape(GuiGraphics graphics, int shape, int x, int y) {{\n            switch (shape) {{\n{shape_cases}            default -> {{}}\n            }}\n        }}\n"
+                ));
+            }
+            let shape_check = sync.shapes.iter().map(|shape| format!("currentShape == {}", shape.id))
+                .collect::<Vec<_>>().join(" || ");
+            let mut click_cells = String::new();
+            for row in 0..sync.board_rows {
+                for column in 0..sync.board_columns {
+                    let index = row * sync.board_columns + column;
+                    let x = sync.board_x + column as i32 * (sync.cell_width + sync.cell_gap_x);
+                    let y = sync.board_y + row as i32 * (sync.cell_height + sync.cell_gap_y);
+                    click_cells.push_str(&format!(
+                        r#"            if (mouseX >= this.leftPos + {x} && mouseX <= this.leftPos + {right}
+                    && mouseY >= this.topPos + {y} && mouseY <= this.topPos + {bottom}) {{
+                int currentShape = this.menu.getGridData({field});
+                if (!({shape_check})) {{
+                    this.minecraft.gameMode.handleInventoryButtonClick(this.menu.containerId, {index});
+                    return true;
+                }}
+            }}
+"#,
+                        x = x, right = x + sync.cell_width,
+                        y = y, bottom = y + sync.cell_height,
+                        field = sync.board_field_start + index,
+                        shape_check = if shape_check.is_empty() { "false" } else { &shape_check },
+                        index = index
+                    ));
+                }
+            }
+            body.push_str(&format!(
+                r#"
+        @Override
+        public boolean mouseClicked(double mouseX, double mouseY, int button) {{
+            if (button == 0 && this.minecraft != null && this.minecraft.gameMode != null) {{
+{click_cells}            }}
+            return super.mouseClicked(mouseX, mouseY, button);
+        }}
+"#,
+                click_cells = click_cells
+            ));
         }
         body.push_str("        }\n    }\n");
     }
