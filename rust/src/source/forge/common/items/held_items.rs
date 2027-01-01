@@ -11338,6 +11338,63 @@ mod wrap_mode_cycle_tests {
     }
 
     #[test]
+    fn resolves_elementium_bow_tier_cycle_limits_from_registry_constructor_arguments() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("src");
+        fs::create_dir_all(&root).unwrap();
+
+        let source = r#"
+            class ItemElementiumBow extends ItemCooldown implements IModeSelect {
+                private int elements_stored;
+                public ItemElementiumBow(String regName, int numElements) {
+                    this.elements_stored = numElements;
+                }
+                public void modeUpdate(ItemStack stack, EntityPlayer player) {
+                    if (!stack.func_77942_o()) {
+                        stack.func_77982_d(new NBTTagCompound());
+                        stack.func_77978_p().func_74768_a("elements_data", 0);
+                        stack.func_77978_p().func_74768_a("elements_stored", this.elements_stored);
+                    }
+                    if (!stack.func_77978_p().func_74764_b("elements_stored")) {
+                        stack.func_77978_p().func_74768_a("elements_stored", this.elements_stored);
+                    }
+                    int new_element = stack.func_77978_p().func_74762_e("elements_data") + 1;
+                    if (new_element >= stack.func_77978_p().func_74762_e("elements_stored")) {
+                        new_element = 0;
+                    }
+                    stack.func_77978_p().func_74768_a("elements_data", new_element);
+                }
+            }
+        "#;
+        fs::write(root.join("ItemElementiumBow.java"), source).unwrap();
+        fs::write(root.join("ItemInit.java"), r#"
+            class ItemInit {
+                static ItemElementiumBow mk1 = new ItemElementiumBow("elementium_bow_mk1", 4);
+                static ItemElementiumBow mk2 = new ItemElementiumBow("elementium_bow_mk2", 5);
+                static ItemElementiumBow mk3 = new ItemElementiumBow("elementium_bow_mk3", 7);
+            }
+        "#).unwrap();
+
+        let mode = source_item_mode_update_plan("elementium_bow_mk1", source)
+            .expect("Elementium Bow N-state IModeSelect cycle");
+        assert_eq!(mode.tag, "elements_data");
+        assert_eq!(mode.integer_mode, true);
+        assert_eq!(mode.cycle_limit_tag.as_deref(), Some("elements_stored"));
+
+        for (registry_name, expected) in [
+            ("elementium_bow_mk1", 4),
+            ("elementium_bow_mk2", 5),
+            ("elementium_bow_mk3", 7),
+        ] {
+            assert_eq!(
+                source_mode_cycle_limit(&[root.clone()], "ItemElementiumBow", source, registry_name, "elements_stored"),
+                Some(expected),
+                "registered tier {registry_name} should retain its own element count"
+            );
+        }
+    }
+
+    #[test]
     fn recovers_wrap_and_multi_state_mode_cycles() {
         let skycrab = r#"class ItemSkycrabController implements IModeSelect {
             public void modeUpdate(ItemStack stack, EntityPlayer player) {
