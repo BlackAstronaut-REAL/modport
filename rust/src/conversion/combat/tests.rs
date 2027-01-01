@@ -3050,7 +3050,8 @@ mod tests {
         assert!(java.contains("!stack.has(DataComponents.CUSTOM_MODEL_DATA)"));
         assert!(java.contains("event.setCanceled(true)"));
         assert!(java.contains("player.level().playSound(null, player.blockPosition()"));
-        assert!(java.contains("new CustomModelData(selected + 1)"));
+        assert!(java.contains("new CustomModelData(selected)"));
+        assert!(!java.contains("new CustomModelData(selected + 1)"));
         // Attack filtering/damage is emitted by the max-health item adapter;
         // this listener owns one-step selection changes and their cycle sound.
         assert!(!java.contains("AttackEntityEvent"));
@@ -4753,7 +4754,8 @@ mod hotbar_death_save_regression_tests {
         assert!(java.contains("!stack.has(DataComponents.CUSTOM_MODEL_DATA)"));
         assert!(java.contains("event.setCanceled(true)"));
         assert!(java.contains("Math.floorMod(selected + 1"));
-        assert!(java.contains("new CustomModelData(selected + 1)"));
+        assert!(java.contains("new CustomModelData(selected)"));
+        assert!(!java.contains("new CustomModelData(selected + 1)"));
         assert!(java.contains("ResourceLocation.fromNamespaceAndPath(\"lostinfinity\", \"generic_weapon_3\")"));
         assert!(java.contains("SoundSource.MASTER"));
         assert!(java.contains("cue.pitchBase() + player.getRandom().nextFloat() * cue.pitchRandomRange()"));

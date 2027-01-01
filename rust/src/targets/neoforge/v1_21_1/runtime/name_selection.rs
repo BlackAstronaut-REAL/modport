@@ -87,9 +87,9 @@ public final class NameSelectionAbility {{
         data.putBoolean(rule.cyclingTag(), cycling);
         int selected = Math.floorMod(data.getInt(rule.groupTag()), rule.patterns().size());
         data.putInt(rule.groupTag(), selected);
-        data.putInt("modport_name_selection_model", selected + 1);
+        data.putInt("modport_name_selection_model", selected);
         stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
-        stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(selected + 1));
+        stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(selected));
         event.setCanceled(true);
     }}
 
@@ -121,7 +121,7 @@ public final class NameSelectionAbility {{
                 dataChanged = true;
             }}
 
-            int model = selected + 1;
+            int model = selected;
             if (!stack.has(DataComponents.CUSTOM_MODEL_DATA)
                     || !data.contains("modport_name_selection_model")
                     || data.getInt("modport_name_selection_model") != model) {{

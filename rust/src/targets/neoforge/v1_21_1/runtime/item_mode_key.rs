@@ -98,17 +98,17 @@ public record LegacyItemModePayload() implements CustomPacketPayload {{
                         int nextMode = data.getInt(rule.tag()) + 1;
                         if (nextMode >= limit) nextMode = 0;
                         data.putInt(rule.tag(), nextMode);
-                        stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(nextMode + 1));
+                        stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(nextMode));
                     }} else {{
                         int nextMode = data.getInt(rule.tag()) == 0 ? 1 : 0;
                         data.putInt(rule.tag(), nextMode);
-                        stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(nextMode + 1));
+                        stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(nextMode));
                     }}
                 }} else {{
                     boolean nextMode = !data.getBoolean(rule.tag());
                     data.putBoolean(rule.tag(), nextMode);
                     int visibleMode = data.contains("characters_data")
-                        ? data.getInt("characters_data") + 1 : (nextMode ? 2 : 1);
+                        ? data.getInt("characters_data") : (nextMode ? 1 : 0);
                     stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(visibleMode));
                 }}
                 stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
@@ -238,15 +238,15 @@ public final class LegacyItemModeModelSync {{
                 }}
                 int mode = Math.max(0, data.getInt(rule.tag()));
                 if (rule.cycleLimit() > 0) mode = Math.min(mode, rule.cycleLimit() - 1);
-                model = mode + 1;
+                model = mode;
             }} else {{
                 if (!data.contains(rule.tag())) {{
                     data.putBoolean(rule.tag(), false);
                     dataChanged = true;
                 }}
                 model = data.contains("characters_data")
-                    ? Math.max(0, data.getInt("characters_data")) + 1
-                    : (data.getBoolean(rule.tag()) ? 2 : 1);
+                    ? Math.max(0, data.getInt("characters_data"))
+                    : (data.getBoolean(rule.tag()) ? 1 : 0);
             }}
             if (!stack.has(DataComponents.CUSTOM_MODEL_DATA)
                     || !data.contains("modport_mode_model")
@@ -403,7 +403,7 @@ mod tests {
         assert!(sync.contains("data.getInt(\"modport_mode_model\") != model"));
         assert!(sync.contains("if (dataChanged) stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data))"));
         assert!(sync.contains("new CustomModelData(model)"));
-        assert!(sync.contains("data.getBoolean(rule.tag()) ? 2 : 1"));
+        assert!(sync.contains("data.getBoolean(rule.tag()) ? 1 : 0"));
         assert!(sync.contains("Math.max(0, data.getInt(rule.tag()))"));
         let tooltip = generated.iter().find(|(path, _)| path.ends_with("LegacyItemModeTooltip.java"))
             .map(|(_, source)| source).expect("dynamic tooltip source");
@@ -514,7 +514,7 @@ mod tests {
         assert!(model_sync.contains("PlayerTickEvent.Post"));
         assert!(model_sync.contains("!stack.has(DataComponents.CUSTOM_MODEL_DATA)"));
         assert!(model_sync.contains("new CustomModelData(model)"));
-        assert!(model_sync.contains("data.getBoolean(rule.tag()) ? 2 : 1"));
+        assert!(model_sync.contains("data.getBoolean(rule.tag()) ? 1 : 0"));
         let payload = generated.iter().find(|(path, _)| path.contains("Payload"))
             .map(|(_, source)| source).expect("payload source");
         assert!(payload.contains("registrar.playToServer(TYPE, STREAM_CODEC, LegacyItemModePayload::handle)"));
@@ -536,8 +536,8 @@ mod tests {
         assert!(payload.contains("data.putInt(rule.cycleLimitTag(), limit);"));
         assert!(payload.contains("if (!data.contains(rule.tag())) data.putInt(rule.tag(), 0);"));
         assert!(payload.contains("data.contains(\"characters_data\")"));
-        assert!(payload.contains("new CustomModelData(nextMode + 1)"));
-        assert!(payload.contains("data.getInt(\"characters_data\") + 1"));
+        assert!(payload.contains("new CustomModelData(nextMode)"));
+        assert!(payload.contains("data.getInt(\"characters_data\")"));
         assert!(payload.contains("!data.getBoolean(rule.tag())"));
         let key = generated.iter().find(|(path, _)| path.contains("Key.java"))
             .map(|(_, source)| source).expect("key mapping source");
