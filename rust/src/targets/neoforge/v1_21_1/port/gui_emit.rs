@@ -461,7 +461,7 @@ public final class ModGuiCommands {{
         CommandDispatcher<CommandSourceStack> dispatcher = event.getDispatcher();
         var root = Commands.literal("{mod_id}_gui").requires(source -> source.hasPermission(2));
 "#);
-    for gui in guis.iter().filter(|gui| gui.associated_blocks.is_empty()) {
+    for gui in guis.iter().filter(|gui| gui.associated_blocks.is_empty() && gui.associated_items.is_empty()) {
         body.push_str(&format!(
             "        root = root.then(Commands.literal(\"{key}\").executes(context -> {{\n\
             ServerPlayer player = context.getSource().getPlayerOrException();\n\
