@@ -47,6 +47,7 @@ pub struct NativeGuiPlan {
     pub slots: Vec<NativeGuiSlot>,
     pub buttons: Vec<NativeGuiButton>,
     pub associated_blocks: Vec<String>,
+    pub associated_items: Vec<String>,
     pub requires_sneaking: bool,
     pub requires_not_sneaking: bool,
     pub warnings: Vec<String>,
@@ -411,7 +412,7 @@ fn linked_block_key(block_id: &str, gui_id: &str) -> String {
 /// Ambiguous layouts are left unrestricted rather than guessed.
 fn gui_activation_requirements(source: &str, gui_id: &str, all_sources: &[JavaSource]) -> (bool, bool) {
     let source = crate::source::java::strip_java_comments(source);
-    let method_pattern = crate::parsing::regex_cache::cached_regex(r"(?s)\bonBlockActivated\s*\([^)]*\)\s*\{").expect("static block activation method regex");
+    let method_pattern = crate::parsing::regex_cache::cached_regex(r"(?s)\b(?:onBlockActivated|onItemRightClick|onItemUse|onItemUseFirst)\s*\([^)]*\)\s*\{").expect("static block activation method regex");
     let open_gui_pattern = crate::parsing::regex_cache::cached_regex(r"(?s)\bopenGui\s*\(\s*[^,]+,\s*([^,\)]+)").expect("static block GUI call regex");
     let sneaking_if_pattern = crate::parsing::regex_cache::cached_regex(r"(?s)\bif\s*\(\s*(!\s*)?[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*(?:isSneaking|func_70093_af)\s*\(\s*\)\s*\)\s*\{").expect("static sneaking guard regex");
     let sneaking_return_pattern = crate::parsing::regex_cache::cached_regex(r"(?s)\bif\s*\(\s*(!\s*)?[A-Za-z_$][A-Za-z0-9_$.]*\s*\.\s*(?:isSneaking|func_70093_af)\s*\(\s*\)\s*\)\s*return\s+[^;]*;").expect("static sneaking early-return regex");
@@ -534,6 +535,7 @@ pub fn discover_block_guis(
                 slots,
                 buttons,
                 associated_blocks: vec![block_id.clone()],
+                associated_items: Vec::new(),
                 requires_sneaking,
                 requires_not_sneaking,
                 warnings,
@@ -549,6 +551,21 @@ pub fn discover_block_guis(
     Ok(output)
 }
 
+/// Recover GUI calls made by registered item classes and keep them separate
+/// from block-backed screens so they open through the item-use path.
+pub fn discover_item_guis(roots: &[PathBuf], item_bindings: &[(String, String)]) -> Result<Vec<NativeGuiPlan>> {
+    let mut guis = discover_block_guis(roots, item_bindings)?;
+    guis.retain(|gui| !gui.associated_blocks.is_empty());
+    for gui in &mut guis {
+        let Some(item_id) = gui.associated_blocks.first().cloned() else { continue };
+        gui.associated_blocks.clear();
+        gui.associated_items = vec![item_id.clone()];
+        gui.key = format!("item_{}_{}", snake(&item_id), snake(&gui.source_gui_id));
+        gui.warnings.retain(|warning| !warning.contains("generic block inventory") && !warning.contains("source TileEntity"));
+        gui.warnings.push("Recovered an item-backed menu opening path. The original item NBT/state and custom packet behavior still require a source-specific adapter.".to_owned());
+    }
+    Ok(guis)
+}
 fn discover_source_enum_registered_guis(
     sources: &[JavaSource],
     block_bindings: &[(String, String)],
@@ -663,6 +680,7 @@ fn discover_source_enum_registered_guis(
                 slots,
                 buttons,
                 associated_blocks: vec![block_id],
+                associated_items: Vec::new(),
                 requires_sneaking,
                 requires_not_sneaking,
                 warnings,
@@ -1231,6 +1249,7 @@ pub fn discover_compiled_block_guis(
                 slots,
                 buttons: Vec::new(),
                 associated_blocks: vec![block_id.clone()],
+                associated_items: Vec::new(),
                 requires_sneaking: false,
                 requires_not_sneaking: false,
                 warnings,
@@ -1313,6 +1332,7 @@ fn discover_enum_registered_guis(
                     slots,
                     buttons: Vec::new(),
                     associated_blocks: linked,
+                    associated_items: Vec::new(),
                     requires_sneaking: false,
                     requires_not_sneaking: false,
                     warnings,
