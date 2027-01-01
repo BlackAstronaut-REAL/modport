@@ -527,6 +527,79 @@ mod tests {
     }
 
     #[test]
+    fn fixes_directional_legacy_block_models_that_inherit_cube_all() {
+        let temp = tempdir().unwrap();
+        let resources = temp.path();
+        let legacy_textures = resources.join("assets/newmod/textures/blocks");
+        fs::create_dir_all(&legacy_textures).unwrap();
+        for name in [
+            "nicronium_infuser",
+            "nicronium_infuser_bottom",
+            "nicronium_infuser_top",
+            "nicronium_infuser_on",
+            "nicronium_infuser_on_top",
+        ] {
+            fs::write(legacy_textures.join(format!("{name}.png")), b"legacy block texture").unwrap();
+        }
+
+        let models = resources.join("assets/newmod/models/block");
+        fs::create_dir_all(&models).unwrap();
+        for (model_name, side_texture, top_texture) in [
+            ("nicronium_infuser", "nicronium_infuser", "nicronium_infuser_top"),
+            ("nicronium_infuser_on", "nicronium_infuser_on", "nicronium_infuser_on_top"),
+        ] {
+            fs::write(
+                models.join(format!("{model_name}.json")),
+                serde_json::to_vec(&json!({
+                    "parent": "block/cube_all",
+                    "textures": {
+                        "particle": format!("oldmod:blocks/{top_texture}"),
+                        "down": "oldmod:blocks/nicronium_infuser_bottom",
+                        "up": format!("oldmod:blocks/{top_texture}"),
+                        "north": format!("oldmod:blocks/{side_texture}"),
+                        "east": format!("oldmod:blocks/{side_texture}"),
+                        "south": format!("oldmod:blocks/{side_texture}"),
+                        "west": format!("oldmod:blocks/{side_texture}")
+                    }
+                })).unwrap(),
+            ).unwrap();
+        }
+
+        // A real cube_all model using its expected shared texture must remain unchanged.
+        let all_model = models.join("all_faces.json");
+        fs::write(&all_model, serde_json::to_vec(&json!({
+            "parent": "minecraft:block/cube_all",
+            "textures": {"all": "oldmod:blocks/nicronium_infuser", "particle": "oldmod:blocks/nicronium_infuser"}
+        })).unwrap()).unwrap();
+
+        assert_eq!(normalize_model_texture_references(resources, "oldmod", "newmod").unwrap(), 3);
+        for model_name in ["nicronium_infuser", "nicronium_infuser_on"] {
+            let model: Value = serde_json::from_slice(&fs::read(
+                models.join(format!("{model_name}.json"))
+            ).unwrap()).unwrap();
+            assert_eq!(model["parent"], "block/cube");
+            assert_eq!(model["textures"]["down"], "newmod:block/nicronium_infuser_bottom");
+            assert_eq!(model["textures"]["up"], if model_name.ends_with("_on") {
+                "newmod:block/nicronium_infuser_on_top"
+            } else {
+                "newmod:block/nicronium_infuser_top"
+            });
+        }
+        let all: Value = serde_json::from_slice(&fs::read(all_model).unwrap()).unwrap();
+        assert_eq!(all["parent"], "minecraft:block/cube_all");
+        assert_eq!(all["textures"]["all"], "newmod:block/nicronium_infuser");
+        for name in [
+            "nicronium_infuser",
+            "nicronium_infuser_bottom",
+            "nicronium_infuser_top",
+            "nicronium_infuser_on",
+            "nicronium_infuser_on_top",
+        ] {
+            assert!(resources.join(format!("assets/newmod/textures/block/{name}.png")).is_file());
+        }
+    }
+
+    #[test]
     fn converts_legacy_namespaced_item_predicates_to_custom_model_data() {
         let mut model = json!({
             "overrides": [

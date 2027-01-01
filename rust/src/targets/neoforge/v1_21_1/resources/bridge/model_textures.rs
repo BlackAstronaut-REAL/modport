@@ -160,6 +160,33 @@ fn normalize_texture_values(
     changed
 }
 
+/// The vanilla `block/cube_all` parent maps every face to `#all`.
+/// Some legacy blocks (including the Nicronium Infuser) instead provide the
+/// six directional slots used by `block/cube`. Keep those faces connected to
+/// their intended textures rather than silently rendering the missing-texture
+/// sprite through the inherited `#all` reference.
+fn normalize_directional_cube_parent(value: &mut Value) -> bool {
+    let Some(object) = value.as_object_mut() else { return false };
+    let Some(parent) = object.get("parent").and_then(Value::as_str) else { return false };
+    let parent_lower = parent.to_ascii_lowercase();
+    if !(parent_lower == "block/cube_all" || parent_lower.ends_with(":block/cube_all")) {
+        return false;
+    }
+    let Some(textures) = object.get("textures").and_then(Value::as_object) else {
+        return false;
+    };
+    let directional_faces = ["down", "up", "north", "east", "south", "west"];
+    if textures.contains_key("all")
+        || !directional_faces.iter().all(|face| textures.get(*face).is_some_and(Value::is_string))
+    {
+        return false;
+    }
+
+    let replacement = format!("{}cube", &parent[..parent.len() - "cube_all".len()]);
+    object.insert("parent".to_owned(), Value::String(replacement));
+    true
+}
+
 /// Legacy Forge item models may select variants using mod-registered item
 /// properties (for example `lostinfinity:mode`). Those client predicates are
 /// not registered by the converted mod. The corresponding generated runtime
@@ -300,6 +327,9 @@ pub fn normalize_model_texture_references(
         let mut changed = normalize_texture_values(
             &mut value, source_modid, target_modid, &texture_map, default_dir, &mut relocations
         );
+        if path.starts_with(&block_models) {
+            changed |= normalize_directional_cube_parent(&mut value);
+        }
         if path.starts_with(model_root.join("item")) {
             changed |= normalize_legacy_item_model_predicates(&mut value, source_modid, target_modid);
         }
