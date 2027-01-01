@@ -62,6 +62,36 @@ pub(super) fn item_sprite_texture_references(
     resolved
 }
 
+fn mode_item_texture_exists(
+    resources_root: &Path,
+    mod_id: &str,
+    textures: &TextureIndex,
+    texture: &str,
+) -> bool {
+    let texture = texture.trim();
+    if texture.is_empty() || texture.starts_with('#') {
+        return true;
+    }
+    let (namespace, path) = texture.split_once(':').unwrap_or((mod_id, texture));
+    if namespace == "minecraft" {
+        return true;
+    }
+    let relative = if path.to_ascii_lowercase().ends_with(".png") {
+        path.to_owned()
+    } else {
+        format!("{path}.png")
+    };
+    if namespace == mod_id {
+        return textures.by_lower.contains_key(&relative.to_ascii_lowercase());
+    }
+    resources_root
+        .join("assets")
+        .join(namespace)
+        .join("textures")
+        .join(relative)
+        .is_file()
+}
+
 pub(super) fn write_one_mode_item_model(
     resources_root: &Path,
     namespace_root: &Path,
@@ -85,7 +115,7 @@ pub(super) fn write_one_mode_item_model(
     // it with a flat texture-only model, and drive the same override through
     // the modern custom_model_data component written by the recovered ability.
     let mut legacy_predicate_counts = BTreeMap::<String, i64>::new();
-    let mut first_legacy_override_model = None::<String>;
+    let mut legacy_override_models = Vec::<String>::new();
     for entry in &mut overrides {
         let first_model = entry.get("model").and_then(Value::as_str).map(str::to_owned);
         let Some(predicate) = entry.get_mut("predicate").and_then(Value::as_object_mut) else {
@@ -95,8 +125,8 @@ pub(super) fn write_one_mode_item_model(
             .filter(|key| key.contains(':') && !key.starts_with("minecraft:"))
             .cloned().collect::<Vec<_>>();
         if legacy_keys.is_empty() { continue; }
-        if first_legacy_override_model.is_none() {
-            first_legacy_override_model = first_model;
+        if let Some(model_id) = first_model {
+            legacy_override_models.push(model_id);
         }
         for key in legacy_keys {
             predicate.remove(&key);
@@ -111,12 +141,15 @@ pub(super) fn write_one_mode_item_model(
     let mut changed = false;
     let root_texture = model.get("textures").and_then(|value| value.get("layer0"))
         .and_then(Value::as_str).filter(|value| !value.trim().is_empty()).map(str::to_owned);
+    let root_texture_exists = root_texture.as_deref().is_some_and(|texture| {
+        mode_item_texture_exists(resources_root, mod_id, textures, texture)
+    });
 
     // Mode overrides are not necessarily present on stacks in chests or in the
     // creative menu: the inventory synchronizer only updates player inventory
     // stacks. If an override-only model has no default texture, use its first
     // recovered mode as the parent so it remains visible without CUSTOM_MODEL_DATA.
-    if !legacy_predicate_counts.is_empty() && root_texture.is_none() {
+    if !legacy_predicate_counts.is_empty() && !root_texture_exists {
         let override_model_exists = |model_id: &str| {
             let (namespace, path) = model_id.split_once(':').unwrap_or((mod_id, model_id));
             if namespace == "minecraft" {
@@ -125,10 +158,14 @@ pub(super) fn write_one_mode_item_model(
             resources_root.join("assets").join(namespace).join("models")
                 .join(format!("{path}.json")).is_file()
         };
-        if let Some(first_model) = first_legacy_override_model.as_deref()
-            .filter(|model_id| override_model_exists(model_id))
-        {
-            model["parent"] = json!(first_model);
+        let first_available_model = legacy_override_models
+            .iter()
+            .find(|model_id| override_model_exists(model_id));
+        if let Some(model_id) = first_available_model {
+            model["parent"] = json!(model_id);
+            if let Some(textures) = model.get_mut("textures").and_then(Value::as_object_mut) {
+                textures.remove("layer0");
+            }
             changed = true;
         } else if let Some(texture) = item_sprite_texture_references(
             textures, mod_id, source_path, source_text

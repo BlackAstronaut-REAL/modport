@@ -6462,6 +6462,61 @@ mod legacy_item_override_predicate_tests {
         assert_eq!(written.iter().filter(|path| path.contains("_mode_")).count(), 0);
     }
     #[test]
+    fn mode_override_models_skip_missing_first_variants_and_invalid_root_textures() {
+        let temp = tempfile::tempdir().unwrap();
+        let resources = temp.path().join("resources");
+        let namespace = resources.join("assets/demo");
+        let models = namespace.join("models/item");
+        fs::create_dir_all(&models).unwrap();
+        let root_model = models.join("dawn_of_eternity.json");
+        let second_variant = models.join("dawn_of_eternity_mode_1.json");
+        fs::write(
+            &second_variant,
+            serde_json::to_vec_pretty(&json!({
+                "parent": "minecraft:item/generated",
+                "textures": { "layer0": "minecraft:item/iron_sword" }
+            })).unwrap(),
+        ).unwrap();
+        fs::write(
+            &root_model,
+            serde_json::to_vec_pretty(&json!({
+                "textures": { "layer0": "demo:items/missing_dawn_sprite" },
+                "overrides": [
+                    {
+                        "predicate": { "demo:mode": 0.0 },
+                        "model": "demo:item/missing_mode_zero"
+                    },
+                    {
+                        "predicate": { "demo:mode": 1.0 },
+                        "model": "demo:item/dawn_of_eternity_mode_1"
+                    }
+                ]
+            })).unwrap(),
+        ).unwrap();
+
+        let textures = TextureIndex::build(&namespace.join("textures"));
+        let mut written = Vec::new();
+        write_one_mode_item_model(
+            &resources,
+            &namespace,
+            &textures,
+            "demo",
+            "dawn_of_eternity",
+            "ItemDawnOfEternity.java",
+            "",
+            "minecraft:item/generated",
+            2,
+            &mut written,
+        ).unwrap();
+
+        let generated: Value = serde_json::from_slice(&fs::read(&root_model).unwrap()).unwrap();
+        assert_eq!(generated["parent"], "demo:item/dawn_of_eternity_mode_1");
+        assert!(generated.get("textures").and_then(|value| value.get("layer0")).is_none());
+        assert_eq!(generated["overrides"][0]["predicate"]["custom_model_data"], json!(1));
+        assert_eq!(generated["overrides"][1]["predicate"]["custom_model_data"], json!(2));
+    }
+
+    #[test]
     fn mode_override_models_remain_visible_without_inventory_custom_model_data() {
         let temp = tempfile::tempdir().unwrap();
         let resources = temp.path().join("resources");
