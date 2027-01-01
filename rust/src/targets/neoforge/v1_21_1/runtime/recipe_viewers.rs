@@ -2010,6 +2010,57 @@ public final class ModportEmiPlugin implements EmiPlugin {
         .replace("@DATA_BUILDERS@", &data_builders)
 }
 
+fn block_mining_requirement_label(block: &BlockRecord) -> Option<String> {
+    let requires_correct_tool = block.properties.get("requires_correct_tool")
+        .and_then(Value::as_bool).unwrap_or(false);
+    let raw_tool = block.properties.get("destroy_tool").and_then(Value::as_str)
+        .map(str::to_ascii_lowercase)
+        .or_else(|| requires_correct_tool.then(|| "pickaxe".to_owned()))?;
+    let tool = match raw_tool.as_str() {
+        "pickaxe" => "Pickaxe",
+        "axe" => "Axe",
+        "shovel" => "Shovel",
+        "hoe" => "Hoe",
+        _ => return None,
+    };
+    let harvest_level = block.properties.get("harvest_level")
+        .and_then(Value::as_u64).unwrap_or(0);
+    let tier = match harvest_level {
+        0 => None,
+        1 => Some("Stone"),
+        2 => Some("Iron"),
+        _ => Some("Diamond"),
+    };
+    match (requires_correct_tool, tier) {
+        (true, Some(tier)) => Some(format!("Requires correct tool: {tool} ({tier} tier)")),
+        (true, None) => Some(format!("Requires correct tool: {tool}")),
+        (false, Some(tier)) => Some(format!("Mining tool: {tool} ({tier} tier)")),
+        (false, None) => Some(format!("Mining tool: {tool}")),
+    }
+}
+
+fn apply_block_mining_requirements(
+    blocks: &[BlockRecord],
+    mod_id: &str,
+    entries: &mut BTreeMap<(String, String, String, String), AcquisitionEntry>,
+) {
+    let requirements = blocks.iter().filter_map(|block| {
+        block_mining_requirement_label(block)
+            .map(|label| (qualified_id(&block.id, mod_id), label))
+    }).collect::<BTreeMap<_, _>>();
+
+    for entry in entries.values_mut().filter(|entry| entry.kind == "block_drop") {
+        let Some(requirement) = requirements.get(&entry.source_item_id) else { continue; };
+        if entry.chance_description.contains(requirement) { continue; }
+        if entry.chance_description.is_empty() {
+            entry.chance_description = requirement.clone();
+        } else {
+            entry.chance_description.push_str(" · ");
+            entry.chance_description.push_str(requirement);
+        }
+    }
+}
+
 pub fn write_recipe_viewer_plugins(
     output_root: &Path,
     resources_root: &Path,
@@ -2035,6 +2086,7 @@ pub fn write_recipe_viewer_plugins(
     scan_legacy_chest_hooks(output_root, package, mod_id, &mut acquisitions)?;
     add_mining_bonus_drops(mod_id, registered_content_candidates, mining_bonus_drops, &mut acquisitions);
     add_legacy_block_acquisitions(mod_id, registered_content_candidates, legacy_mob_interactions, &mut acquisitions);
+    apply_block_mining_requirements(blocks, mod_id, &mut acquisitions);
     let acquisitions = acquisitions.into_values().collect::<Vec<_>>();
     let definitions = machine_definitions(mod_id, machine_recipes);
     let supported_machine_recipes = machine_recipes.iter().filter(|recipe| recipe.runtime_supported).count();
@@ -2104,6 +2156,46 @@ mod tests {
     use super::*;
     use crate::conversion::recipes::machine_recipes::NativeMachineIngredient;
     use tempfile::tempdir;
+
+    #[test]
+    fn block_drop_catalog_entries_explain_required_mining_tools_and_tiers() {
+        let block = BlockRecord {
+            id: "emberium_ore".to_owned(),
+            class_name: "BlockEmberiumOre".to_owned(),
+            source_path: String::new(),
+            properties: serde_json::Map::from_iter([
+                ("destroy_tool".to_owned(), json!("Pickaxe")),
+                ("harvest_level".to_owned(), json!(3)),
+                ("requires_correct_tool".to_owned(), json!(true)),
+            ]),
+            plant_like: false,
+            shape: "cube".to_owned(),
+            source_text: String::new(),
+            warnings: Vec::new(),
+        };
+        let mut entries = BTreeMap::new();
+        merge_acquisition(&mut entries, AcquisitionEntry {
+            id: "ore_drop".to_owned(),
+            kind: "block_drop".to_owned(),
+            source_id: "lostinfinity:emberium_ore/blocks".to_owned(),
+            source_label: "Block drops · Emberium Ore".to_owned(),
+            source_item_id: "lostinfinity:emberium_ore".to_owned(),
+            required_item_id: String::new(),
+            chance_description: "Chance: guaranteed".to_owned(),
+            item_id: "lostinfinity:emberium_gem".to_owned(),
+            min_count: 1,
+            max_count: 1,
+            quantity_variable: false,
+        });
+
+        apply_block_mining_requirements(&[block], "lostinfinity", &mut entries);
+
+        let entry = entries.values().next().unwrap();
+        assert_eq!(
+            entry.chance_description,
+            "Chance: guaranteed · Requires correct tool: Pickaxe (Diamond tier)"
+        );
+    }
 
     #[test]
     fn block_loot_sources_use_recovered_display_names() {
