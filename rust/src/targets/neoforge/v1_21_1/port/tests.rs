@@ -2040,11 +2040,34 @@ mod tests {
             source_class: "RubyMachineBlockEntity".to_owned(),
             source_path: "RubyMachineBlockEntity.java".to_owned(),
             associated_blocks: vec!["ruby_machine".to_owned()],
+            state_fields: vec![
+                crate::conversion::blocks::block_entity::BlockEntityStateField {
+                    name: "energy".to_owned(), kind: "int".to_owned(),
+                    default_value: "250".to_owned(), nbt_key: "StoredEnergy".to_owned(),
+                },
+                crate::conversion::blocks::block_entity::BlockEntityStateField {
+                    name: "active".to_owned(), kind: "boolean".to_owned(),
+                    default_value: "true".to_owned(), nbt_key: "Active".to_owned(),
+                },
+                crate::conversion::blocks::block_entity::BlockEntityStateField {
+                    name: "mode".to_owned(), kind: "String".to_owned(),
+                    default_value: "\"default\"".to_owned(), nbt_key: "Mode".to_owned(),
+                },
+            ],
             generated_class: "ConvertedRubyMachineBlockEntity".to_owned(),
             generated_as: "native BlockEntity placeholder".to_owned(),
             gui: None,
             warnings: Vec::new(),
         };
+        let emitted_entity = generate_block_entity_java("com.example.machine", "machine", &entity);
+        assert!(emitted_entity.contains("private int legacy_energy = 250;"));
+        assert!(emitted_entity.contains("tag.putInt(\"StoredEnergy\", this.legacy_energy);"));
+        assert!(emitted_entity.contains("if (tag.contains(\"StoredEnergy\")) this.legacy_energy = tag.getInt(\"StoredEnergy\");"));
+        assert!(emitted_entity.contains("private boolean legacy_active = true;"));
+        assert!(emitted_entity.contains("tag.putBoolean(\"Active\", this.legacy_active);"));
+        assert!(emitted_entity.contains("private String legacy_mode = \"default\";"));
+        assert!(emitted_entity.contains("tag.putString(\"Mode\", this.legacy_mode == null ? \"\" : this.legacy_mode);"));
+
         let with_entity = generate_blocks_java(
             "com.example.machine", "machine", &[make_block()], &[entity],
             &[],
