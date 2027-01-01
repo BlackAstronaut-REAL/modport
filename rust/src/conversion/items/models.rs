@@ -202,6 +202,10 @@ fn ops_java(ops: &[GlOp]) -> String {
     }).collect::<Vec<_>>().join(", ")
 }
 
+fn render_by_item_java(mod_id: &str) -> String {
+    format!(r#"{method}"#, mod_id = mod_id)
+}
+
 /// `class_paths`: simple class name -> `.class` file, used to rebuild the `ModelBase` cubes.
 pub fn write_item_models(
     output_root: &Path,
@@ -380,66 +384,30 @@ public final class LegacyHeldItemRenderer extends BlockEntityWithoutLevelRendere
 {model_switch}        throw new IllegalStateException("No held model for " + cls);
     }}
 
-    @Override
-    public void renderByItem(ItemStack stack, ItemDisplayContext context, PoseStack pose, MultiBufferSource buffer, int light, int overlay) {{
-        var key = BuiltInRegistries.ITEM.getKey(stack.getItem());
-        Entry entry = ENTRIES.get(key.getPath());
-        if (entry == null) return;
-        boolean held = context.firstPerson() || context == ItemDisplayContext.THIRD_PERSON_LEFT_HAND || context == ItemDisplayContext.THIRD_PERSON_RIGHT_HAND;
-        pose.pushPose();
-        // The caller already moved the origin to the model corner; legacy GL code expects the hand pivot.
-        pose.translate(0.5F, 0.5F, 0.5F);
-        if (!held) {{
-            BakedModel flat = Minecraft.getInstance().getModelManager().getModel(
-                ModelResourceLocation.standalone(ResourceLocation.fromNamespaceAndPath("{mod_id}", "item/" + key.getPath() + "_flat")));
-            Minecraft.getInstance().getItemRenderer().render(stack, context, false, pose, buffer, light, overlay, flat);
-            pose.popPose();
-            return;
-        }}
-        // Rebuild the 1.7.10 hand frame the legacy GL code was written against (1.21 hands start from a different one).
-        if (context.firstPerson()) {{
-            pose.mulPose(com.mojang.math.Axis.YP.rotationDegrees(45.0F));
-            pose.scale(0.4F, 0.4F, 0.4F);
-        }} else {{
-            boolean left = context == ItemDisplayContext.THIRD_PERSON_LEFT_HAND;
-            org.joml.Matrix4f vanilla = new org.joml.Matrix4f()
-                .rotateX((float) Math.toRadians(-90.0D)).rotateY((float) Math.toRadians(180.0D))
-                .translate(left ? -0.0625F : 0.0625F, 0.125F, -0.625F);
-            org.joml.Matrix4f legacy = new org.joml.Matrix4f().translate(-0.0625F, 0.4375F, 0.0625F);
-            if (entry.block3d()) {{
-                // Forge's "render helper" hold: the block-in-hand transform, then the item origin moves to the corner.
-                legacy.translate(0.0F, 0.1875F, -0.3125F).rotateX((float) Math.toRadians(20.0D)).rotateY((float) Math.toRadians(45.0D))
-                    .scale(-0.375F, -0.375F, 0.375F).translate(-0.5F, -0.5F, -0.5F);
-            }} else if (entry.full3d()) {{
-                legacy.translate(0.0F, 0.1875F, 0.0F).scale(0.625F, -0.625F, 0.625F)
-                    .rotateX((float) Math.toRadians(-100.0D)).rotateY((float) Math.toRadians(45.0D));
-            }} else {{
-                legacy.translate(0.25F, 0.1875F, -0.1875F).scale(0.375F, 0.375F, 0.375F)
-                    .rotateZ((float) Math.toRadians(60.0D)).rotateX((float) Math.toRadians(-90.0D)).rotateZ((float) Math.toRadians(20.0D));
-            }}
-            pose.mulPose(vanilla.invert().mul(legacy));
-        }}
-        float[] tune = context.firstPerson() ? TUNE_FIRST : TUNE_THIRD;
-        // Offsets move the item in the hand frame; rotation and scale are applied after the item's own transform
-        // ops, so they pivot around the model's own origin instead of orbiting the hand.
-        pose.translate(tune[0], tune[1], tune[2]);
-        for (float[] op : context.firstPerson() ? entry.first() : entry.third()) {{
-            switch ((int) op[0]) {{
-                case 0 -> pose.mulPose(new Quaternionf(new AxisAngle4f((float) Math.toRadians(op[1]), op[2], op[3], op[4])));
-                case 1 -> pose.scale(op[1], op[2], op[3]);
-                default -> pose.translate(op[1], op[2], op[3]);
-            }}
-        }}
-        pose.mulPose(new org.joml.Quaternionf().rotationXYZ((float) Math.toRadians(tune[3]), (float) Math.toRadians(tune[4]), (float) Math.toRadians(tune[5])));
-        pose.scale(tune[6], tune[6], tune[6]);
-        VertexConsumer consumer = buffer.getBuffer(RenderType.entityCutoutNoCull(
-            ResourceLocation.fromNamespaceAndPath("{mod_id}", "textures/entity/" + entry.texture())));
-        model(entry.model()).renderToBuffer(pose, consumer, light, overlay, -1);
+{render_by_item}ntry.model()).renderToBuffer(pose, consumer, light, overlay, -1);
         pose.popPose();
     }}
 }}
-"#);
+"#, render_by_item = render_by_item_java(mod_id));
     fs::write(java_root.join("client/LegacyHeldItemRenderer.java"), java).context("writing LegacyHeldItemRenderer.java")?;
     written.push(format!("src/main/java/{}/client/LegacyHeldItemRenderer.java", package.replace('.', "/")));
     Ok(written)
+}
+ 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gui_custom_renderer_uses_flat_model_without_hand_origin_offset() {
+        let java = render_by_item_java("lostinfinity");
+        let gui_start = java.find("if (!held)").expect("GUI/ground fallback");
+        let held_origin = java.find("pose.translate(0.5F, 0.5F, 0.5F)")
+            .expect("held-only model origin");
+        assert!(gui_start < held_origin, "GUI fallback must run before the held-item origin adjustment");
+        let gui_path = &java[gui_start..held_origin];
+        assert!(gui_path.contains(r#"item/" + key.getPath() + "_flat"#));
+        assert!(gui_path.contains("getItemRenderer().render(stack, context, false"));
+        assert!(!gui_path.contains("pose.translate(0.5F"));
+    }
 }
