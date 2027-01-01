@@ -1051,9 +1051,10 @@ pub(super) fn write_native_registries(
             }).filter(|_| item.projectile_entity.is_none());
             let parent_class = if let Some(action) = action {
                 let base_class = legacy_action_item_class_name(&item.id);
+                let item_gui = guis.iter().find(|gui| gui.associated_items.iter().any(|item_id| item_id == &item.id));
                 let source = generate_legacy_action_item_java(
                     package, &base_class, "Item", "Item.Properties properties", "super(properties);",
-                    &item.lore, &action.use_routes
+                    &item.lore, &action.use_routes, item_gui, mod_id
                 );
                 fs::write(item_root.join(format!("{base_class}.java")), source)?;
                 generated.push(format!("src/main/java/{}/item/{base_class}.java", package.replace('.', "/")));
@@ -1135,7 +1136,7 @@ pub(super) fn write_native_registries(
             let parent_class = if let Some(action) = action {
                 let base_class = legacy_action_item_class_name(&tool.id);
                 let source = generate_legacy_action_item_java(
-                    package, &base_class, builtin_parent, parameters, super_call, &tool.lore, &action.use_routes
+                    package, &base_class, builtin_parent, parameters, super_call, &tool.lore, &action.use_routes, None, mod_id
                 );
                 fs::write(item_root.join(format!("{base_class}.java")), source)?;
                 generated.push(format!("src/main/java/{}/item/{base_class}.java", package.replace('.', "/")));
