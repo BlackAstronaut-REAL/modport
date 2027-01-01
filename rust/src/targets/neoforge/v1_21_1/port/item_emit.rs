@@ -973,6 +973,27 @@ public final class ModItems {
             let menu_class = super::gui_emit::generated_gui_menu_class(gui);
             let slot_count = super::gui_emit::generated_gui_slot_count(gui);
             let mut activation_guard = String::new();
+            let backing = if let Some(potion_plan) = gui.item_potion_effects.as_ref() {
+                activation_guard.push_str(&format!(
+                    "        if (!player.getMainHandItem().is(ModItems.{field}.get())) return InteractionResultHolder.pass(stack);\\n",
+                    field = field
+                ));
+                format!(
+                    "new ModMenus.ItemPotionEffectContainer(player.getMainHandItem(), inventory, {}, {}, {}, {}, net.minecraft.resources.ResourceLocation.fromNamespaceAndPath({}, {}))",
+                    serde_json::to_string(&potion_plan.effect_list_tag).unwrap(),
+                    serde_json::to_string(&potion_plan.capacity_tag).unwrap(),
+                    potion_plan.default_capacity,
+                    potion_plan.upgraded_capacity,
+                    serde_json::to_string(_mod_id).unwrap(),
+                    serde_json::to_string(&potion_plan.capacity_upgrade_item_id).unwrap()
+                )
+            } else {
+                format!(
+                    "new ModMenus.ItemBackedContainer(stack, inventory, {slot_count}, level.registryAccess(), {data_key})",
+                    slot_count = slot_count,
+                    data_key = serde_json::to_string(&format!("modport_gui_{}", gui.key)).unwrap()
+                )
+            };
             if gui.requires_sneaking {
                 activation_guard.push_str("        if (!player.isCrouching()) return InteractionResultHolder.pass(stack);\n");
             } else if gui.requires_not_sneaking {
@@ -987,13 +1008,14 @@ public final class ModItems {
                 format!("\n    @Override\n    public void appendHoverText(ItemStack stack, Item.TooltipContext context, List<Component> tooltipComponents, net.minecraft.world.item.TooltipFlag tooltipFlag) {{\n        super.appendHoverText(stack, context, tooltipComponents, tooltipFlag);\n        tooltipComponents.addAll(List.of({}));\n    }}\n", lore.join(", "))
             };
             body.push_str(&format!(
-                "    public static final DeferredItem<Item> {field} = ITEMS.register(\"{id}\", () -> new Item({properties}) {{\n        @Override\n        public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {{\n            ItemStack stack = player.getItemInHand(hand);\n{activation_guard}            if (!level.isClientSide() && player instanceof ServerPlayer serverPlayer) {{\n                serverPlayer.openMenu(new SimpleMenuProvider((menuId, inventory, ignored) -> new ModMenus.{menu_class}(menuId, inventory, new ModMenus.ItemBackedContainer(stack, inventory, {slot_count}, level.registryAccess(), \"modport_gui_{key}\"), ContainerLevelAccess.NULL), Component.translatable(\"container.{mod_id}.{key}\")));\n            }}\n            return InteractionResultHolder.sidedSuccess(stack, level.isClientSide());\n        }}{tooltip_override}    }});\n",
+                "    public static final DeferredItem<Item> {field} = ITEMS.register(\"{id}\", () -> new Item({properties}) {{\n        @Override\n        public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {{\n            ItemStack stack = player.getItemInHand(hand);\n{activation_guard}            if (!level.isClientSide() && player instanceof ServerPlayer serverPlayer) {{\n                serverPlayer.openMenu(new SimpleMenuProvider((menuId, inventory, ignored) -> new ModMenus.{menu_class}(menuId, inventory, {backing}, ContainerLevelAccess.NULL), Component.translatable(\"container.{mod_id}.{key}\")));\n            }}\n            return InteractionResultHolder.sidedSuccess(stack, level.isClientSide());\n        }}{tooltip_override}    }});\n",
                 field = field,
                 id = item.id,
                 properties = properties,
                 activation_guard = activation_guard,
                 menu_class = menu_class,
                 slot_count = slot_count,
+                backing = backing,
                 mod_id = _mod_id,
                 key = gui.key,
                 tooltip_override = tooltip_override
