@@ -34,6 +34,14 @@ pub struct NativeGuiButton {
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct NativeGuiItemPotionEffectsPlan {
+    pub effect_list_tag: String,
+    pub capacity_tag: String,
+    pub default_capacity: usize,
+    pub upgraded_capacity: usize,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct NativeGuiShapeSpritePlan {
     pub id: i32,
     pub texture_x: i32,
@@ -98,6 +106,8 @@ pub struct NativeGuiPlan {
     pub associated_items: Vec<String>,
     pub requires_sneaking: bool,
     pub requires_not_sneaking: bool,
+    /// Source-discovered item menu that edits a serialized PotionEffect list and its capacity.
+    pub item_potion_effects: Option<NativeGuiItemPotionEffectsPlan>,
     pub warnings: Vec<String>,
 }
 
@@ -901,6 +911,7 @@ pub fn discover_block_guis(
                 associated_items: Vec::new(),
                 requires_sneaking,
                 requires_not_sneaking,
+                item_potion_effects: None,
                 warnings,
             });
         }
@@ -914,11 +925,60 @@ pub fn discover_block_guis(
     Ok(output)
 }
 
+fn source_item_potion_effect_menu_plan(
+    item_source: &str,
+    menu_source: &str,
+) -> Option<NativeGuiItemPotionEffectsPlan> {
+    let item_source = crate::source::java::strip_java_comments(item_source);
+    let menu_source = crate::source::java::strip_java_comments(menu_source);
+    for required in ["PotionEffects", "Capacity", "getPotionEffects", "getLimit", "setNewLimit"] {
+        if !item_source.contains(required) { return None; }
+    }
+    for required in ["isValidInput", "updateBeaconGui", "getPotionEffects", "getLimit", "setNewLimit"] {
+        if !menu_source.contains(required) { return None; }
+    }
+
+    let list_tag = crate::parsing::regex_cache::cached_regex(
+        r#"(?is)(?:func_150295_c|getList)\s*\(\s*"([^"]+)"\s*,"#
+    ).ok()?.captures(&item_source)?.get(1)?.as_str().to_owned();
+    let capacity_set = crate::parsing::regex_cache::cached_regex(
+        r#"(?is)(?:func_74768_a|putInt|setInteger)\s*\(\s*"Capacity"\s*,\s*(\d+)\s*\)"#
+    ).ok()?;
+    let default_capacity = capacity_set.captures(&item_source)?
+        .get(1)?.as_str().parse::<usize>().ok()?;
+    let capacity_upgrade = crate::parsing::regex_cache::cached_regex(
+        r#"(?is)setNewLimit\s*\(\s*this\.beacon\s*,\s*(\d+)\s*\)"#
+    ).ok()?;
+    let upgraded_capacity = capacity_upgrade.captures(&menu_source)?
+        .get(1)?.as_str().parse::<usize>().ok()?;
+    if list_tag.is_empty() || default_capacity == 0 || upgraded_capacity <= default_capacity {
+        return None;
+    }
+    Some(NativeGuiItemPotionEffectsPlan {
+        effect_list_tag: list_tag,
+        capacity_tag: "Capacity".to_owned(),
+        default_capacity,
+        upgraded_capacity,
+    })
+}
+
 /// Recover GUI calls made by registered item classes and keep them separate
 /// from block-backed screens so they open through the item-use path.
 pub fn discover_item_guis(roots: &[PathBuf], item_bindings: &[(String, String)]) -> Result<Vec<NativeGuiPlan>> {
     let mut guis = discover_block_guis(roots, item_bindings)?;
     guis.retain(|gui| !gui.associated_blocks.is_empty());
+    let sources = java_sources(roots);
+    for gui in &mut guis {
+        let item_class = gui.associated_blocks.first().and_then(|item_id| {
+            item_bindings.iter().find(|(candidate, _)| candidate == item_id)
+                .map(|(_, class_name)| simple_class(class_name))
+        });
+        let item_source = item_class.as_deref()
+            .and_then(|name| sources.iter().find(|source| source.class_name == name));
+        let menu_source = sources.iter().find(|source| source.class_name == simple_class(&gui.source_menu_class));
+        gui.item_potion_effects = item_source.zip(menu_source)
+            .and_then(|(item, menu)| source_item_potion_effect_menu_plan(&item.text, &menu.text));
+    }
     for gui in &mut guis {
         let Some(item_id) = gui.associated_blocks.first().cloned() else { continue };
         gui.associated_blocks.clear();
@@ -1808,6 +1868,7 @@ pub fn discover_compiled_block_guis(
                 associated_items: Vec::new(),
                 requires_sneaking: false,
                 requires_not_sneaking: false,
+                item_potion_effects: None,
                 warnings,
             });
         }
@@ -1904,6 +1965,7 @@ fn discover_enum_registered_guis(
                     associated_items: Vec::new(),
                     requires_sneaking: false,
                     requires_not_sneaking: false,
+                    item_potion_effects: None,
                     warnings,
                 });
             }
