@@ -1101,7 +1101,28 @@ mod tests {
                             && currentPiece == pieceBelowNext && currentPiece != 0) {}
                 }
                 private void tick() {
-                    if (this.progress == 6) this.fuseCraft();
+                    boolean firstValid = inventory.get(0).getItem().equals(ItemInit.ioniteBar)
+                        || inventory.get(0).getItem().equals(ItemInit.inverseMagnecronite);
+                    boolean secondValid = inventory.get(1).getItem().equals(ItemInit.ioniteBar)
+                        || inventory.get(1).getItem().equals(ItemInit.inverseMagnecronite);
+                    if (firstValid && secondValid && this.progress == 6) this.fuseCraft();
+                }
+                private void fuseCraft() {
+                    ItemStack input1 = (ItemStack)this.inventory.get(0);
+                    ItemStack input2 = (ItemStack)this.inventory.get(1);
+                    this.progress = 0;
+                    ItemStack output;
+                    if (((ItemStack)this.inventory.get(2)).isEmpty()) {
+                        output = new ItemStack(ItemInit.polyionite, 1);
+                    } else {
+                        output = (ItemStack)this.inventory.get(2);
+                        output.grow(1);
+                    }
+                    input1.shrink(1);
+                    input2.shrink(1);
+                    this.inventory.set(0, input1);
+                    this.inventory.set(1, input2);
+                    this.inventory.set(2, output);
                 }
                 public enum Shapes {
                     SQUARE(1, 0, 166), VERTICAL_RECTANGLE(2, 12, 166),
@@ -1153,7 +1174,8 @@ mod tests {
         "#).unwrap();
 
         let plan = discover_gui_integer_grid_sync(
-            &[root], "TileEntityFusionTable", "GuiFusionTable", "ContainerFusionTable"
+            &[root], "TileEntityFusionTable", "GuiFusionTable", "ContainerFusionTable",
+            &["ionite_bar".to_owned(), "inverse_magnecronite".to_owned(), "polyionite".to_owned()]
         ).expect("integer-grid GUI sync should be recovered");
         assert_eq!(plan.data_count, 28);
         assert_eq!(plan.board_rows, 4);
@@ -1162,6 +1184,11 @@ mod tests {
         assert_eq!(plan.random_piece_min, 1);
         assert_eq!(plan.random_piece_max_exclusive, 6);
         assert_eq!(plan.progress_goal, 6);
+        let completion = plan.completion.as_ref().expect("grid completion adapter");
+        assert_eq!(completion.input_slots, [0, 1]);
+        assert_eq!(completion.output_slot, 2);
+        assert_eq!(completion.accepted_input_item_ids, vec!["inverse_magnecronite", "ionite_bar"]);
+        assert_eq!(completion.output_item_id, "polyionite");
         assert_eq!(plan.random_board_min, 1);
         assert_eq!(plan.random_board_max_exclusive, 13);
         assert_eq!(plan.positive_shape_max_exclusive, 6);
