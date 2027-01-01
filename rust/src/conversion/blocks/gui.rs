@@ -432,7 +432,7 @@ fn gui_coordinate_constant(source: &str, name: &str) -> Option<i32> {
     pattern.captures(source)?.get(1)?.as_str().parse().ok()
 }
 
-fn gui_integer_grid_sync(
+pub fn discover_gui_integer_grid_sync(
     roots: &[PathBuf],
     tile_entity_class: &str,
     screen_class: &str,
