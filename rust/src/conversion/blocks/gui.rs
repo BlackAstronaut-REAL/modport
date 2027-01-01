@@ -2047,6 +2047,8 @@ pub fn discover_compiled_block_guis(
             warnings.push(
                 "Bytecode-recovered GUI: only constant slot positions, texture and size are reconstructed; buttons, progress bars and machine logic need dedicated adapters.".to_owned()
             );
+            let (requires_sneaking, requires_not_sneaking) =
+                compiled_gui_activation_requirements(block, gui_id);
             output.push(NativeGuiPlan {
                 key,
                 source_gui_id: gui_key,
@@ -2061,8 +2063,8 @@ pub fn discover_compiled_block_guis(
                 buttons: Vec::new(),
                 associated_blocks: vec![block_id.clone()],
                 associated_items: Vec::new(),
-                requires_sneaking: compiled_gui_activation_requirements(block, gui_id).0,
-                requires_not_sneaking: compiled_gui_activation_requirements(block, gui_id).1,
+                requires_sneaking,
+                requires_not_sneaking,
                 item_potion_effects: None,
                 warnings,
             });
