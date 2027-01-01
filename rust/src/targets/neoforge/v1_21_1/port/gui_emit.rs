@@ -189,6 +189,10 @@ public final class ModMenus {{
         }}
     }}
 
+    public interface IntegerGridState extends ContainerData {
+        boolean clickGridCell(int index);
+    }
+
     public static final DeferredRegister<MenuType<?>> MENUS = DeferredRegister.create(Registries.MENU, NeoForgeMod.MOD_ID);
 "#);
     for gui in guis {
@@ -474,31 +478,13 @@ CHARGING_ON_TAKE_REPLACE
             .replace("INPUT_SLOT_LIMIT_REPLACE", &output_slot_limit.to_string());
         body.push_str(&player_inventory_slots);
         body.push_str(&refresh_override);
-        let grid_click_handler = grid_sync.map(|sync| {
-            let shape_check = sync.shapes.iter().map(|shape| format!("currentShape == {}", shape.id))
-                .collect::<Vec<_>>().join(" || ");
-            format!(r#"
+        let grid_click_handler = grid_sync.map(|_| {
+            r#"
         @Override
-        public boolean clickMenuButton(Player player, int id) {{
-            if (id < 0 || id >= {board_size}) return false;
-            int currentShape = this.gridData.get({board_field_start} + id);
-            if ({shape_check}) return false;
-            int piece = this.gridData.get({active_piece_field});
-            if (piece <= 0) return false;
-            this.gridData.set({board_field_start} + id, piece);
-            this.gridData.set({active_piece_field}, this.gridData.get({next_piece_field}));
-            this.gridData.set({next_piece_field}, java.util.concurrent.ThreadLocalRandom.current().nextInt({random_min}, {random_max}));
-            return true;
-        }}
-"#,
-                board_size = sync.board_rows * sync.board_columns,
-                board_field_start = sync.board_field_start,
-                shape_check = if shape_check.is_empty() { "false".to_owned() } else { shape_check },
-                active_piece_field = sync.next_piece_fields[0],
-                next_piece_field = sync.next_piece_fields[1],
-                random_min = sync.random_piece_min,
-                random_max = sync.random_piece_max_exclusive,
-            )
+        public boolean clickMenuButton(Player player, int id) {
+            return this.gridData instanceof IntegerGridState grid && grid.clickGridCell(id);
+        }
+"#.to_owned()
         });
         let sequence_click_handler = if crate::conversion::blocks::gui::has_selection_sequence_buttons(gui) {
             r#"
