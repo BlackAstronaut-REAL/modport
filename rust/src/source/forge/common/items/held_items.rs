@@ -869,6 +869,37 @@ fn source_modulo_mode_cycle(bodies: &[String]) -> Option<(String, u32)> {
     (recovered.len() == 1).then(|| recovered.into_iter().next()).flatten()
 }
 
+/// `x = getInt(tag); ++x; if (x == N) x = 0; setInt(tag, x)` and
+/// `t = getInt(tag); if (t < K) n = t + 1; else n = 0; setInt(tag, n)` style cycles.
+fn source_wrap_mode_cycle(joined: &str) -> Option<(String, u32)> {
+    let read = Regex::new(
+        r#"(?is)\b(?:int|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*(?:\([^()]*\))?\s*\.\s*)*(?:func_74762_e|getInteger|getInt)\s*\(\s*"([^"]+)"\s*\)"#
+    ).ok()?;
+    let mut found = BTreeSet::<(String, u32)>::new();
+    for capture in read.captures_iter(joined) {
+        let variable = regex::escape(capture.get(1)?.as_str());
+        let tag = capture.get(2)?.as_str().to_owned();
+        let equals_wrap = Regex::new(&format!(
+            r"(?is)(?:\+\+\s*{v}|{v}\s*\+\+|{v}\s*\+=\s*1)\s*;.*?if\s*\(\s*{v}\s*(?:==|>=)\s*(\d+)\s*\)\s*\{{?\s*{v}\s*=\s*0\s*;", v = variable
+        )).ok()?;
+        let less_wrap = Regex::new(&format!(
+            r"(?is)if\s*\(\s*{v}\s*<\s*(\d+)\s*\)\s*\{{?\s*[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*{v}\s*\+\s*1\s*;\s*\}}?\s*else\s*\{{?\s*[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*0\s*;", v = variable
+        )).ok()?;
+        let setter = Regex::new(&format!(
+            r#"(?is)(?:func_74768_a|putInt|setInteger)\s*\(\s*"{}"\s*,"#, regex::escape(&tag)
+        )).ok()?;
+        if !setter.is_match(joined) { continue; }
+        if let Some(limit) = equals_wrap.captures(joined)
+            .and_then(|c| c.get(1)).and_then(|v| v.as_str().parse::<u32>().ok()) {
+            if (2..=64).contains(&limit) { found.insert((tag.clone(), limit)); }
+        } else if let Some(limit) = less_wrap.captures(joined)
+            .and_then(|c| c.get(1)).and_then(|v| v.as_str().parse::<u32>().ok()) {
+            if (1..=63).contains(&limit) { found.insert((tag.clone(), limit + 1)); }
+        }
+    }
+    (found.len() == 1).then(|| found.into_iter().next()).flatten()
+}
+
 fn source_item_mode_update_plan(
     registry_name: &str, source: &str,
 ) -> Option<LegacyItemModeUpdatePlan> {
@@ -935,6 +966,20 @@ fn source_item_mode_update_plan(
         });
     }
 
+    if let Some((state_tag, limit)) = source_wrap_mode_cycle(&joined_bodies) {
+        return Some(LegacyItemModeUpdatePlan {
+            registry_name: registry_name.rsplit(':').next().unwrap_or(registry_name).to_owned(),
+            tag: state_tag,
+            integer_mode: true,
+            cycle_limit_tag: None,
+            cycle_limit: Some(limit),
+            mode_tooltip_lines: mode_tooltip_lines.clone(),
+            paired_item_registry_name: paired_item_registry_name.clone(),
+            unpaired_tooltip_lines: unpaired_tooltip_lines.clone(),
+            paired_tooltip_lines: paired_tooltip_lines.clone(),
+        });
+    }
+
     let boolean_getter = Regex::new(
         r#"(?is)(?:func_74767_n|getBoolean)\s*\(\s*"([^"]+)"\s*\)"#
     ).ok()?;
@@ -943,7 +988,10 @@ fn source_item_mode_update_plan(
     ).ok()?;
     let negated_call = Regex::new(
         r"(?is)!\s*(?:this\s*\.\s*)?[A-Za-z_$][A-Za-z0-9_$]*\s*\("
-    ).ok()?.is_match(&joined_bodies);
+    ).ok()?.is_match(&joined_bodies)
+        || Regex::new(
+            r"(?is)!\s*[A-Za-z_$][A-Za-z0-9_$.()\s]*?\.\s*(?:func_74767_n|getBoolean)\s*\("
+        ).ok()?.is_match(&joined_bodies);
     let mut boolean_reads = BTreeSet::<String>::new();
     let mut boolean_writes = BTreeSet::<String>::new();
     for body in &bodies {
@@ -972,6 +1020,24 @@ fn source_item_mode_update_plan(
             let Some(value) = capture.get(2).and_then(|value| value.as_str().parse::<i32>().ok()) else { continue; };
             integer_writes.entry(tag).or_default().insert(value);
         }
+    }
+    let multi_state = integer_writes.iter().filter_map(|(tag, values)| {
+        let top = *values.iter().next_back()?;
+        (integer_reads.contains(tag) && top >= 2 && top <= 16
+            && values.iter().copied().eq(0..=top)).then(|| (tag.clone(), (top + 1) as u32))
+    }).collect::<Vec<_>>();
+    if let [(state_tag, limit)] = multi_state.as_slice() {
+        return Some(LegacyItemModeUpdatePlan {
+            registry_name: registry_name.rsplit(':').next().unwrap_or(registry_name).to_owned(),
+            tag: state_tag.clone(),
+            integer_mode: true,
+            cycle_limit_tag: None,
+            cycle_limit: Some(*limit),
+            mode_tooltip_lines: mode_tooltip_lines.clone(),
+            paired_item_registry_name: paired_item_registry_name.clone(),
+            unpaired_tooltip_lines: unpaired_tooltip_lines.clone(),
+            paired_tooltip_lines: paired_tooltip_lines.clone(),
+        });
     }
     let integer_candidates = integer_writes.into_iter().filter_map(|(tag, values)| {
         (integer_reads.contains(&tag) && values == BTreeSet::from([0, 1])).then_some(tag)
@@ -4994,11 +5060,14 @@ pub fn scan_legacy_held_items_with_blocks(
     let source_index = index_legacy_java_sources(roots);
     let mut found = BTreeMap::<String, LegacyHeldItemPlan>::new();
 
-    for item in equipment.iter().filter(|source| source.element_type == "item") {
+    for item in equipment.iter().filter(|source| source.element_type == "item" || source.element_type == "tool") {
+        let is_tool = item.element_type == "tool";
         let inherited_source = expand_legacy_source_hierarchy(&item.source_text, &source_index);
         if let Some(mut plan) = source_held_plan_with_blocks(
             &item.registry_name, &item.class_name, &inherited_source, effect_fields, blocks
         ) {
+            // Tool-class weapons keep their own registration; only their IModeSelect key plan is recovered.
+            if is_tool && plan.mode_update.is_none() { continue; }
             if let Some(mode) = plan.mode_update.as_mut() {
                 if mode.cycle_limit.is_none() {
                     mode.cycle_limit = mode.cycle_limit_tag.as_deref().and_then(|limit_tag| {
@@ -5018,6 +5087,7 @@ pub fn scan_legacy_held_items_with_blocks(
             found.entry(item.registry_name.clone()).or_insert(plan);
             continue;
         }
+        if is_tool { continue; }
         let Some(class) = classes.get(&item.class_name) else { continue };
         if let Some(plan) = compiled_held_plan_with_blocks(
             class, &item.registry_name, &item.class_name, effect_fields, blocks
@@ -11089,4 +11159,40 @@ mod tests {
         }
     }
 
+}
+
+
+#[cfg(test)]
+mod wrap_mode_cycle_tests {
+    use super::*;
+
+    #[test]
+    fn recovers_wrap_and_multi_state_mode_cycles() {
+        let skycrab = r#"class ItemSkycrabController implements IModeSelect {
+            public void modeUpdate(ItemStack stack, EntityPlayer player) {
+                int current_mode = stack.func_77978_p().func_74762_e("use_mode");
+                ++current_mode;
+                if (current_mode == 3) { current_mode = 0; }
+                stack.func_77978_p().func_74768_a("use_mode", current_mode);
+            } }"#;
+        let plan = source_item_mode_update_plan("lostinfinity:skycrab_controller", skycrab).expect("wrap cycle");
+        assert_eq!((plan.tag.as_str(), plan.integer_mode, plan.cycle_limit), ("use_mode", true, Some(3)));
+
+        let wormhole = r#"class ItemWormholeRifle implements IModeSelect {
+            public void modeUpdate(ItemStack stack, EntityPlayer player) {
+                int type = stack.func_77978_p().func_74762_e("usetype_data");
+                int newType;
+                if (type < 4) { newType = type + 1; } else { newType = 0; }
+                stack.func_77978_p().func_74768_a("usetype_data", newType);
+            } }"#;
+        let plan = source_item_mode_update_plan("lostinfinity:wormhole_rifle", wormhole).expect("less-than cycle");
+        assert_eq!((plan.tag.as_str(), plan.cycle_limit), ("usetype_data", Some(5)));
+
+        let selector = r#"class ItemTheSelector implements IModeSelect {
+            public void modeUpdate(ItemStack stack, EntityPlayer player) {
+                stack.func_77978_p().func_74757_a("cycling_style", !stack.func_77978_p().func_74767_n("cycling_style"));
+            } }"#;
+        let plan = source_item_mode_update_plan("lostinfinity:the_selector", selector).expect("negated boolean");
+        assert_eq!((plan.tag.as_str(), plan.integer_mode), ("cycling_style", false));
+    }
 }

@@ -101,7 +101,8 @@ let legacy_effect_fields: BTreeSet<String> = legacy_potion_effects.iter()
 let mut legacy_held_items = crate::source::forge::common::items::held_items::scan_legacy_held_items_with_blocks(
     roots, &equipment, &legacy_effect_fields, &block_sources
 );
-legacy_held_items.retain(|plan| item_records.iter().any(|item| item.id == plan.registry_name));
+legacy_held_items.retain(|plan| item_records.iter().any(|item| item.id == plan.registry_name)
+    || (plan.mode_update.is_some() && equipment.iter().any(|tool| tool.element_type == "tool" && tool.registry_name == plan.registry_name)));
 
 // Name-selection weapons are advanced by the dedicated selection runtime, which
 // also synchronizes CustomModelData and plays the source cycle cue. Do not emit
