@@ -6,6 +6,34 @@
 
 use super::*;
 
+fn append_compiled_harvest_properties(source: &mut BlockSource, fragment: &str) {
+    let has_literal_harvest = crate::parsing::regex_cache::cached_regex(
+        r#"(?is)\bsetHarvestLevel\s*\(\s*["'](?:pickaxe|axe|shovel|hoe)["']\s*,\s*\d+|\.harvestLevel\s*\(\s*\d+"#
+    ).expect("static compiled harvest literal regex").is_match(&source.source_text);
+    let has_correct_tool = source.source_text.contains("requiresCorrectToolForDrops")
+        || source.source_text.contains("setHarvestLevel")
+        || source.source_text.contains("needs_stone_tool")
+        || source.source_text.contains("needs_iron_tool")
+        || source.source_text.contains("needs_diamond_tool")
+        || source.source_text.contains("MINEABLE_WITH_");
+    let mut recovered = Vec::new();
+    for line in fragment.lines() {
+        let line = line.trim();
+        if (line.contains("setHarvestLevel(") || line.contains(".harvestLevel("))
+            && !has_literal_harvest
+        {
+            recovered.push(line);
+        } else if line.contains(".requiresCorrectToolForDrops()") && !has_correct_tool {
+            recovered.push(line);
+        }
+    }
+    if !recovered.is_empty() {
+        source.source_text.push_str("\n/* Recovered mining requirements from compiled block registration. */\n");
+        source.source_text.push_str(&recovered.join("\n"));
+        source.source_text.push('\n');
+    }
+}
+
 pub(super) struct PortContentStage {
     pub(super) tool_records: Vec<ToolRecord>,
     pub(super) item_records: Vec<ItemRecord>,
@@ -66,11 +94,22 @@ pub(super) fn discover_target_content(
             let unloc: BTreeMap<String, &String> = index.registry_unlocalized.iter()
                 .map(|(registry, text)| (normalized_block_id(registry), text)).collect();
             for source in &mut all_block_sources {
-                if source.source_text.contains("lightLevel") || source.source_text.contains("setLightLevel") || source.source_text.contains("func_149715_a") { continue; }
                 let id = normalized_block_id(&source.registry_name);
                 let key = unloc.get(&id).map(|text| text.rsplit(':').next().unwrap_or(text).to_ascii_lowercase()).unwrap_or_else(|| id.clone());
-                if let Some(light) = fragments.get(&key).and_then(|fragment| fragment.lines().find(|line| line.contains(".lightLevel("))) {
-                    source.source_text.push_str(&format!("\n{light}\n"));
+                let Some(fragment) = fragments.get(&key) else { continue };
+
+                // Mining requirements are per registered block instance in many
+                // 1.12.2 mods. Preserve them even when the shared block class has
+                // no literal setHarvestLevel call of its own.
+                append_compiled_harvest_properties(source, fragment);
+
+                if !source.source_text.contains("lightLevel")
+                    && !source.source_text.contains("setLightLevel")
+                    && !source.source_text.contains("func_149715_a")
+                {
+                    if let Some(light) = fragment.lines().find(|line| line.contains(".lightLevel(")) {
+                        source.source_text.push_str(&format!("\n{light}\n"));
+                    }
                 }
             }
         }
@@ -588,4 +627,60 @@ pub(super) fn discover_target_content(
         native_fluids,
         resource_files_copied,
     })
+}
+
+#[cfg(test)]
+mod compiled_harvest_property_tests {
+    use super::*;
+    use crate::targets::mcreator::block::source_block_properties_with_registry_map;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn compiled_registration_restores_pickaxe_tier_when_shared_class_has_dynamic_harvest() {
+        let mut source = BlockSource {
+            class_name: "BlockStarforgeOre".to_owned(),
+            superclass: "Block".to_owned(),
+            registry_name: "lostinfinity:emberium_ore".to_owned(),
+            source_path: "BlockStarforgeOre.class".to_owned(),
+            source_text: r#"
+                public BlockStarforgeOre() {
+                    setHarvestLevel(toolType, harvestLevel);
+                }
+            "#.to_owned(),
+        };
+        let fragment = r#"
+            setHarvestLevel("pickaxe", 3);
+            .requiresCorrectToolForDrops();
+        "#;
+
+        append_compiled_harvest_properties(&mut source, fragment);
+        let properties = source_block_properties_with_registry_map(&source, &BTreeMap::new());
+
+        assert_eq!(properties["destroy_tool"], "Pickaxe");
+        assert_eq!(properties["harvest_level"], 3);
+        assert_eq!(properties["requires_correct_tool"], true);
+    }
+
+    #[test]
+    fn compiled_harvest_does_not_override_a_resolved_source_tier() {
+        let mut source = BlockSource {
+            class_name: "BlockRubyOre".to_owned(),
+            superclass: "Block".to_owned(),
+            registry_name: "demo:ruby_ore".to_owned(),
+            source_path: "BlockRubyOre.java".to_owned(),
+            source_text: r#"
+                public BlockRubyOre() {
+                    setHarvestLevel("pickaxe", 2);
+                }
+            "#.to_owned(),
+        };
+        append_compiled_harvest_properties(
+            &mut source,
+            "setHarvestLevel(\"pickaxe\", 3);\n.requiresCorrectToolForDrops();"
+        );
+        let properties = source_block_properties_with_registry_map(&source, &BTreeMap::new());
+
+        assert_eq!(properties["destroy_tool"], "Pickaxe");
+        assert_eq!(properties["harvest_level"], 2);
+    }
 }
