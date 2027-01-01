@@ -208,6 +208,12 @@ pub(super) fn generate_legacy_mob_interaction_methods_java(
 ) -> String {
     let mut body = String::new();
     let mut mutation_classes = interactions.deviant_entity_classes.clone();
+    for action in &interactions.deviator_items {
+        mutation_classes.extend(action.supported_deviants.iter().cloned());
+    }
+    for analyzer in interactions.analyzers.iter().filter(|analyzer| analyzer.requires_max_mutation) {
+        mutation_classes.extend(analyzer.required_entity_classes.iter().cloned());
+    }
     if let Some(plan) = multi_life {
         for entry in &plan.entities {
             if let Some(progression) = &entry.mutation_progression {
@@ -241,6 +247,27 @@ pub(super) fn generate_legacy_mob_interaction_methods_java(
             }
         }
         body.push_str("        entity.getPersistentData().putInt(\"modport_legacy_mutation\", value);\n    }\n\n");
+
+        body.push_str("    private static int getLegacyMutationMaximum(LivingEntity entity) {\n");
+        let mut first_class = true;
+        for source_class in &mutation_classes {
+            if let Some(metadata) = entities.iter().find(|candidate| candidate.class_name == *source_class) {
+                let converted = generated_entity_class(metadata);
+                let maximum_stage = multi_life
+                    .and_then(|plan| plan.entities.iter().find_map(|entry| {
+                        let progression = entry.mutation_progression.as_ref()?;
+                        (progression.entity_class == *source_class).then_some(progression.maximum_stage)
+                    }))
+                    .unwrap_or(3)
+                    .max(1);
+                let branch = if first_class { "if" } else { "else if" };
+                body.push_str(&format!(
+                    "        {branch} (entity instanceof {converted}) return {maximum_stage};\n"
+                ));
+                first_class = false;
+            }
+        }
+        body.push_str("        return 3;\n    }\n\n");
     }
     if !interactions.deviator_items.is_empty() {
         body.push_str(r#"
@@ -333,7 +360,7 @@ pub(super) fn generate_legacy_mob_interaction_methods_java(
             double x = destination.getX() + (level.getRandom().nextDouble() - 0.5D) * 4.0D;
             double z = destination.getZ() + (level.getRandom().nextDouble() - 0.5D) * 4.0D;
             living.moveTo(x, destination.getY(), z, destination.getYRot(), destination.getXRot());
-            if (supermutate) setLegacyMutation(living, 3);
+            if (supermutate) setLegacyMutation(living, getLegacyMutationMaximum(living));
             level.addFreshEntity(living);
         }
         data.remove("modport_relocator_deviants");
@@ -400,7 +427,7 @@ pub(super) fn generate_legacy_mob_interaction_methods_java(
                     "                if (candidate.getType() == {entity_type}) {{\n"
                 ));
                 if analyzer.requires_max_mutation {
-                    body.push_str("                    if (candidate.getPersistentData().getInt(\"modport_legacy_mutation\") < 3) continue;\n");
+                    body.push_str("                    if (candidate.getPersistentData().getInt(\"modport_legacy_mutation\") < getLegacyMutationMaximum(candidate)) continue;\n");
                 }
                 body.push_str(&format!("                    {index_prefix}_found_{index} = true;\n                }}\n"));
             }

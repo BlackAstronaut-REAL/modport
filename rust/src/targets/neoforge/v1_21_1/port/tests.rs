@@ -5570,6 +5570,9 @@ mod legacy_mob_attack_event_regression_tests {
         assert!(java.contains("int nextMutation = Math.min(5, currentMutation + 1)"));
         assert!(java.contains("setLegacyMutation(target, nextMutation);"));
         assert!(java.contains("value = Math.min(value, 5);"), "the shared event setter must honor the recovered species cap");
+        assert!(java.contains("private static int getLegacyMutationMaximum(LivingEntity entity)"));
+        assert!(java.contains("entity instanceof ConvertedEntityDeviantBear) return 5;"));
+        assert!(java.contains("if (supermutate) setLegacyMutation(living, getLegacyMutationMaximum(living));"));
         assert!(java.contains("The deviant has reached its maximum mutation."));
         assert!(!java.contains(r#"getInt("modport_legacy_mutation") == 0"#));
         assert!(java.contains(r#"entity.getPersistentData().putInt("modport_legacy_mutation", value)"#));
@@ -6022,10 +6025,70 @@ mod legacy_mob_attack_event_regression_tests {
         assert!(java.contains("onDeviantRelocatorEntityUse"));
         assert!(java.contains("modport_relocator_deviants"));
         assert!(java.contains("BuiltInRegistries.ENTITY_TYPE.getOptional(id).orElse(null)"));
-        assert!(java.contains("if (supermutate) setLegacyMutation(living, 3);"));
+        assert!(java.contains("if (supermutate) setLegacyMutation(living, getLegacyMutationMaximum(living));"));
         assert!(java.contains(r#"entity.getPersistentData().putInt("modport_legacy_mutation", value)"#));
         assert!(java.contains("target instanceof ServerPlayer"));
         assert!(java.contains("new net.minecraft.nbt.ListTag()"));
+    }
+
+    #[test]
+    fn max_mutation_analyzers_use_species_specific_mutation_caps() {
+        use crate::conversion::entities::legacy_interactions::{
+            LegacyAnalyzerAction, LegacyMobInteractionReport,
+        };
+        use crate::discovery::mod_graph::{EntityBehavior, EntityMetadata};
+
+        let interactions = LegacyMobInteractionReport {
+            deviant_entity_classes: vec!["EntityDeviantBear".into()],
+            analyzers: vec![LegacyAnalyzerAction {
+                registry_name: "test_analyzer".into(),
+                charged_item: "charged_analyzer".into(),
+                required_entity_classes: vec!["EntityDeviantBear".into()],
+                scan_radius: 12.0,
+                requires_max_mutation: true,
+                consumes_required_entities: false,
+                replace_each_required_entity_with: None,
+                spawn_entity: None,
+                spawn_y_offset: 0.0,
+            }],
+            ..Default::default()
+        };
+        let entity = EntityMetadata {
+            class_name: "EntityDeviantBear".into(),
+            display_name: "Deviant Bear".into(),
+            registry_name: "deviant_bear".into(),
+            superclass: "EntityDeviantMob".into(),
+            width: 1.0, height: 1.6, health: 1200.0,
+            movement_speed: 0.3, attack_damage: 1.0, armor: 0.0,
+            follow_range: 16.0, xp: 5, fire_immune: false,
+            water_mob: false, flying_mob: false, ai_classes: Vec::new(),
+            warnings: Vec::new(), behavior: EntityBehavior::default(),
+        };
+        let mutation_plan = crate::conversion::entities::multilife::NativeMultiLifePlan {
+            entities: vec![crate::conversion::entities::multilife::NativeMultiLifeEntityPlan {
+                registry_name: "deviant_bear".into(),
+                source_class: "EntityMultipleLives".into(),
+                max_lives: 10,
+                max_lives_expression: "10".into(),
+                final_death_spawn: None,
+                final_death_item_drops: Vec::new(),
+                mutation_progression: Some(crate::conversion::entities::multilife::NativeMutationProgression {
+                    entity_class: "EntityDeviantBear".into(),
+                    maximum_stage: 5,
+                    increment: 1,
+                }),
+                minion_protection: None,
+            }],
+            detected_base_classes: vec!["EntityMultipleLives".into()],
+            ozor_boss: None,
+            droid_boss: None,
+            vycellia_boss: None,
+        };
+        let java = generate_legacy_item_events_java(
+            "com.example", "example", &[], &[], &interactions, &[entity], Some(&mutation_plan)
+        );
+        assert!(java.contains("entity instanceof ConvertedEntityDeviantBear) return 5;"));
+        assert!(java.contains("candidate.getPersistentData().getInt(\"modport_legacy_mutation\") < getLegacyMutationMaximum(candidate)"));
     }
 
     #[test]
