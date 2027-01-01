@@ -64,6 +64,19 @@ fn gui_display_name(
     display_name_from_id(fallback_id)
 }
 
+fn apply_gui_titles(
+    guis: &[NativeGuiPlan],
+    language: &mut BTreeMap<String, String>,
+    target_mod_id: &str,
+) {
+    for gui in guis {
+        let title = gui_display_name(gui, language, target_mod_id);
+        // The associated registered content's translation is more reliable than
+        // legacy GUI/container keys that sometimes repeat the block or item name.
+        language.insert(format!("container.{target_mod_id}.{}", gui.key), title);
+    }
+}
+
 pub(super) fn complete_content_localization(context: ContentLocalizationContext<'_>) -> Result<()> {
     let ContentLocalizationContext {
         roots, source_mod_id, target_mod_id, resources_root, creative_tab_catalog,
@@ -82,11 +95,7 @@ for (tab_id, tab) in &creative_tab_catalog.custom_tabs {
         migrated_language.insert(key, title);
     }
 }
-for gui in native_guis {
-    let title = gui_display_name(gui, &migrated_language, target_mod_id);
-    migrated_language.entry(format!("container.{target_mod_id}.{}", gui.key))
-        .or_insert(title);
-}
+apply_gui_titles(native_guis, &mut migrated_language, target_mod_id);
 for effect in legacy_potion_effects {
     migrated_language.entry(format!("effect.{target_mod_id}.{}", effect.registry_name))
         .or_insert_with(|| display_name_from_id(&effect.registry_name));
@@ -201,6 +210,24 @@ mod tests {
 
         assert_eq!(gui_display_name(&block_gui, &language, "ported"), "Fabrication Station");
         assert_eq!(gui_display_name(&item_gui, &language, "ported"), "Portable Beacon");
+    }
+
+    #[test]
+    fn associated_content_translation_overrides_stale_legacy_gui_title() {
+        let gui = gui_plan(
+            "fabrication_station_fabrication_station",
+            vec!["lostinfinity:fabrication_station".to_owned()],
+            Vec::new(),
+        );
+        let key = "container.ported.fabrication_station_fabrication_station".to_owned();
+        let mut language = BTreeMap::from([
+            ("block.ported.fabrication_station".to_owned(), "Fabrication Station".to_owned()),
+            (key.clone(), "Fabrication Station Fabrication Station".to_owned()),
+        ]);
+
+        apply_gui_titles(&[gui], &mut language, "ported");
+
+        assert_eq!(language.get(&key).map(String::as_str), Some("Fabrication Station"));
     }
 
     #[test]
