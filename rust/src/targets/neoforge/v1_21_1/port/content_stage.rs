@@ -120,6 +120,34 @@ pub(super) fn discover_target_content(
             &source_mod_id,
             target_mod_id,
         );
+        if let Ok(index) = crate::discovery::compiled_registry::scan_compiled_registrations(roots) {
+            for block in &mut block_records {
+                if block.properties.contains_key("custom_drop_resource")
+                    || block.properties.get("custom_drop_empty").and_then(Value::as_bool).unwrap_or(false)
+                {
+                    continue;
+                }
+                let compiled = crate::source::forge::common::blocks::compiled_properties::extract_block_properties(
+                    &index, &block.class_name
+                );
+                if let Some(drop) = compiled.get("custom_drop").and_then(Value::as_str) {
+                    let resource = if let Some((namespace, path)) = drop.split_once(':') {
+                        let namespace = if namespace.eq_ignore_ascii_case(source_mod_id) {
+                            target_mod_id
+                        } else {
+                            namespace
+                        };
+                        format!("{namespace}:{path}")
+                    } else {
+                        format!("{target_mod_id}:{}", drop.rsplit(':').next().unwrap_or(drop))
+                    };
+                    block.properties.insert("custom_drop_resource".to_owned(), json!(resource));
+                    if let Some(amount) = compiled.get("drop_amount") {
+                        block.properties.insert("drop_amount".to_owned(), amount.clone());
+                    }
+                }
+            }
+        }
         // Legacy icons are built as "<modid>:" + unlocalizedName, so the per-registration
         // unlocalized name identifies the sprite for blocks and items alike.
         if let Ok(index) = crate::discovery::compiled_registry::scan_compiled_registrations(roots) {
