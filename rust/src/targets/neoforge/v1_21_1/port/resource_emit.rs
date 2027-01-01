@@ -98,6 +98,7 @@ pub(super) fn write_one_mode_item_model(
     textures: &TextureIndex,
     mod_id: &str,
     id: &str,
+    class_name: &str,
     source_path: &str,
     source_text: &str,
     parent: &str,
@@ -150,26 +151,20 @@ pub(super) fn write_one_mode_item_model(
     // stacks. If an override-only model has no default texture, use its first
     // recovered mode as the parent so it remains visible without CUSTOM_MODEL_DATA.
     if !legacy_predicate_counts.is_empty() && !root_texture_exists {
-        let override_model_exists = |model_id: &str| {
-            let (namespace, path) = model_id.split_once(':').unwrap_or((mod_id, model_id));
-            if namespace == "minecraft" {
-                return true;
+        // A legacy item-property override describes an alternate state, not the
+        // default icon. ISwitchModels properties return zero for ordinary stacks,
+        // so a root model without its own texture disappears until a thrown/empty
+        // state selects one of the alternate (often greyed-out) models. Recover the
+        // actual item sprite first and keep the original normal item parent.
+        let default_sprite = find_item_sprite_reference_for_source_indexed(
+            textures, mod_id, source_path, source_text, false
+        ).or_else(|| find_texture_reference_indexed(textures, mod_id, id, class_name));
+        if let Some(texture) = default_sprite {
+            if model.get("parent").and_then(Value::as_str)
+                .is_none_or(|value| value.trim().is_empty() || value == "minecraft:builtin/entity")
+            {
+                model["parent"] = json!(parent);
             }
-            resources_root.join("assets").join(namespace).join("models")
-                .join(format!("{path}.json")).is_file()
-        };
-        let first_available_model = legacy_override_models
-            .iter()
-            .find(|model_id| override_model_exists(model_id));
-        if let Some(model_id) = first_available_model {
-            model["parent"] = json!(model_id);
-            if let Some(textures) = model.get_mut("textures").and_then(Value::as_object_mut) {
-                textures.remove("layer0");
-            }
-            changed = true;
-        } else if let Some(texture) = item_sprite_texture_references(
-            textures, mod_id, source_path, source_text
-        ).first().cloned() {
             let texture_map = model["textures"].as_object_mut();
             if let Some(texture_map) = texture_map {
                 texture_map.insert("layer0".to_owned(), json!(texture));
@@ -177,6 +172,27 @@ pub(super) fn write_one_mode_item_model(
                 model["textures"] = json!({ "layer0": texture });
             }
             changed = true;
+        } else {
+            // No default sprite could be identified. Keep the previous safe
+            // fallback so an available override model still renders in menus.
+            let override_model_exists = |model_id: &str| {
+                let (namespace, path) = model_id.split_once(':').unwrap_or((mod_id, model_id));
+                if namespace == "minecraft" {
+                    return true;
+                }
+                resources_root.join("assets").join(namespace).join("models")
+                    .join(format!("{path}.json")).is_file()
+            };
+            let first_available_model = legacy_override_models
+                .iter()
+                .find(|model_id| override_model_exists(model_id));
+            if let Some(model_id) = first_available_model {
+                model["parent"] = json!(model_id);
+                if let Some(textures) = model.get_mut("textures").and_then(Value::as_object_mut) {
+                    textures.remove("layer0");
+                }
+                changed = true;
+            }
         }
     }
 
@@ -256,7 +272,7 @@ pub(super) fn write_mode_item_model_variants(
     for item in items {
         let count = mode_variants.get(&normalized_id(&item.id)).copied().unwrap_or(1);
         write_one_mode_item_model(resources_root, &namespace_root, &textures, mod_id,
-            &item.id, &item.source_path, &item.source_text, "minecraft:item/generated",
+            &item.id, &item.class_name, &item.source_path, &item.source_text, "minecraft:item/generated",
             count, &mut written)?;
     }
     for tool in tools {
@@ -268,7 +284,7 @@ pub(super) fn write_mode_item_model_variants(
             _ => "minecraft:item/generated",
         };
         write_one_mode_item_model(resources_root, &namespace_root, &textures, mod_id,
-            &tool.id, &tool.source_path, &tool.source_text, parent, count, &mut written)?;
+            &tool.id, &tool.class_name, &tool.source_path, &tool.source_text, parent, count, &mut written)?;
     }
     written.sort();
     written.dedup();
