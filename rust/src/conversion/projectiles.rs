@@ -3603,13 +3603,13 @@ pub(crate) fn recover_projectile_records(
         // Some legacy mods implement their own Entity projectile instead of extending
         // EntityThrowable. Recover those only when an item actually constructs them
         // and their class provides a collision callback, avoiding generic entity false positives.
-        let has_source_impact = crate::parsing::regex_cache::cached_regex(r"(?is)\b(?:func_70184_a|onImpact|onHit)\s*\(")
+        let has_source_impact = crate::parsing::regex_cache::cached_regex(r"(?is)\b(?:func_70184_a|func_70227_a|onImpact|onHit)\s*\(")
             .ok().is_some_and(|pattern| pattern.is_match(&source.source_text));
         let has_compiled_impact = compiled_class_path(class_files, &source.class_name)
             .and_then(|path| fs::read(path).ok())
             .and_then(|bytes| crate::bytecode::ClassFile::parse(&bytes).ok())
             .is_some_and(|class| class.methods.iter().any(|method| {
-                matches!(method.name.as_str(), "func_70184_a" | "onImpact" | "onHit")
+                matches!(method.name.as_str(), "func_70184_a" | "func_70227_a" | "onImpact" | "onHit")
             }));
         let source_class = source.class_name.rsplit(['/', '.']).next().unwrap_or(&source.class_name);
         let referenced_by_equipment = equipment.iter().any(|item| {
@@ -3784,6 +3784,36 @@ mod child_projectile_spawn_tests {
     use std::collections::BTreeMap;
     use std::fs;
     use std::path::PathBuf;
+
+    #[test]
+    fn recognizes_fireball_srg_impact_callback_as_projectile_behavior() {
+        let source = ProjectileSourceInput {
+            class_name: "EntityLegacyFireball".into(),
+            superclass: "Entity".into(),
+            registry_name: "legacy_fireball".into(),
+            source_path: "projectile/entity/EntityLegacyFireball.java".into(),
+            source_text: r#"
+                public class EntityLegacyFireball extends Entity {
+                    protected void func_70227_a(RayTraceResult result) {
+                        if (result.typeOfHit == Type.BLOCK) this.setDead();
+                    }
+                }
+            "#.into(),
+        };
+        let launcher = ProjectileLauncherInput {
+            class_name: "ItemFireballLauncher".into(),
+            registry_name: "fireball_launcher".into(),
+            source_text: "new EntityLegacyFireball(world, player)".into(),
+            is_tool: false,
+        };
+        let launchable = BTreeSet::from(["fireball_launcher".to_owned()]);
+        let records = recover_projectile_records(
+            &[source], &[launcher], &launchable, &BTreeMap::new(), &BTreeMap::new()
+        );
+        assert_eq!(records.len(), 1, "{records:?}");
+        assert_eq!(records[0].id, "legacy_fireball");
+        assert_eq!(records[0].class_name, "EntityLegacyFireball");
+    }
 
     #[test]
     fn projectile_volley_count_comes_only_from_loops_that_launch_shots() {
