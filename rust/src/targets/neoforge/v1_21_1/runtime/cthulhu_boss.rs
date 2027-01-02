@@ -35,9 +35,13 @@ pub fn generate_cthulhu_boss_events_java(
     package: &str,
     plan: &NativeCthulhuBossPlan,
     spawner_class: Option<&str>,
+    boss_class: Option<&str>,
 ) -> String {
     let spawner_import = spawner_class.map(|class| format!(
         "import {package}.blockentity.{class};\n"
+    )).unwrap_or_default();
+    let animation_sync = boss_class.map(|class| format!(
+        "        if (boss instanceof {package}.entity.{class} cthulhu) cthulhu.modportSetCthulhuAnimation(animation);\n"
     )).unwrap_or_default();
     let spawner_support = spawner_class.map(|class| format!(r#"
     private static boolean tileCanSpawn({class} tile) {{
@@ -76,6 +80,7 @@ pub fn generate_cthulhu_boss_events_java(
             mob.setNoGravity(true);
         }}
         serverLevel.addFreshEntity(boss);
+        setBossAnimation(serverLevel, boss, 1);
         for ({class} tile : new {class}[] {{originTile, eastTile, southTile, westTile}}) {{
             tile.modportSetCthulhuSpawned(true);
             tile.setChanged();
@@ -118,6 +123,7 @@ pub fn generate_cthulhu_boss_events_java(
 import @PACKAGE@.NeoForgeMod;
 import @PACKAGE@.registry.ModEntities;
 @SPAWNER_IMPORT@
+@BOSS_CLASS_IMPORT@
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -131,6 +137,9 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.ServerBossEvent;
+import net.minecraft.world.BossEvent;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.Container;
@@ -143,6 +152,11 @@ import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.player.Player;
 import java.util.List;
 import java.util.UUID;
+import java.util.Map;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.ArrayList;
+import java.util.Set;
 import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffect;
@@ -199,6 +213,7 @@ public final class CthulhuBossEvents {
     private static final String MINION_HIT_KEY = "modport_cthulhu_last_hit";
     private static final String SPEAR_TICK_KEY = "modport_cthulhu_spear_tick";
     private static final String STRIKE_LIST_KEY = "modport_cthulhu_strike_locations";
+    private static final Map<UUID, ServerBossEvent> BOSS_BARS = new HashMap<>();
 
     private CthulhuBossEvents() {}
 
@@ -241,6 +256,65 @@ public final class CthulhuBossEvents {
     private static void tellPlayers(ServerLevel level, Entity boss, String message, ChatFormatting color) {
         for (Player player : arenaPlayers(level, boss)) {
             player.sendSystemMessage(Component.literal(message).withStyle(color));
+        }
+    }
+
+    private static void updateBossBar(ServerLevel level, Mob boss) {
+        ServerBossEvent bar = BOSS_BARS.computeIfAbsent(boss.getUUID(), ignored ->
+            new ServerBossEvent(Component.literal("Cthulhu"),
+                BossEvent.BossBarColor.PURPLE, BossEvent.BossBarOverlay.PROGRESS));
+        bar.setPlayBossMusic(true);
+        CompoundTag data = boss.getPersistentData();
+        int maximum = 15000 + Math.max(0, data.getInt("modport_extra_lives"));
+        int used = Math.max(0, data.getInt("modport_lives_used"));
+        bar.setProgress(maximum <= 0 ? 0.0F
+            : net.minecraft.util.Mth.clamp((float)(maximum - used) / (float)maximum, 0.0F, 1.0F));
+
+        int completedSeals = 0;
+        for (int slot = 1; slot <= 4; slot++) {
+            if (cooldown(boss, slot) > 0) completedSeals++;
+        }
+        String label = data.getBoolean(BARRIER_KEY)
+            ? "Cthulhu — Phase " + phase(boss) + " — seals " + completedSeals + "/4"
+            : "Cthulhu — Phase " + phase(boss);
+        bar.setName(Component.literal(label));
+
+        Set<UUID> nearbyIds = new HashSet<>();
+        for (ServerPlayer player : level.getEntitiesOfClass(ServerPlayer.class,
+                boss.getBoundingBox().inflate(96.0D),
+                candidate -> !candidate.isSpectator() && candidate.distanceToSqr(boss) <= 9216.0D)) {
+            nearbyIds.add(player.getUUID());
+            if (!bar.getPlayers().contains(player)) bar.addPlayer(player);
+        }
+        for (ServerPlayer player : new ArrayList<>(bar.getPlayers())) {
+            if (!nearbyIds.contains(player.getUUID())) bar.removePlayer(player);
+        }
+    }
+
+    private static void removeBossBar(Entity boss) {
+        ServerBossEvent bar = BOSS_BARS.remove(boss.getUUID());
+        if (bar != null) bar.removeAllPlayers();
+    }
+
+    private static void setBossAnimation(ServerLevel level, Entity boss, int animation) {
+@ANIMATION_SYNC@
+        double y = boss.getY() + boss.getBbHeight() * 0.5D;
+        switch (animation) {
+            case 1 -> level.sendParticles(ParticleTypes.REVERSE_PORTAL, boss.getX(), y, boss.getZ(),
+                48, 2.0D, 3.0D, 2.0D, 0.04D);
+            case 2 -> {
+                level.sendParticles(ParticleTypes.END_ROD, boss.getX(), y, boss.getZ(),
+                    64, 5.0D, 7.0D, 5.0D, 0.02D);
+                level.sendParticles(ParticleTypes.SOUL_FIRE_FLAME, boss.getX(), y, boss.getZ(),
+                    36, 4.0D, 6.0D, 4.0D, 0.01D);
+            }
+            case 3 -> level.sendParticles(ParticleTypes.ENCHANT, boss.getX(), y, boss.getZ(),
+                48, 3.0D, 5.0D, 3.0D, 0.15D);
+            case 4, 5 -> level.sendParticles(ParticleTypes.SOUL_FIRE_FLAME, boss.getX(), y, boss.getZ(),
+                28, 2.5D, 3.5D, 2.5D, 0.03D);
+            case 6 -> level.sendParticles(ParticleTypes.REVERSE_PORTAL, boss.getX(), y, boss.getZ(),
+                80, 5.0D, 7.0D, 5.0D, 0.12D);
+            default -> { }
         }
     }
 
@@ -288,6 +362,8 @@ public final class CthulhuBossEvents {
 
     public static void onFinalDeath(Entity entity) {
         if (!matches(entity, BOSS_ID) || !(entity.level() instanceof ServerLevel level)) return;
+        setBossAnimation(level, entity, 6);
+        removeBossBar(entity);
         clearOwnedMinions(level, entity);
         Entity death = spawn(level, DEATH_FX_ID, entity, entity.getX(), entity.getY() + entity.getBbHeight() * 0.5D, entity.getZ());
         if (death != null) death.getPersistentData().putBoolean("modport_cthulhu_death_fx", true);
@@ -296,6 +372,7 @@ public final class CthulhuBossEvents {
     private static void enableBarrier(ServerLevel level, Entity boss, int phase) {
         CompoundTag data = boss.getPersistentData();
         data.putBoolean(BARRIER_KEY, true);
+        setBossAnimation(level, boss, 2);
         if (boss instanceof LivingEntity living && PROTECTED_EFFECT_ID != null) {
             ResourceKey<MobEffect> key = ResourceKey.create(Registries.MOB_EFFECT, PROTECTED_EFFECT_ID);
             level.registryAccess().registryOrThrow(Registries.MOB_EFFECT).getHolder(key).ifPresent(holder ->
@@ -320,6 +397,7 @@ public final class CthulhuBossEvents {
 
     private static void disableBarrier(ServerLevel level, Entity boss) {
         boss.getPersistentData().putBoolean(BARRIER_KEY, false);
+        setBossAnimation(level, boss, 3);
         if (boss instanceof LivingEntity living && PROTECTED_EFFECT_ID != null) {
             ResourceKey<MobEffect> key = ResourceKey.create(Registries.MOB_EFFECT, PROTECTED_EFFECT_ID);
             level.registryAccess().registryOrThrow(Registries.MOB_EFFECT).getHolder(key)
@@ -383,7 +461,11 @@ public final class CthulhuBossEvents {
 
     @SubscribeEvent
     public static void onAttackEntity(AttackEntityEvent event) {
-        onBarrierSwordSwing(event.getEntity(), event.getEntity().getMainHandItem());
+        Player player = event.getEntity();
+        ItemStack mainHand = player.getMainHandItem();
+        ItemStack offHand = player.getOffhandItem();
+        if (swordIndex(mainHand) > 0) onBarrierSwordSwing(player, mainHand);
+        else onBarrierSwordSwing(player, offHand);
     }
 
     @SubscribeEvent
@@ -402,10 +484,13 @@ public final class CthulhuBossEvents {
             double dy = player.getY() - boss.getY();
             double dz = player.getZ() - boss.getZ();
             double distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
-            if (distance >= 48.0D && distance <= 52.0D) {
+            if (distance >= 48.0D && distance <= 52.0D && cooldown(boss, index) == 0) {
                 setCooldown(boss, index, 20);
+                level.sendParticles(ParticleTypes.END_ROD, player.getX(), player.getY() + 1.0D,
+                    player.getZ(), 18, 0.45D, 0.6D, 0.45D, 0.02D);
                 level.playSound(null, player.blockPosition(), SoundEvents.SHIELD_BLOCK, SoundSource.PLAYERS,
                     1.0F, 0.8F + level.getRandom().nextFloat() * 0.4F);
+                tellPlayers(level, boss, "Seal " + index + " has been struck.", ChatFormatting.LIGHT_PURPLE);
                 return;
             }
         }
@@ -427,6 +512,9 @@ public final class CthulhuBossEvents {
     @SubscribeEvent
     public static void onEntityTick(EntityTickEvent.Post event) {
         Entity entity = event.getEntity();
+        if (matches(entity, BOSS_ID)) {
+            @CLIENT_PART_UPDATE@
+        }
         if (entity.level().isClientSide || !(entity.level() instanceof ServerLevel level)) return;
         if (matches(entity, BOSS_ID) && entity instanceof Mob boss) tickBoss(level, boss);
         else if (matches(entity, TURRET_ID)) tickTurret(level, entity);
@@ -443,9 +531,11 @@ public final class CthulhuBossEvents {
         boss.setNoAi(true);
         boss.setNoGravity(true);
         boss.setDeltaMovement(Vec3.ZERO);
+        updateBossBar(level, boss);
         if (!data.getBoolean(ACTIVATED_KEY)) {
             if (boss.tickCount >= 280) {
                 data.putBoolean(ACTIVATED_KEY, true);
+                setBossAnimation(level, boss, 0);
                 tellPlayers(level, boss, "The Rift has awakened Cthulhu.", ChatFormatting.DARK_PURPLE);
                 playNear(level, boss, SoundEvents.ENDER_DRAGON_GROWL, 1.75F, 0.8F);
             } else {
@@ -467,6 +557,7 @@ public final class CthulhuBossEvents {
         int currentAttack = attack(boss);
         int time = timer(boss) + 1;
 
+        if (time == 1) setBossAnimation(level, boss, (currentAttack & 1) == 0 ? 4 : 5);
         runPhaseOne(level, boss, currentAttack, time);
         if (stage >= 2) runPhaseTwo(level, boss, currentAttack, time);
         if (stage >= 3) runPhaseThree(level, boss, currentAttack, time);
@@ -859,7 +950,11 @@ public final class CthulhuBossEvents {
     let substitutions = [
         ("@PACKAGE@", package.to_owned()),
         ("@SPAWNER_IMPORT@", spawner_import),
-        
+        ("@BOSS_CLASS_IMPORT@", String::new()),
+        ("@ANIMATION_SYNC@", animation_sync),
+        ("@CLIENT_PART_UPDATE@", boss_class.map(|class| format!(
+            "if (entity instanceof {package}.entity.{class} cthulhu) cthulhu.modportUpdateCthulhuParts();"
+        )).unwrap_or_default()),
         ("@SPAWNER_SUPPORT@", spawner_support),
         ("@BOSS@", resource(Some(&plan.entity_registry_name))),
         ("@SPAWNER_BLOCK@", resource(plan.spawner_block_registry_name.as_deref())),
@@ -886,6 +981,212 @@ public final class CthulhuBossEvents {
         ("@PROTECTED_EFFECT@", resource(plan.protected_effect_registry_name.as_deref())),
     ];
     substitutions.into_iter().fold(template.to_owned(), |source, (key, value)| source.replace(key, &value))
+}
+
+
+
+fn write_cthulhu_part_java(
+    output_root: &Path,
+    package: &str,
+    boss_class: &str,
+) -> anyhow::Result<Vec<String>> {
+    let entity_relative = format!(
+        "src/main/java/{}/entity/{}.java",
+        package.replace('.', "/"), boss_class
+    );
+    let entity_path = output_root.join(&entity_relative);
+    if !entity_path.is_file() {
+        return Ok(Vec::new());
+    }
+    let mut entity_java = fs::read_to_string(&entity_path)?;
+    let class_anchor = format!("public final class {boss_class} ");
+    let Some(class_index) = entity_java.find(&class_anchor) else {
+        return Ok(Vec::new());
+    };
+    let Some(body_offset) = entity_java[class_index..].find('{') else {
+        return Ok(Vec::new());
+    };
+    let body_start = class_index + body_offset + 1;
+    let members = format!(r#"
+    private static final net.minecraft.network.syncher.EntityDataAccessor<Integer> MODPORT_CTHULHU_ANIMATION =
+        net.minecraft.network.syncher.SynchedEntityData.defineId({boss_class}.class,
+            net.minecraft.network.syncher.EntityDataSerializers.INT);
+    private static final net.minecraft.network.syncher.EntityDataAccessor<Integer> MODPORT_CTHULHU_ANIMATION_START =
+        net.minecraft.network.syncher.SynchedEntityData.defineId({boss_class}.class,
+            net.minecraft.network.syncher.EntityDataSerializers.INT);
+    private {package}.combat.CthulhuPart[] modportCthulhuParts;
+
+    public void modportSetCthulhuAnimation(int animation) {{
+        this.entityData.set(MODPORT_CTHULHU_ANIMATION, animation);
+        this.entityData.set(MODPORT_CTHULHU_ANIMATION_START, this.tickCount);
+    }}
+    public int modportCthulhuAnimation() {{ return this.entityData.get(MODPORT_CTHULHU_ANIMATION); }}
+    public int modportCthulhuAnimationStartTick() {{ return this.entityData.get(MODPORT_CTHULHU_ANIMATION_START); }}
+
+    private {package}.combat.CthulhuPart[] modportGetCthulhuParts() {{
+        if (this.modportCthulhuParts == null) {{
+            this.modportCthulhuParts = new {package}.combat.CthulhuPart[] {{
+                new {package}.combat.CthulhuPart(this, 24.0F, 5.0F, 15.0F),
+                new {package}.combat.CthulhuPart(this, 24.0F, 5.0F, 20.0F),
+                new {package}.combat.CthulhuPart(this, 24.0F, 5.0F, 25.0F),
+                new {package}.combat.CthulhuPart(this, 24.0F, 5.0F, 30.0F),
+                new {package}.combat.CthulhuPart(this, 24.0F, 5.0F, 35.0F)
+            }};
+        }}
+        modportUpdateCthulhuParts();
+        return this.modportCthulhuParts;
+    }}
+    public void modportUpdateCthulhuParts() {{
+        if (this.modportCthulhuParts == null) this.modportGetCthulhuParts();
+        for ({package}.combat.CthulhuPart part : this.modportCthulhuParts) part.updatePosition();
+    }}
+    @Override public boolean isMultipartEntity() {{ return true; }}
+    @Override public net.neoforged.neoforge.entity.PartEntity<?>[] getParts() {{
+        return this.modportGetCthulhuParts();
+    }}
+"#, boss_class = boss_class, package = package);
+    if entity_java.contains("protected void defineSynchedData(net.minecraft.network.syncher.SynchedEntityData.Builder builder)") {
+        entity_java.insert_str(body_start, &members);
+        let anchor = "super.defineSynchedData(builder);";
+        if !entity_java.contains(anchor) {
+            return Ok(Vec::new());
+        }
+        entity_java = entity_java.replacen(anchor,
+            "super.defineSynchedData(builder);\n        builder.define(MODPORT_CTHULHU_ANIMATION, 0);\n        builder.define(MODPORT_CTHULHU_ANIMATION_START, 0);",
+            1);
+    } else {
+        let define = r#"
+    @Override
+    protected void defineSynchedData(net.minecraft.network.syncher.SynchedEntityData.Builder builder) {
+        super.defineSynchedData(builder);
+        builder.define(MODPORT_CTHULHU_ANIMATION, 0);
+        builder.define(MODPORT_CTHULHU_ANIMATION_START, 0);
+    }
+"#;
+        entity_java.insert_str(body_start, &(members + define));
+    }
+    fs::write(&entity_path, entity_java)?;
+
+    let part_relative = format!("src/main/java/{}/combat/CthulhuPart.java", package.replace('.', "/"));
+    let part_path = output_root.join(&part_relative);
+    if let Some(parent) = part_path.parent() { fs::create_dir_all(parent)?; }
+    let part_java = format!(r#"package {package}.combat;
+
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityDimensions;
+import net.minecraft.world.entity.Pose;
+import net.minecraft.network.syncher.SynchedEntityData;
+import net.neoforged.neoforge.entity.PartEntity;
+
+/** One of the five non-persistent body hitboxes attached to Cthulhu. */
+public final class CthulhuPart extends PartEntity<Entity> {{
+    private final float partWidth;
+    private final float partHeight;
+    private final float yOffset;
+
+    public CthulhuPart(Entity parent, float width, float height, float yOffset) {{
+        super(parent);
+        this.partWidth = width;
+        this.partHeight = height;
+        this.yOffset = yOffset;
+        this.noPhysics = true;
+        this.noCulling = true;
+        updatePosition();
+    }}
+
+    public void updatePosition() {{
+        Entity parent = this.getParent();
+        this.setPos(parent.getX(), parent.getY() + this.yOffset, parent.getZ());
+        this.setRot(parent.getYRot(), parent.getXRot());
+    }}
+
+    @Override public EntityDimensions getDimensions(Pose pose) {{
+        return EntityDimensions.scalable(this.partWidth, this.partHeight);
+    }}
+    @Override public boolean isPickable() {{ return true; }}
+    @Override public boolean hurt(DamageSource source, float amount) {{
+        Entity parent = this.getParent();
+        return parent.isAlive() && parent.hurt(source, amount);
+    }}
+    @Override public boolean is(Entity entity) {{
+        return entity == this.getParent() || super.is(entity);
+    }}
+    @Override public boolean shouldBeSaved() {{ return false; }}
+    @Override protected void defineSynchedData(SynchedEntityData.Builder builder) {{}}
+    @Override protected void readAdditionalSaveData(CompoundTag tag) {{}}
+    @Override protected void addAdditionalSaveData(CompoundTag tag) {{}}
+}}
+"#);
+    fs::write(part_path, part_java)?;
+    Ok(vec![entity_relative, part_relative])
+}
+
+fn write_cthulhu_client_animations_java(
+    output_root: &Path,
+    package: &str,
+    boss_class: &str,
+) -> anyhow::Result<String> {
+    let relative = format!("src/main/java/{}/client/CthulhuBossClientAnimations.java", package.replace('.', "/"));
+    let file = output_root.join(&relative);
+    if let Some(parent) = file.parent() { fs::create_dir_all(parent)?; }
+    let java = format!(r#"package {package}.client;
+
+import {package}.NeoForgeMod;
+import {package}.entity.{boss_class};
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.math.Axis;
+import net.minecraft.util.Mth;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.RenderLivingEvent;
+
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = EventBusSubscriber.Bus.GAME, value = Dist.CLIENT)
+public final class CthulhuBossClientAnimations {{
+    private CthulhuBossClientAnimations() {{}}
+
+    @SubscribeEvent
+    public static void onRender(RenderLivingEvent.Pre<?, ?> event) {{
+        if (!(event.getEntity() instanceof {boss_class} boss)) return;
+        int animation = boss.modportCthulhuAnimation();
+        float elapsed = Math.max(0.0F,
+            (float)(boss.tickCount - boss.modportCthulhuAnimationStartTick()) + event.getPartialTick());
+        float scale = 1.0F;
+        float tilt = 0.0F;
+        switch (animation) {{
+            case 1 -> {{
+                float progress = Mth.clamp(elapsed / 40.0F, 0.0F, 1.0F);
+                scale = 0.35F + progress * 0.65F;
+                tilt = (1.0F - progress) * Mth.sin(elapsed * 0.25F) * 3.0F;
+            }}
+            case 2 -> scale = 1.0F + Mth.sin(elapsed * 0.12F) * 0.018F;
+            case 3 -> {{
+                float progress = Mth.clamp(elapsed / 24.0F, 0.0F, 1.0F);
+                scale = 1.08F - progress * 0.08F;
+                tilt = (1.0F - progress) * 3.0F;
+            }}
+            case 4 -> {{
+                tilt = Mth.sin(elapsed * 0.38F) * 5.0F;
+                scale = 1.0F + Mth.sin(elapsed * 0.38F) * 0.012F;
+            }}
+            case 5 -> {{
+                tilt = -Mth.sin(elapsed * 0.38F) * 5.0F;
+                scale = 1.0F + Mth.sin(elapsed * 0.38F) * 0.012F;
+            }}
+            default -> scale = 1.0F + Mth.sin(elapsed * 0.06F) * 0.004F;
+        }}
+        PoseStack pose = event.getPoseStack();
+        pose.translate(0.0D, boss.getBbHeight() * 0.5D, 0.0D);
+        pose.mulPose(Axis.ZP.rotationDegrees(tilt));
+        pose.scale(scale, scale, scale);
+        pose.translate(0.0D, -boss.getBbHeight() * 0.5D, 0.0D);
+    }}
+}}
+"#);
+    fs::write(file, java)?;
+    Ok(relative)
 }
 
 fn patch_spawner_block_entity(
@@ -976,6 +1277,7 @@ pub fn write_cthulhu_boss_events_java(
     package: &str,
     plan: &NativeCthulhuBossPlan,
     block_entities: &[NativeBlockEntityPlan],
+    boss_class: Option<&str>,
 ) -> anyhow::Result<Vec<String>> {
     let spawner_entity = plan.spawner_tile_entity_class.as_deref()
         .and_then(|class| block_entities.iter().find(|entity| entity.source_class == class));
@@ -987,8 +1289,13 @@ pub fn write_cthulhu_boss_events_java(
     );
     let path = output_root.join(&relative);
     if let Some(parent) = path.parent() { fs::create_dir_all(parent)?; }
-    fs::write(&path, generate_cthulhu_boss_events_java(package, plan, spawner_class))?;
+    fs::write(&path, generate_cthulhu_boss_events_java(package, plan, spawner_class, boss_class))?;
     let mut generated = vec![relative];
+
+    if let Some(class) = boss_class {
+        generated.extend(write_cthulhu_part_java(output_root, package, class)?);
+        generated.push(write_cthulhu_client_animations_java(output_root, package, class)?);
+    }
 
     if let (Some(entity), Some(fuel)) = (spawner_entity, plan.fuel_item_registry_name.as_deref()) {
         if let Some(path) = patch_spawner_block_entity(output_root, package, entity, fuel)? {
@@ -1034,7 +1341,7 @@ mod tests {
 
     #[test]
     fn emits_the_three_phases_four_attack_rotations_and_15000_life_thresholds() {
-        let java = generate_cthulhu_boss_events_java("com.example", &sample(), Some("ConvertedTileEntityCthulhuSpawner"));
+        let java = generate_cthulhu_boss_events_java("com.example", &sample(), Some("ConvertedTileEntityCthulhuSpawner"), Some("ConvertedEntityCthulhu"));
         for expected in [
             "package com.example.combat;",
             "ModEntities",
@@ -1071,6 +1378,12 @@ mod tests {
             "Direction.SOUTH",
             "Direction.WEST",
             "public static void tickSpawner",
+            "ServerBossEvent",
+            "updateBossBar",
+            "modportSetCthulhuAnimation",
+            "setBossAnimation",
+            "seals ",
+            "cooldown(boss, index) == 0",
             "PROTECTED_EFFECT_ID",
             "MobEffectInstance",
             "case 0 -> stage == 1 ? 60 : stage == 2 ? 200 : 300",
