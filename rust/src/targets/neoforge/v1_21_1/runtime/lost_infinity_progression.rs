@@ -110,7 +110,7 @@ import net.neoforged.neoforge.event.tick.EntityTickEvent;
 @EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = EventBusSubscriber.Bus.GAME)
 public final class LostInfinityProgressionEvents {
     private static final String MOD_ID = "@@MODID@@";
-    private static final String CELESTIAL_VOID = MOD_ID + ":celestial_void";
+    private static final String CELESTIAL_VOID = MOD_ID + ":celestialvoid";
     private static final String[] BIOME_REQUIREMENTS = {
         "COLD", "HOT", "MUSHROOM", "MESA", "MAGICAL", "SPOOKY", "SWAMP", "SPOOKY",
         "DENSE", "SPARSE", "MOUNTAIN", "NETHER", "END", "FOREST", "CONIFEROUS", "SNOWY", "OCEAN"
@@ -980,6 +980,7 @@ mod tests {
             "MapDirection",
             "BiomeComplete",
             "alignment_dial_game",
+            "lostinfinity:celestialvoid",
             "ItemTooltipEvent",
             "addProgressionTooltip",
             "living != entity && !(living instanceof Player)",
