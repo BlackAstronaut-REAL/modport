@@ -19,6 +19,9 @@ pub(super) use language::*;
 
 #[path = "bridge/model_textures.rs"]
 mod model_textures;
+#[path = "bridge/blockstates.rs"]
+mod blockstates;
+pub use blockstates::normalize_blockstate_model_resources;
 pub use model_textures::normalize_model_texture_references;
 pub(super) use model_textures::normalize_legacy_item_model_predicates;
 

@@ -43,6 +43,16 @@ pub(super) fn prepare_target_resources(
         }
     }
 
+    match crate::targets::neoforge::v1_21_1::resources::bridge::normalize_blockstate_model_resources(
+        &resources_root, target_mod_id
+    ) {
+        Ok(count) if count > 0 => warnings.push(format!(
+            "Normalized {count} copied legacy blockstate model/default reference(s) for the 1.21 blockstate layout."
+        )),
+        Ok(_) => {}
+        Err(error) => warnings.push(format!("Could not normalize copied blockstate model references: {error:#}")),
+    }
+
     match crate::targets::neoforge::v1_21_1::resources::bridge::normalize_model_texture_references(
         &resources_root, source_mod_id, target_mod_id
     ) {

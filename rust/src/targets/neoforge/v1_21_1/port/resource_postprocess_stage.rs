@@ -47,6 +47,17 @@ pub(super) fn normalize_generated_model_resources(
     target_mod_id: &str,
     warnings: &mut Vec<String>,
 ) {
+    // Revisit blockstates after feature generators have emitted new resources.
+    match crate::targets::neoforge::v1_21_1::resources::bridge::normalize_blockstate_model_resources(
+        resources_root, target_mod_id
+    ) {
+        Ok(count) if count > 0 => warnings.push(format!(
+            "Normalized {count} generated legacy blockstate model/default reference(s) for the 1.21 blockstate layout."
+        )),
+        Ok(_) => {}
+        Err(error) => warnings.push(format!("Could not normalize generated blockstate model references: {error:#}")),
+    }
+
     // The first normalization pass only saw copied models. Generated block/item
     // models can still reference legacy `blocks/` and `items/` atlas folders.
     if let Err(error) = crate::targets::neoforge::v1_21_1::resources::bridge::normalize_model_texture_references(
