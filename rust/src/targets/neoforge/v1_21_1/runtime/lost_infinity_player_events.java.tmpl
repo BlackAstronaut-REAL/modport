@@ -405,4 +405,33 @@ public final class LegacyPlayerEvents {
             }
         }
     }
+
+    // Legacy DimensionNoBuild biomes: survival players cannot place or break blocks in these dimensions.
+    private static final java.util.Set<String> NO_BUILD_DIMENSIONS = java.util.Set.of(
+        "nonexistence", "celestial_void", "grandmaster_outpost", "infinite_murk",
+        "cartographer_realm_top", "cartographer_realm_mid", "cartographer_realm_bot");
+
+    private static boolean isNoBuildLevel(net.minecraft.world.level.LevelAccessor level) {
+        if (!(level instanceof net.minecraft.world.level.Level real)) return false;
+        ResourceLocation id = real.dimension().location();
+        return MOD_ID.equals(id.getNamespace()) && NO_BUILD_DIMENSIONS.contains(id.getPath());
+    }
+
+    @SubscribeEvent
+    public static void noBuildPlace(net.neoforged.neoforge.event.level.BlockEvent.EntityPlaceEvent event) {
+        if (!isNoBuildLevel(event.getLevel()) || !(event.getEntity() instanceof Player player)) return;
+        if (player.isCreative() || event.getPlacedBlock().isAir()) return;
+        ResourceLocation block = BuiltInRegistries.BLOCK.getKey(event.getPlacedBlock().getBlock());
+        if (block.getPath().contains("power_crystal")) return;
+        event.setCanceled(true);
+    }
+
+    @SubscribeEvent
+    public static void noBuildBreak(net.neoforged.neoforge.event.level.BlockEvent.BreakEvent event) {
+        if (!isNoBuildLevel(event.getLevel()) || event.getPlayer().isCreative()) return;
+        // Starforge ore and harvest-only blocks keep their own mining rules.
+        ResourceLocation block = BuiltInRegistries.BLOCK.getKey(event.getState().getBlock());
+        if (MOD_ID.equals(block.getNamespace()) && (block.getPath().contains("ore") || block.getPath().contains("crystal"))) return;
+        event.setCanceled(true);
+    }
 }
