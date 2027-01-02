@@ -1719,6 +1719,7 @@ mod tests {
             "BarrierSwingPayload",
             "cthulhu_barrier_swing",
             "playToServer",
+            "animation != 0 && boss instanceof",
             "modportSetCthulhuAnimation",
             "setBossAnimation",
             "seals ",
@@ -1851,7 +1852,7 @@ public final class ConvertedEntityCthulhu extends PathfinderMob {
         assert!(part_java.contains("shouldBeSaved()"));
 
         let animation = write_cthulhu_client_animations_java(
-            temp.path(), package, "ConvertedEntityCthulhu"
+            temp.path(), package
         ).unwrap();
         let animation_java = std::fs::read_to_string(temp.path().join(animation)).unwrap();
         assert!(animation_java.contains("PlayerInteractEvent.LeftClickEmpty"));
@@ -1961,6 +1962,59 @@ public class ConvertedEntityCthulhuModel<T extends Entity> extends HierarchicalM
         ] {
             assert!(model_java.contains(expected), "model does not drive {expected}");
         }
+    }
+
+    #[test]
+    fn ports_the_real_cthulhu_model_and_all_original_animation_clips() {
+        let temp = tempfile::tempdir().unwrap();
+        let fixture_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/lost-infinity-1.12.2");
+        let model_source = fixture_root.join(
+            "xol/lostinfinity/mob/model/cthulhu/ModelCthulhu.class"
+        );
+        let animation_source = fixture_root.join(
+            "assets/lostinfinity/animation/cthulhu/cthulhu.json"
+        );
+
+        let parsed = crate::targets::mcreator::models::parse_model_source_with_args(
+            &model_source, &[]
+        ).unwrap();
+        assert!(!parsed.parts.is_empty(), "the original Cthulhu model must yield geometry");
+
+        let generated_model = crate::targets::neoforge::v1_21_1::models::generate_neoforge_entity_model_sources(
+            &parsed, "ConvertedEntityCthulhuModel", "ported", "com.example"
+        ).unwrap();
+        assert_eq!(generated_model.class_name, "ConvertedEntityCthulhuModel");
+        let model_path = temp.path().join(
+            "src/main/java/com/example/client/model/ConvertedEntityCthulhuModel.java"
+        );
+        std::fs::create_dir_all(model_path.parent().unwrap()).unwrap();
+        std::fs::write(&model_path, generated_model.source).unwrap();
+
+        let resources = temp.path().join("resources");
+        let animation_path = resources.join("assets/ported/animation/cthulhu/cthulhu.json");
+        std::fs::create_dir_all(animation_path.parent().unwrap()).unwrap();
+        std::fs::copy(animation_source, &animation_path).unwrap();
+
+        let generated = write_cthulhu_bedrock_animation_java(
+            temp.path(), &resources, "com.example", "ported", "ConvertedEntityCthulhu"
+        ).unwrap();
+        assert_eq!(generated.len(), 2);
+        let animations = std::fs::read_to_string(temp.path().join(
+            "src/main/java/com/example/client/model/animation/CthulhuAnimations.java"
+        )).unwrap();
+        for clip in ["IDLE", "SPAWN", "CAST_1", "CAST_2", "BREAK", "BREAK_IDLE", "RECOVER"] {
+            assert!(animations.contains(&format!("AnimationDefinition {clip}")),
+                "missing original clip {clip}");
+        }
+        assert!(animations.contains("AnimationChannel.Interpolations.CATMULLROM"));
+        assert!(animations.contains("AnimationChannel.Targets.ROTATION"));
+
+        let model_java = std::fs::read_to_string(model_path).unwrap();
+        assert!(model_java.contains("CthulhuAnimations.IDLE"));
+        assert!(model_java.contains("CthulhuAnimations.BREAK_IDLE"));
+        assert!(model_java.contains("CthulhuAnimations.SPAWN"));
+        assert!(model_java.contains("KeyframeAnimations.animate"));
     }
 
 }
