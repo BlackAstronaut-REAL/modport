@@ -954,8 +954,19 @@ fn patch_spawner_block_entity(
         let exact_fuel = format!("stack.is(ModItems.{}.get())", item_field(fuel_item_id));
         if menus.contains(&machine_fuel) {
             menus = menus.replace(&machine_fuel, &exact_fuel);
-            fs::write(menus_path, menus)?;
         }
+        // The legacy Cthulhu menu uses an anonymous Slot whose
+        // isItemFuel override is not inferable from its class or field names.
+        // Apply the exact Eterno Cell rule to the recovered slot.
+        let plain_slot = "this.addSlot(new Slot(backing, 0, 80, 28));";
+        let filtered_slot = format!(
+            "this.addSlot(new Slot(backing, 0, 80, 28) {{\n                @Override public boolean mayPlace(ItemStack stack) {{ return {}; }}\n            }});",
+            exact_fuel
+        );
+        if menus.contains(plain_slot) {
+            menus = menus.replace(plain_slot, &filtered_slot);
+        }
+        fs::write(menus_path, menus)?;
     }
     Ok(Some(relative))
 }
@@ -1095,6 +1106,10 @@ public final class ConvertedTileEntityCthulhuSpawner extends BlockEntity {
     }
 }"#).unwrap();
 
+        let menus_path = temp.path().join("src/main/java/com/example/registry/ModMenus.java");
+        std::fs::create_dir_all(menus_path.parent().unwrap()).unwrap();
+        std::fs::write(&menus_path, "this.addSlot(new Slot(backing, 0, 80, 28));").unwrap();
+
         let entity = NativeBlockEntityPlan {
             registry_name: "cthulhu_spawner".into(),
             source_class: "TileEntityCthulhuSpawner".into(),
@@ -1138,5 +1153,9 @@ public final class ConvertedTileEntityCthulhuSpawner extends BlockEntity {
         ] {
             assert!(java.contains(expected), "patched spawner BE lacks {expected}");
         }
+        let menu_java = std::fs::read_to_string(menus_path).unwrap();
+        assert!(menu_java.contains("mayPlace(ItemStack stack)"));
+        assert!(menu_java.contains("stack.is(ModItems."));
+
     }
 }
