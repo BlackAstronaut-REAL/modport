@@ -3587,7 +3587,9 @@ mod tests {
         assert!(registry.contains("BLOOD_DROP"));
         let java = generate_legacy_blood_drop_particle_java("xol.lostinfinity");
         assert!(java.contains("LegacyParticleRegistry.BLOOD_DROP.get()"));
-        assert!(java.contains("this.quadSize < 10.0F"));
+        assert!(java.contains("this.quadSize = random.nextFloat() * 0.1F;"));
+        assert!(java.contains("this.quadSize < 2.0F"));
+        assert!(java.contains("this.quadSize + 0.01F"));
         assert!(java.contains("this.alpha -= 0.05F"));
     }
 
