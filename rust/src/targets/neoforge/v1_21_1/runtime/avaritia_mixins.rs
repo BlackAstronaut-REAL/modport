@@ -59,7 +59,7 @@ public abstract class AvaritiaInfinitySwordMixin {{
         method = "onLeftClickEntity(Lnet/minecraft/world/item/ItemStack;Lnet/minecraft/world/entity/player/Player;Lnet/minecraft/world/entity/Entity;)Z",
         at = @At(
             value = "INVOKE",
-            target = "Lnet/minecraft/world/entity/boss/enderdragon/EnderDragon;hurt(Lnet/minecraft/world/entity/boss/enderdragon/EnderDragonPart;Lnet/minecraft/world/damagesource/DamageSource;F)Z"
+            target = "Lnet/minecraft/world/entity/boss/enderdragon/EnderDragon;hurt(Lnet/minecraft/world/entity/boss/EnderDragonPart;Lnet/minecraft/world/damagesource/DamageSource;F)Z"
         ),
         require = 0
     )
@@ -271,6 +271,8 @@ mod tests {
         assert!(sword.contains("CombatDamage.dealExternalDamage"));
         assert!(sword.contains("if (victim.isAlive())"));
         assert!(sword.contains("EnderDragonPart"));
+        assert!(sword.contains("Lnet/minecraft/world/entity/boss/EnderDragonPart;"));
+        assert!(!sword.contains("Lnet/minecraft/world/entity/boss/enderdragon/EnderDragonPart;"));
         assert!(sword.contains("modport$routeDragonPartDamage"));
         assert!(sword.contains("modport$honorSavedLife"));
         assert!(sword.contains("callback.cancel()"));

@@ -1727,8 +1727,8 @@ fn generate_dryads_grip_tree_methods() -> String {
         this.hasImpulse = true;
 
         var tetherBounds = new AABB(
-            this.modportNitroTreePos.offset(-15, -15, -15),
-            this.modportNitroTreePos.offset(15, 15, 15)
+            Vec3.atLowerCornerOf(this.modportNitroTreePos.offset(-15, -15, -15)),
+            Vec3.atLowerCornerOf(this.modportNitroTreePos.offset(15, 15, 15))
         );
         for (LivingEntity target : this.level().getEntitiesOfClass(LivingEntity.class, tetherBounds)) {
             if (target != this.getOwner()) {
@@ -1779,7 +1779,7 @@ fn generate_dryads_grip_tree_methods() -> String {
     }
 
     @Override
-    protected void addAdditionalSaveData(CompoundTag tag) {
+    public void addAdditionalSaveData(CompoundTag tag) {
         super.addAdditionalSaveData(tag);
         if (this.modportNitroTreePos != null) {
             tag.putLong("ModPortNitroTreePos", this.modportNitroTreePos.asLong());
@@ -1789,7 +1789,7 @@ fn generate_dryads_grip_tree_methods() -> String {
     }
 
     @Override
-    protected void readAdditionalSaveData(CompoundTag tag) {
+    public void readAdditionalSaveData(CompoundTag tag) {
         super.readAdditionalSaveData(tag);
         if (tag.contains("ModPortNitroTreePos")) {
             this.modportNitroTreePos = BlockPos.of(tag.getLong("ModPortNitroTreePos"));
@@ -1831,7 +1831,7 @@ pub(super) fn generate_projectile_java(package: &str, projectile: &ProjectileRec
     let is_dryads_grip_attack = compact(&projectile.class_name) == "entitydryadsgripattack";
     let tree_imports = if is_dryads_grip_attack {
         format!(
-            "import {package}.registry.ModBlocks;\nimport {package}.combat.LegacyStatusEffects;\nimport net.minecraft.core.BlockPos;\nimport net.minecraft.core.Direction;\nimport net.minecraft.nbt.CompoundTag;\nimport net.minecraft.world.level.block.RotatedPillarBlock;\nimport net.minecraft.world.level.block.state.BlockState;\n"
+            "import {package}.registry.ModBlocks;\nimport {package}.combat.LegacyStatusEffects;\nimport net.minecraft.core.BlockPos;\nimport net.minecraft.core.Direction;\nimport net.minecraft.nbt.CompoundTag;\nimport net.minecraft.world.level.block.RotatedPillarBlock;\nimport net.minecraft.world.level.block.state.BlockState;\nimport net.minecraft.world.phys.Vec3;\n"
         )
     } else {
         String::new()
@@ -2590,6 +2590,10 @@ mod dryads_grip_tree_projectile_tests {
         assert!(java.contains("ModBlocks.BLOCK_LEAVES_NITRO.get()"));
         assert!(java.contains("LegacyStatusEffects.applyTethered(target, 400)"));
         assert!(java.contains("offset(-15, -15, -15)"));
+        assert!(java.contains("Vec3.atLowerCornerOf(this.modportNitroTreePos.offset(-15, -15, -15))"));
+        assert!(java.contains("Vec3.atLowerCornerOf(this.modportNitroTreePos.offset(15, 15, 15))"));
+        assert!(java.contains("public void addAdditionalSaveData(CompoundTag tag)"));
+        assert!(java.contains("public void readAdditionalSaveData(CompoundTag tag)"));
         assert!(java.contains("MODPORT_NITRO_TREE_LOG_OFFSETS"));
         assert!(java.contains("MODPORT_NITRO_TREE_LEAF_OFFSETS"));
         assert!(java.contains("modportNitroLeafIndex++"));
