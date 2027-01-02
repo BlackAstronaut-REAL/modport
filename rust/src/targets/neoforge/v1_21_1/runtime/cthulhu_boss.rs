@@ -1680,11 +1680,34 @@ fn patch_cthulhu_entity_renderer_java(
     let registration_at = java[..model_at].rfind("event.registerEntityRenderer(")
         .ok_or_else(|| anyhow::anyhow!("Could not locate Cthulhu entity renderer registration"))?;
     let close_token = "        });";
-    let close_at = java[model_at..].find(close_token).map(|offset| model_at + offset)
+    let mut close_at = java[model_at..].find(close_token).map(|offset| model_at + offset)
         .ok_or_else(|| anyhow::anyhow!("Cthulhu renderer registration has no closing boundary"))?;
     if close_at <= registration_at {
         anyhow::bail!("Cthulhu renderer registration boundary is invalid");
     }
+
+    // The original RenderCthulhu.preRenderCallback scales its articulated model
+    // by 4x. Respect the recovered generic scale callback when present, but make
+    // its exact original value explicit here as a defensive fallback.
+    if let Some(scale_call) = java[registration_at..close_at].find("poseStack.scale(") {
+        let start = registration_at + scale_call;
+        let end = java[start..close_at].find(");").map(|offset| start + offset + 2)
+            .ok_or_else(|| anyhow::anyhow!("Cthulhu renderer scale call is incomplete"))?;
+        java.replace_range(start..end, "poseStack.scale(4F, 4F, 4F);");
+    } else {
+        let scale_override = r#"
+            @Override
+            protected void scale(@BOSS_CLASS@ entity, PoseStack poseStack, float partialTickTime) {
+                poseStack.scale(4F, 4F, 4F);
+            }
+"#
+            .replace("@BOSS_CLASS@", boss_class);
+        java.insert_str(close_at, &scale_override);
+    }
+
+    // Recompute the registration close after the optional scale insertion.
+    close_at = java[model_at..].find(close_token).map(|offset| model_at + offset)
+        .ok_or_else(|| anyhow::anyhow!("Cthulhu renderer registration lost its closing boundary"))?;
     let render_override = r#"
             @Override
             public void render(@BOSS_CLASS@ entity, float entityYaw, float partialTick,
@@ -2201,10 +2224,6 @@ public class ConvertedEntityCthulhuModel<T extends Entity> extends HierarchicalM
         assert!(!parsed.parts.is_empty(), "the original Cthulhu model must yield geometry");
         assert!(parsed.parts.len() >= 30,
             "the original articulated body, wings, arms, fingers, and tentacles must be retained");
-        let parent_of = |name: &str| -> Option<&str> {
-            parsed.parts.iter().find(|part| part.name == name)
-                .and_then(|part| part.parent.as_deref())
-        };
         for (part, parent) in [
             ("Body_2", "Body_1"),
             ("Wing_Left_1", "Body_2"), ("Wing_Left_2", "Wing_Left_1"),
@@ -2227,7 +2246,9 @@ public class ConvertedEntityCthulhuModel<T extends Entity> extends HierarchicalM
             ("Head_Tentacle_Right_3", "Head_1"),
             ("Head_Tentacle_Right_4", "Head_Tentacle_Right_3"),
         ] {
-            assert_eq!(parent_of(part), Some(parent), "incorrect original bone parent for {part}");
+            let actual_parent = parsed.parts.iter().find(|model_part| model_part.name == part)
+                .and_then(|model_part| model_part.parent.as_deref());
+            assert_eq!(actual_parent, Some(parent), "incorrect original bone parent for {part}");
         }
 
         let generated_model = crate::targets::neoforge::v1_21_1::models::generate_neoforge_entity_model_sources(
@@ -2285,6 +2306,8 @@ public final class ModEntityRenderers {
 
         patch_cthulhu_entity_renderer_java(temp.path(), "com.example", "ConvertedEntityCthulhu").unwrap();
         let renderer = std::fs::read_to_string(renderers_path).unwrap();
+        assert!(renderer.contains("poseStack.scale(4F, 4F, 4F)"),
+            "the original RenderCthulhu.preRenderCallback 4x model scale must be retained");
         assert!(renderer.contains("super.render(entity, entityYaw, partialTick, poseStack, buffer, packedLight)"));
         assert!(renderer.contains("CthulhuBossRenderEffects.render(entity, partialTick, poseStack, buffer)"));
 
