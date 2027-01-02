@@ -131,7 +131,7 @@ for charge_plan in native_tool_charge_systems {
 
     if let Some(life) = native_multi_life.as_ref() {
     let files = crate::targets::neoforge::v1_21_1::runtime::multilife::write_multi_life_events_java(
-        output_root, &target_package, life, native_block_entities
+        output_root, &target_package, life, native_block_entities, native_entities
     )?;
     generated_java_files.extend(files);
     warnings.push(format!(

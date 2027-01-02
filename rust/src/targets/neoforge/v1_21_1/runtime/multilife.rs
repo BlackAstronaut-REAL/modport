@@ -202,11 +202,56 @@ public final class MultiLifeEvents {{
     java
 }
 
+fn generated_cthulhu_entity_class(
+    entities: &[crate::discovery::mod_graph::EntityMetadata],
+    registry_name: &str,
+) -> Option<String> {
+    let entity = entities.iter().find(|entity| entity.registry_name == registry_name)?;
+    let simple = entity.class_name.rsplit(['.', '/', '
+    let java_root = output_root.join("src/main/java").join(package.replace('.', "/")).join("combat");
+    fs::create_dir_all(&java_root)?;
+    fs::write(java_root.join("MultiLifeEvents.java"), generate_multi_life_events_java(package, plan))?;
+    let mut generated=vec![format!("src/main/java/{}/combat/MultiLifeEvents.java",package.replace('.', "/"))];
+    if let Some(ozor)=plan.ozor_boss.as_ref(){
+        generated.extend(crate::targets::neoforge::v1_21_1::runtime::ozor_boss::write_ozor_boss_events_java(output_root,package,ozor)?);
+    }
+    if let Some(droid_boss)=plan.droid_boss.as_ref(){
+        generated.extend(crate::targets::neoforge::v1_21_1::runtime::droid_boss::write_droid_boss_events_java(output_root,package,droid_boss)?);
+    }
+    if let Some(vycellia)=plan.vycellia_boss.as_ref(){
+        generated.extend(crate::targets::neoforge::v1_21_1::runtime::vycellia_boss::write_vycellia_boss_events_java(output_root,package,vycellia)?);
+    }
+    if let Some(cthulhu)=plan.cthulhu_boss.as_ref(){
+        let boss_class = generated_cthulhu_entity_class(native_entities, &cthulhu.entity_registry_name);
+        generated.extend(crate::targets::neoforge::v1_21_1::runtime::cthulhu_boss::write_cthulhu_boss_events_java(
+            output_root, package, cthulhu, block_entities, boss_class.as_deref()
+        )?);
+    }
+    Ok(generated)
+}
+
+]).next().unwrap_or(&entity.class_name);
+    let mut output = String::new();
+    let mut capitalize = true;
+    for ch in simple.chars() {
+        if ch.is_ascii_alphanumeric() {
+            output.push(if capitalize { ch.to_ascii_uppercase() } else { ch });
+            capitalize = false;
+        } else {
+            capitalize = true;
+        }
+    }
+    if output.is_empty() { return None; }
+    if output.as_bytes()[0].is_ascii_digit() { output.insert_str(0, "Entity"); }
+    Some(format!("Converted{output}"))
+}
+
 pub fn write_multi_life_events_java(
     output_root: &Path,
     package: &str,
     plan: &NativeMultiLifePlan,
     block_entities: &[crate::targets::neoforge::v1_21_1::port::NativeBlockEntityPlan],
+    native_entities: &[crate::discovery::mod_graph::EntityMetadata],
 ) -> anyhow::Result<Vec<String>> {
     let java_root = output_root.join("src/main/java").join(package.replace('.', "/")).join("combat");
     fs::create_dir_all(&java_root)?;
