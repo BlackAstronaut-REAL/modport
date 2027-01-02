@@ -133,7 +133,11 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
+import io.netty.buffer.ByteBuf;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.codec.ByteBufCodecs;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
@@ -172,6 +176,11 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.network.PacketDistributor;
+import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
+import net.neoforged.neoforge.network.handling.IPayloadContext;
+import net.neoforged.neoforge.network.registration.PayloadRegistrar;
+import net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent;
 import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
@@ -216,6 +225,38 @@ public final class CthulhuBossEvents {
     private static final Map<UUID, ServerBossEvent> BOSS_BARS = new HashMap<>();
 
     private CthulhuBossEvents() {}
+
+    public record BarrierSwingPayload(int hand) implements CustomPacketPayload {
+        public static final Type<BarrierSwingPayload> TYPE = new Type<>(
+            ResourceLocation.fromNamespaceAndPath(NeoForgeMod.MOD_ID, "cthulhu_barrier_swing"));
+        public static final StreamCodec<ByteBuf, BarrierSwingPayload> STREAM_CODEC =
+            StreamCodec.composite(ByteBufCodecs.VAR_INT, BarrierSwingPayload::hand, BarrierSwingPayload::new);
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
+    @EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = EventBusSubscriber.Bus.MOD)
+    public static final class PayloadRegistration {
+        private PayloadRegistration() {}
+        @SubscribeEvent
+        public static void register(RegisterPayloadHandlersEvent event) {
+            PayloadRegistrar registrar = event.registrar("1");
+            registrar.playToServer(BarrierSwingPayload.TYPE, BarrierSwingPayload.STREAM_CODEC,
+                CthulhuBossEvents::handleBarrierSwing);
+        }
+    }
+
+    private static void handleBarrierSwing(BarrierSwingPayload payload, IPayloadContext context) {
+        context.enqueueWork(() -> {
+            if (!(context.player() instanceof ServerPlayer player) || !player.isAlive()) return;
+            if (payload.hand() < 0 || payload.hand() >= InteractionHand.values().length) return;
+            ItemStack held = player.getItemInHand(InteractionHand.values()[payload.hand()]);
+            onBarrierSwordSwing(player, held);
+        });
+    }
+
+    public static boolean isBarrierSword(ItemStack stack) {
+        return swordIndex(stack) > 0;
+    }
 
     private static boolean matches(Entity entity, ResourceLocation id) {
         return entity != null && id != null
@@ -434,6 +475,13 @@ public final class CthulhuBossEvents {
                 player.setDeltaMovement(push);
                 player.hasImpulse = true;
             }
+        }
+    }
+
+    @SubscribeEvent
+    public static void onEntityLeaveLevel(EntityLeaveLevelEvent event) {
+        if (!event.getLevel().isClientSide && matches(event.getEntity(), BOSS_ID)) {
+            removeBossBar(event.getEntity());
         }
     }
 
@@ -1135,6 +1183,7 @@ fn write_cthulhu_client_animations_java(
 
 import {package}.NeoForgeMod;
 import {package}.entity.{boss_class};
+import {package}.combat.CthulhuBossEvents;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
 import net.minecraft.util.Mth;
@@ -1142,10 +1191,18 @@ import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.RenderLivingEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
+import net.neoforged.neoforge.network.PacketDistributor;
 
 @EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = EventBusSubscriber.Bus.GAME, value = Dist.CLIENT)
 public final class CthulhuBossClientAnimations {{
     private CthulhuBossClientAnimations() {{}}
+
+    @SubscribeEvent
+    public static void onLeftClickEmpty(PlayerInteractEvent.LeftClickEmpty event) {{
+        if (!CthulhuBossEvents.isBarrierSword(event.getItemStack())) return;
+        PacketDistributor.sendToServer(new CthulhuBossEvents.BarrierSwingPayload(event.getHand().ordinal()));
+    }}
 
     @SubscribeEvent
     public static void onRender(RenderLivingEvent.Pre<?, ?> event) {{
@@ -1380,6 +1437,12 @@ mod tests {
             "public static void tickSpawner",
             "ServerBossEvent",
             "updateBossBar",
+            "EntityLeaveLevelEvent",
+            "BarrierSwingPayload",
+            "cthulhu_barrier_swing",
+            "playToServer",
+            "onLeftClickEmpty",
+            "PacketDistributor.sendToServer",
             "modportSetCthulhuAnimation",
             "setBossAnimation",
             "seals ",
