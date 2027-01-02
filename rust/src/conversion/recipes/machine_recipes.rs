@@ -297,9 +297,15 @@ fn parse_recipe_declarations(
 ) -> Vec<NativeMachineRecipePlan> {
     use crate::source::java::{extract_balanced, split_top_level};
     let class_name = simple_class_name(source, path);
-    if !class_name.ends_with("Recipes") { return Vec::new(); }
-    let machine_base = class_name.trim_end_matches("Recipes");
-    let machine_id = snake_id(machine_base);
+    if !class_name.ends_with("Recipes") && !class_name.ends_with("RecipeHandler") { return Vec::new(); }
+    // A shared handler class (RecipeHandler) is linked to its machine through the container that calls it.
+    let machine_base = if class_name.ends_with("RecipeHandler") {
+        class_name.trim_end_matches("RecipeHandler").to_owned()
+    } else {
+        class_name.trim_end_matches("Recipes").to_owned()
+    };
+    let machine_base = if machine_base.is_empty() { "handler".to_owned() } else { machine_base };
+    let machine_id = snake_id(&machine_base);
     if machine_id.is_empty() { return Vec::new(); }
     let aliases = local_stack_aliases(source, fields, exact, source_modid, target_modid);
     let mut plans = Vec::new();
@@ -307,6 +313,11 @@ fn parse_recipe_declarations(
     let mut seen = BTreeSet::new();
     while let Some(relative) = source[cursor..].find("new Recipe") {
         let start = cursor + relative;
+        // `new Recipe[]{...}` is an array allocation, not a recipe constructor.
+        if source[start + "new Recipe".len()..].trim_start().starts_with('[') {
+            cursor = start + "new Recipe".len();
+            continue;
+        }
         let Some(open_rel) = source[start..].find('(') else { break };
         let open = start + open_rel;
         let Ok((raw_args, end)) = extract_balanced(source, open, '(', ')') else {
@@ -400,12 +411,29 @@ pub fn discover_native_machine_recipes(
                 }
             }
         }
-        let linked_guis: Vec<&NativeGuiPlan> = guis.iter().enumerate()
+        let mut linked_guis: Vec<&NativeGuiPlan> = guis.iter().enumerate()
             .filter(|(index, gui)| directly_linked_guis.contains(index)
                 || (!gui.associated_blocks.is_empty()
                     && gui.associated_blocks.iter().any(|block| matching_blocks.contains(block))))
             .map(|(_, gui)| gui)
             .collect();
+        // Name-based fallback: ChemistryRecipes belongs to ContainerChemistryTable when no call chain was found.
+        if linked_guis.is_empty() {
+            let base = recipe.machine_id.as_str();
+            if !base.is_empty() && base != "handler" {
+                linked_guis = guis.iter().filter(|gui| {
+                    let menu = snake_id(gui.source_menu_class.rsplit('.').next().unwrap_or(&gui.source_menu_class));
+                    menu.strip_prefix("container_").is_some_and(|rest| rest == base || rest.starts_with(&format!("{base}_")))
+                        && !gui.associated_blocks.is_empty()
+                }).collect();
+            }
+        }
+        // Drop block-less duplicates of a menu class that also has a block-bound GUI plan.
+        let bound_menus = linked_guis.iter()
+            .filter(|gui| !gui.associated_blocks.is_empty())
+            .map(|gui| gui.source_menu_class.clone())
+            .collect::<BTreeSet<_>>();
+        linked_guis.retain(|gui| !gui.associated_blocks.is_empty() || !bound_menus.contains(&gui.source_menu_class));
 
         if linked_guis.is_empty() {
             let mut orphan = recipe.clone();

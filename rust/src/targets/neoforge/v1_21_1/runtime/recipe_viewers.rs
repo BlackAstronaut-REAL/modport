@@ -4,6 +4,7 @@
 //! and the plugin entrypoints are isolated in their own client compatibility packages.
 //! Vanilla datapack recipes continue to be handled by the viewers' built-in integrations.
 
+use crate::conversion::recipes::machine_recipes::NativeMachineIngredient;
 use anyhow::Result;
 use regex::Regex;
 use serde::Serialize;
@@ -641,6 +642,255 @@ fn scan_legacy_flat_loot_tables(
     Ok(recovered)
 }
 
+/// Legacy loot tables live flat under data/<ns>/loot_table(s)/<name>.json and identify themselves by their
+/// "type". Entity tables are attached to the mobs whose generated class returns them from getDefaultLootTable.
+/// Entity metadata sometimes carries the bare registry name as its display name; the class name splits better.
+fn readable_entity_name(display: &str, registry: &str, class: &str) -> String {
+    let plain = display.trim().is_empty() || display == registry
+        || !display.contains(|ch: char| ch.is_ascii_uppercase() || ch == ' ');
+    if !plain { return display.to_owned(); }
+    let from_class = title_case(&snake_from_class(class));
+    if from_class.is_empty() { title_case(registry) } else { from_class }
+}
+
+fn scan_flat_loot_tables(
+    output_root: &Path,
+    resources_root: &Path,
+    package: &str,
+    mod_id: &str,
+    entities: &[EntityMetadata],
+    reported_tables: &[crate::conversion::entities::legacy_interactions::LegacyEntityLootTables],
+    block_names: &BTreeSet<String>,
+    content_names: &BTreeMap<String, String>,
+    entries: &mut BTreeMap<(String, String, String, String), AcquisitionEntry>,
+) -> Result<usize> {
+    let data_root = resources_root.join("data");
+    if !data_root.exists() { return Ok(0); }
+    let entity_dir = output_root.join("src/main/java").join(package.replace('.', "/")).join("entity");
+    let table_pattern = crate::parsing::regex_cache::cached_regex(r#"fromNamespaceAndPath\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*\)"#)?;
+    // table id -> entities that can return it
+    let mut table_entities = BTreeMap::<String, Vec<&EntityMetadata>>::new();
+    for entity in entities {
+        let simple_class = entity.class_name.rsplit(['/', '.']).next().unwrap_or(&entity.class_name);
+        let Ok(source) = fs::read_to_string(entity_dir.join(format!("Converted{simple_class}.java"))) else { continue };
+        let Some(start) = source.find("getDefaultLootTable()") else { continue };
+        let tail = &source[start..];
+        let body = &tail[..tail.find("\n    }").unwrap_or(tail.len())];
+        for capture in table_pattern.captures_iter(body) {
+            let id = format!("{}:{}", &capture[1], &capture[2]);
+            let list = table_entities.entry(id).or_default();
+            if !list.iter().any(|known| known.registry_name == entity.registry_name) { list.push(entity); }
+        }
+    }
+    for rule in reported_tables {
+        let Some(entity) = entities.iter().find(|entity| class_simple(&entity.class_name) == class_simple(&rule.entity_class)) else { continue };
+        for table in std::iter::once(&rule.default_table).chain(rule.max_mutation_table.as_ref()) {
+            let list = table_entities.entry(table.clone()).or_default();
+            if !list.iter().any(|known| known.registry_name == entity.registry_name) { list.push(entity); }
+        }
+    }
+    let entity_by_registry = entities.iter()
+        .map(|entity| (qualified_id(&entity.registry_name, mod_id), entity))
+        .collect::<BTreeMap<_, _>>();
+    let mut recovered = 0usize;
+    for file in WalkDir::new(&data_root).max_depth(3).follow_links(false).into_iter().filter_map(|entry| entry.ok()) {
+        if !file.file_type().is_file() || file.path().extension().and_then(|value| value.to_str()) != Some("json") { continue; }
+        let Ok(relative) = file.path().strip_prefix(&data_root) else { continue };
+        let parts = relative.components().filter_map(|component| component.as_os_str().to_str().map(str::to_owned)).collect::<Vec<_>>();
+        if parts.len() != 3 || !matches!(parts[1].as_str(), "loot_table" | "loot_tables") { continue; }
+        let namespace = parts[0].as_str();
+        let table_name = parts[2].trim_end_matches(".json").to_owned();
+        let table_id = format!("{namespace}:{table_name}");
+        let Ok(bytes) = fs::read(file.path()) else { continue };
+        let Ok(table) = serde_json::from_slice::<Value>(&bytes) else { continue };
+        let Some(pools) = table.get("pools").and_then(Value::as_array) else { continue };
+        let table_type = table.get("type").and_then(Value::as_str).unwrap_or_default().trim_start_matches("minecraft:");
+        let kind = match table_type {
+            "entity" => "mob_drop",
+            "block" => "block_drop",
+            "chest" | "fishing" | "gift" | "archaeology" | "barter" | "generic" => "other_loot",
+            _ if table_entities.contains_key(&table_id) || entity_by_registry.contains_key(&table_id) => "mob_drop",
+            _ if block_names.contains(&table_id) => "block_drop",
+            _ => "other_loot",
+        };
+        // (source id, source label, source item) per acquisition source
+        let mut sources = Vec::<(String, String, String)>::new();
+        let mut kind = kind;
+        match kind {
+            "mob_drop" => {
+                let mut linked = table_entities.get(&table_id).cloned().unwrap_or_default();
+                let mut variant = String::new();
+                if linked.is_empty() {
+                    if let Some(entity) = entity_by_registry.get(&table_id) { linked.push(*entity); }
+                }
+                if linked.is_empty() {
+                    // Colour variants (blueclyster, galaxybeast_blue) share their base mob's class.
+                    const COLORS: [&str; 6] = ["blue", "green", "purple", "yellow", "red", "black"];
+                    for color in COLORS {
+                        let base = table_name.strip_prefix(color)
+                            .or_else(|| table_name.strip_suffix(color))
+                            .map(|rest| rest.trim_matches('_').to_owned());
+                        if let Some(entity) = base.and_then(|base| entity_by_registry.get(&qualified_id(&base, mod_id))) {
+                            linked.push(*entity);
+                            variant = format!(" ({})", title_case(color));
+                            break;
+                        }
+                    }
+                }
+                if linked.is_empty() {
+                    // Not any mob's loot table (e.g. augmenticon or mystery box rewards): list as generic loot.
+                    kind = "other_loot";
+                    sources.push((
+                        format!("{namespace}:loot_tables/{table_name}"), format!("Loot table · {}", title_case(&table_name)), "minecraft:chest".to_owned(),
+                    ));
+                }
+                for entity in linked {
+                    let id = qualified_id(&entity.registry_name, mod_id);
+                    let name = readable_entity_name(&entity.display_name, &entity.registry_name, &entity.class_name);
+                    sources.push((format!("{id}{}", variant.to_ascii_lowercase().replace(' ', "_")), format!("Mob drops · {name}{variant}"), format!("{id}_spawn_egg")));
+                }
+            }
+            "block_drop" => sources.push((
+                format!("{namespace}:blocks/{table_name}"), format!("Block drops · {}", content_display_name(&table_id, content_names)), table_id.clone(),
+            )),
+            _ => sources.push((
+                format!("{namespace}:loot_tables/{table_name}"), format!("Loot table · {}", title_case(&table_name)), "minecraft:chest".to_owned(),
+            )),
+        }
+        for (source_id, label, source_item) in sources {
+            let mut visited_tables = BTreeSet::new();
+            let mut visited_tags = BTreeSet::new();
+            visited_tables.insert(table_id.clone());
+            for pool in pools {
+                let Some(pool_entries) = pool.get("entries").and_then(Value::as_array) else { continue };
+                for entry in pool_entries {
+                    visit_loot_entry(entry, resources_root, namespace, kind, &source_id, &label, &source_item,
+                        &mut visited_tables, &mut visited_tags, entries);
+                }
+            }
+        }
+        recovered += 1;
+    }
+    Ok(recovered)
+}
+
+fn class_simple(class: &str) -> &str { class.rsplit(['.', '/']).next().unwrap_or(class) }
+
+fn snake_from_class(class: &str) -> String {
+    let base = class_simple(class).trim_start_matches("Entity");
+    let mut out = String::new();
+    for (index, ch) in base.chars().enumerate() {
+        if ch.is_ascii_uppercase() && index > 0 { out.push('_'); }
+        out.push(ch.to_ascii_lowercase());
+    }
+    out
+}
+
+/// Entity class -> (entity id, readable name, spawn egg item id); unknown classes are treated as vanilla mobs.
+fn entity_ref(entities: &[EntityMetadata], mod_id: &str, class: &str) -> (String, String, String) {
+    let simple = class_simple(class);
+    if let Some(entity) = entities.iter().find(|entity| class_simple(&entity.class_name) == simple) {
+        let id = qualified_id(&entity.registry_name, mod_id);
+        return (id.clone(), readable_entity_name(&entity.display_name, &entity.registry_name, &entity.class_name), format!("{id}_spawn_egg"));
+    }
+    let snake = snake_from_class(class);
+    (format!("minecraft:{snake}"), title_case(&snake), format!("minecraft:{snake}_spawn_egg"))
+}
+
+/// Item-on-mob conversions, analyzers and dimension-travel item actions, as "special method" entries.
+fn add_legacy_interaction_entries(
+    mod_id: &str,
+    entities: &[EntityMetadata],
+    content_names: &BTreeMap<String, String>,
+    interactions: &LegacyMobInteractionReport,
+    item_actions: &[serde_json::Value],
+    entries: &mut BTreeMap<(String, String, String, String), AcquisitionEntry>,
+) {
+    let mut add = |id: String, source_id: String, label: String, source_item: String, required: String, description: String, output: String| {
+        if output.is_empty() { return; }
+        merge_acquisition(entries, AcquisitionEntry {
+            id: safe_path(&id), kind: "special_method".to_owned(), source_id, source_label: label,
+            source_item_id: source_item, required_item_id: required, chance_description: description,
+            item_id: output, min_count: 1, max_count: 1, quantity_variable: false,
+        });
+    };
+    for input in &interactions.deviant_entity_inputs {
+        let (entity_id, name, egg) = entity_ref(entities, mod_id, &input.entity_class);
+        let required = qualified_id(&input.input_item, mod_id);
+        let output = qualified_id(&input.output_item, mod_id);
+        add(
+            format!("mob_item/{entity_id}/{required}/{output}"), entity_id, format!("Mob interaction · {name}"), egg,
+            required, format!("Use the item on a {name}"), output,
+        );
+    }
+    for item in &interactions.deviator_items {
+        let item_id = qualified_id(&item.registry_name, mod_id);
+        let item_name = content_display_name(&item_id, content_names);
+        for transform in &item.transforms {
+            let (source_id, source_name, source_egg) = entity_ref(entities, mod_id, &transform.source_entity_class);
+            let (_, target_name, target_egg) = entity_ref(entities, mod_id, &transform.replacement_entity_class);
+            add(
+                format!("deviation/{item_id}/{source_id}/{target_egg}"), format!("{item_id}/{source_id}"),
+                format!("Transformation · {item_name}"), item_id.clone(), source_egg,
+                format!("Use on a {source_name} to turn it into a {target_name}"), target_egg,
+            );
+        }
+        for deviant in item.supported_deviants.iter().chain(item.prime_deviants.iter()) {
+            let (id, name, egg) = entity_ref(entities, mod_id, deviant);
+            add(
+                format!("deviation_target/{item_id}/{id}"), format!("{item_id}/{id}"),
+                format!("Transformation · {item_name}"), item_id.clone(), String::new(),
+                format!("Can create a {name}"), egg,
+            );
+        }
+    }
+    for analyzer in &interactions.analyzers {
+        let item_id = qualified_id(&analyzer.registry_name, mod_id);
+        let charged = qualified_id(&analyzer.charged_item, mod_id);
+        let names = analyzer.required_entity_classes.iter()
+            .map(|class| entity_ref(entities, mod_id, class).1).collect::<Vec<_>>().join(", ");
+        let mut description = format!("Use with {names} within {:.0} blocks", analyzer.scan_radius);
+        if analyzer.requires_max_mutation { description.push_str(" (at max mutation)"); }
+        if analyzer.consumes_required_entities { description.push_str("; consumes the mobs"); }
+        if let Some(replacement) = &analyzer.replace_each_required_entity_with {
+            description.push_str(&format!("; replaces each with {}", entity_ref(entities, mod_id, replacement).1));
+        }
+        add(format!("analyzer/{item_id}"), item_id.clone(), format!("Analyzer · {}", content_display_name(&item_id, content_names)),
+            item_id, String::new(), description, charged);
+    }
+    for action in item_actions {
+        let Some(name) = action.get("registry_name").and_then(serde_json::Value::as_str) else { continue };
+        let item_id = qualified_id(name, mod_id);
+        let label = format!("Item ability · {}", content_display_name(&item_id, content_names));
+        let dimension = |value: Option<&serde_json::Value>| value.and_then(serde_json::Value::as_str)
+            .map(|dim| title_case(dim.rsplit(':').next().unwrap_or(dim))).unwrap_or_else(|| "the same dimension".to_owned());
+        if let Some(routes) = action.get("use_routes").and_then(serde_json::Value::as_array) {
+            for (index, route) in routes.iter().enumerate() {
+                let mut text = String::from("Right-click");
+                if route.get("requires_not_sneaking").and_then(serde_json::Value::as_bool) == Some(true) { text.push_str(" (not sneaking)"); }
+                if let Some(condition) = route.get("condition_dimension").filter(|value| !value.is_null()) {
+                    let matches = route.get("condition_matches_dimension").and_then(serde_json::Value::as_bool).unwrap_or(true);
+                    text.push_str(&format!(" {} {}", if matches { "in" } else { "outside" }, dimension(Some(condition))));
+                }
+                text.push_str(&format!(" to travel to {}", dimension(route.get("destination_dimension"))));
+                add(format!("item_route/{item_id}/{index}"), format!("{item_id}/use{index}"), label.clone(), item_id.clone(), String::new(), text, item_id.clone());
+            }
+        }
+        if let Some(routes) = action.get("fluid_contact_routes").and_then(serde_json::Value::as_array) {
+            for (index, route) in routes.iter().enumerate() {
+                let fluid = route.get("fluid").and_then(serde_json::Value::as_str).unwrap_or("fluid");
+                let text = format!("Drop the item into {fluid} to travel to {}", dimension(route.get("destination_dimension")));
+                add(format!("item_fluid/{item_id}/{index}"), format!("{item_id}/fluid{index}"), label.clone(), item_id.clone(), String::new(), text, item_id.clone());
+            }
+        }
+        if let Some(route) = action.get("block_break").filter(|value| !value.is_null()) {
+            let block = route.get("required_block").and_then(serde_json::Value::as_str).unwrap_or("a block");
+            let text = format!("Break {} while holding it to travel to {}", title_case(block.rsplit(':').next().unwrap_or(block)), dimension(route.get("destination_dimension")));
+            add(format!("item_break/{item_id}"), format!("{item_id}/break"), label.clone(), item_id.clone(), String::new(), text, item_id.clone());
+        }
+    }
+}
+
 fn legacy_acquisition_block_ids(
     resources_root: &Path,
     mod_id: &str,
@@ -1219,30 +1469,78 @@ fn add_legacy_block_acquisitions(
     }
 }
 
+/// "sap_evaporator_sap_evaporator" -> "sap_evaporator" (GUI keys are <block>_<menu> and often repeat).
+fn dedupe_machine_id(id: &str) -> String {
+    let tokens = id.split('_').collect::<Vec<_>>();
+    if tokens.len() >= 2 && tokens.len() % 2 == 0 {
+        let (left, right) = tokens.split_at(tokens.len() / 2);
+        if left == right { return left.join("_"); }
+    }
+    id.to_owned()
+}
+
 fn machine_definitions(
     mod_id: &str,
     recipes: &[NativeMachineRecipePlan],
+    candidates: &BTreeMap<String, String>,
 ) -> Vec<MachineDefinition> {
     let mut definitions = BTreeMap::<String, MachineDefinition>::new();
     for recipe in recipes {
         let id = safe_path(&recipe.machine_id);
-        let block_items = if recipe.associated_blocks.is_empty() {
-            vec![qualified_id(&recipe.machine_id, mod_id)]
+        let short = dedupe_machine_id(recipe.machine_id.rsplit(':').next().unwrap_or(&recipe.machine_id));
+        let block_items = if !recipe.associated_blocks.is_empty() {
+            recipe.associated_blocks.iter().map(|block| qualified_id(block, mod_id)).collect()
         } else {
-            recipe.associated_blocks.iter()
-                .map(|block| qualified_id(block, mod_id))
-                .collect()
+            // No recovered block: look for a registered block/item named after the machine.
+            let mut found = candidate_with_path(candidates, mod_id, &short).into_iter().collect::<Vec<_>>();
+            if found.is_empty() {
+                found = candidate_paths_with_prefix(candidates, mod_id, &short, &[]);
+            }
+            found.truncate(1);
+            found
         };
         let icon_item = block_items.first().cloned()
-            .unwrap_or_else(|| qualified_id(&recipe.machine_id, mod_id));
-        definitions.entry(id.clone()).or_insert_with(|| MachineDefinition {
-            id,
-            title: title_case(recipe.machine_id.rsplit(':').next().unwrap_or(&recipe.machine_id)),
-            icon_item,
-            block_items,
-        });
+            .unwrap_or_else(|| qualified_id(&short, mod_id));
+        let title = match recipe.machine_id.as_str() {
+            "custom_brewing" => "Brewing (Mod Recipes)".to_owned(),
+            _ => title_case(&short),
+        };
+        definitions.entry(id.clone()).or_insert_with(|| MachineDefinition { id, title, icon_item, block_items });
     }
     definitions.into_values().collect()
+}
+
+/// Brewing-stand recipes are registered at runtime as anonymous IBrewingRecipes, which JEI/EMI cannot see.
+fn scan_custom_brewing_recipes(output_root: &Path, package: &str, mod_id: &str) -> Vec<NativeMachineRecipePlan> {
+    let path = output_root.join("src/main/java").join(package.replace('.', "/")).join("registry/ModBrewingRecipes.java");
+    let Ok(source) = fs::read_to_string(path) else { return Vec::new() };
+    let Ok(pattern) = crate::parsing::regex_cache::cached_regex(r#"new Entry\("([^"]+)",\s*"([^"]+)",\s*"([^"]+)"\)"#) else { return Vec::new() };
+    pattern.captures_iter(&source).map(|capture| {
+        let (input, ingredient, result) = (capture[1].to_owned(), capture[2].to_owned(), capture[3].to_owned());
+        let leaf = result.rsplit(':').next().unwrap_or("result").to_owned();
+        NativeMachineRecipePlan {
+            machine_id: "custom_brewing".to_owned(),
+            source_recipe_class: "CustomBrewingRecipes".to_owned(),
+            source_path: "registry/ModBrewingRecipes.java".to_owned(),
+            recipe_id: format!("custom_brewing_{leaf}"),
+            ingredients: vec![
+                NativeMachineIngredient { item: Some(ingredient), count: 1 },
+                NativeMachineIngredient { item: Some(input), count: 1 },
+            ],
+            result_item: result,
+            result_count: 1,
+            matching_mode: "unordered".to_owned(),
+            catalyst_item: None,
+            fuel_item: None,
+            fuel_burn_ticks: 0,
+            cook_ticks: 0,
+            associated_blocks: vec!["minecraft:brewing_stand".to_owned()],
+            gui_slot_count: 0,
+            runtime_supported: true,
+            warnings: Vec::new(),
+        }
+    }).collect::<Vec<_>>()
+        .into_iter().map(|mut plan| { let _ = mod_id; plan.recipe_id = safe_path(&plan.recipe_id); plan }).collect()
 }
 
 fn java_list_builder(method_name: &str, element_type: &str, entries: &[String]) -> String {
@@ -2078,6 +2376,7 @@ pub fn write_recipe_viewer_plugins(
     blocks: &[RecipeViewerBlock],
     mining_bonus_drops: &[crate::conversion::combat::plan::NativeMiningBonusDropRule],
     legacy_mob_interactions: &LegacyMobInteractionReport,
+    legacy_item_actions: &[serde_json::Value],
 ) -> Result<RecipeViewerWriteResult> {
     let mut acquisitions = BTreeMap::<(String, String, String, String), AcquisitionEntry>::new();
     let entity_names = entities.iter()
@@ -2086,14 +2385,19 @@ pub fn write_recipe_viewer_plugins(
     let block_names = legacy_acquisition_block_ids(resources_root, mod_id, blocks, mining_bonus_drops, legacy_mob_interactions);
     scan_loot_tables(resources_root, &entity_names, registered_content_candidates, &mut acquisitions)?;
     scan_legacy_flat_loot_tables(resources_root, &entity_names, &block_names, registered_content_candidates, &mut acquisitions)?;
+    scan_flat_loot_tables(output_root, resources_root, package, mod_id, entities, &legacy_mob_interactions.entity_loot_tables, &block_names, registered_content_candidates, &mut acquisitions)?;
     scan_legacy_jei_descriptions(resources_root, fluids, registered_content_candidates, &mut acquisitions)?;
     scan_legacy_mob_drops(output_root, package, mod_id, entities, &mut acquisitions)?;
     scan_legacy_chest_hooks(output_root, package, mod_id, &mut acquisitions)?;
     add_mining_bonus_drops(mod_id, registered_content_candidates, mining_bonus_drops, &mut acquisitions);
     add_legacy_block_acquisitions(mod_id, registered_content_candidates, legacy_mob_interactions, &mut acquisitions);
+    add_legacy_interaction_entries(mod_id, entities, registered_content_candidates, legacy_mob_interactions, legacy_item_actions, &mut acquisitions);
     apply_block_mining_requirements(blocks, mod_id, &mut acquisitions);
     let acquisitions = acquisitions.into_values().collect::<Vec<_>>();
-    let definitions = machine_definitions(mod_id, machine_recipes);
+    let mut viewer_recipes = machine_recipes.to_vec();
+    viewer_recipes.extend(scan_custom_brewing_recipes(output_root, package, mod_id));
+    let machine_recipes = viewer_recipes.as_slice();
+    let definitions = machine_definitions(mod_id, machine_recipes, registered_content_candidates);
     let supported_machine_recipes = machine_recipes.iter().filter(|recipe| recipe.runtime_supported).count();
     let unsupported_machine_recipes = machine_recipes.len().saturating_sub(supported_machine_recipes);
 
@@ -2825,7 +3129,7 @@ mod tests {
         ];
         let result = write_recipe_viewer_plugins(
             &output, &resources, "example.ported", "lostinfinity", &recipes, &[], &BTreeMap::new(), &[], &[], &[],
-            &LegacyMobInteractionReport::default(),
+            &LegacyMobInteractionReport::default(), &[],
         ).unwrap();
 
         assert_eq!(result.report.machine_categories, 1);

@@ -597,6 +597,7 @@ pub fn port_to_neoforge(
         &recipe_viewer_blocks,
         native_combat.as_ref().map(|combat| combat.mining_bonus_drops.as_slice()).unwrap_or(&[]),
         &legacy_mob_interactions,
+        &legacy_item_actions.iter().filter_map(|action| serde_json::to_value(action).ok()).collect::<Vec<_>>(),
     )?;
     generated_java_files.extend(viewer_output.generated_java_files);
     generated_resource_files.extend(viewer_output.generated_resource_files);
