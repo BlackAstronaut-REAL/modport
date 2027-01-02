@@ -202,7 +202,17 @@ pub(super) fn write_one_mode_item_model(
         // actual item sprite first and keep the original normal item parent.
         let default_sprite = find_item_sprite_reference_for_source_indexed(
             textures, mod_id, source_path, source_text, false
-        ).or_else(|| find_texture_reference_indexed(textures, mod_id, id, class_name));
+        ).or_else(|| find_texture_reference_indexed(textures, mod_id, id, class_name))
+            // This is a fallback for a mod-owned default icon, not a general
+            // model guess. Do not let an unresolved/vanilla candidate suppress
+            // an available source override model (Dawn/Dusk and empty states).
+            .filter(|texture| {
+                let namespace = texture.split_once(':')
+                    .map(|(namespace, _)| namespace)
+                    .unwrap_or(mod_id);
+                namespace.eq_ignore_ascii_case(mod_id)
+                    && mode_item_texture_exists(resources_root, mod_id, textures, texture)
+            });
         if let Some(texture) = default_sprite {
             if model.get("parent").and_then(Value::as_str)
                 .is_none_or(|value| value.trim().is_empty() || value == "minecraft:builtin/entity")
