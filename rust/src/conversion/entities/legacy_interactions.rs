@@ -1652,7 +1652,10 @@ pub(crate) fn scan_legacy_projectile_block_drops_with_compiled(
             }
         }
         for rule in &mut recovered {
-            if let Some(path) = rule.required_block_registry_name.strip_prefix("mod:") {
+            let custom_block_path = rule.required_block_registry_name
+                .strip_prefix("mod:")
+                .map(str::to_owned);
+            if let Some(path) = custom_block_path {
                 rule.required_block_registry_name = format!("{target_mod_id}:{path}");
             }
         }
@@ -2051,7 +2054,7 @@ mod tests {
             ("customOre".to_owned(), BTreeSet::from(["custom_ore".to_owned()])),
         ]);
         let projectile = crate::conversion::projectiles::ProjectileRecord {
-            id: "lostinfinity:deviant_fireball".to_owned(),
+            id: "deviant_fireball".to_owned(),
             class_name: "EntityDeviantFireball".to_owned(),
             source_path: "projectile/entity/EntityDeviantFireball.java".to_owned(),
             bound_item: None,

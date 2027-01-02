@@ -3788,12 +3788,12 @@ mod child_projectile_spawn_tests {
     #[test]
     fn recognizes_fireball_srg_impact_callback_as_projectile_behavior() {
         let source = ProjectileSourceInput {
-            class_name: "EntityLegacyFireball".into(),
+            class_name: "EntityLegacyBlast".into(),
             superclass: "Entity".into(),
-            registry_name: "legacy_fireball".into(),
-            source_path: "projectile/entity/EntityLegacyFireball.java".into(),
+            registry_name: "legacy_blast".into(),
+            source_path: "projectile/entity/EntityLegacyBlast.java".into(),
             source_text: r#"
-                public class EntityLegacyFireball extends Entity {
+                public class EntityLegacyBlast extends Entity {
                     protected void func_70227_a(RayTraceResult result) {
                         if (result.typeOfHit == Type.BLOCK) this.setDead();
                     }
@@ -3803,7 +3803,7 @@ mod child_projectile_spawn_tests {
         let launcher = ProjectileLauncherInput {
             class_name: "ItemFireballLauncher".into(),
             registry_name: "fireball_launcher".into(),
-            source_text: "new EntityLegacyFireball(world, player)".into(),
+            source_text: "new EntityLegacyBlast(world, player)".into(),
             is_tool: false,
         };
         let launchable = BTreeSet::from(["fireball_launcher".to_owned()]);
@@ -3811,8 +3811,8 @@ mod child_projectile_spawn_tests {
             &[source], &[launcher], &launchable, &BTreeMap::new(), &BTreeMap::new()
         );
         assert_eq!(records.len(), 1, "{records:?}");
-        assert_eq!(records[0].id, "legacy_fireball");
-        assert_eq!(records[0].class_name, "EntityLegacyFireball");
+        assert_eq!(records[0].id, "legacy_blast");
+        assert_eq!(records[0].class_name, "EntityLegacyBlast");
     }
 
     #[test]
