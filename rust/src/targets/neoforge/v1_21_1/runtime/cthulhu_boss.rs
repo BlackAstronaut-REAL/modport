@@ -1534,4 +1534,53 @@ public final class ConvertedTileEntityCthulhuSpawner extends BlockEntity {
         assert!(menu_java.contains("stack.is(ModItems."));
 
     }
+    #[test]
+    fn writes_five_relay_hitboxes_synced_animation_state_and_client_render_hooks() {
+        let temp = tempfile::tempdir().unwrap();
+        let package = "com.example";
+        let entity_path = temp.path().join(
+            "src/main/java/com/example/entity/ConvertedEntityCthulhu.java"
+        );
+        std::fs::create_dir_all(entity_path.parent().unwrap()).unwrap();
+        std::fs::write(&entity_path, r#"package com.example.entity;
+public final class ConvertedEntityCthulhu extends PathfinderMob {
+    public ConvertedEntityCthulhu(EntityType<? extends PathfinderMob> type, Level level) {
+        super(type, level);
+    }
+}"#).unwrap();
+
+        let generated = write_cthulhu_part_java(
+            temp.path(), package, "ConvertedEntityCthulhu"
+        ).unwrap();
+        assert_eq!(generated.len(), 2);
+        let entity_java = std::fs::read_to_string(&entity_path).unwrap();
+        for expected in [
+            "isMultipartEntity()", "getParts()", "MODPORT_CTHULHU_ANIMATION",
+            "modportCthulhuAnimationStartTick()", "defineSynchedData",
+            "new com.example.combat.CthulhuPart(this, 24.0F, 5.0F, 15.0F)",
+            "new com.example.combat.CthulhuPart(this, 24.0F, 5.0F, 20.0F)",
+            "new com.example.combat.CthulhuPart(this, 24.0F, 5.0F, 25.0F)",
+            "new com.example.combat.CthulhuPart(this, 24.0F, 5.0F, 30.0F)",
+            "new com.example.combat.CthulhuPart(this, 24.0F, 5.0F, 35.0F)",
+        ] {
+            assert!(entity_java.contains(expected), "patched boss lacks {expected}");
+        }
+
+        let part_path = temp.path().join(
+            "src/main/java/com/example/combat/CthulhuPart.java"
+        );
+        let part_java = std::fs::read_to_string(part_path).unwrap();
+        assert!(part_java.contains("parent.hurt(source, amount)"));
+        assert!(part_java.contains("isPickable()"));
+        assert!(part_java.contains("shouldBeSaved()"));
+
+        let animation = write_cthulhu_client_animations_java(
+            temp.path(), package, "ConvertedEntityCthulhu"
+        ).unwrap();
+        let animation_java = std::fs::read_to_string(temp.path().join(animation)).unwrap();
+        assert!(animation_java.contains("RenderLivingEvent.Pre"));
+        assert!(animation_java.contains("PlayerInteractEvent.LeftClickEmpty"));
+        assert!(animation_java.contains("PacketDistributor.sendToServer"));
+    }
+
 }
