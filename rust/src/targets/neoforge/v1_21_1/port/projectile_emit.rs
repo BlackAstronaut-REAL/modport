@@ -701,7 +701,8 @@ fn generate_projectile_launcher_java_with_variants_and_parent(
     let has_boolean_mode = profile.boolean_mode_tag.is_some();
     let has_integer_mode = profile.integer_mode_tag.is_some();
     let has_mode_state = has_boolean_mode || has_integer_mode;
-    let has_variant_selection = variants.len() > 1;
+    let has_variant_selection = variants.len() > 1
+        || variants.iter().any(|variant| variant.condition.is_some());
     let selection_type_tag = projectile_selection_type_tag(&item.source_text);
     let has_selection_type = selection_type_tag.is_some();
     let return_behavior = variants.iter().find_map(|variant| {
@@ -2021,6 +2022,16 @@ pub(super) fn generate_projectile_java(package: &str, projectile: &ProjectileRec
     } else {
         "    @Override\n    public void tick() {\n        super.tick();\n        if (!this.level().isClientSide() && this.modportLifetimeExpired()) {\n            this.discard();\n        }\n    }\n\n".to_owned()
     };
+    let impact_methods = if is_dryads_grip_attack {
+        String::new()
+    } else {
+        generate_projectile_impact_methods(projectile)
+    };
+    let split_methods = if is_dryads_grip_attack {
+        String::new()
+    } else {
+        generate_projectile_split_methods(package, projectile)
+    };
     format!(r#"package {package}.entity;
 
 {item_import}{impact_import}{split_imports}{tree_imports}import net.minecraft.world.entity.EntityType;
@@ -2065,9 +2076,9 @@ import net.minecraft.world.level.Level;
 {split_methods}
 {tree_methods}}}
 "#,
-        impact_methods=generate_projectile_impact_methods(projectile),
+        impact_methods=impact_methods,
         split_imports=split_imports,
-        split_methods=generate_projectile_split_methods(package, projectile),
+        split_methods=split_methods,
         tree_imports=tree_imports,
         tree_methods=tree_methods,
         projectile_base_imports=projectile_base_imports,
