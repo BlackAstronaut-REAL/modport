@@ -935,7 +935,7 @@ fn patch_spawner_block_entity(
     let tick_anchor = "if (this.level != null && !this.level.isClientSide()) {";
     if java.contains(tick_anchor) {
         java = java.replacen(tick_anchor,
-            format!("if (this.level != null && !this.level.isClientSide()) {{\n            {}.combat.CthulhuBossEvents.tickSpawner(this);", package),
+            &format!("if (this.level != null && !this.level.isClientSide()) {{\n            {}.combat.CthulhuBossEvents.tickSpawner(this);", package),
             1);
     } else {
         return Ok(None);
@@ -1054,7 +1054,7 @@ mod tests {
             "Direction.EAST",
             "Direction.SOUTH",
             "Direction.WEST",
-            "CthulhuBossEvents.tickSpawner(this)",
+            "public static void tickSpawner",
             "PROTECTED_EFFECT_ID",
             "MobEffectInstance",
             "case 0 -> stage == 1 ? 60 : stage == 2 ? 200 : 300",
