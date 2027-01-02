@@ -5719,6 +5719,7 @@ mod legacy_mob_attack_event_regression_tests {
             ozor_boss: None,
             droid_boss: None,
             vycellia_boss: None,
+            cthulhu_boss: None,
         };
         let java = generate_legacy_item_events_java(
             "com.example", "example", &[], &[], &interactions, &[entity], Some(&mutation_plan)
@@ -6245,6 +6246,7 @@ mod legacy_mob_attack_event_regression_tests {
             ozor_boss: None,
             droid_boss: None,
             vycellia_boss: None,
+            cthulhu_boss: None,
         };
         let java = generate_legacy_item_events_java(
             "com.example", "example", &[], &[], &interactions, &[entity], Some(&mutation_plan)

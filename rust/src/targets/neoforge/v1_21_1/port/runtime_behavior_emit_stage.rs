@@ -18,6 +18,7 @@ pub(super) struct RuntimeBehaviorEmitContext<'a> {
     pub(super) native_tool_charge_systems: &'a [crate::conversion::items::tool_charges::NativeToolChargePlan],
     pub(super) item_records: &'a [ItemRecord],
     pub(super) block_records: &'a [BlockRecord],
+    pub(super) native_block_entities: &'a [NativeBlockEntityPlan],
     pub(super) tool_records: &'a [ToolRecord],
     pub(super) native_armors: &'a [ArmorSetRecord],
     pub(super) native_entities: &'a [EntityMetadata],
@@ -46,7 +47,7 @@ pub(super) fn emit_runtime_behavior_stage(context: RuntimeBehaviorEmitContext<'_
     let RuntimeBehaviorEmitContext {
         output_root, resources_root, target_package, target_mod_id, lost_infinity_adapter_active,
         mut native_combat, native_multi_life, pickle_man_buff_items, world_splitter_items,
-        native_tool_charge_systems, item_records, block_records, tool_records, native_armors, native_entities,
+        native_tool_charge_systems, item_records, block_records, native_block_entities, tool_records, native_armors, native_entities,
         legacy_potion_effects, generated_java_files, generated_resource_files, mut warnings,
     } = context;
 
@@ -145,7 +146,7 @@ for charge_plan in native_tool_charge_systems {
 
     if let Some(life) = native_multi_life.as_ref() {
     let files = crate::targets::neoforge::v1_21_1::runtime::multilife::write_multi_life_events_java(
-        output_root, &target_package, life
+        output_root, &target_package, life, native_block_entities
     )?;
     generated_java_files.extend(files);
     warnings.push(format!(

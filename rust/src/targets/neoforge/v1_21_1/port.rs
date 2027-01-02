@@ -499,6 +499,7 @@ pub fn port_to_neoforge(
         native_tool_charge_systems: &native_tool_charge_systems,
         item_records: &item_records,
         block_records: &block_records,
+        native_block_entities: &native_block_entities,
         tool_records: &tool_records,
         native_armors: &native_armors,
         native_entities: &native_entities,
