@@ -477,7 +477,15 @@ pub fn discover_native_machine_recipes(
                         let simple = source_class.rsplit('.').next().unwrap_or(source_class);
                         sources.iter().find(|(name, _, _)| name == simple)
                     })
-                    .map(|(_, _, source)| source.as_str());
+                    .map(|(_, _, source)| source.as_str())
+                    .or_else(|| {
+                        // Bindings can resolve to a generated placeholder block entity; fall back to the
+                        // source TileEntity named after the menu class (ContainerX -> TileEntityX).
+                        let menu = gui.source_menu_class.rsplit('.').next().unwrap_or(&gui.source_menu_class);
+                        let base = menu.strip_prefix("Container")?;
+                        let tile = format!("TileEntity{base}");
+                        sources.iter().find(|(name, _, _)| *name == tile).map(|(_, _, source)| source.as_str())
+                    });
                 if let Some(tile_source) = tile_source {
                     if let Some((fuel, burn_ticks, cook_ticks)) = fuel_machine_settings(
                         tile_source, &fields, &exact, source_modid, target_modid
