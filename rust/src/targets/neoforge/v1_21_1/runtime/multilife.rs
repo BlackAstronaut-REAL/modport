@@ -207,7 +207,7 @@ fn generated_cthulhu_entity_class(
     registry_name: &str,
 ) -> Option<String> {
     let entity = entities.iter().find(|entity| entity.registry_name == registry_name)?;
-    let simple = entity.class_name.rsplit(['.', '/', '
+    let simple = entity.class_name.rsplit('
     let java_root = output_root.join("src/main/java").join(package.replace('.', "/")).join("combat");
     fs::create_dir_all(&java_root)?;
     fs::write(java_root.join("MultiLifeEvents.java"), generate_multi_life_events_java(package, plan))?;
@@ -230,7 +230,9 @@ fn generated_cthulhu_entity_class(
     Ok(generated)
 }
 
-]).next().unwrap_or(&entity.class_name);
+).next().unwrap_or(&entity.class_name);
+    let simple = simple.rsplit('/').next().unwrap_or(simple);
+    let simple = simple.rsplit('.').next().unwrap_or(simple);
     let mut output = String::new();
     let mut capitalize = true;
     for ch in simple.chars() {
