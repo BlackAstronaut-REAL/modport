@@ -1165,7 +1165,7 @@ fn write_cthulhu_part_java(
             anyhow::bail!("Generated Cthulhu boss defineSynchedData override does not call super");
         }
         entity_java = entity_java.replacen(anchor,
-            "super.defineSynchedData(builder);\n        builder.define(MODPORT_CTHULHU_ANIMATION, 0);\n        builder.define(MODPORT_CTHULHU_ANIMATION_START, 0);",
+            "super.defineSynchedData(builder);\n        builder.define(MODPORT_CTHULHU_ANIMATION, 0);\n        builder.define(MODPORT_CTHULHU_ANIMATION_START, 0);\n        builder.define(MODPORT_CTHULHU_ACTIVATED, false);\n        builder.define(MODPORT_CTHULHU_BARRIER, false);\n        builder.define(MODPORT_CTHULHU_PHASE, 1);",
             1);
     } else {
         let define = r#"
@@ -2145,6 +2145,31 @@ public final class ConvertedEntityCthulhu extends PathfinderMob {
             "builder.define(MODPORT_CTHULHU_PHASE, 1)",
         ] {
             assert!(entity_java.contains(expected), "patched boss lacks {expected}");
+        }
+
+        // Exercise the alternate path where a generated entity already defines
+        // synced data before the Cthulhu patch is applied.
+        let existing_root = temp.path().join("existing");
+        let existing_entity_path = existing_root.join(
+            "src/main/java/com/example/entity/ConvertedEntityCthulhu.java"
+        );
+        std::fs::create_dir_all(existing_entity_path.parent().unwrap()).unwrap();
+        std::fs::write(&existing_entity_path, r#"package com.example.entity;
+public final class ConvertedEntityCthulhu extends PathfinderMob {
+    @Override
+    protected void defineSynchedData(net.minecraft.network.syncher.SynchedEntityData.Builder builder) {
+        super.defineSynchedData(builder);
+    }
+}"#).unwrap();
+        write_cthulhu_part_java(&existing_root, package, "ConvertedEntityCthulhu").unwrap();
+        let existing_entity_java = std::fs::read_to_string(existing_entity_path).unwrap();
+        for expected in [
+            "builder.define(MODPORT_CTHULHU_ACTIVATED, false)",
+            "builder.define(MODPORT_CTHULHU_BARRIER, false)",
+            "builder.define(MODPORT_CTHULHU_PHASE, 1)",
+        ] {
+            assert!(existing_entity_java.contains(expected),
+                "existing defineSynchedData branch omitted {expected}");
         }
 
         let part_path = temp.path().join(
