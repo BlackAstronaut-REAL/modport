@@ -137,13 +137,9 @@ fn source_launcher_projectile_variants<'a>(
         let Some(when_false) = source_else_branch(&method_body, body_end) else {
             continue;
         };
-        let Some(true_class) = single_branch_projectile_class(&when_true) else {
-            continue;
-        };
-        let Some(false_class) = single_branch_projectile_class(&when_false) else {
-            continue;
-        };
-        if true_class == false_class {
+        let true_class = single_branch_projectile_class(&when_true);
+        let false_class = single_branch_projectile_class(&when_false);
+        if true_class.is_none() && false_class.is_none() {
             continue;
         }
 
@@ -168,15 +164,26 @@ fn source_launcher_projectile_variants<'a>(
             continue;
         };
 
-        let Some(true_projectile) = projectiles.iter().find(|projectile| {
-            projectile.class_name.rsplit(['/', '.']).next().unwrap_or(&projectile.class_name)
-                == true_class
-        }) else { continue; };
-        let Some(false_projectile) = projectiles.iter().find(|projectile| {
-            projectile.class_name.rsplit(['/', '.']).next().unwrap_or(&projectile.class_name)
-                == false_class
-        }) else { continue; };
-        if true_projectile.id == false_projectile.id {
+        let true_projectile = if let Some(class_name) = true_class.as_ref() {
+            let Some(projectile) = projectiles.iter().find(|projectile| {
+                projectile.class_name.rsplit(['/', '.']).next().unwrap_or(&projectile.class_name)
+                    == class_name
+            }) else { continue; };
+            Some(projectile)
+        } else {
+            None
+        };
+        let false_projectile = if let Some(class_name) = false_class.as_ref() {
+            let Some(projectile) = projectiles.iter().find(|projectile| {
+                projectile.class_name.rsplit(['/', '.']).next().unwrap_or(&projectile.class_name)
+                    == class_name
+            }) else { continue; };
+            Some(projectile)
+        } else {
+            None
+        };
+        if true_projectile.is_some() && false_projectile.is_some()
+            && true_projectile.map(|p| &p.id) == false_projectile.map(|p| &p.id) {
             continue;
         }
 
@@ -189,20 +196,55 @@ fn source_launcher_projectile_variants<'a>(
             .and_then(|capture| capture.get(1))
             .map(|value| value.as_str().to_owned())
             .filter(|tag| tag == &condition.tag);
-        return Some(vec![
-            LauncherProjectileVariant {
-                projectile: true_projectile,
-                upgraded: upgraded_pattern.is_match(&when_true),
-                condition: Some(condition),
-                reset_essence_tag: true_reset,
-            },
-            LauncherProjectileVariant {
-                projectile: false_projectile,
-                upgraded: upgraded_pattern.is_match(&when_false),
-                condition: None,
-                reset_essence_tag: false_reset,
-            },
-        ]);
+
+        match (true_projectile, false_projectile) {
+            (Some(true_projectile), Some(false_projectile)) => {
+                return Some(vec![
+                    LauncherProjectileVariant {
+                        projectile: true_projectile,
+                        upgraded: upgraded_pattern.is_match(&when_true),
+                        condition: Some(condition),
+                        reset_essence_tag: true_reset,
+                    },
+                    LauncherProjectileVariant {
+                        projectile: false_projectile,
+                        upgraded: upgraded_pattern.is_match(&when_false),
+                        condition: None,
+                        reset_essence_tag: false_reset,
+                    },
+                ]);
+            }
+            (Some(projectile), None) => {
+                return Some(vec![LauncherProjectileVariant {
+                    projectile,
+                    upgraded: upgraded_pattern.is_match(&when_true),
+                    condition: Some(condition),
+                    reset_essence_tag: true_reset,
+                }]);
+            }
+            (None, Some(projectile)) => {
+                let inverted_operator = match condition.operator.as_str() {
+                    "==" => "!=",
+                    "!=" => "==",
+                    ">=" => "<",
+                    "<=" => ">",
+                    ">" => "<=",
+                    "<" => ">=",
+                    _ => continue,
+                };
+                return Some(vec![LauncherProjectileVariant {
+                    projectile,
+                    upgraded: upgraded_pattern.is_match(&when_false),
+                    condition: Some(LauncherProjectileCondition {
+                        tag: condition.tag,
+                        operator: inverted_operator.to_owned(),
+                        value: condition.value,
+                    }),
+                    reset_essence_tag: false_reset,
+                }]);
+            }
+            (None, None) => continue,
+        }
     }
     None
 }
@@ -487,6 +529,15 @@ fn launcher_variant_launch_code(
 
     if variants.len() <= 1 {
         let variant = variants.first().expect("launcher always has a projectile variant");
+        if let Some(condition) = variant.condition.as_ref() {
+            let mut code = format!(
+                "            int launchVariantValue = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().getInt({});\n            if (launchVariantValue {} {}) {{\n",
+                java_string_literal(&condition.tag), condition.operator, condition.value
+            );
+            code.push_str(&render_branch(variant, "                "));
+            code.push_str("            }\n");
+            return code;
+        }
         return render_branch(variant, "            ");
     }
     let condition = variants[0].condition.as_ref()
@@ -1641,6 +1692,117 @@ pub(super) fn generate_projectile_split_methods(
     )
 }
 
+fn generate_dryads_grip_tree_methods() -> String {
+    r#"
+    private static final int[][] MODPORT_NITRO_TREE_LOG_OFFSETS = {
+        {0, 1, 0}, {0, 2, 0}, {0, 3, 0}, {0, 4, 0}, {0, 5, 0}
+    };
+    private static final int[][] MODPORT_NITRO_TREE_LEAF_OFFSETS = {
+        {-1, 4, 0}, {0, 4, -1}, {0, 4, 1}, {1, 4, 1}, {1, 4, 0},
+        {1, 4, -1}, {1, 4, -2}, {1, 4, 2}, {-1, 4, -2}, {-1, 4, 2},
+        {-1, 4, 1}, {-1, 4, -1}, {-2, 4, 1}, {-2, 4, 0}, {0, 4, 2},
+        {0, 4, -2}, {-2, 4, -1}, {-2, 4, -2}, {-2, 4, 2}, {2, 4, 0},
+        {2, 4, 1}, {2, 4, -1}, {2, 4, -2}, {2, 4, 2}, {0, 5, 1},
+        {0, 5, -1}, {1, 5, 0}, {-1, 5, 0}, {1, 5, 1}, {-1, 5, 1},
+        {1, 5, -1}, {-1, 5, -1}, {1, 6, 0}, {-1, 6, 0}, {0, 6, 1},
+        {0, 6, -1}, {0, 6, 0}
+    };
+
+    private BlockPos modportNitroTreePos;
+    private int modportNitroLogIndex;
+    private int modportNitroLeafIndex;
+
+    @Override
+    protected void onHit(HitResult result) {
+        if (this.level().isClientSide() || this.modportNitroTreePos != null) return;
+        if (!(result instanceof net.minecraft.world.phys.BlockHitResult blockHit)) return;
+
+        this.modportNitroTreePos = blockHit.getBlockPos();
+        this.modportNitroLogIndex = 0;
+        this.modportNitroLeafIndex = 0;
+        this.setNoGravity(true);
+        this.noPhysics = true;
+        this.setDeltaMovement(0.0D, 0.0D, 0.0D);
+        this.hasImpulse = true;
+
+        var tetherBounds = new AABB(
+            this.modportNitroTreePos.offset(-15, -15, -15),
+            this.modportNitroTreePos.offset(15, 15, 15)
+        );
+        for (LivingEntity target : this.level().getEntitiesOfClass(LivingEntity.class, tetherBounds)) {
+            if (target != this.getOwner()) {
+                LegacyStatusEffects.applyTethered(target, 400);
+            }
+        }
+    }
+
+    private void modportGrowNitroTreeStep() {
+        BlockState logState = ModBlocks.BLOCK_LOGS_NITRO.get().defaultBlockState();
+        if (logState.hasProperty(RotatedPillarBlock.AXIS)) {
+            logState = logState.setValue(RotatedPillarBlock.AXIS, Direction.Axis.Y);
+        }
+        BlockState leafState = ModBlocks.BLOCK_LEAVES_NITRO.get().defaultBlockState();
+
+        if (this.modportNitroLogIndex < MODPORT_NITRO_TREE_LOG_OFFSETS.length) {
+            int[] offset = MODPORT_NITRO_TREE_LOG_OFFSETS[this.modportNitroLogIndex++];
+            BlockPos position = this.modportNitroTreePos.offset(offset[0], offset[1], offset[2]);
+            if (this.level().isEmptyBlock(position)) this.level().setBlock(position, logState, 3);
+            return;
+        }
+
+        if (this.modportNitroLeafIndex < MODPORT_NITRO_TREE_LEAF_OFFSETS.length) {
+            int[] first = MODPORT_NITRO_TREE_LEAF_OFFSETS[this.modportNitroLeafIndex++];
+            BlockPos firstPosition = this.modportNitroTreePos.offset(first[0], first[1], first[2]);
+            if (this.level().isEmptyBlock(firstPosition)) this.level().setBlock(firstPosition, leafState, 3);
+
+            if (this.modportNitroLeafIndex < MODPORT_NITRO_TREE_LEAF_OFFSETS.length) {
+                int[] second = MODPORT_NITRO_TREE_LEAF_OFFSETS[this.modportNitroLeafIndex++];
+                BlockPos secondPosition = this.modportNitroTreePos.offset(second[0], second[1], second[2]);
+                if (this.level().isEmptyBlock(secondPosition)) this.level().setBlock(secondPosition, leafState, 3);
+            }
+            return;
+        }
+
+        this.discard();
+    }
+
+    @Override
+    public void tick() {
+        super.tick();
+        if (this.isRemoved() || this.level().isClientSide()) return;
+        if (this.modportNitroTreePos != null) {
+            this.modportGrowNitroTreeStep();
+        } else if (this.modportLifetimeExpired()) {
+            this.discard();
+        }
+    }
+
+    @Override
+    protected void addAdditionalSaveData(CompoundTag tag) {
+        super.addAdditionalSaveData(tag);
+        if (this.modportNitroTreePos != null) {
+            tag.putLong("ModPortNitroTreePos", this.modportNitroTreePos.asLong());
+        }
+        tag.putInt("ModPortNitroLogIndex", this.modportNitroLogIndex);
+        tag.putInt("ModPortNitroLeafIndex", this.modportNitroLeafIndex);
+    }
+
+    @Override
+    protected void readAdditionalSaveData(CompoundTag tag) {
+        super.readAdditionalSaveData(tag);
+        if (tag.contains("ModPortNitroTreePos")) {
+            this.modportNitroTreePos = BlockPos.of(tag.getLong("ModPortNitroTreePos"));
+            this.modportNitroLogIndex = Math.max(0, Math.min(
+                MODPORT_NITRO_TREE_LOG_OFFSETS.length, tag.getInt("ModPortNitroLogIndex")));
+            this.modportNitroLeafIndex = Math.max(0, Math.min(
+                MODPORT_NITRO_TREE_LEAF_OFFSETS.length, tag.getInt("ModPortNitroLeafIndex")));
+            this.setNoGravity(true);
+            this.noPhysics = true;
+        }
+    }
+"#.to_owned()
+}
+
 pub(super) fn generate_projectile_java(package: &str, projectile: &ProjectileRecord) -> String {
     let class_name = generated_projectile_class(projectile);
     // bound_item is the launcher/weapon that creates this entity, not the
@@ -1665,6 +1827,19 @@ pub(super) fn generate_projectile_java(package: &str, projectile: &ProjectileRec
         "Items.ENDER_PEARL".to_owned()
     };
     let item_import = String::new();
+    let is_dryads_grip_attack = compact(&projectile.class_name) == "entitydryadsgripattack";
+    let tree_imports = if is_dryads_grip_attack {
+        format!(
+            "import {package}.registry.ModBlocks;\nimport {package}.combat.LegacyStatusEffects;\nimport net.minecraft.core.BlockPos;\nimport net.minecraft.core.Direction;\nimport net.minecraft.nbt.CompoundTag;\nimport net.minecraft.world.level.block.RotatedPillarBlock;\nimport net.minecraft.world.level.block.state.BlockState;\n"
+        )
+    } else {
+        String::new()
+    };
+    let tree_methods = if is_dryads_grip_attack {
+        generate_dryads_grip_tree_methods()
+    } else {
+        String::new()
+    };
     let has_projectile_tick_behavior = projectile.impact.as_ref().is_some_and(|impact| {
         impact.split_behavior.is_some() || !impact.child_spawns.is_empty()
             || impact.tick_field_behavior.is_some()
@@ -1841,14 +2016,14 @@ pub(super) fn generate_projectile_java(package: &str, projectile: &ProjectileRec
         impact.split_behavior.is_some() || !impact.child_spawns.is_empty()
             || sequential_chain || impact_tick || homing_tick || impact.tick_field_behavior.is_some()
     });
-    let default_lifetime_tick = if has_return_tick || has_split_tick {
+    let default_lifetime_tick = if has_return_tick || has_split_tick || is_dryads_grip_attack {
         String::new()
     } else {
         "    @Override\n    public void tick() {\n        super.tick();\n        if (!this.level().isClientSide() && this.modportLifetimeExpired()) {\n            this.discard();\n        }\n    }\n\n".to_owned()
     };
     format!(r#"package {package}.entity;
 
-{item_import}{impact_import}{split_imports}import net.minecraft.world.entity.EntityType;
+{item_import}{impact_import}{split_imports}{tree_imports}import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 {projectile_base_imports}import net.minecraft.world.phys.HitResult;
@@ -1887,11 +2062,14 @@ import net.minecraft.world.level.Level;
     }}
 
 {impact_methods}
-{split_methods}}}
+{split_methods}
+{tree_methods}}}
 "#,
         impact_methods=generate_projectile_impact_methods(projectile),
         split_imports=split_imports,
         split_methods=generate_projectile_split_methods(package, projectile),
+        tree_imports=tree_imports,
+        tree_methods=tree_methods,
         projectile_base_imports=projectile_base_imports,
         projectile_base=projectile_base,
         gravity_override=gravity_override,
@@ -2310,6 +2488,101 @@ mod tests {
     }
 }
 
+
+#[cfg(test)]
+mod single_branch_mode_launcher_tests {
+    use super::*;
+
+    #[test]
+    fn preserves_mode_gate_when_only_one_branch_launches_a_projectile() {
+        let item = ItemRecord {
+            id: "dryads_grip".to_owned(),
+            class_name: "ItemDryadsGrip".to_owned(),
+            source_path: "ItemDryadsGrip.java".to_owned(),
+            source_text: r#"
+                public class ItemDryadsGrip extends ItemCooldown implements IModeSelect {
+                    public ActionResult<ItemStack> func_77659_a(World worldIn, EntityPlayer playerIn, EnumHand handIn) {
+                        ItemStack stack = playerIn.func_184586_b(handIn);
+                        int attack_style = stack.func_77978_p().func_74762_e("usetype_data");
+                        if (attack_style == 0) {
+                            EntityDryadsGripAttack shot = new EntityDryadsGripAttack(worldIn, playerIn);
+                            shot.func_184538_a(playerIn, playerIn.field_70125_A, playerIn.field_70177_z, 0.0F, 2.0F, 0.0F);
+                            worldIn.func_72838_d(shot);
+                        } else {
+                            CustomRayTraceResult trace_result = this.simpleBlockTrace(worldIn, playerIn, 60);
+                            if (trace_result != null) worldIn.func_175698_g(trace_result.getResultPos());
+                        }
+                        return super.func_77659_a(worldIn, playerIn, handIn);
+                    }
+                }
+            "#.to_owned(),
+            stack_size: 1,
+            kind: "weapon".to_owned(),
+            lore: Vec::new(),
+            projectile_entity: Some("dryads_grip_attack".to_owned()),
+            food: None,
+            durability: None,
+            rarity: None,
+            fire_resistant: false,
+            craft_remainder: None,
+            no_repair: false,
+            warnings: Vec::new(),
+        };
+        let projectile = ProjectileRecord {
+            id: "dryads_grip_attack".to_owned(),
+            class_name: "EntityDryadsGripAttack".to_owned(),
+            source_path: "EntityDryadsGripAttack.java".to_owned(),
+            bound_item: Some("dryads_grip".to_owned()),
+            bound_items: vec!["dryads_grip".to_owned()],
+            primary_bound_items: vec!["dryads_grip".to_owned()],
+            is_arrow: false,
+            is_fireball: false,
+            impact: None,
+        };
+        let launcher = generate_projectile_launcher_java_for_item_with_projectiles(
+            "com.example", "ProjectileLauncherDryadsGrip", &item, &projectile,
+            std::slice::from_ref(&projectile), &BTreeMap::new()
+        );
+        let gate = launcher.find("if (launchVariantValue == 0)")
+            .expect("the primary tree shot must stay behind usetype_data == 0");
+        let launch = launcher.find("new ConvertedProjectileEntityDryadsGripAttack(")
+            .expect("the primary mode must launch the tree projectile");
+        assert!(gate < launch, "projectile spawn must be inside the source mode branch");
+        assert!(!launcher[launch..].contains("new ConvertedProjectileEntityDryadsGripAttack("),
+            "the alternate detonation branch must not also launch a projectile");
+    }
+}
+
+#[cfg(test)]
+mod dryads_grip_tree_projectile_tests {
+    use super::*;
+
+    #[test]
+    fn dryads_grip_projectile_grows_source_tree_and_tethers_nearby_living_entities() {
+        let projectile = ProjectileRecord {
+            id: "dryads_grip_attack".to_owned(),
+            class_name: "EntityDryadsGripAttack".to_owned(),
+            source_path: "EntityDryadsGripAttack.java".to_owned(),
+            bound_item: Some("dryads_grip".to_owned()),
+            bound_items: vec!["dryads_grip".to_owned()],
+            primary_bound_items: vec!["dryads_grip".to_owned()],
+            is_arrow: false,
+            is_fireball: false,
+            impact: None,
+        };
+        let java = generate_projectile_java("com.example", &projectile);
+        assert!(java.contains("ModBlocks.BLOCK_LOGS_NITRO.get()"));
+        assert!(java.contains("ModBlocks.BLOCK_LEAVES_NITRO.get()"));
+        assert!(java.contains("LegacyStatusEffects.applyTethered(target, 400)"));
+        assert!(java.contains("offset(-15, -15, -15)"));
+        assert!(java.contains("MODPORT_NITRO_TREE_LOG_OFFSETS"));
+        assert!(java.contains("MODPORT_NITRO_TREE_LEAF_OFFSETS"));
+        assert!(java.contains("modportNitroLeafIndex++"));
+        assert!(java.contains("tag.putLong(\"ModPortNitroTreePos\""));
+        assert!(java.contains("tag.getLong(\"ModPortNitroTreePos\""));
+        assert_eq!(java.matches("public void tick()").count(), 1);
+    }
+}
 
 #[cfg(test)]
 mod projectile_lifetime_tests {

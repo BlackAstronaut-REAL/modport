@@ -32,6 +32,8 @@ mod tests {
         assert!(java.contains("effectInstance(entity, \"planesplit\")"));
         assert!(java.contains("getHolder(ResourceKey.create("));
         assert!(java.contains("private static void addEffect(LivingEntity entity, String path, int duration, int amplifier)"));
+        assert!(java.contains("public static void applyTethered(LivingEntity entity, int duration)"));
+        assert!(java.contains("addEffect(entity, \"tethered\", duration, 0);"));
         assert!(!java.contains("ModEffects.EFFECT_"));
         assert!(java.contains("shouldBlockInteraction(Player player, ItemStack heldStack)"));
         assert!(java.contains("event.setCancellationResult(InteractionResult.FAIL);"));

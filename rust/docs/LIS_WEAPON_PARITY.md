@@ -236,6 +236,10 @@ The full-set aura adapter keeps the two source implementations separate.
 - **Vampyreon Prime:** every 10 ticks, drains living entities in a 25×15×25 box except the wearer and EntityImmaterial. Above 50% wearer health it uses divisor 8, heals 2% per target and caps at 25%; at or below 50% it uses divisor 4, heals 5% per target and caps at 50%. Each eligible target independently has a 50% chance to emit both two-count CLAW_MARKS and BLOOD_DROP particle bundles (2×1×2 spread, half-height origin, ignore-range).
 - Source recovery, generated filters, Nullified suppression, the inherited helmet `setBonus` gate, and Prime particle registrations have regression coverage. Generated-world damage balance, cadence, and particle visuals still need in-game verification.
 
+## Dryad's Grip
+
+- **Dryad's Grip** (`dryads_grip`) now retains its source mode gate in the shared projectile launcher even though only one branch creates a projectile. In mode 0, `EntityDryadsGripAttack` now stops on block impact, applies Tethered for 400 ticks to non-owner living entities in the source 30×30×30 bounds, and grows the source Nitro tree (five trunk blocks followed by the 37 leaf positions, placing up to two leaves per tick). The tree projectile stores its position and growth cursors so a world save/reload does not restart or duplicate the tree. Mode 1 remains the existing alternate detonation path and is deliberately not handled by the projectile launcher. Generated-code tests cover the branch gate and tree/tether/persistence contract; live-world tree placement and alternate-fire regression remain unverified.
+
 ## Dedicated multiplayer items — Life Vessel and Puppet Master
 
 Two items in the universal source package are explicitly multiplayer features and now have dedicated NeoForge runtime paths.

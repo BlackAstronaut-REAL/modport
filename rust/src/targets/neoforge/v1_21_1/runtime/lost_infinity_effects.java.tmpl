@@ -120,6 +120,12 @@ public final class LegacyStatusEffects {
         if (effect != null) entity.addEffect(new MobEffectInstance(effect, duration, amplifier));
     }
 
+    /** Source ItemDryadsGrip adds TETHERED for 400 ticks to living targets near the grown Nitro tree. */
+    public static void applyTethered(LivingEntity entity, int duration) {
+        if (entity == null || entity.level().isClientSide) return;
+        addEffect(entity, "tethered", duration, 0);
+    }
+
     private static void removeEffect(LivingEntity entity, String path) {
         Holder<MobEffect> effect = effectHolder(path);
         if (effect != null) entity.removeEffect(effect);
