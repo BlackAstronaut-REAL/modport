@@ -259,7 +259,7 @@ pub fn discover_block_entities(
         }
     }
 
-    // Legacy Forge registration: GameRegistry.registerTileEntity(Class.class, "id").
+    // Legacy Forge registration: GameRegistry.registerTileEntity(Class.class, "id") or ResourceLocation(namespace, path).
     // Associate only when the corresponding block source explicitly constructs
     // or returns the tile entity from its block-entity factory methods.
     let legacy_registration = crate::parsing::regex_cache::cached_regex(
@@ -336,7 +336,8 @@ mod tests {
         fs::write(root.join("src/TileRegistry.java"), r#"
             public class TileRegistry {
                 void register() {
-                    GameRegistry.registerTileEntity(TileEntityRubyMachine.class, "ruby_machine");
+                    GameRegistry.registerTileEntity(TileEntityRubyMachine.class,
+                        new ResourceLocation("lostinfinity", "ruby_machine"));
                 }
             }
         "#).unwrap();
