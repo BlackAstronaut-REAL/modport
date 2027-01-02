@@ -1586,11 +1586,19 @@ public final class ModEntityRenderers {
         } else {
             texture.clone()
         };
-        let render_scale = raw_pickup.map(|pickup| pickup.visual_scale)
-            .or(entity.behavior.render_scale)
-            .filter(|scale| scale.is_finite() && *scale > 0.0)
-            .unwrap_or(1.0)
-            .clamp(0.01, 8.0);
+        // RenderCthulhu.preRenderCallback in the original LIS renderer applies
+        // a fixed fourfold visual scale independently of the 15x15 damage box.
+        let is_cthulhu_renderer = compact(&entity.class_name).ends_with("entitycthulhu")
+            || normalized_id(&entity.registry_name).ends_with(":cthulhu");
+        let render_scale = if is_cthulhu_renderer {
+            4.0
+        } else {
+            raw_pickup.map(|pickup| pickup.visual_scale)
+                .or(entity.behavior.render_scale)
+                .filter(|scale| scale.is_finite() && *scale > 0.0)
+                .unwrap_or(1.0)
+                .clamp(0.01, 8.0)
+        };
         let scale_override = if (render_scale - 1.0).abs() > 1e-6 {
             format!(
                 r#"

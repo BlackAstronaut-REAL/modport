@@ -1251,6 +1251,36 @@ mod tests {
         assert!(generated.contains("poseStack.scale(3F, 3F, 3F)"));
     }
 
+
+    #[test]
+    fn cthulhu_renderer_preserves_the_original_fourfold_visual_scale() {
+        let temp = tempdir().unwrap();
+        let entity = EntityMetadata {
+            class_name: "xol.lostinfinity.mob.entity.cthulhu.EntityCthulhu".to_owned(),
+            display_name: "Cthulhu".to_owned(),
+            registry_name: "lostinfinity:cthulhu".to_owned(),
+            superclass: "EntityMultipleLives".to_owned(),
+            width: 15.0,
+            height: 15.0,
+            health: 15000.0,
+            movement_speed: 0.0,
+            attack_damage: 0.0,
+            armor: 0.0,
+            follow_range: 96.0,
+            xp: 0,
+            fire_immune: false,
+            water_mob: false,
+            flying_mob: true,
+            ai_classes: Vec::new(),
+            warnings: Vec::new(),
+            behavior: Default::default(),
+        };
+        let generated = generate_entity_renderers_java(
+            "com.example", "example", temp.path(), &[entity], &[], &[], &[], &[], &[]
+        );
+        assert!(generated.contains("poseStack.scale(4F, 4F, 4F)"));
+    }
+
     #[test]
     fn entity_registry_uses_mob_category_enum_constants() {
         let entity = EntityMetadata {
