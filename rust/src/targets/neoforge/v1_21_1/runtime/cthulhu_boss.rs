@@ -43,6 +43,40 @@ pub fn generate_cthulhu_boss_events_java(
     let animation_sync = boss_class.map(|class| format!(
         "        if (animation != 0 && boss instanceof {package}.entity.{class} cthulhu) cthulhu.modportSetCthulhuAnimation(animation, (int) level.getGameTime());\n"
     )).unwrap_or_default();
+    let render_state_sync = boss_class.map(|class| format!(r#"
+    private static void syncRenderState(Entity boss) {{
+        if (boss instanceof {package}.entity.{class} cthulhu) {{
+            CompoundTag data = boss.getPersistentData();
+            cthulhu.modportSetCthulhuRenderState(
+                data.getBoolean(ACTIVATED_KEY), data.getBoolean(BARRIER_KEY), phase(boss));
+        }}
+    }}
+"#)).unwrap_or_else(|| "    private static void syncRenderState(Entity boss) { }\n".to_owned());
+    let render_state_accessors = boss_class.map(|class| format!(r#"
+    public static boolean isActivatedForRender(Entity boss) {{
+        return boss instanceof {package}.entity.{class} cthulhu
+            && cthulhu.modportIsCthulhuActivated();
+    }}
+
+    public static boolean isBarrierActiveForRender(Entity boss) {{
+        return boss instanceof {package}.entity.{class} cthulhu
+            && cthulhu.modportIsCthulhuBarrierActive();
+    }}
+
+    public static int phaseForRender(Entity boss) {{
+        return boss instanceof {package}.entity.{class} cthulhu ? cthulhu.modportCthulhuPhase() : 1;
+    }}
+"#)).unwrap_or_else(|| r#"
+    public static boolean isActivatedForRender(Entity boss) {
+        return boss != null && boss.getPersistentData().getBoolean(ACTIVATED_KEY);
+    }
+    public static boolean isBarrierActiveForRender(Entity boss) {
+        return boss != null && boss.getPersistentData().getBoolean(BARRIER_KEY);
+    }
+    public static int phaseForRender(Entity boss) {
+        return boss == null ? 1 : phase(boss);
+    }
+"#.to_owned());
     let spawner_support = spawner_class.map(|class| format!(r#"
     private static boolean tileCanSpawn({class} tile) {{
         return tile != null && !tile.modportCthulhuSpawned()
@@ -258,18 +292,9 @@ public final class CthulhuBossEvents {
         return swordIndex(stack) > 0;
     }
 
-    /** Client renderer accessors for state that is authoritative on the server. */
-    public static boolean isActivatedForRender(Entity boss) {
-        return boss != null && boss.getPersistentData().getBoolean(ACTIVATED_KEY);
-    }
-
-    public static boolean isBarrierActiveForRender(Entity boss) {
-        return boss != null && boss.getPersistentData().getBoolean(BARRIER_KEY);
-    }
-
-    public static int phaseForRender(Entity boss) {
-        return boss == null ? 1 : phase(boss);
-    }
+    /** Read the original EntityDataManager-compatible values replicated to all clients. */
+@RENDER_STATE_ACCESSORS@
+@RENDER_STATE_SYNC@
 
     private static boolean matches(Entity entity, ResourceLocation id) {
         return entity != null && id != null
@@ -428,6 +453,7 @@ public final class CthulhuBossEvents {
     private static void enableBarrier(ServerLevel level, Entity boss, int phase) {
         CompoundTag data = boss.getPersistentData();
         data.putBoolean(BARRIER_KEY, true);
+        syncRenderState(boss);
         setBossAnimation(level, boss, 2);
         if (boss instanceof LivingEntity living && PROTECTED_EFFECT_ID != null) {
             ResourceKey<MobEffect> key = ResourceKey.create(Registries.MOB_EFFECT, PROTECTED_EFFECT_ID);
@@ -453,6 +479,7 @@ public final class CthulhuBossEvents {
 
     private static void disableBarrier(ServerLevel level, Entity boss) {
         boss.getPersistentData().putBoolean(BARRIER_KEY, false);
+        syncRenderState(boss);
         setBossAnimation(level, boss, 3);
         if (boss instanceof LivingEntity living && PROTECTED_EFFECT_ID != null) {
             ResourceKey<MobEffect> key = ResourceKey.create(Registries.MOB_EFFECT, PROTECTED_EFFECT_ID);
@@ -592,6 +619,7 @@ public final class CthulhuBossEvents {
 
     private static void tickBoss(ServerLevel level, Mob boss) {
         CompoundTag data = boss.getPersistentData();
+        syncRenderState(boss);
         boss.setNoAi(true);
         boss.setNoGravity(true);
         boss.setDeltaMovement(Vec3.ZERO);
@@ -599,6 +627,7 @@ public final class CthulhuBossEvents {
         if (!data.getBoolean(ACTIVATED_KEY)) {
             if (boss.tickCount >= 280) {
                 data.putBoolean(ACTIVATED_KEY, true);
+                syncRenderState(boss);
                 setBossAnimation(level, boss, 0);
                 tellPlayers(level, boss, "The Rift has awakened Cthulhu.", ChatFormatting.DARK_PURPLE);
                 playNear(level, boss, SoundEvents.ENDER_DRAGON_GROWL, 1.75F, 0.8F);
@@ -1016,6 +1045,8 @@ public final class CthulhuBossEvents {
         ("@SPAWNER_IMPORT@", spawner_import),
         ("@BOSS_CLASS_IMPORT@", String::new()),
         ("@ANIMATION_SYNC@", animation_sync),
+        ("@RENDER_STATE_ACCESSORS@", render_state_accessors),
+        ("@RENDER_STATE_SYNC@", render_state_sync),
         ("@CLIENT_PART_UPDATE@", boss_class.map(|class| format!(
             "if (entity instanceof {package}.entity.{class} cthulhu) cthulhu.modportUpdateCthulhuParts();"
         )).unwrap_or_default()),
@@ -1078,7 +1109,25 @@ fn write_cthulhu_part_java(
     private static final net.minecraft.network.syncher.EntityDataAccessor<Integer> MODPORT_CTHULHU_ANIMATION_START =
         net.minecraft.network.syncher.SynchedEntityData.defineId({boss_class}.class,
             net.minecraft.network.syncher.EntityDataSerializers.INT);
+    private static final net.minecraft.network.syncher.EntityDataAccessor<Boolean> MODPORT_CTHULHU_ACTIVATED =
+        net.minecraft.network.syncher.SynchedEntityData.defineId({boss_class}.class,
+            net.minecraft.network.syncher.EntityDataSerializers.BOOLEAN);
+    private static final net.minecraft.network.syncher.EntityDataAccessor<Boolean> MODPORT_CTHULHU_BARRIER =
+        net.minecraft.network.syncher.SynchedEntityData.defineId({boss_class}.class,
+            net.minecraft.network.syncher.EntityDataSerializers.BOOLEAN);
+    private static final net.minecraft.network.syncher.EntityDataAccessor<Integer> MODPORT_CTHULHU_PHASE =
+        net.minecraft.network.syncher.SynchedEntityData.defineId({boss_class}.class,
+            net.minecraft.network.syncher.EntityDataSerializers.INT);
     private {package}.combat.CthulhuPart[] modportCthulhuParts;
+
+    public void modportSetCthulhuRenderState(boolean activated, boolean barrier, int phase) {{
+        this.entityData.set(MODPORT_CTHULHU_ACTIVATED, activated);
+        this.entityData.set(MODPORT_CTHULHU_BARRIER, barrier);
+        this.entityData.set(MODPORT_CTHULHU_PHASE, Math.max(1, Math.min(3, phase)));
+    }}
+    public boolean modportIsCthulhuActivated() {{ return this.entityData.get(MODPORT_CTHULHU_ACTIVATED); }}
+    public boolean modportIsCthulhuBarrierActive() {{ return this.entityData.get(MODPORT_CTHULHU_BARRIER); }}
+    public int modportCthulhuPhase() {{ return this.entityData.get(MODPORT_CTHULHU_PHASE); }}
 
     public void modportSetCthulhuAnimation(int animation, int startTick) {{
         this.entityData.set(MODPORT_CTHULHU_ANIMATION, animation);
@@ -1125,6 +1174,9 @@ fn write_cthulhu_part_java(
         super.defineSynchedData(builder);
         builder.define(MODPORT_CTHULHU_ANIMATION, 0);
         builder.define(MODPORT_CTHULHU_ANIMATION_START, 0);
+        builder.define(MODPORT_CTHULHU_ACTIVATED, false);
+        builder.define(MODPORT_CTHULHU_BARRIER, false);
+        builder.define(MODPORT_CTHULHU_PHASE, 1);
     }
 "#;
         entity_java.insert_str(body_start, &(members + define));
@@ -2081,6 +2133,16 @@ public final class ConvertedEntityCthulhu extends PathfinderMob {
             "new com.example.combat.CthulhuPart(this, 24.0F, 5.0F, 25.0F)",
             "new com.example.combat.CthulhuPart(this, 24.0F, 5.0F, 30.0F)",
             "new com.example.combat.CthulhuPart(this, 24.0F, 5.0F, 35.0F)",
+            "MODPORT_CTHULHU_ACTIVATED",
+            "MODPORT_CTHULHU_BARRIER",
+            "MODPORT_CTHULHU_PHASE",
+            "modportSetCthulhuRenderState",
+            "modportIsCthulhuActivated",
+            "modportIsCthulhuBarrierActive",
+            "modportCthulhuPhase",
+            "builder.define(MODPORT_CTHULHU_ACTIVATED, false)",
+            "builder.define(MODPORT_CTHULHU_BARRIER, false)",
+            "builder.define(MODPORT_CTHULHU_PHASE, 1)",
         ] {
             assert!(entity_java.contains(expected), "patched boss lacks {expected}");
         }
@@ -2362,6 +2424,11 @@ public final class ModEntityRenderers {
         assert!(event_java.contains("isActivatedForRender"));
         assert!(event_java.contains("isBarrierActiveForRender"));
         assert!(event_java.contains("phaseForRender"));
+        assert!(event_java.contains("cthulhu.modportIsCthulhuActivated()"));
+        assert!(event_java.contains("cthulhu.modportIsCthulhuBarrierActive()"));
+        assert!(event_java.contains("cthulhu.modportCthulhuPhase()"));
+        assert!(event_java.contains("syncRenderState(boss)"));
+        assert!(event_java.contains("cthulhu.modportSetCthulhuRenderState("));
     }
 
 }
