@@ -2,6 +2,14 @@
 
 ## New priority regressions — 2026-12-31
 
+## Visual asset and item-model regressions — 2027-01-01
+
+- [~] **Crystallized Soil / Empty Hivenite:** source blockstate JSONs use the legacy `normal` key and omit the `block/` prefix for model references. The shared resource migration now rewrites the default key and only prefixes model references when the matching `models/block/*.json` file exists. Generated and in-game block rendering still require verification.
+- [~] **Emberleaf / Gloglobes / Moon Flower / Space Pickle / Killer Vine:** source stage PNGs and stage model JSONs exist, but their blockstates refer to model IDs without the required `block/` prefix. The same generic model-reference migration covers all stage variants. Killer Vine also has a separate `textures/particles/killer_vine.png` texture used by its legacy tile-entity renderer; that renderer remains a distinct parity check.
+- [ ] **Starforge Teleporter:** its source blockstate/model use the legacy default/model paths, which are normalized, but the referenced `textures/blocks/starforge_teleporter.png` is absent from the available LIS asset archive and the decompiled registry has no matching `BlockInit` registration. Do not substitute an unrelated Starforge texture; source asset/registration evidence is still required.
+- [~] **3D weapon item models:** element-based models (including Avenger, Infinity Trident, and Ionic Chakram asset families) keep their element geometry and named UV texture slots instead of receiving a flat `layer0` fallback or an unrelated generated parent. Validate inventory, GUI, hand, and mode/empty-state rendering in-game.
+- [~] **Dawn / Dusk of Eternity:** their 2D mode-variant sprites now supply the root item model's default `layer0` texture. The root no longer inherits from a variant that itself inherits from the root, avoiding the circular model-parent chain. Verify all four mode textures in inventory, GUI, hand, and paired states.
+
 Priority is ordered by exclamation count: `!!!` is highest, then `!!`, then `!`; unmarked items remain queued at normal priority. These are current user-reported failures and override older partial/source-backed status until re-tested.
 
 ### !!! Critical

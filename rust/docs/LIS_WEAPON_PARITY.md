@@ -248,3 +248,12 @@ Two items in the universal source package are explicitly multiplayer features an
 - **Puppet Master** (ItemPuppetMaster, registry puppet_master): server selection uses the source 60-block view trace with block occlusion and exclusive controller/target maps. Each pairing receives a unique session ID carried by state and movement payloads; the server validates current session and reciprocal ownership before forwarding input, while clients reject stale state/input and reset input caches on reassignment. Controlled-player use is blocked; item release, death, dimension change, and disconnect clean up both sides. Regression tests cover session validation and stale-packet handling; two-client movement/latency and dedicated-server gameplay remain unverified.
 
 Generated-code tests and smoke compilation do not certify actual multiplayer gameplay. Keep two-client acceptance status partial until a real NeoForge 1.21.1 session exercises the full lifecycle.
+
+## 2D and 3D item-model / blockstate resource follow-up — 2027-01-01
+
+- Legacy blockstate migration now changes the no-property `normal` variant to the modern empty key and repairs model IDs that omit `block/` only when a matching file exists under `models/block`. This covers source crop/plant stages and simple cube blocks without guessing model paths.
+- Element-based item models retain their geometry and named texture slots (for example UV atlas key `0`); the flat item-sprite fallback is skipped for models with actual `elements`.
+- Flat mode overrides can now provide the root sprite's fallback `layer0` texture without making the root model inherit from its own child variant. This avoids circular parent chains in the 2D Dawn/Dusk mode models.
+- The LIS reference archive includes stage textures/models for Emberleaf, Gloglobes, Moon Flower, Space Pickle, Killer Vine, plus the powered/unpowered Crystallized Soil and Empty Hivenite textures. Killer Vine's particle texture is also present; reproducing its bespoke tile-entity vine renderer remains separate.
+- The Starforge Teleporter source model points at `lostinfinity:blocks/starforge_teleporter`, but the available reference asset tree contains no matching PNG and the decompiled `BlockInit` has no corresponding teleporter block registration. This asset remains unresolved rather than receiving a guessed substitute.
+- Regression tests cover blockstate migration, preservation of 3D geometry/UV maps, and flat override fallback. Generated NeoForge compilation and in-game asset/model verification are still required.
