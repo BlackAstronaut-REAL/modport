@@ -1002,6 +1002,6 @@ mod tests {
         assert!(java.contains("attempt < 64"), "spawn selection must not retain the legacy unbounded loop");
         assert!(java.contains("MapRingCount"));
         assert!(java.contains("setActive(level"));
-        assert!(java.contains("entity.getPersistentData().putInt(OBSERVER_STAGE_KEY, stage)"));
+        assert!(java.contains("data.putInt(OBSERVER_STAGE_KEY, stage)"));
     }
 }
