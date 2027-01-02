@@ -190,3 +190,48 @@ The compiled `EntityVycellia` tick method now drives a dedicated NeoForge event 
 Easy mode spawns a 2–4 member deviant-spider wave at tick interval 500 with offset 250, toggles no-gravity hovering every 350 ticks, fires Spider Blast every 30 ticks in the gravity-enabled stage, and fires Gloom Spell every 4 ticks in the no-gravity stage. The source calls `setNoGravity`; it does not make Vycellia invisible. Hard mode preserves the initial 15-spider setup and 5-tick cleanup, then alternates the two attack stages every 150 ticks; it schedules mixed spider waves every 400 ticks at offset 150, Spider Blast every 15 ticks, and Gloom Spell every 3 ticks. Wave spawning retains the source 15-minion arena cap and 2–4 random count.
 
 The generated runtime exposes `setEasyMode(Mob, boolean)` for recovered controls that need to switch difficulty. Projectile/minion registrations are looked up by their recovered registry IDs; missing IDs create explicit warnings and the affected behavior is skipped. The hard-mode scale counter is persisted each tick so the encounter can leave its initial setup phase at the recovered cap. Visual model/bounding-box growth and original custom sound playback remain outstanding. In-game timing and projectile impact parity still need verification.
+
+
+## LIS maps, elemental progression, trials, and arena bosses (2027-01-01)
+
+The NeoForge 1.21.1 runtime now discovers these systems from recovered item,
+block, armor, and entity registrations and emits one shared
+`LostInfinityProgressionEvents` adapter. It does not depend on generated
+`ModItems`/ `ModEntities` Java field names.
+
+- **Ancient maps:** all ten standard maps preserve their biome-type requirement,
+  required encounter item, and boss-token reward. The Duality and Aspiration
+  maps use the original Elara encounter path instead of awarding a token. The
+  token maps retain the Celestial Headguard / complete-armor-set entry check
+  and the Celestial Void destination.
+- **Complex maps:** all five maps persist the creature-count and biome stages
+  in the stack's 1.21.1 custom-data component. A registered creature is selected
+  for the creature stage, preventing unavailable optional entity classes from
+  becoming impossible map rolls. The alignment dial builds rings from the
+  actual registered alignment tiles; tile interaction steps the active marker,
+  and the map's selected cardinal direction is checked before awarding the
+  Maze Token and transferring to the maze.
+- **Unpowered Element Stone:** generates five weighted biome-type requirements,
+  persists the completion flags on the stack, checks them on use, converts the
+  item into the powered Element Stone when all five have been visited, and
+  shows the live requirements in its tooltip.
+- **Arena bosses:** the `arena_summoner` block recognizes the thirteen original
+  arena tokens and resolves the corresponding registered boss entity at
+  runtime. It preserves the arena occupancy guard, token consumption, boss
+  spawn position, and exit/card interactions. Existing Droid Boss, Ozor, and
+  Vycellia encounter adapters remain independent and continue to handle their
+  recovered boss-specific phases.
+- **Trials:** all twelve trial-item IDs retain the source event-type ordering.
+  The `trialgate` interaction creates the registered Trial Observer and
+  starts the seven original wave tiers, including the final titan spawn. The
+  observer enforces the no-flying rule, checks for remaining non-player mobs
+  (explicitly excluding modern Player entities from the LivingEntity query),
+  and ends the encounter when the final wave is cleared.
+
+Biome checks first use the modern common / Forge / NeoForge biome tags, then
+apply registry-path aliases for legacy BiomeDictionary types. The alignment
+runtime uses click-to-step marker movement rather than the legacy tile entity's
+two-tick animated rotation loop. These are generation-level implementations;
+custom biome-tag coverage, the source world layout, entity AI, multiplayer
+encounters, and the full trial / alignment flow still require in-game
+verification in the generated 1.21.1 workspace.

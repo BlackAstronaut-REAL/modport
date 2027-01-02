@@ -17,6 +17,7 @@ pub(super) struct RuntimeBehaviorEmitContext<'a> {
     pub(super) world_splitter_items: &'a [crate::conversion::combat::world_splitter::NativeWorldSplitterRule],
     pub(super) native_tool_charge_systems: &'a [crate::conversion::items::tool_charges::NativeToolChargePlan],
     pub(super) item_records: &'a [ItemRecord],
+    pub(super) block_records: &'a [BlockRecord],
     pub(super) tool_records: &'a [ToolRecord],
     pub(super) native_armors: &'a [ArmorSetRecord],
     pub(super) native_entities: &'a [EntityMetadata],
@@ -44,7 +45,7 @@ pub(super) fn emit_runtime_behavior_stage(context: RuntimeBehaviorEmitContext<'_
     let RuntimeBehaviorEmitContext {
         output_root, resources_root, target_package, target_mod_id, lost_infinity_adapter_active,
         mut native_combat, native_multi_life, pickle_man_buff_items, world_splitter_items,
-        native_tool_charge_systems, item_records, tool_records, native_armors, native_entities,
+        native_tool_charge_systems, item_records, block_records, tool_records, native_armors, native_entities,
         legacy_potion_effects, generated_java_files, generated_resource_files, mut warnings,
     } = context;
 
@@ -87,6 +88,36 @@ if lost_infinity_adapter_active {
             output_root, &target_package, &target_mod_id
         )?
     );
+
+    let progression_item_ids = item_records.iter().map(|item| item.id.clone()).collect::<Vec<_>>();
+    let progression_block_ids = block_records.iter().map(|block| block.id.clone()).collect::<Vec<_>>();
+    let progression_armor_sets = native_armors.iter().map(|armor| {
+        armor.pieces.iter().map(|piece| piece.id.clone()).collect::<Vec<_>>()
+    }).collect::<Vec<_>>();
+    let progression_entities = native_entities.iter().map(|entity| {
+        (entity.class_name.clone(), entity.registry_name.clone())
+    }).collect::<Vec<_>>();
+    if let Some(progression) = crate::mods::lost_infinity::progression::discover_lost_infinity_progression_plan(
+        &progression_item_ids,
+        &progression_block_ids,
+        &progression_armor_sets,
+        &progression_entities,
+        &target_mod_id,
+    ) {
+        generated_java_files.extend(
+            crate::targets::neoforge::v1_21_1::runtime::lost_infinity_progression::write_lost_infinity_progression_java(
+                output_root, &target_package, &target_mod_id, &progression
+            )?
+        );
+        warnings.push(format!(
+            "Generated Lost Infinity progression runtime: {} ancient map(s), {} complex map(s), {} trial type(s), {} boss-token encounter(s), and {} element-stone conversion(s).",
+            progression.ancient_maps.len(),
+            progression.complex_maps.len(),
+            progression.trial_items.len(),
+            progression.boss_summons.len(),
+            if progression.element_stone_unpowered.is_some() && progression.element_stone_powered.is_some() { 1 } else { 0 },
+        ));
+    }
 }
 if !pickle_man_buff_items.is_empty() {
     generated_java_files.extend(

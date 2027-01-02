@@ -201,6 +201,10 @@ pub use self::droid_boss::{generate_droid_boss_events_java, write_droid_boss_eve
 pub mod vycellia_boss;
 pub use self::vycellia_boss::{generate_vycellia_boss_events_java, write_vycellia_boss_events_java};
 
+/// NeoForge 1.21.1 runtime for Lost Infinity maps, trials, and arena bosses.
+pub mod lost_infinity_progression;
+pub use self::lost_infinity_progression::{generate_lost_infinity_progression_java, write_lost_infinity_progression_java};
+
 
 /// Legacy ModelBase motion translator emitted as NeoForge 1.21.1 setupAnim code.
 pub mod model_motion;
