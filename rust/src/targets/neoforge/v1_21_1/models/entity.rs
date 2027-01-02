@@ -322,6 +322,13 @@ fn generate_neoforge_entity_model_sources_internal(
         let anchor = "\t@Override\n\tpublic void renderToBuffer(";
         if let Some(position) = source.find(anchor) {
             source.insert_str(position, &format!("{}\n", motion.members));
+            if motion.members.contains("this.lm_color(") {
+                // The legacy render method drew translucent layers (GL blend + alpha): use a blending render type.
+                let ctor = format!("\tpublic {class_name}(ModelPart root) {{\n");
+                if let Some(at) = source.find(&ctor) {
+                    source.insert_str(at + ctor.len(), "\t\tsuper(net.minecraft.client.renderer.RenderType::entityTranslucent);\n");
+                }
+            }
             if motion.members.contains("lm_renderDraws(") {
                 if let Some(start) = source.find("\tpublic void renderToBuffer(") {
                     if let Some(brace) = source[start..].find(") {\n") {

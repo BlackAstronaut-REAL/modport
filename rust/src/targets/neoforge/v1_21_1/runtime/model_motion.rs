@@ -41,10 +41,14 @@ const DRAW_SUPPORT: &str = r#"
 	private org.joml.Matrix4f lm_matrix = new org.joml.Matrix4f();
 	private boolean lm_drawn = false;
 	private boolean lm_drawUnknown = false;
-	private void lm_beginFrame() { lm_draws.clear(); lm_stack.clear(); lm_matrix = new org.joml.Matrix4f(); lm_drawn = false; lm_drawUnknown = false; }
+	private float lm_alpha = 1.0F;
+	private boolean lm_blend = false;
+	private void lm_beginFrame() { lm_draws.clear(); lm_stack.clear(); lm_matrix = new org.joml.Matrix4f(); lm_drawn = false; lm_drawUnknown = false; lm_alpha = 1.0F; lm_blend = false; }
+	private void lm_color(float r, float g, float b, float a) { lm_alpha = a; }
+	private void lm_blendState(boolean on) { lm_blend = on; }
 	private void lm_draw(ModelPart part) {
 		lm_drawn = true;
-		lm_draws.add(new Object[] { part, new float[] { part.x, part.y, part.z, part.xRot, part.yRot, part.zRot }, new org.joml.Matrix4f(lm_matrix) });
+		lm_draws.add(new Object[] { part, new float[] { part.x, part.y, part.z, part.xRot, part.yRot, part.zRot }, new org.joml.Matrix4f(lm_matrix), Float.valueOf(lm_blend ? lm_alpha : 1.0F) });
 	}
 	private void lm_rot(float a, float x, float y, float z) { lm_matrix.rotate((float) Math.toRadians(a), x, y, z); }
 	private void lm_tr(float x, float y, float z) { lm_matrix.translate(x, y, z); }
@@ -56,12 +60,14 @@ const DRAW_SUPPORT: &str = r#"
 			ModelPart part = (ModelPart) draw[0];
 			float[] pose = (float[]) draw[1];
 			org.joml.Matrix4f matrix = (org.joml.Matrix4f) draw[2];
+			float alpha = ((Float) draw[3]).floatValue();
+			int color = alpha >= 1.0F ? packedColor : ((Math.round(alpha * ((packedColor >>> 24) & 255)) & 255) << 24) | (packedColor & 0xFFFFFF);
 			float[] saved = { part.x, part.y, part.z, part.xRot, part.yRot, part.zRot };
 			part.x = pose[0]; part.y = pose[1]; part.z = pose[2]; part.xRot = pose[3]; part.yRot = pose[4]; part.zRot = pose[5];
 			poseStack.pushPose();
 			poseStack.last().pose().mul(matrix);
 			poseStack.last().normal().mul(new org.joml.Matrix3f(matrix));
-			part.render(poseStack, vertexConsumer, packedLight, packedOverlay, packedColor);
+			part.render(poseStack, vertexConsumer, packedLight, packedOverlay, color);
 			poseStack.popPose();
 			part.x = saved[0]; part.y = saved[1]; part.z = saved[2]; part.xRot = saved[3]; part.yRot = saved[4]; part.zRot = saved[5];
 		}
@@ -627,6 +633,20 @@ fn translate_method_mode(ctx: &Context, method: &MemberInfo, java_name: &str, fl
                     };
                     let rendered: Vec<String> = args.iter().map(|arg| format!("(float) ({})", arg.code)).collect();
                     out.push(format!("{}this.{call}({});", pad(indent), rendered.join(", ")));
+                    handled = true;
+                } else if owner == "net/minecraft/client/renderer/GlStateManager" && op == 0xb8 && matches!(name.as_str(),
+                    "func_179109_b" | "func_179114_b" | "func_179152_a" | "func_179094_E" | "func_179121_F" | "func_179131_c" | "func_179147_l" | "func_179084_k") {
+                    let line = match name.as_str() {
+                        "func_179109_b" => "lm_tr", "func_179114_b" => "lm_rot", "func_179152_a" => "lm_sc",
+                        "func_179094_E" => "lm_push", "func_179121_F" => "lm_pop", "func_179131_c" => "lm_color",
+                        "func_179147_l" => "lm_blendState(true", _ => "lm_blendState(false",
+                    };
+                    if line.starts_with("lm_blendState") {
+                        out.push(format!("{}this.{line});", pad(indent)));
+                    } else {
+                        let rendered: Vec<String> = args.iter().map(|arg| format!("(float) ({})", arg.code)).collect();
+                        out.push(format!("{}this.{line}({});", pad(indent), rendered.join(", ")));
+                    }
                     handled = true;
                 } else if owner == "net/minecraft/client/model/ModelRenderer" && name == "func_78793_a" {
                     if let (Some(part), 3) = (receiver.as_ref().filter(|r| r.part), args.len()) {

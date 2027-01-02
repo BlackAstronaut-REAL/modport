@@ -7,3 +7,4 @@ pub mod droid_boss;
 pub mod vycellia_boss;
 pub mod pickle_buff;
 pub mod spectre;
+pub mod slime_bounce;

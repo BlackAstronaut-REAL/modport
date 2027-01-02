@@ -39,6 +39,12 @@ const ADAPTERS: &[ModAdapter] = &[ModAdapter {
     write: Some(crate::mods::lost_infinity::spectre::write),
     success_message: "Mod-specific: Spectros summons are owned, follow and defend their summoner, and Prime ones use their own texture.",
     error_message: "Could not patch Spectre summons",
+}, ModAdapter {
+    id: "lost_infinity_slimes",
+    matches: is_lost_infinity,
+    write: Some(crate::mods::lost_infinity::slime_bounce::write),
+    success_message: "Mod-specific: slime/magma cube/slime strider families bounce, fall and resize their hitbox like the originals.",
+    error_message: "Could not patch slime-family entities",
 }];
 
 /// Returns whether a known-mod adapter is active for this project identity.
