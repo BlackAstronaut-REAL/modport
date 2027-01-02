@@ -41,7 +41,7 @@ pub fn generate_cthulhu_boss_events_java(
         "import {package}.blockentity.{class};\n"
     )).unwrap_or_default();
     let animation_sync = boss_class.map(|class| format!(
-        "        if (boss instanceof {package}.entity.{class} cthulhu) cthulhu.modportSetCthulhuAnimation(animation, (int) level.getGameTime());\n"
+        "        if (animation != 0 && boss instanceof {package}.entity.{class} cthulhu) cthulhu.modportSetCthulhuAnimation(animation, (int) level.getGameTime());\n"
     )).unwrap_or_default();
     let spawner_support = spawner_class.map(|class| format!(r#"
     private static boolean tileCanSpawn({class} tile) {{
@@ -1490,7 +1490,6 @@ fn write_cthulhu_bedrock_animation_java(
 fn write_cthulhu_client_animations_java(
     output_root: &Path,
     package: &str,
-    boss_class: &str,
 ) -> anyhow::Result<String> {
     let relative = format!("src/main/java/{}/client/CthulhuBossClientAnimations.java", package.replace('.', "/"));
     let file = output_root.join(&relative);
@@ -1630,7 +1629,7 @@ pub fn write_cthulhu_boss_events_java(
         generated.extend(write_cthulhu_bedrock_animation_java(
             output_root, resources_root, package, target_mod_id, class
         )?);
-        generated.push(write_cthulhu_client_animations_java(output_root, package, class)?);
+        generated.push(write_cthulhu_client_animations_java(output_root, package)?);
     }
 
     if let (Some(entity), Some(fuel)) = (spawner_entity, plan.fuel_item_registry_name.as_deref()) {
@@ -1858,6 +1857,110 @@ public final class ConvertedEntityCthulhu extends PathfinderMob {
         assert!(animation_java.contains("PlayerInteractEvent.LeftClickEmpty"));
         assert!(!animation_java.contains("RenderLivingEvent.Pre"));
         assert!(animation_java.contains("PacketDistributor.sendToServer"));
+    }
+
+    #[test]
+    fn generates_original_bedrock_clips_and_drives_the_native_cthulhu_model() {
+        let temp = tempfile::tempdir().unwrap();
+        let output = temp.path().join("output");
+        let resources = temp.path().join("resources");
+        let asset = resources.join("assets/ported/animation/cthulhu/cthulhu.json");
+        std::fs::create_dir_all(asset.parent().unwrap()).unwrap();
+
+        let mut clips = serde_json::Map::new();
+        for name in ["idle", "spawn", "cast_1", "cast_2", "break", "break_idle", "recover"] {
+            let looping = name == "idle" || name == "break_idle";
+            let length = match name {
+                "idle" | "break_idle" => 3.0,
+                "spawn" => 16.0,
+                "cast_1" => 2.0,
+                "cast_2" => 3.0,
+                "break" => 1.0,
+                _ => 0.5,
+            };
+            let rotation = if name == "idle" {
+                serde_json::json!({
+                    "0.0": {"post": [0.0, 0.0, 0.0], "lerp_mode": "catmullrom"},
+                    "1.5": {"post": [5.0, 0.0, 0.0], "lerp_mode": "catmullrom"},
+                    "3.0": {"post": [0.0, 0.0, 0.0], "lerp_mode": "catmullrom"}
+                })
+            } else {
+                serde_json::json!([0.0, 0.0, 0.0])
+            };
+            let mut bone = serde_json::Map::new();
+            bone.insert("rotation".to_owned(), rotation);
+            if name == "idle" {
+                bone.insert("position".to_owned(), serde_json::json!([1.0, 2.0, 3.0]));
+                bone.insert("scale".to_owned(), serde_json::json!([1.0, 1.0, 1.0]));
+            }
+            clips.insert(name.to_owned(), serde_json::json!({
+                "loop": looping,
+                "animation_length": length,
+                "bones": {"Body_2": bone}
+            }));
+        }
+        std::fs::write(
+            &asset,
+            serde_json::to_vec(&serde_json::json!({
+                "format_version": "1.8.0",
+                "animations": clips
+            })).unwrap()
+        ).unwrap();
+
+        let model_path = output.join(
+            "src/main/java/com/example/client/model/ConvertedEntityCthulhuModel.java"
+        );
+        std::fs::create_dir_all(model_path.parent().unwrap()).unwrap();
+        std::fs::write(&model_path, r#"package com.example.client.model;
+public class ConvertedEntityCthulhuModel<T extends Entity> extends HierarchicalModel<T> {
+    private float bridgeAgeInTicks;
+    private ModelPart root;
+    private ModelPart Body_2;
+    public void setupAnim(T entity, float limbSwing, float limbSwingAmount, float ageInTicks, float netHeadYaw, float headPitch) {
+        this.bridgeAgeInTicks = ageInTicks;
+    }
+    public void bind() { this.Body_2 = root.getChild("Body_2"); }
+}"#).unwrap();
+
+        let generated = write_cthulhu_bedrock_animation_java(
+            &output, &resources, "com.example", "ported", "ConvertedEntityCthulhu"
+        ).unwrap();
+        assert_eq!(generated.len(), 2);
+
+        let animation_path = output.join(
+            "src/main/java/com/example/client/model/animation/CthulhuAnimations.java"
+        );
+        let animation_java = std::fs::read_to_string(animation_path).unwrap();
+        for expected in [
+            "AnimationDefinition IDLE",
+            "AnimationDefinition SPAWN",
+            "AnimationDefinition CAST_1",
+            "AnimationDefinition CAST_2",
+            "AnimationDefinition BREAK",
+            "AnimationDefinition BREAK_IDLE",
+            "AnimationDefinition RECOVER",
+            "AnimationChannel.Interpolations.CATMULLROM",
+            "AnimationChannel.Targets.POSITION",
+            "AnimationChannel.Targets.SCALE",
+            "KeyframeAnimations.scaleVec",
+        ] {
+            assert!(animation_java.contains(expected), "missing generated animation feature {expected}");
+        }
+
+        let model_java = std::fs::read_to_string(model_path).unwrap();
+        for expected in [
+            "root.getAllParts().forEach(ModelPart::resetPose)",
+            "CthulhuAnimations.IDLE",
+            "CthulhuAnimations.SPAWN",
+            "CthulhuAnimations.CAST_1",
+            "CthulhuAnimations.CAST_2",
+            "CthulhuAnimations.BREAK",
+            "CthulhuAnimations.BREAK_IDLE",
+            "CthulhuAnimations.RECOVER",
+            "elapsedMillis * 0.33F",
+        ] {
+            assert!(model_java.contains(expected), "model does not drive {expected}");
+        }
     }
 
 }
