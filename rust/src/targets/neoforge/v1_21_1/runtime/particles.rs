@@ -110,7 +110,7 @@ public final class LegacyClawMarksParticle implements ParticleProvider<SimplePar
                 this.xd *= 0.1D;
                 this.zd *= 0.1D;
             }}
-            this.quadSize = random.nextFloat();
+            this.quadSize = random.nextFloat() * 0.2F;
             this.lifetime = (int)(14.0D / (random.nextDouble() * 0.8D + 0.2D));
             this.gravity = -0.002F;
             this.friction = 0.96F;
@@ -121,9 +121,9 @@ public final class LegacyClawMarksParticle implements ParticleProvider<SimplePar
         @Override
         public void tick() {{
             if (this.lifetime - this.age < 8) {{
-                if (this.quadSize > 0.5F) this.quadSize -= 0.5F;
-            }} else if (this.quadSize < 3.0F) {{
-                this.quadSize += 0.2F;
+                if (this.quadSize > 0.1F) this.quadSize -= 0.1F;
+            }} else if (this.quadSize < 0.6F) {{
+                this.quadSize += 0.04F;
             }}
             this.setSpriteFromAge(this.sprites);
             super.tick();
@@ -189,7 +189,7 @@ public final class LegacyBloodDropParticle implements ParticleProvider<SimplePar
             this.xd = 0.5D - random.nextDouble();
             this.yd = 0.2D;
             this.zd = 0.5D - random.nextDouble();
-            this.quadSize = random.nextFloat() * 0.5F;
+            this.quadSize = random.nextFloat() * 0.1F;
             this.lifetime = 30 + random.nextInt(20);
             this.gravity = 0.0F;
             this.hasPhysics = true;
@@ -201,7 +201,7 @@ public final class LegacyBloodDropParticle implements ParticleProvider<SimplePar
             this.xo = this.x;
             this.yo = this.y;
             this.zo = this.z;
-            if (this.quadSize < 10.0F) this.quadSize = Math.min(10.0F, this.quadSize + 0.05F);
+            if (this.quadSize < 2.0F) this.quadSize = Math.min(2.0F, this.quadSize + 0.01F);
             if (this.age++ >= this.lifetime) {{
                 this.alpha -= 0.05F;
                 if (this.alpha <= 0.0F) this.remove();
@@ -640,5 +640,21 @@ mod gravity_ring_particle_tests {
         assert!(provider.contains("this.xd *= 0.96D"));
         assert!(provider.contains("this.onGround"));
     }
+
+    #[test]
+    fn vampyreon_prime_hit_particles_are_scaled_to_one_fifth() {
+        let claw_marks = generate_legacy_claw_marks_particle_java("xol.lostinfinity");
+        assert!(claw_marks.contains("this.quadSize = random.nextFloat() * 0.2F;"));
+        assert!(claw_marks.contains("if (this.quadSize > 0.1F) this.quadSize -= 0.1F;"));
+        assert!(claw_marks.contains("else if (this.quadSize < 0.6F)"));
+        assert!(claw_marks.contains("this.quadSize += 0.04F;"));
+
+        let blood_drop = generate_legacy_blood_drop_particle_java("xol.lostinfinity");
+        assert!(blood_drop.contains("this.quadSize = random.nextFloat() * 0.1F;"));
+        assert!(blood_drop.contains(
+            "if (this.quadSize < 2.0F) this.quadSize = Math.min(2.0F, this.quadSize + 0.01F);"
+        ));
+    }
+
 }
 
