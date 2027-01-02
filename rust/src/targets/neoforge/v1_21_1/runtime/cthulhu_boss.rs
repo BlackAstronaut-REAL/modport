@@ -41,7 +41,7 @@ pub fn generate_cthulhu_boss_events_java(
         "import {package}.blockentity.{class};\n"
     )).unwrap_or_default();
     let animation_sync = boss_class.map(|class| format!(
-        "        if (boss instanceof {package}.entity.{class} cthulhu) cthulhu.modportSetCthulhuAnimation(animation);\n"
+        "        if (boss instanceof {package}.entity.{class} cthulhu) cthulhu.modportSetCthulhuAnimation(animation, (int) level.getGameTime());\n"
     )).unwrap_or_default();
     let spawner_support = spawner_class.map(|class| format!(r#"
     private static boolean tileCanSpawn({class} tile) {{
@@ -305,6 +305,8 @@ public final class CthulhuBossEvents {
             new ServerBossEvent(Component.literal("Cthulhu"),
                 BossEvent.BossBarColor.PURPLE, BossEvent.BossBarOverlay.PROGRESS));
         bar.setPlayBossMusic(true);
+        bar.setDarkenScreen(true);
+        bar.setCreateWorldFog(true);
         CompoundTag data = boss.getPersistentData();
         int maximum = 15000 + Math.max(0, data.getInt("modport_extra_lives"));
         int used = Math.max(0, data.getInt("modport_lives_used"));
@@ -1065,9 +1067,9 @@ fn write_cthulhu_part_java(
             net.minecraft.network.syncher.EntityDataSerializers.INT);
     private {package}.combat.CthulhuPart[] modportCthulhuParts;
 
-    public void modportSetCthulhuAnimation(int animation) {{
+    public void modportSetCthulhuAnimation(int animation, int startTick) {{
         this.entityData.set(MODPORT_CTHULHU_ANIMATION, animation);
-        this.entityData.set(MODPORT_CTHULHU_ANIMATION_START, this.tickCount);
+        this.entityData.set(MODPORT_CTHULHU_ANIMATION_START, startTick);
     }}
     public int modportCthulhuAnimation() {{ return this.entityData.get(MODPORT_CTHULHU_ANIMATION); }}
     public int modportCthulhuAnimationStartTick() {{ return this.entityData.get(MODPORT_CTHULHU_ANIMATION_START); }}
@@ -1210,7 +1212,8 @@ public final class CthulhuBossClientAnimations {{
         if (!(event.getEntity() instanceof {boss_class} boss)) return;
         int animation = boss.modportCthulhuAnimation();
         float elapsed = Math.max(0.0F,
-            (float)(boss.tickCount - boss.modportCthulhuAnimationStartTick()) + event.getPartialTick());
+            (float)((int)boss.level().getGameTime() - boss.modportCthulhuAnimationStartTick())
+                + event.getPartialTick());
         float scale = 1.0F;
         float tilt = 0.0F;
         switch (animation) {{
