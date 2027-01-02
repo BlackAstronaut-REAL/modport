@@ -614,10 +614,16 @@ public final class PuppetMasterClient {{
                     cameraEntity.setYBodyRot(controlledCameraYaw);
                 }}
 
-                previousForward = input.forwardImpulse;
-                previousSide = input.leftImpulse;
-                previousJump = input.jumping;
-                previousSneak = input.shiftKeyDown;
+                // The camera is attached to a remote player while the local player remains
+                // the controller. Read configured key mappings directly instead of relying
+                // on the local Player Input impulses, which can be zeroed by camera/input
+                // ownership changes even while the movement keys are physically held.
+                previousForward = (minecraft.options.keyUp.isDown() ? 1.0F : 0.0F)
+                    - (minecraft.options.keyDown.isDown() ? 1.0F : 0.0F);
+                previousSide = (minecraft.options.keyLeft.isDown() ? 1.0F : 0.0F)
+                    - (minecraft.options.keyRight.isDown() ? 1.0F : 0.0F);
+                previousJump = minecraft.options.keyJump.isDown();
+                previousSneak = minecraft.options.keyShift.isDown();
                 previousYaw = controlledCameraYaw;
                 previousPitch = controlledCameraPitch;
                 havePrevious = true;
@@ -871,6 +877,14 @@ public final class ModItems {
         assert!(client.contains("clientSessionId()"));
         assert!(client.contains("previousSessionId"));
         assert!(client.contains("new ControllerInputPayload("));
+        assert!(client.contains("minecraft.options.keyUp.isDown()"));
+        assert!(client.contains("minecraft.options.keyDown.isDown()"));
+        assert!(client.contains("minecraft.options.keyLeft.isDown()"));
+        assert!(client.contains("minecraft.options.keyRight.isDown()"));
+        assert!(client.contains("minecraft.options.keyJump.isDown()"));
+        assert!(client.contains("minecraft.options.keyShift.isDown()"));
+        assert!(!client.contains("previousForward = input.forwardImpulse"));
+        assert!(!client.contains("previousSide = input.leftImpulse"));
         assert!(client.contains("event.isUseItem()"));
         assert!(client.contains("input.forwardImpulse = forward"));
         assert!(client.contains("input.forwardImpulse = 0.0F"));
