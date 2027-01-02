@@ -227,6 +227,8 @@ pub(super) fn write_one_mode_item_model(
                 resources_root.join("assets").join(namespace).join("models")
                     .join(format!("{path}.json")).is_file()
             };
+            let first_available_model = legacy_override_models.iter()
+                .find(|model_id| override_model_exists(model_id));
             let first_available_texture = legacy_override_models.iter()
                 .find_map(|model_id| {
                     override_model_exists(model_id)
@@ -239,8 +241,8 @@ pub(super) fn write_one_mode_item_model(
                 // Some legacy state models inherit from this root item model.
                 // Pointing the root at one of those variants creates a parent
                 // cycle (root -> variant -> root) and leaves Dawn/Dusk blank.
-                // Recover the variant's flat sprite instead, keeping the root
-                // on the normal item parent so every override remains usable.
+                // Recover the variant's real, copied flat sprite instead,
+                // keeping the root on the normal item parent.
                 if model.get("parent").and_then(Value::as_str)
                     .is_none_or(|value| value.trim().is_empty() || value == "minecraft:builtin/entity")
                 {
@@ -250,6 +252,15 @@ pub(super) fn write_one_mode_item_model(
                     texture_map.insert("layer0".to_owned(), json!(texture));
                 } else {
                     model["textures"] = json!({ "layer0": texture });
+                }
+                changed = true;
+            } else if let Some(model_id) = first_available_model {
+                // Preserve the pre-existing last-resort behavior for incomplete
+                // source models whose alternate model has no local flat sprite.
+                // This path is intentionally not used for element-based 3D roots.
+                model["parent"] = json!(model_id);
+                if let Some(texture_map) = model.get_mut("textures").and_then(Value::as_object_mut) {
+                    texture_map.remove("layer0");
                 }
                 changed = true;
             }
