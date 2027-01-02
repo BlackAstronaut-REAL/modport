@@ -29,7 +29,7 @@ Priority is ordered by exclamation count: `!!!` is highest, then `!!`, then `!`;
 
 ### Unmarked queued work
 
-- [ ] **Creative charge behavior:** charge-based weapons should spawn with full charge in creative and have infinite charge while the player is in creative; verify transitions between creative and survival without corrupting stored charge.
+- [~] **Creative charge behavior (six registered items):** the shared server player runtime now snapshots each stack's original charge, holds it at its source maximum in Creative, and restores the exact previous value (including an originally absent tag) when that stack returns to Survival/Adventure. Refill is checked every player tick and immediately before right-click/attack activation. Fixed Sword of Reverberance's maximum from 50 to its source-defined 250. Rust regression coverage checks the generated per-stack backup/restore and action hooks; generated-world Creative/Survival transitions and charge consumption still need in-game verification.
 - [ ] **Dryad's Grip:** only alternate fire works; restore the primary tree-summoning action and its summon lifecycle.
 - [ ] **Galaxy Dungeon bombs and throwing knife:** bombs and the throwing knife act as one-use items; bombs also lack area damage. Keep the working Cluster Knife behavior as a regression baseline while fixing shared consumable/projectile accounting and bomb area impact.
 

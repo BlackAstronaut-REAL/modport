@@ -30,4 +30,26 @@ mod tests {
         assert!(java.contains("package com.example.combat;"));
         assert!(java.contains("InfinityMiraged"));
     }
+
+    #[test]
+    fn creative_charge_is_unlimited_per_stack_and_restores_its_previous_value() {
+        let java = generate_lost_infinity_player_events_java("com.example", "example");
+
+        assert!(java.contains(
+            "\"sword_of_reverberance\", new Object[] {\"sword_charge\", 0, 250}"
+        ), "Sword of Reverberance must use its source-defined 250-charge maximum");
+        assert!(java.contains("CREATIVE_CHARGE_BACKUP_PREFIX + key"));
+        assert!(java.contains("tag.putBoolean(presentKey, tag.contains(key))"));
+        assert!(java.contains("tag.putFloat(backupKey, tag.getFloat(key))"));
+        assert!(java.contains("tag.putInt(backupKey, tag.getInt(key))"));
+        assert!(java.contains("tag.remove(key)"),
+            "charge keys that were originally absent must be removed again on mode exit");
+        assert!(java.contains("tag.remove(backupKey)"));
+        assert!(java.contains("tag.remove(presentKey)"));
+        assert!(java.contains("onCreativeChargeUse(PlayerInteractEvent.RightClickItem event)"));
+        assert!(java.contains("onCreativeChargeAttack(AttackEntityEvent event)"));
+        assert!(java.contains("syncCreativeChargeInventory(player)"));
+        assert!(!java.contains("tickCount % 2 == 0"),
+            "charge should be restored/refilled on every server player tick");
+    }
 }
