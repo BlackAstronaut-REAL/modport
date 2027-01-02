@@ -273,9 +273,7 @@ pub fn discover_block_entities(
                 .or_else(|| capture.get(4).map(|value| value.as_str()));
             let Some(raw_id) = raw_id else { continue };
             let source_class = simple_class(raw_class);
-            let resource_path = normalize_registry(raw_id);
-            let registry_name = capture.get(3).map(|value| format!("{}:{}", value.as_str(), resource_path))
-                .unwrap_or(resource_path);
+            let registry_name = normalize_registry(raw_id);
             let class_source = source_files.iter().find(|candidate| {
                 candidate.file_stem().and_then(|value| value.to_str())
                     .is_some_and(|name| name.eq_ignore_ascii_case(&source_class))
