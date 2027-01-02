@@ -1930,10 +1930,13 @@ fn compiled_container_slots(class: &ClassFile) -> Vec<NativeGuiSlot> {
             continue;
         }
         let index = u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]);
-        let Some((owner, name, _)) = class.member_reference(index) else { continue };
+        let Some((owner, name, ctor_descriptor)) = class.member_reference(index) else { continue };
         let owner_simple = bc_simple(&owner);
+        // Anonymous `new Slot(inv, i, x, y) { ... }` subclasses compile to `Container$N`.
+        let anonymous_slot = owner_simple.contains('$')
+            && ctor_descriptor.contains("IInventory;III");
         if name != "<init>"
-            || !(owner_simple.starts_with("Slot") || owner_simple.contains("Slot"))
+            || !(owner_simple.starts_with("Slot") || owner_simple.contains("Slot") || anonymous_slot)
         {
             continue;
         }
@@ -1941,16 +1944,26 @@ fn compiled_container_slots(class: &ClassFile) -> Vec<NativeGuiSlot> {
         // For new Slot(inventory, index, x, y), the inventory load precedes
         // the three trailing integer constants. The same holds for custom
         // result/fuel subclasses with a leading player parameter.
+        // Anonymous subclasses append captured locals after the three ints.
+        let captured = if anonymous_slot {
+            let tail = ctor_descriptor.split("IInventory;III").nth(1).unwrap_or(")V");
+            let tail = tail.trim_end_matches(")V");
+            tail.split(';').filter(|part| !part.is_empty()).count()
+        } else { 0 };
+        if n < 4 + captured { continue; }
+        let n_ints = n - captured;
         let (Some(slot), Some(x), Some(y)) = (
-            bc_int(class, &instructions[n - 3]),
-            bc_int(class, &instructions[n - 2]),
-            bc_int(class, &instructions[n - 1]),
+            bc_int(class, &instructions[n_ints - 3]),
+            bc_int(class, &instructions[n_ints - 2]),
+            bc_int(class, &instructions[n_ints - 1]),
         ) else { continue };
         if slot < 0 { continue; }
         let owner_lower = owner_simple.to_ascii_lowercase();
-        let is_output = owner_lower.contains("output") || owner_lower.contains("result");
+        let mut inventory = compiled_slot_inventory_owner(class, &instructions[n_ints - 4], &method.descriptor);
+        let inventory_lower = inventory.to_ascii_lowercase();
+        let is_output = owner_lower.contains("output") || owner_lower.contains("result")
+            || (anonymous_slot && (inventory_lower.contains("output") || inventory_lower.contains("result")));
         let is_fuel = owner_lower.contains("fuel");
-        let mut inventory = compiled_slot_inventory_owner(class, &instructions[n - 4], &method.descriptor);
         if is_output && !inventory.to_ascii_lowercase().contains("output")
             && !inventory.to_ascii_lowercase().contains("result") {
             inventory.push_str("#output_slot");
@@ -2133,6 +2146,26 @@ fn discover_enum_registered_guis(
                 let mut linked: Vec<String> = block_bindings.iter()
                     .filter(|(block_id, _)| normalize(block_id) == wanted)
                     .map(|(block_id, _)| block_id.clone()).collect();
+                if linked.is_empty() {
+                    // Blocks whose bytecode references the enum constant (super(name, RegisteredGuis.X.getId())
+                    // or openGui(..., RegisteredGuis.X.getId(), ...)) open this GUI.
+                    let referencing: BTreeSet<String> = index.parsed_classes.values()
+                        .filter(|class| class.methods.iter().filter_map(|method| method.code.as_ref()).any(|code| {
+                            decode_instructions(&code.code).map(|instructions| instructions.iter().any(|instruction| {
+                                instruction.opcode == 0xb2 && instruction.operands.len() >= 2
+                                    && class.member_reference(u16::from_be_bytes([instruction.operands[0], instruction.operands[1]]))
+                                        .is_some_and(|(owner, name, _)| owner == enum_name && name == field.name)
+                            })).unwrap_or(false)
+                        }))
+                        .filter_map(|class| class.this_name().map(|name| bc_simple(name).to_owned()))
+                        .filter(|name| name.starts_with("Block"))
+                        .map(|name| normalize(name.trim_start_matches("Block")))
+                        .collect();
+                    linked = block_bindings.iter()
+                        .filter(|(block_id, class_name)| referencing.contains(&normalize(block_id))
+                            || by_simple(class_name).is_some_and(|class| class.this_name().is_some_and(|n| referencing.contains(&normalize(bc_simple(n).trim_start_matches("Block"))))))
+                        .map(|(block_id, _)| block_id.clone()).collect();
+                }
                 if linked.is_empty() {
                     // Registry names often drop or add separators or a suffix
                     // (`COMPRESSION_TABLE` vs `compressiontable_block`); accept a
