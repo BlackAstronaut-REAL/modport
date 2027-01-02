@@ -528,10 +528,11 @@ public final class CthulhuBossEvents {
         for (Entity boss : level.getEntitiesOfClass(Entity.class, player.getBoundingBox().inflate(56.0D),
             entity -> matches(entity, BOSS_ID))) {
             if (phase(boss) != 3 || !boss.getPersistentData().getBoolean(BARRIER_KEY)) continue;
+            // The legacy check measures the player's horizontal position at the
+            // boss's Y level, so terrain elevation does not change the seal radius.
             double dx = player.getX() - boss.getX();
-            double dy = player.getY() - boss.getY();
             double dz = player.getZ() - boss.getZ();
-            double distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
+            double distance = Math.sqrt(dx * dx + dz * dz);
             if (distance >= 48.0D && distance <= 52.0D && cooldown(boss, index) == 0) {
                 setCooldown(boss, index, 20);
                 level.sendParticles(ParticleTypes.END_ROD, player.getX(), player.getY() + 1.0D,
