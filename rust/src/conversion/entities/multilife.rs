@@ -10,6 +10,7 @@ use crate::discovery::mod_graph::{EntityMetadata, ModGraph};
 use crate::mods::lost_infinity::droid_boss::{discover_droid_boss_plan, NativeDroidBossPlan};
 use crate::mods::lost_infinity::ozor_boss::{discover_ozor_boss_plan, NativeOzorBossPlan};
 use crate::mods::lost_infinity::vycellia_boss::{discover_vycellia_boss_plan, NativeVycelliaBossPlan};
+use crate::mods::lost_infinity::cthulhu_boss::{discover_cthulhu_boss_plan, NativeCthulhuBossPlan};
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct NativeFinalDeathParticle {
@@ -90,6 +91,8 @@ pub struct NativeMultiLifePlan {
     pub droid_boss: Option<NativeDroidBossPlan>,
     #[serde(default)]
     pub vycellia_boss: Option<NativeVycelliaBossPlan>,
+    #[serde(default)]
+    pub cthulhu_boss: Option<NativeCthulhuBossPlan>,
 }
 
 #[derive(Debug, Clone)]
@@ -770,7 +773,7 @@ fn is_compiled_multi_life_base(class: &ClassFile) -> bool {
 
 /// Follow each registered entity's source superclass chain, extracting numeric or
 /// conditional life limits without matching any mod-specific names.
-pub fn discover_multi_life_entities(graph: &ModGraph, entities: &[EntityMetadata]) -> Option<NativeMultiLifePlan> {
+pub fn discover_multi_life_entities(graph: &ModGraph, entities: &[EntityMetadata], target_mod_id: &str) -> Option<NativeMultiLifePlan> {
     let mut sources = BTreeMap::<String, SourceClass>::new();
     for (class_name, path) in &graph.java_files {
         let Ok(source) = fs::read_to_string(path) else { continue; };
@@ -946,8 +949,9 @@ pub fn discover_multi_life_entities(graph: &ModGraph, entities: &[EntityMetadata
     let ozor_boss = discover_ozor_boss_plan(graph, entities);
     let droid_boss = discover_droid_boss_plan(graph, entities);
     let vycellia_boss = discover_vycellia_boss_plan(graph, entities);
-    if plans.is_empty() && ozor_boss.is_none() && droid_boss.is_none() && vycellia_boss.is_none() { None } else {
-        Some(NativeMultiLifePlan { entities: plans, detected_base_classes, ozor_boss, droid_boss, vycellia_boss })
+    let cthulhu_boss = discover_cthulhu_boss_plan(graph, entities, target_mod_id);
+    if plans.is_empty() && ozor_boss.is_none() && droid_boss.is_none() && vycellia_boss.is_none() && cthulhu_boss.is_none() { None } else {
+        Some(NativeMultiLifePlan { entities: plans, detected_base_classes, ozor_boss, droid_boss, vycellia_boss, cthulhu_boss })
     }
 }
 
@@ -987,7 +991,7 @@ mod tests {
         };
         let mut entity = mock_entity("EntityMultipleLives");
         entity.class_name = "DeviantMob".to_owned();
-        let plan = discover_multi_life_entities(&graph, &[entity])
+        let plan = discover_multi_life_entities(&graph, &[entity], "lostinfinity")
             .expect("the unresolved multiple-lives superclass should still be recognized");
         assert_eq!(plan.entities.len(), 1);
         assert_eq!(plan.entities[0].max_lives, 7);
@@ -1068,7 +1072,7 @@ mod tests {
             egg_colors: BTreeMap::new(),
             warnings: Vec::new(),
         };
-        let plan = discover_multi_life_entities(&graph, &[mock_entity("AscendedMob")]).unwrap();
+        let plan = discover_multi_life_entities(&graph, &[mock_entity("AscendedMob")], "lostinfinity").unwrap();
         assert_eq!(plan.entities.len(), 1);
         assert_eq!(plan.entities[0].max_lives, 25);
         assert_eq!(plan.entities[0].source_class, "VitalBase");
@@ -1111,7 +1115,7 @@ mod tests {
             egg_colors: BTreeMap::new(),
             warnings: Vec::new(),
         };
-        let plan = discover_multi_life_entities(&graph, &[mock_entity("StagedMob")]).unwrap();
+        let plan = discover_multi_life_entities(&graph, &[mock_entity("StagedMob")], "lostinfinity").unwrap();
         assert_eq!(plan.entities[0].max_lives, 5);
         assert_eq!(
             plan.entities[0].max_lives_expression,
@@ -1213,7 +1217,7 @@ mod tests {
         entity.class_name = "EntityDeviantPiglin".to_owned();
         entity.registry_name = "deviant_piglin".to_owned();
 
-        let plan = discover_multi_life_entities(&graph, &[entity])
+        let plan = discover_multi_life_entities(&graph, &[entity], "lostinfinity")
             .expect("compiled DeviantMob base inherits the multiple-lives contract");
         assert_eq!(plan.entities.len(), 1);
         let final_spawn = plan.entities[0].final_death_spawn.as_ref().unwrap();
@@ -1267,6 +1271,7 @@ mod tests {
             ozor_boss: None,
             droid_boss: None,
             vycellia_boss: None,
+            cthulhu_boss: None,
         };
         let java = generate_multi_life_events_java("com.example", &plan);
         assert!(java.contains("EXTRA_LIVES_KEY"));
@@ -1291,7 +1296,7 @@ mod tests {
         entity.class_name = "EntityVycellia".to_owned();
         entity.registry_name = "vycellia".to_owned();
 
-        let plan = discover_multi_life_entities(&graph, &[entity])
+        let plan = discover_multi_life_entities(&graph, &[entity], "lostinfinity")
             .expect("compiled Vycellia inherits the multiple-lives contract");
         assert_eq!(plan.entities.len(), 1);
         assert_eq!(plan.entities[0].max_lives, 100);
@@ -1333,7 +1338,7 @@ mod tests {
         entity.class_name = "EntityOzor".to_owned();
         entity.registry_name = "ozor".to_owned();
 
-        let plan = discover_multi_life_entities(&graph, &[entity])
+        let plan = discover_multi_life_entities(&graph, &[entity], "lostinfinity")
             .expect("Ozor should inherit the compiled multiple-lives contract");
         assert_eq!(plan.entities.len(), 1);
         assert_eq!(plan.entities[0].max_lives, 150);
@@ -1400,6 +1405,7 @@ mod tests {
             ozor_boss: None,
             droid_boss: None,
             vycellia_boss: None,
+            cthulhu_boss: None,
         };
         let java = generate_multi_life_events_java("com.example", &plan);
         assert!(java.contains("nextUsed >= maxLives"));
@@ -1431,6 +1437,7 @@ mod tests {
             ozor_boss: None,
             droid_boss: None,
             vycellia_boss: None,
+            cthulhu_boss: None,
         };
         let java = generate_multi_life_events_java("com.example.ported", &plan);
         assert!(java.contains("ModEntities.ENTITY_ANCIENT_GUARDIAN.get()"));

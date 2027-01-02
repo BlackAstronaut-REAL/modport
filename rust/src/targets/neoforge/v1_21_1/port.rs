@@ -420,7 +420,7 @@ pub fn port_to_neoforge(
     )?;
     crate::timing::lap("multi_life");
     emit_registry_dependent_multi_life_runtime(
-        output_root, &target_package, native_multi_life.as_ref(), &mut generated_java_files
+        output_root, &target_package, native_multi_life.as_ref(), &native_block_entities, &mut generated_java_files
     )?;
     crate::timing::lap("native_resources");
     let mut generated_resource_files = write_native_resources(

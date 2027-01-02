@@ -9,3 +9,5 @@ pub mod pickle_buff;
 pub mod spectre;
 pub mod slime_bounce;
 pub mod progression;
+
+pub mod cthulhu_boss;

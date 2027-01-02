@@ -263,15 +263,19 @@ pub fn discover_block_entities(
     // Associate only when the corresponding block source explicitly constructs
     // or returns the tile entity from its block-entity factory methods.
     let legacy_registration = crate::parsing::regex_cache::cached_regex(
-        r#"(?i)GameRegistry\s*\.\s*registerTileEntity\s*\(\s*([A-Za-z_$][A-Za-z0-9_$.]*)\s*\.class\s*,\s*"([^"]+)""#
+        r#"(?i)GameRegistry\s*\.\s*registerTileEntity\s*\(\s*([A-Za-z_$][A-Za-z0-9_$.]*)\s*\.class\s*,\s*(?:"([^"]+)"|new\s+ResourceLocation\s*\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*\))"#
     ).expect("static legacy tile entity registration regex");
     for path in &source_files {
         let Ok(source) = fs::read_to_string(path) else { continue };
         for capture in legacy_registration.captures_iter(&source) {
             let Some(raw_class) = capture.get(1).map(|value| value.as_str()) else { continue };
-            let Some(raw_id) = capture.get(2).map(|value| value.as_str()) else { continue };
+            let raw_id = capture.get(2).map(|value| value.as_str())
+                .or_else(|| capture.get(4).map(|value| value.as_str()));
+            let Some(raw_id) = raw_id else { continue };
             let source_class = simple_class(raw_class);
-            let registry_name = normalize_registry(raw_id);
+            let resource_path = normalize_registry(raw_id);
+            let registry_name = capture.get(3).map(|value| format!("{}:{}", value.as_str(), resource_path))
+                .unwrap_or(resource_path);
             let class_source = source_files.iter().find(|candidate| {
                 candidate.file_stem().and_then(|value| value.to_str())
                     .is_some_and(|name| name.eq_ignore_ascii_case(&source_class))

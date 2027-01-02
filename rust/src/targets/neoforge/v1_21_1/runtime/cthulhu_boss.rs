@@ -1,0 +1,1137 @@
+//! NeoForge 1.21.1 Cthulhu boss encounter and Rift Generator runtime.
+use std::fs;
+use std::path::Path;
+
+use crate::mods::lost_infinity::cthulhu_boss::NativeCthulhuBossPlan;
+use crate::targets::neoforge::v1_21_1::port::NativeBlockEntityPlan;
+
+fn path(value: &str) -> &str {
+    value.rsplit_once(':').map(|(_, path)| path).unwrap_or(value)
+}
+
+fn resource(value: Option<&str>) -> String {
+    value.map(|value| format!(
+        "ResourceLocation.fromNamespaceAndPath(NeoForgeMod.MOD_ID, {:?})",
+        path(value)
+    )).unwrap_or_else(|| "null".to_owned())
+}
+
+fn item_field(value: &str) -> String {
+    let mut field = String::from("ITEM_");
+    let mut word_start = true;
+    for ch in path(value).chars() {
+        if ch.is_ascii_alphanumeric() {
+            if word_start && field.len() > "ITEM_".len() { field.push('_'); }
+            field.push(ch.to_ascii_uppercase());
+            word_start = false;
+        } else {
+            word_start = true;
+        }
+    }
+    field
+}
+
+pub fn generate_cthulhu_boss_events_java(
+    package: &str,
+    plan: &NativeCthulhuBossPlan,
+    spawner_class: Option<&str>,
+) -> String {
+    let spawner_import = spawner_class.map(|class| format!(
+        "import {package}.blockentity.{class};\n"
+    )).unwrap_or_default();
+    let spawner_support = spawner_class.map(|class| format!(r#"
+    private static boolean tileCanSpawn({class} tile) {{
+        return tile != null && !tile.modportCthulhuSpawned()
+            && tile.modportGetGuiInventory().getItem(0).getCount() >= 2;
+    }}
+
+    private static boolean spawnCthulhu(Level level, BlockPos origin) {{
+        if (!(level instanceof ServerLevel serverLevel) || !isBlock(level, origin)) return false;
+        BlockPos center = origin.relative(Direction.NORTH, 30);
+        BlockPos east = center.relative(Direction.WEST, 30);
+        BlockPos south = center.relative(Direction.NORTH, 30);
+        BlockPos west = center.relative(Direction.EAST, 30);
+        if (!isBlock(level, east) || !isBlock(level, south) || !isBlock(level, west)) return false;
+
+        {class} eastTile = level.getBlockEntity(east) instanceof {class} tile ? tile : null;
+        {class} southTile = level.getBlockEntity(south) instanceof {class} tile ? tile : null;
+        {class} westTile = level.getBlockEntity(west) instanceof {class} tile ? tile : null;
+        {class} originTile = level.getBlockEntity(origin) instanceof {class} tile ? tile : null;
+        if (!tileCanSpawn(originTile) || !tileCanSpawn(eastTile)
+                || !tileCanSpawn(southTile) || !tileCanSpawn(westTile)) return false;
+
+        Direction mainFacing = level.getBlockState(origin).getValue(HorizontalDirectionalBlock.FACING);
+        Direction eastFacing = level.getBlockState(east).getValue(HorizontalDirectionalBlock.FACING);
+        Direction southFacing = level.getBlockState(south).getValue(HorizontalDirectionalBlock.FACING);
+        Direction westFacing = level.getBlockState(west).getValue(HorizontalDirectionalBlock.FACING);
+        if (mainFacing != Direction.NORTH || eastFacing != Direction.EAST
+                || southFacing != Direction.SOUTH || westFacing != Direction.WEST) return false;
+
+        EntityType<?> type = entityType(BOSS_ID);
+        Entity boss = type == null ? null : type.create(serverLevel);
+        if (boss == null) return false;
+        boss.moveTo(center.getX() + 0.5D, center.getY(), center.getZ() + 0.5D, 0.0F, 0.0F);
+        if (boss instanceof Mob mob) {{
+            mob.setNoAi(true);
+            mob.setNoGravity(true);
+        }}
+        serverLevel.addFreshEntity(boss);
+        for ({class} tile : new {class}[] {{originTile, eastTile, southTile, westTile}}) {{
+            tile.modportSetCthulhuSpawned(true);
+            tile.setChanged();
+        }}
+        serverLevel.playSound(null, center, SoundEvents.END_PORTAL_SPAWN, SoundSource.BLOCKS, 2.0F, 1.0F);
+        return true;
+    }}
+
+    public static void tickSpawner({class} tile) {{
+        if (tile == null || tile.getLevel() == null || tile.getLevel().isClientSide) return;
+        Level level = tile.getLevel();
+        boolean wasBurning = tile.modportCthulhuBurnTime() > 0;
+        if (wasBurning) tile.modportSetCthulhuBurnTime(tile.modportCthulhuBurnTime() - 1);
+        boolean burning = tile.modportCthulhuBurnTime() > 0;
+
+        BlockState state = tile.getBlockState();
+        Direction facing = state.hasProperty(HorizontalDirectionalBlock.FACING)
+            ? state.getValue(HorizontalDirectionalBlock.FACING) : Direction.DOWN;
+        if (!tile.modportCthulhuSpawned() && tileCanSpawn(tile) && facing == Direction.NORTH) {{
+            tile.modportSetCthulhuSpawned(spawnCthulhu(level, tile.getBlockPos()));
+        }}
+
+        ItemStack fuel = tile.modportGetGuiInventory().getItem(0);
+        if (!burning && !fuel.isEmpty() && tile.modportCthulhuSpawned() && isEternoCell(fuel)) {{
+            tile.modportSetCthulhuBurnTime(300);
+            fuel.shrink(1);
+            tile.modportGetGuiInventory().setItem(0, fuel.isEmpty() ? ItemStack.EMPTY : fuel);
+            tile.setChanged();
+        }}
+
+        boolean nowBurning = tile.modportCthulhuBurnTime() > 0;
+        if (wasBurning != nowBurning && tile.modportCthulhuSpawned() && !nowBurning) {{
+            tile.modportSetCthulhuSpawned(false);
+        }}
+    }}
+"#, class = class)).unwrap_or_default();
+
+    let template = r#"package @PACKAGE@.combat;
+
+import @PACKAGE@.NeoForgeMod;
+import @PACKAGE@.registry.ModEntities;
+@SPAWNER_IMPORT@
+import net.minecraft.ChatFormatting;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.Holder;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.Container;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LightningBolt;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.player.Player;
+import java.util.List;
+import java.util.UUID;
+import net.minecraft.world.effect.MobEffect;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffect;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.entity.projectile.Projectile;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.HorizontalDirectionalBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.bus.api.EventPriority;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
+import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
+import net.neoforged.neoforge.event.tick.EntityTickEvent;
+
+@EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = EventBusSubscriber.Bus.GAME)
+public final class CthulhuBossEvents {
+    private static final ResourceLocation BOSS_ID = @BOSS@;
+    private static final ResourceLocation SPAWNER_BLOCK_ID = @SPAWNER_BLOCK@;
+    private static final ResourceLocation ETERNO_CELL_ID = @FUEL_ITEM@;
+    private static final ResourceLocation TURRET_ID = @TURRET@;
+    private static final ResourceLocation CLOUD_ID = @CLOUD@;
+    private static final ResourceLocation TENTACLE_ID = @TENTACLE@;
+    private static final ResourceLocation PERSIST_TENTACLE_ID = @PERSIST_TENTACLE@;
+    private static final ResourceLocation BEAM_ID = @BEAM@;
+    private static final ResourceLocation BLACK_HOLE_ID = @BLACK_HOLE@;
+    private static final ResourceLocation RIFT_ID = @RIFT@;
+    private static final ResourceLocation HEALING_ORB_ID = @HEALING_ORB@;
+    private static final ResourceLocation STATUE_ID = @STATUE@;
+    private static final ResourceLocation DEATH_FX_ID = @DEATH_FX@;
+    private static final ResourceLocation MISSILE_ID = @MISSILE@;
+    private static final ResourceLocation METEOR_ID = @METEOR@;
+    private static final ResourceLocation TURRET_BULLET_ID = @TURRET_BULLET@;
+    private static final ResourceLocation SPEAR_ENTITY_ID = @SPEAR_ENTITY@;
+    private static final ResourceLocation SPEAR_ITEM_ID = @SPEAR_ITEM@;
+    private static final ResourceLocation SWORD_BALANCE_ID = @SWORD_BALANCE@;
+    private static final ResourceLocation SWORD_WAR_ID = @SWORD_WAR@;
+    private static final ResourceLocation SWORD_PEACE_ID = @SWORD_PEACE@;
+    private static final ResourceLocation SWORD_UNCERTAINTY_ID = @SWORD_UNCERTAINTY@;
+    private static final ResourceLocation PROTECTED_EFFECT_ID = @PROTECTED_EFFECT@;
+
+    private static final String PHASE_KEY = "modport_cthulhu_phase";
+    private static final String BARRIER_KEY = "modport_cthulhu_barrier";
+    private static final String ACTIVATED_KEY = "modport_cthulhu_activated";
+    private static final String ATTACK_KEY = "modport_cthulhu_attack";
+    private static final String TIMER_KEY = "modport_cthulhu_attack_timer";
+    private static final String CD_PREFIX = "modport_cthulhu_barrier_cd_";
+    private static final String OWNER_KEY = "modport_cthulhu_owner";
+    private static final String MINION_HIT_KEY = "modport_cthulhu_last_hit";
+    private static final String SPEAR_TICK_KEY = "modport_cthulhu_spear_tick";
+    private static final String STRIKE_LIST_KEY = "modport_cthulhu_strike_locations";
+
+    private CthulhuBossEvents() {}
+
+    private static boolean matches(Entity entity, ResourceLocation id) {
+        return entity != null && id != null
+            && id.equals(BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()));
+    }
+
+    private static EntityType<?> entityType(ResourceLocation id) {
+        return id == null ? null : BuiltInRegistries.ENTITY_TYPE.getOptional(id).orElse(null);
+    }
+
+    private static Entity spawn(ServerLevel level, ResourceLocation id, Entity owner,
+            double x, double y, double z) {
+        EntityType<?> type = entityType(id);
+        if (type == null) return null;
+        Entity child = type.create(level);
+        if (child == null) return null;
+        child.moveTo(x, y, z, level.getRandom().nextFloat() * 360.0F, 0.0F);
+        child.getPersistentData().putUUID(OWNER_KEY, owner.getUUID());
+        if (child instanceof Projectile projectile && owner != null) projectile.setOwner(owner);
+        level.addFreshEntity(child);
+        return child;
+    }
+
+    private static int countOwned(ServerLevel level, Entity owner, ResourceLocation id) {
+        if (id == null) return 0;
+        AABB search = owner.getBoundingBox().inflate(160.0D);
+        return level.getEntitiesOfClass(Entity.class, search,
+            entity -> matches(entity, id)
+                && entity.getPersistentData().hasUUID(OWNER_KEY)
+                && owner.getUUID().equals(entity.getPersistentData().getUUID(OWNER_KEY))).size();
+    }
+
+    private static List<Player> arenaPlayers(ServerLevel level, Entity boss) {
+        return level.getEntitiesOfClass(Player.class, boss.getBoundingBox().inflate(96.0D),
+            player -> !player.isSpectator());
+    }
+
+    private static void tellPlayers(ServerLevel level, Entity boss, String message, ChatFormatting color) {
+        for (Player player : arenaPlayers(level, boss)) {
+            player.sendSystemMessage(Component.literal(message).withStyle(color));
+        }
+    }
+
+    private static void playNear(ServerLevel level, Entity source, net.minecraft.sounds.SoundEvent sound,
+            float volume, float pitch) {
+        for (Player player : level.getEntitiesOfClass(Player.class, source.getBoundingBox().inflate(64.0D))) {
+            level.playSound(null, player.blockPosition(), sound, SoundSource.HOSTILE, volume, pitch);
+        }
+    }
+
+    private static int phase(Entity boss) {
+        int value = boss.getPersistentData().getInt(PHASE_KEY);
+        return value <= 0 ? 1 : Math.min(3, value);
+    }
+
+    private static int attack(Entity boss) {
+        return Math.floorMod(boss.getPersistentData().getInt(ATTACK_KEY), 4);
+    }
+
+    private static int timer(Entity boss) {
+        return Math.max(0, boss.getPersistentData().getInt(TIMER_KEY));
+    }
+
+    private static void setCooldown(Entity boss, int slot, int ticks) {
+        boss.getPersistentData().putInt(CD_PREFIX + slot, Math.max(0, ticks));
+    }
+
+    private static int cooldown(Entity boss, int slot) {
+        return boss.getPersistentData().getInt(CD_PREFIX + slot);
+    }
+
+    public static void onLifeConsumed(Entity entity, int livesUsed, int maximumLives) {
+        if (!matches(entity, BOSS_ID) || maximumLives <= 0 || entity.level().isClientSide) return;
+        CompoundTag data = entity.getPersistentData();
+        double remaining = (double) Math.max(0, maximumLives - livesUsed) / (double) maximumLives;
+        int current = phase(entity);
+        if (!data.getBoolean(BARRIER_KEY) && current == 1 && remaining < 0.6666D) {
+            data.putInt(PHASE_KEY, 2);
+            if (entity.level() instanceof ServerLevel level) enableBarrier(level, entity, 2);
+        } else if (!data.getBoolean(BARRIER_KEY) && current == 2 && remaining < 0.3333D) {
+            data.putInt(PHASE_KEY, 3);
+            if (entity.level() instanceof ServerLevel level) enableBarrier(level, entity, 3);
+        }
+    }
+
+    public static void onFinalDeath(Entity entity) {
+        if (!matches(entity, BOSS_ID) || !(entity.level() instanceof ServerLevel level)) return;
+        clearOwnedMinions(level, entity);
+        Entity death = spawn(level, DEATH_FX_ID, entity, entity.getX(), entity.getY() + entity.getBbHeight() * 0.5D, entity.getZ());
+        if (death != null) death.getPersistentData().putBoolean("modport_cthulhu_death_fx", true);
+    }
+
+    private static void enableBarrier(ServerLevel level, Entity boss, int phase) {
+        CompoundTag data = boss.getPersistentData();
+        data.putBoolean(BARRIER_KEY, true);
+        if (boss instanceof LivingEntity living && PROTECTED_EFFECT_ID != null) {
+            ResourceKey<MobEffect> key = ResourceKey.create(Registries.MOB_EFFECT, PROTECTED_EFFECT_ID);
+            level.registryAccess().registryOrThrow(Registries.MOB_EFFECT).getHolder(key).ifPresent(holder ->
+                living.addEffect(new MobEffectInstance(holder, Integer.MAX_VALUE, 0, false, false, false)));
+        }
+        for (int i = 1; i <= 4; i++) setCooldown(boss, i, 0);
+        playNear(level, boss, SoundEvents.ENDER_DRAGON_GROWL, 1.0F, 1.0F);
+        knockbackWave(level, boss);
+        spawnStatue(level, boss, 80.0D, phase == 2 ? 0 : 2);
+        spawnStatue(level, boss, -80.0D, phase == 2 ? 1 : 3);
+        tellPlayers(level, boss, "Cthulhu's barrier is active. Strike its four seals to break it.", ChatFormatting.DARK_PURPLE);
+    }
+
+    private static void spawnStatue(ServerLevel level, Entity boss, double offsetX, int type) {
+        Entity statue = spawn(level, STATUE_ID, boss, boss.getX() + offsetX, boss.getY(), boss.getZ());
+        if (statue != null) {
+            statue.getPersistentData().putInt("modport_cthulhu_statue_type", type);
+            statue.setNoGravity(true);
+            if (statue instanceof Mob mob) mob.setNoAi(true);
+        }
+    }
+
+    private static void disableBarrier(ServerLevel level, Entity boss) {
+        boss.getPersistentData().putBoolean(BARRIER_KEY, false);
+        if (boss instanceof LivingEntity living && PROTECTED_EFFECT_ID != null) {
+            ResourceKey<MobEffect> key = ResourceKey.create(Registries.MOB_EFFECT, PROTECTED_EFFECT_ID);
+            level.registryAccess().registryOrThrow(Registries.MOB_EFFECT).getHolder(key)
+                .ifPresent(living::removeEffect);
+        }
+        for (int i = 1; i <= 4; i++) setCooldown(boss, i, 0);
+        for (Entity statue : level.getEntitiesOfClass(Entity.class, boss.getBoundingBox().inflate(100.0D),
+            entity -> matches(entity, STATUE_ID)
+                && entity.getPersistentData().hasUUID(OWNER_KEY)
+                && boss.getUUID().equals(entity.getPersistentData().getUUID(OWNER_KEY)))) {
+            statue.discard();
+        }
+        playNear(level, boss, SoundEvents.ELDER_GUARDIAN_CURSE, 1.0F, 1.0F);
+        tellPlayers(level, boss, "Cthulhu's barrier has fallen!", ChatFormatting.GOLD);
+    }
+
+    private static void decrementBarrier(ServerLevel level, Entity boss) {
+        boolean complete = true;
+        for (int i = 1; i <= 4; i++) {
+            int ticks = cooldown(boss, i);
+            if (ticks > 0) setCooldown(boss, i, ticks - 1);
+            if (cooldown(boss, i) == 0) complete = false;
+        }
+        if (complete) disableBarrier(level, boss);
+    }
+
+    private static void barrierKnockback(ServerLevel level, Entity boss) {
+        for (Player player : arenaPlayers(level, boss)) {
+            double dx = player.getX() - boss.getX();
+            double dz = player.getZ() - boss.getZ();
+            double distance = Math.sqrt(dx * dx + dz * dz);
+            if (distance < 47.8D && distance > 0.001D) {
+                Vec3 push = new Vec3(dx / distance * 2.0D, 1.5D, dz / distance * 2.0D);
+                player.setDeltaMovement(push);
+                player.hasImpulse = true;
+            }
+        }
+    }
+
+    @SubscribeEvent
+    public static void onLivingIncomingDamage(LivingIncomingDamageEvent event) {
+        LivingEntity target = event.getEntity();
+        if (target.level().isClientSide) return;
+        if (matches(target, STATUE_ID)) {
+            event.setCanceled(true);
+            return;
+        }
+        if (!matches(target, BOSS_ID)) return;
+        if (target.getPersistentData().getBoolean(BARRIER_KEY)) {
+            event.setCanceled(true);
+            return;
+        }
+        Entity attacker = event.getSource().getEntity();
+        if (attacker == null) attacker = event.getSource().getDirectEntity();
+        if (attacker == null) return;
+        Vec3 center = target.getBoundingBox().getCenter();
+        if (center.distanceToSqr(attacker.position()) >= 4096.0D) {
+            event.setCanceled(true);
+        }
+    }
+
+    @SubscribeEvent
+    public static void onAttackEntity(AttackEntityEvent event) {
+        onBarrierSwordSwing(event.getEntity(), event.getEntity().getMainHandItem());
+    }
+
+    @SubscribeEvent
+    public static void onLeftClickBlock(PlayerInteractEvent.LeftClickBlock event) {
+        onBarrierSwordSwing(event.getEntity(), event.getItemStack());
+    }
+
+    private static void onBarrierSwordSwing(Player player, ItemStack held) {
+        if (player.level().isClientSide || !(player.level() instanceof ServerLevel level)) return;
+        int index = swordIndex(held);
+        if (index < 1) return;
+        for (Entity boss : level.getEntitiesOfClass(Entity.class, player.getBoundingBox().inflate(56.0D),
+            entity -> matches(entity, BOSS_ID))) {
+            if (phase(boss) != 3 || !boss.getPersistentData().getBoolean(BARRIER_KEY)) continue;
+            double dx = player.getX() - boss.getX();
+            double dy = player.getY() - boss.getY();
+            double dz = player.getZ() - boss.getZ();
+            double distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
+            if (distance >= 48.0D && distance <= 52.0D) {
+                setCooldown(boss, index, 20);
+                level.playSound(null, player.blockPosition(), SoundEvents.SHIELD_BLOCK, SoundSource.PLAYERS,
+                    1.0F, 0.8F + level.getRandom().nextFloat() * 0.4F);
+                return;
+            }
+        }
+    }
+
+    private static int swordIndex(ItemStack stack) {
+        if (isItem(stack, SWORD_BALANCE_ID)) return 1;
+        if (isItem(stack, SWORD_WAR_ID)) return 2;
+        if (isItem(stack, SWORD_PEACE_ID)) return 3;
+        if (isItem(stack, SWORD_UNCERTAINTY_ID)) return 4;
+        return 0;
+    }
+
+    private static boolean isItem(ItemStack stack, ResourceLocation itemId) {
+        return itemId != null && !stack.isEmpty()
+            && itemId.equals(BuiltInRegistries.ITEM.getKey(stack.getItem()));
+    }
+
+    @SubscribeEvent
+    public static void onEntityTick(EntityTickEvent.Post event) {
+        Entity entity = event.getEntity();
+        if (entity.level().isClientSide || !(entity.level() instanceof ServerLevel level)) return;
+        if (matches(entity, BOSS_ID) && entity instanceof Mob boss) tickBoss(level, boss);
+        else if (matches(entity, TURRET_ID)) tickTurret(level, entity);
+        else if (matches(entity, TENTACLE_ID)) tickTentacle(level, entity, false);
+        else if (matches(entity, PERSIST_TENTACLE_ID)) tickTentacle(level, entity, true);
+        else if (matches(entity, CLOUD_ID)) tickCloud(level, entity);
+        else if (matches(entity, BLACK_HOLE_ID)) tickBlackHole(level, entity);
+        else if (matches(entity, HEALING_ORB_ID)) tickHealingOrb(level, entity);
+        else if (matches(entity, SPEAR_ENTITY_ID)) tickSpearBarrier(level, entity);
+    }
+
+    private static void tickBoss(ServerLevel level, Mob boss) {
+        CompoundTag data = boss.getPersistentData();
+        boss.setNoAi(true);
+        boss.setNoGravity(true);
+        boss.setDeltaMovement(Vec3.ZERO);
+        if (!data.getBoolean(ACTIVATED_KEY)) {
+            if (boss.tickCount >= 280) {
+                data.putBoolean(ACTIVATED_KEY, true);
+                tellPlayers(level, boss, "The Rift has awakened Cthulhu.", ChatFormatting.DARK_PURPLE);
+                playNear(level, boss, SoundEvents.ENDER_DRAGON_GROWL, 1.75F, 0.8F);
+            } else {
+                return;
+            }
+        }
+
+        decrementBarrier(level, boss);
+        if (data.getBoolean(BARRIER_KEY)) {
+            barrierKnockback(level, boss);
+            return;
+        }
+
+        if (boss.tickCount % 140 == 0) {
+            playNear(level, boss, SoundEvents.ELDER_GUARDIAN_AMBIENT, 1.0F, 0.8F + level.getRandom().nextFloat() * 0.4F);
+        }
+        if (boss.tickCount % 4 == 1) punishDistantPlayers(level, boss);
+        int stage = phase(boss);
+        int currentAttack = attack(boss);
+        int time = timer(boss) + 1;
+
+        runPhaseOne(level, boss, currentAttack, time);
+        if (stage >= 2) runPhaseTwo(level, boss, currentAttack, time);
+        if (stage >= 3) runPhaseThree(level, boss, currentAttack, time);
+
+        int duration = switch (currentAttack) {
+            case 0 -> stage == 1 ? 60 : stage == 2 ? 200 : 300;
+            case 1 -> stage == 1 ? 150 : stage == 2 ? 200 : 300;
+            case 2 -> 100;
+            default -> 400;
+        };
+        if (time >= duration) {
+            data.putInt(ATTACK_KEY, (currentAttack + 1) % 4);
+            data.putInt(TIMER_KEY, 0);
+            boss.setNoAi(true);
+        } else {
+            data.putInt(TIMER_KEY, time);
+        }
+    }
+
+    private static void punishDistantPlayers(ServerLevel level, Mob boss) {
+        for (Player player : level.players()) {
+            double distance = player.distanceToSqr(boss);
+            if (distance > 4096.0D && distance <= 10000.0D && !player.isSpectator()) {
+                player.hurt(level.damageSources().magic(), player.getMaxHealth() * 0.05F);
+            }
+        }
+    }
+
+    private static void runPhaseOne(ServerLevel level, Mob boss, int attack, int tick) {
+        switch (attack) {
+            case 0 -> { if (tick == 1) knockbackWave(level, boss); }
+            case 1 -> {
+                if (tick % 5 == 1 && tick <= 101) {
+                    float size = 3.0F + level.getRandom().nextFloat() * (4.0F + phase(boss) * 0.75F);
+                    Entity tentacle = spawn(level, TENTACLE_ID, boss,
+                        boss.getX() + random(level, 64.0D),
+                        boss.getY() + boss.getBbHeight() * 0.5D + random(level, 10.0D),
+                        boss.getZ() + random(level, 64.0D));
+                    if (tentacle != null) tentacle.getPersistentData().putFloat("modport_cthulhu_size", size);
+                }
+            }
+            case 2 -> {
+                if (tick % 15 == 0 && tick <= 45 && countOwned(level, boss, TURRET_ID) < 5) {
+                    Entity turret = spawn(level, TURRET_ID, boss, boss.getX(),
+                        boss.getY() + boss.getBbHeight() * 0.5D, boss.getZ());
+                    if (turret != null) turret.setDeltaMovement(random(level, 1.0D) * 5.0D, 0.0D,
+                        random(level, 1.0D) * 5.0D);
+                }
+            }
+            case 3 -> {
+                if (tick % 10 == 0 && countOwned(level, boss, MISSILE_ID) < 50) {
+                    Player target = randomPlayer(level, boss);
+                    if (target != null) {
+                        Entity missile = spawn(level, MISSILE_ID, boss,
+                            boss.getX() + random(level, 24.0D), boss.getY(), boss.getZ() + random(level, 24.0D));
+                        launch(missile, boss, target.position().subtract(missile.position()), 2.0F, 0.0F);
+                    }
+                }
+            }
+            default -> {}
+        }
+    }
+
+    private static void runPhaseTwo(ServerLevel level, Mob boss, int attack, int tick) {
+        switch (attack) {
+            case 0 -> tickLightning(level, boss, tick);
+            case 1 -> {
+                if (tick == 1 && countOwned(level, boss, RIFT_ID) < 10) {
+                    int count = 4 + level.getRandom().nextInt(5);
+                    for (int index = 0; index < count && countOwned(level, boss, RIFT_ID) < 10; index++) {
+                        BlockPos ground = level.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
+                            new BlockPos(boss.getX() + random(level, 50.0D), 0, boss.getZ() + random(level, 50.0D)));
+                        spawn(level, RIFT_ID, boss, ground.getX() + 0.5D, ground.getY() + 5 + level.getRandom().nextInt(25),
+                            ground.getZ() + 0.5D);
+                    }
+                }
+            }
+            case 2 -> {
+                if (tick == 1 && countOwned(level, boss, HEALING_ORB_ID) < 3) {
+                    int count = 2 + level.getRandom().nextInt(2);
+                    for (int index = 0; index < count && countOwned(level, boss, HEALING_ORB_ID) < 3; index++) {
+                        spawn(level, HEALING_ORB_ID, boss, boss.getX() + random(level, 24.0D),
+                            boss.getY() + boss.getBbHeight() * 0.5D, boss.getZ() + random(level, 24.0D));
+                    }
+                }
+            }
+            case 3 -> {
+                if (tick < 200) {
+                    Player target = randomPlayer(level, boss);
+                    if (target != null) {
+                        Entity beam = spawn(level, BEAM_ID, boss,
+                            boss.getX() + random(level, 48.0D),
+                            boss.getY() + boss.getBbHeight() * 0.5D + random(level, boss.getBbHeight() * 0.5D),
+                            boss.getZ() + random(level, 48.0D));
+                        if (beam != null) launch(beam, boss,
+                            target.position().subtract(beam.position()).add(random(level, 10.0D), random(level, 10.0D), random(level, 10.0D)),
+                            1.5F, 0.0F);
+                    }
+                }
+            }
+            default -> {}
+        }
+    }
+
+    private static void runPhaseThree(ServerLevel level, Mob boss, int attack, int tick) {
+        switch (attack) {
+            case 0 -> {
+                if (countOwned(level, boss, CLOUD_ID) < 5) {
+                    List<Player> candidates = arenaPlayers(level, boss);
+                    for (Player player : candidates) {
+                        if (countOwnedTarget(level, boss, CLOUD_ID, player.getUUID()) == 0) {
+                            Entity cloud = spawn(level, CLOUD_ID, boss, boss.getX(), boss.getY() + boss.getBbHeight() * 0.5D, boss.getZ());
+                            if (cloud != null) cloud.getPersistentData().putUUID("modport_cthulhu_target", player.getUUID());
+                            if (countOwned(level, boss, CLOUD_ID) >= 5) break;
+                        }
+                    }
+                }
+            }
+            case 1 -> {
+                int tentacles = countOwned(level, boss, PERSIST_TENTACLE_ID);
+                int maximum = 8 + tentacles * 2;
+                if (tick % 40 == 1 && countOwned(level, boss, BLACK_HOLE_ID) < maximum) {
+                    int count = 1 + level.getRandom().nextInt(3) + tentacles * 2;
+                    for (int index = 0; index < count && countOwned(level, boss, BLACK_HOLE_ID) < maximum; index++) {
+                        BlockPos ground = level.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
+                            new BlockPos(boss.getX() + random(level, 50.0D), 0, boss.getZ() + random(level, 50.0D)));
+                        spawn(level, BLACK_HOLE_ID, boss, ground.getX() + 0.5D,
+                            ground.getY() + 5 + level.getRandom().nextInt(25), ground.getZ() + 0.5D);
+                    }
+                }
+            }
+            case 2 -> {
+                if (tick == 1) {
+                    for (int index = 0; index < 2 && countOwned(level, boss, PERSIST_TENTACLE_ID) < 2; index++) {
+                        spawn(level, PERSIST_TENTACLE_ID, boss,
+                            boss.getX() + random(level, 64.0D), boss.getY() + random(level, 10.0D),
+                            boss.getZ() + random(level, 64.0D));
+                    }
+                }
+            }
+            case 3 -> {
+                if (tick % 20 == 1 && tick <= 101) {
+                    for (int index = 0; index < 3; index++) {
+                        double dx = random(level, 48.0D);
+                        double dz = random(level, 48.0D);
+                        BlockPos ground = level.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
+                            new BlockPos(boss.getX() + dx, 0, boss.getZ() + dz));
+                        Entity meteor = spawn(level, METEOR_ID, boss, ground.getX() + 64.0D,
+                            ground.getY() + 128.0D, ground.getZ() + 64.0D);
+                        launch(meteor, boss, new Vec3(-1.0D, -2.0D, -1.0D), 3.0F, 0.0F);
+                    }
+                }
+            }
+            default -> {}
+        }
+    }
+
+    private static void tickLightning(ServerLevel level, Mob boss, int tick) {
+        if (tick % 40 == 1) {
+            ListTag marks = new ListTag();
+            List<Player> players = arenaPlayers(level, boss);
+            int count = players.isEmpty() ? 3 + level.getRandom().nextInt(4)
+                : 1 + level.getRandom().nextInt(Math.max(1, players.size()));
+            for (int index = 0; index < count; index++) {
+                Player target = players.isEmpty() ? null : players.get(index % players.size());
+                double x = target == null ? boss.getX() + random(level, 50.0D)
+                    : target.getX() + random(level, 5.0D);
+                double z = target == null ? boss.getZ() + random(level, 50.0D)
+                    : target.getZ() + random(level, 5.0D);
+                BlockPos ground = level.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
+                    new BlockPos(x, 0, z));
+                addStrikeMark(marks, ground.getX(), ground.getY() + 5 + level.getRandom().nextInt(20), ground.getZ());
+                for (int child = 0; child < 3; child++) {
+                    double childX = x + random(level, 10.0D);
+                    double childZ = z + random(level, 10.0D);
+                    BlockPos childGround = level.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
+                        new BlockPos(childX, 0, childZ));
+                    addStrikeMark(marks, childGround.getX(), childGround.getY() + 5 + level.getRandom().nextInt(20), childGround.getZ());
+                }
+            }
+            boss.getPersistentData().put(STRIKE_LIST_KEY, marks);
+        }
+        ListTag marks = boss.getPersistentData().getList(STRIKE_LIST_KEY, 10);
+        if (tick % 40 > 0 && tick % 40 <= 25 && tick % 4 == 1) {
+            for (int i = 0; i < marks.size(); i++) {
+                CompoundTag mark = marks.getCompound(i);
+                level.sendParticles(ParticleTypes.ELECTRIC_SPARK,
+                    mark.getInt("x") + 0.5D, mark.getInt("y") + 2.5D, mark.getInt("z") + 0.5D,
+                    8, 0.5D, 2.5D, 0.5D, 0.0D);
+            }
+        } else if (tick % 40 == 31) {
+            for (int i = 0; i < marks.size(); i++) {
+                CompoundTag mark = marks.getCompound(i);
+                int x = mark.getInt("x"), y = mark.getInt("y"), z = mark.getInt("z");
+                LightningBolt bolt = EntityType.LIGHTNING_BOLT.create(level);
+                if (bolt != null) {
+                    bolt.moveTo(x + 0.5D, y, z + 0.5D);
+                    bolt.setVisualOnly(false);
+                    level.addFreshEntity(bolt);
+                }
+                for (Player player : level.getEntitiesOfClass(Player.class,
+                    new AABB(x - 5, y - 5, z - 5, x + 6, y + 6, z + 6))) {
+                    player.hurt(level.damageSources().magic(), player.getMaxHealth() * 0.3F);
+                    player.setRemainingFireTicks(200);
+                }
+            }
+            boss.getPersistentData().remove(STRIKE_LIST_KEY);
+        }
+    }
+
+    private static void addStrikeMark(ListTag list, int x, int y, int z) {
+        CompoundTag mark = new CompoundTag();
+        mark.putInt("x", x); mark.putInt("y", y); mark.putInt("z", z);
+        list.add(mark);
+    }
+
+    private static void knockbackWave(ServerLevel level, Entity boss) {
+        for (Player player : arenaPlayers(level, boss)) {
+            Vec3 direction = player.position().subtract(boss.position());
+            double length = Math.max(0.001D, direction.horizontalDistance());
+            int bonus = 1 + countOwned(level, boss, PERSIST_TENTACLE_ID);
+            player.setDeltaMovement(direction.x / length * 8.0D * bonus, 4.5D * bonus,
+                direction.z / length * 8.0D * bonus);
+            player.hasImpulse = true;
+        }
+    }
+
+    private static void tickTurret(ServerLevel level, Entity turret) {
+        if (turret.tickCount % 4 != 0 || TURRET_BULLET_ID == null) return;
+        Player target = nearestPlayer(level, turret, 32.0D);
+        if (target == null) return;
+        Entity bullet = spawn(level, TURRET_BULLET_ID, turret, turret.getX(), turret.getY(), turret.getZ());
+        launch(bullet, turret, target.getBoundingBox().getCenter().subtract(turret.position()), 2.0F, 0.0F);
+    }
+
+    private static void tickTentacle(ServerLevel level, Entity tentacle, boolean persistent) {
+        if (!persistent && tentacle.tickCount > 280) {
+            tentacle.discard();
+            return;
+        }
+        if (persistent && tentacle.tickCount % 600 == 0) {
+            double x = tentacle.getX() + random(level, 64.0D);
+            double z = tentacle.getZ() + random(level, 64.0D);
+            tentacle.setPos(x, level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
+                net.minecraft.util.Mth.floor(x), net.minecraft.util.Mth.floor(z)), z);
+        }
+        if (tentacle.tickCount % 8 != 0) return;
+        for (Player player : level.getEntitiesOfClass(Player.class, tentacle.getBoundingBox().inflate(0.5D))) {
+            long last = tentacle.getPersistentData().getLong(MINION_HIT_KEY);
+            if (tentacle.tickCount - last < 8) continue;
+            tentacle.getPersistentData().putLong(MINION_HIT_KEY, tentacle.tickCount);
+            player.hurt(level.damageSources().magic(), player.getMaxHealth() * 0.5F);
+            break;
+        }
+    }
+
+    private static void tickCloud(ServerLevel level, Entity cloud) {
+        UUID targetId = cloud.getPersistentData().hasUUID("modport_cthulhu_target")
+            ? cloud.getPersistentData().getUUID("modport_cthulhu_target") : null;
+        Player target = targetId == null ? nearestPlayer(level, cloud, 40.0D) : level.getPlayerByUUID(targetId);
+        if (target == null || !target.isAlive()) return;
+        Vec3 direction = target.getBoundingBox().getCenter().subtract(cloud.position());
+        if (direction.lengthSqr() > 1.0D) {
+            cloud.setDeltaMovement(direction.normalize().scale(0.15D));
+            cloud.hasImpulse = true;
+        }
+        if (cloud.tickCount % 20 == 0 && cloud.distanceToSqr(target) < 16.0D) {
+            target.hurt(level.damageSources().magic(), 2.0F);
+            target.addEffect(new net.minecraft.world.effect.MobEffectInstance(
+                net.minecraft.world.effect.MobEffects.POISON, 100, 0));
+        }
+    }
+
+    private static void tickBlackHole(ServerLevel level, Entity hole) {
+        if (hole.tickCount % 2 != 0) return;
+        for (Entity target : level.getEntitiesOfClass(Entity.class, hole.getBoundingBox().inflate(16.0D),
+            candidate -> candidate != hole && !(candidate instanceof Player player && player.isSpectator()))) {
+            Vec3 pull = hole.position().subtract(target.position());
+            double distance = Math.max(1.0D, pull.length());
+            if (distance > 1.0D) {
+                target.setDeltaMovement(target.getDeltaMovement().add(pull.scale(0.08D / distance)));
+                target.hasImpulse = true;
+            }
+            if (target instanceof Player player && hole.tickCount % 20 == 0) {
+                player.hurt(level.damageSources().magic(), 1.0F);
+            }
+        }
+    }
+
+    private static void tickHealingOrb(ServerLevel level, Entity orb) {
+        UUID ownerId = orb.getPersistentData().hasUUID(OWNER_KEY)
+            ? orb.getPersistentData().getUUID(OWNER_KEY) : null;
+        if (ownerId == null) return;
+        Entity owner = level.getEntity(ownerId);
+        if (owner instanceof LivingEntity living && living.isAlive()
+            && living.distanceToSqr(orb) < 16.0D) {
+            living.heal(Math.max(1.0F, living.getMaxHealth() * 0.05F));
+            orb.discard();
+        }
+    }
+
+    private static void tickSpearBarrier(ServerLevel level, Entity spear) {
+        if (SPEAR_ITEM_ID == null) return;
+        Player owner = level.getEntitiesOfClass(Player.class, spear.getBoundingBox().inflate(6.0D),
+            player -> isItem(player.getMainHandItem(), SPEAR_ITEM_ID)
+                || isItem(player.getOffhandItem(), SPEAR_ITEM_ID)).stream().findFirst().orElse(null);
+        if (owner == null) return;
+        for (Entity boss : level.getEntitiesOfClass(Entity.class, owner.getBoundingBox().inflate(56.0D),
+            entity -> matches(entity, BOSS_ID) && phase(entity) == 2
+                && entity.getPersistentData().getBoolean(BARRIER_KEY))) {
+            double dx = owner.getX() - boss.getX(), dz = owner.getZ() - boss.getZ();
+            double radial = Math.sqrt(dx * dx + dz * dz);
+            if (radial < 48.0D || radial > 52.0D) continue;
+            int ticks = spear.getPersistentData().getInt(SPEAR_TICK_KEY) + 1;
+            spear.getPersistentData().putInt(SPEAR_TICK_KEY, ticks);
+            if (ticks >= 40) {
+                for (int slot = 1; slot <= 4; slot++) setCooldown(boss, slot, 100);
+                spear.getPersistentData().putInt(SPEAR_TICK_KEY, 0);
+            }
+            return;
+        }
+        spear.getPersistentData().putInt(SPEAR_TICK_KEY, 0);
+    }
+
+    private static void clearOwnedMinions(ServerLevel level, Entity boss) {
+        for (Entity entity : level.getEntitiesOfClass(Entity.class, boss.getBoundingBox().inflate(160.0D),
+            candidate -> candidate.getPersistentData().hasUUID(OWNER_KEY)
+                && boss.getUUID().equals(candidate.getPersistentData().getUUID(OWNER_KEY)))) {
+            entity.discard();
+        }
+    }
+
+    private static Player randomPlayer(ServerLevel level, Entity source) {
+        List<Player> candidates = arenaPlayers(level, source).stream()
+            .filter(player -> !player.isCreative()).toList();
+        return candidates.isEmpty() ? null : candidates.get(level.getRandom().nextInt(candidates.size()));
+    }
+
+    private static Player nearestPlayer(ServerLevel level, Entity source, double range) {
+        return level.getEntitiesOfClass(Player.class, source.getBoundingBox().inflate(range),
+            player -> player.isAlive() && !player.isCreative() && !player.isSpectator())
+            .stream().min(java.util.Comparator.comparingDouble(source::distanceToSqr)).orElse(null);
+    }
+
+    private static int countOwnedTarget(ServerLevel level, Entity boss, ResourceLocation id, UUID target) {
+        if (id == null) return 0;
+        return level.getEntitiesOfClass(Entity.class, boss.getBoundingBox().inflate(160.0D),
+            entity -> matches(entity, id)
+                && entity.getPersistentData().hasUUID(OWNER_KEY)
+                && boss.getUUID().equals(entity.getPersistentData().getUUID(OWNER_KEY))
+                && entity.getPersistentData().hasUUID("modport_cthulhu_target")
+                && target.equals(entity.getPersistentData().getUUID("modport_cthulhu_target"))).size();
+    }
+
+    private static void launch(Entity projectile, Entity owner, Vec3 direction, float speed, float inaccuracy) {
+        if (projectile == null) return;
+        if (projectile instanceof Projectile arrow) {
+            arrow.setOwner(owner);
+            arrow.shoot(direction.x, direction.y, direction.z, speed, inaccuracy);
+        } else if (direction.lengthSqr() > 0.0001D) {
+            projectile.setDeltaMovement(direction.normalize().scale(speed));
+            projectile.hasImpulse = true;
+        }
+    }
+
+    private static double random(ServerLevel level, double magnitude) {
+        return (level.getRandom().nextDouble() - 0.5D) * 2.0D * magnitude;
+    }
+
+    private static boolean isEternoCell(ItemStack stack) {
+        return isItem(stack, ETERNO_CELL_ID);
+    }
+
+    private static boolean isItem(ItemStack stack, ResourceLocation id) {
+        return id != null && !stack.isEmpty()
+            && id.equals(BuiltInRegistries.ITEM.getKey(stack.getItem()));
+    }
+
+    private static boolean isBlock(Level level, BlockPos pos) {
+        return SPAWNER_BLOCK_ID != null
+            && SPAWNER_BLOCK_ID.equals(BuiltInRegistries.BLOCK.getKey(level.getBlockState(pos).getBlock()));
+    }
+
+    @SPAWNER_SUPPORT@
+
+
+}
+"#;
+
+    let substitutions = [
+        ("@PACKAGE@", package.to_owned()),
+        ("@SPAWNER_IMPORT@", spawner_import),
+        
+        ("@SPAWNER_SUPPORT@", spawner_support),
+        ("@BOSS@", resource(Some(&plan.entity_registry_name))),
+        ("@SPAWNER_BLOCK@", resource(plan.spawner_block_registry_name.as_deref())),
+        ("@FUEL_ITEM@", resource(plan.fuel_item_registry_name.as_deref())),
+        ("@TURRET@", resource(plan.turret_registry_name.as_deref())),
+        ("@CLOUD@", resource(plan.cloud_registry_name.as_deref())),
+        ("@TENTACLE@", resource(plan.tentacle_registry_name.as_deref())),
+        ("@PERSIST_TENTACLE@", resource(plan.persistent_tentacle_registry_name.as_deref())),
+        ("@BEAM@", resource(plan.beam_registry_name.as_deref())),
+        ("@BLACK_HOLE@", resource(plan.black_hole_registry_name.as_deref())),
+        ("@RIFT@", resource(plan.rift_registry_name.as_deref())),
+        ("@HEALING_ORB@", resource(plan.healing_orb_registry_name.as_deref())),
+        ("@STATUE@", resource(plan.statue_registry_name.as_deref())),
+        ("@DEATH_FX@", resource(plan.death_fx_registry_name.as_deref())),
+        ("@MISSILE@", resource(plan.missile_registry_name.as_deref())),
+        ("@METEOR@", resource(plan.meteor_registry_name.as_deref())),
+        ("@TURRET_BULLET@", resource(plan.turret_bullet_registry_name.as_deref())),
+        ("@SPEAR_ENTITY@", resource(plan.spear_entity_registry_name.as_deref())),
+        ("@SPEAR_ITEM@", resource(plan.spear_item_registry_name.as_deref())),
+        ("@SWORD_BALANCE@", resource(plan.sword_balance_item_registry_name.as_deref())),
+        ("@SWORD_WAR@", resource(plan.sword_war_item_registry_name.as_deref())),
+        ("@SWORD_PEACE@", resource(plan.sword_peace_item_registry_name.as_deref())),
+        ("@SWORD_UNCERTAINTY@", resource(plan.sword_uncertainty_item_registry_name.as_deref())),
+        ("@PROTECTED_EFFECT@", resource(plan.protected_effect_registry_name.as_deref())),
+    ];
+    substitutions.into_iter().fold(template.to_owned(), |source, (key, value)| source.replace(key, &value))
+}
+
+fn patch_spawner_block_entity(
+    output_root: &Path,
+    package: &str,
+    entity: &NativeBlockEntityPlan,
+    fuel_item_id: &str,
+) -> anyhow::Result<Option<String>> {
+    if entity.gui.is_none() || !entity.associated_blocks.iter().any(|block| path(block) == "cthulhu_spawner") {
+        return Ok(None);
+    }
+    let relative = format!(
+        "src/main/java/{}/blockentity/{}.java",
+        package.replace('.', "/"), entity.generated_class
+    );
+    let file = output_root.join(&relative);
+    if !file.is_file() { return Ok(None); }
+    let mut java = fs::read_to_string(&file)?;
+    let class_open = format!("public final class {} ", entity.generated_class);
+    let Some(class_index) = java.find(&class_open) else { return Ok(None) };
+    let Some(body_start_rel) = java[class_index..].find('{') else { return Ok(None) };
+    let body_start = class_index + body_start_rel + 1;
+    java.insert_str(body_start, r#"
+    private int modportCthulhuBurnTime = 0;
+    private boolean modportCthulhuSpawned = false;
+
+    public net.minecraft.world.SimpleContainer modportGetGuiInventory() { return this.guiInventory; }
+    public int modportCthulhuBurnTime() { return this.modportCthulhuBurnTime; }
+    public void modportSetCthulhuBurnTime(int value) { this.modportCthulhuBurnTime = Math.max(0, value); this.setChanged(); }
+    public boolean modportCthulhuSpawned() { return this.modportCthulhuSpawned; }
+    public void modportSetCthulhuSpawned(boolean value) { this.modportCthulhuSpawned = value; this.setChanged(); }
+"#);
+
+    let save_anchor = "super.saveAdditional(tag, registries);";
+    if java.contains(save_anchor) {
+        java = java.replacen(save_anchor,
+            "super.saveAdditional(tag, registries);\n        tag.putInt(\"modport_cthulhu_burn_time\", this.modportCthulhuBurnTime);\n        tag.putBoolean(\"modport_cthulhu_spawned\", this.modportCthulhuSpawned);",
+            1);
+    }
+    let load_anchor = "super.loadAdditional(tag, registries);";
+    if java.contains(load_anchor) {
+        java = java.replacen(load_anchor,
+            "super.loadAdditional(tag, registries);\n        this.modportCthulhuBurnTime = Math.max(0, tag.getInt(\"modport_cthulhu_burn_time\"));\n        this.modportCthulhuSpawned = tag.getBoolean(\"modport_cthulhu_spawned\");",
+            1);
+    }
+
+    let tick_anchor = "if (this.level != null && !this.level.isClientSide()) {";
+    if java.contains(tick_anchor) {
+        java = java.replacen(tick_anchor,
+            format!("if (this.level != null && !this.level.isClientSide()) {{\n            {}.combat.CthulhuBossEvents.tickSpawner(this);", package),
+            1);
+    } else {
+        return Ok(None);
+    }
+    fs::write(file, java)?;
+
+    let menus_path = output_root.join(format!(
+        "src/main/java/{}/registry/ModMenus.java", package.replace('.', "/")
+    ));
+    if menus_path.is_file() {
+        let mut menus = fs::read_to_string(&menus_path)?;
+        let gui_key = entity.gui.as_ref().map(|gui| gui.key.as_str()).unwrap_or_default();
+        let machine_fuel = format!(
+            "ModMachineRecipes.isFuelItem({:?}, stack)", gui_key
+        );
+        let exact_fuel = format!("stack.is(ModItems.{}.get())", item_field(fuel_item_id));
+        if menus.contains(&machine_fuel) {
+            menus = menus.replace(&machine_fuel, &exact_fuel);
+            fs::write(menus_path, menus)?;
+        }
+    }
+    Ok(Some(relative))
+}
+
+pub fn write_cthulhu_boss_events_java(
+    output_root: &Path,
+    package: &str,
+    plan: &NativeCthulhuBossPlan,
+    block_entities: &[NativeBlockEntityPlan],
+) -> anyhow::Result<Vec<String>> {
+    let spawner_entity = plan.spawner_tile_entity_class.as_deref()
+        .and_then(|class| block_entities.iter().find(|entity| entity.source_class == class));
+    let spawner_class = spawner_entity.map(|entity| entity.generated_class.as_str())
+        .filter(|_| plan.spawner_block_registry_name.is_some() && plan.fuel_item_registry_name.is_some());
+    let relative = format!(
+        "src/main/java/{}/combat/CthulhuBossEvents.java",
+        package.replace('.', "/")
+    );
+    let path = output_root.join(&relative);
+    if let Some(parent) = path.parent() { fs::create_dir_all(parent)?; }
+    fs::write(&path, generate_cthulhu_boss_events_java(package, plan, spawner_class))?;
+    let mut generated = vec![relative];
+
+    if let (Some(entity), Some(fuel)) = (spawner_entity, plan.fuel_item_registry_name.as_deref()) {
+        if let Some(path) = patch_spawner_block_entity(output_root, package, entity, fuel)? {
+            generated.push(path);
+        }
+    }
+    Ok(generated)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mods::lost_infinity::cthulhu_boss::NativeCthulhuBossPlan;
+
+    fn sample() -> NativeCthulhuBossPlan {
+        NativeCthulhuBossPlan {
+            entity_registry_name: "lis:cthulhu".to_owned(),
+            spawner_block_registry_name: Some("lis:cthulhu_spawner".to_owned()),
+            fuel_item_registry_name: Some("lis:eterno_cell".to_owned()),
+            spawner_tile_entity_class: Some("TileEntityCthulhuSpawner".to_owned()),
+            turret_registry_name: Some("lis:cthulhu_turret".to_owned()),
+            cloud_registry_name: Some("lis:cthulhu_cloud".to_owned()),
+            tentacle_registry_name: Some("lis:cthulhu_tentacle".to_owned()),
+            persistent_tentacle_registry_name: Some("lis:cthulhu_tentacle_persist".to_owned()),
+            beam_registry_name: Some("lis:cthulhu_beam".to_owned()),
+            black_hole_registry_name: Some("lis:cthulhu_black_hole".to_owned()),
+            rift_registry_name: Some("lis:cthulhu_rift".to_owned()),
+            healing_orb_registry_name: Some("lis:cthulhu_healing_orb".to_owned()),
+            statue_registry_name: Some("lis:celestial_statue".to_owned()),
+            death_fx_registry_name: Some("lis:cthulhu_death_fx".to_owned()),
+            missile_registry_name: Some("lis:cthulhu_missile".to_owned()),
+            meteor_registry_name: Some("lis:cthulhu_meteor".to_owned()),
+            turret_bullet_registry_name: Some("lis:cthulhu_turret_bullet".to_owned()),
+            spear_entity_registry_name: Some("lis:cthulhu_spear".to_owned()),
+            spear_item_registry_name: Some("lis:cthulhu_spear".to_owned()),
+            sword_balance_item_registry_name: Some("lis:cthulhu_sword_of_balance".to_owned()),
+            sword_war_item_registry_name: Some("lis:cthulhu_sword_of_war".to_owned()),
+            sword_peace_item_registry_name: Some("lis:cthulhu_sword_of_peace".to_owned()),
+            sword_uncertainty_item_registry_name: Some("lis:cthulhu_sword_of_uncertainty".to_owned()),
+            protected_effect_registry_name: Some("lis:protected".to_owned()),
+        }
+    }
+
+    #[test]
+    fn emits_the_three_phases_four_attack_rotations_and_15000_life_thresholds() {
+        let java = generate_cthulhu_boss_events_java("com.example", &sample(), Some("ConvertedTileEntityCthulhuSpawner"));
+        for expected in [
+            "package com.example.combat;",
+            "ModEntities",
+            "remaining < 0.6666D",
+            "remaining < 0.3333D",
+            "tickLightning",
+            "runPhaseOne",
+            "runPhaseTwo",
+            "runPhaseThree",
+            "tentacleWave",
+            "summonTurret",
+            "missile",
+            "openRifts",
+            "summonHealingOrb",
+            "toxicCloud",
+            "blackHole",
+            "summonLargeTentacle",
+            "meteor",
+            "EntityTickEvent.Post",
+            "LivingIncomingDamageEvent",
+            "PlayerInteractEvent.LeftClickBlock",
+            "spawnCthulhu",
+            "tileCanSpawn",
+            "fuel.shrink(1)",
+            "Direction.DOWN",
+            "BLOCK",
+            "Direction.NORTH",
+            "Direction.EAST",
+            "Direction.SOUTH",
+            "Direction.WEST",
+            "CthulhuBossEvents.tickSpawner(this)",
+            "PROTECTED_EFFECT_ID",
+            "MobEffectInstance",
+            "case 0 -> stage == 1 ? 60 : stage == 2 ? 200 : 300",
+            "case 1 -> stage == 1 ? 150 : stage == 2 ? 200 : 300",
+        ] {
+            assert!(java.contains(expected), "generated Cthulhu runtime lacks {expected}");
+        }
+        assert!(!java.contains("@SPAWNER_"), "runtime template has unresolved spawner placeholders");
+        assert!(!java.contains("@PROTECTED_EFFECT@"), "runtime template has unresolved protected effect placeholder");
+        assert!(!java.contains("@BOSS@"), "runtime template has unresolved boss placeholder");
+        assert!(!java.contains("@PACKAGE@"), "runtime template has unresolved package placeholder");
+    }
+
+    #[test]
+    fn patches_the_native_spawner_block_entity_with_persistent_burn_and_spawn_state() {
+        let temp = tempfile::tempdir().unwrap();
+        let package = "com.example";
+        let class_path = temp.path().join("src/main/java/com/example/blockentity/ConvertedTileEntityCthulhuSpawner.java");
+        std::fs::create_dir_all(class_path.parent().unwrap()).unwrap();
+        std::fs::write(&class_path, r#"package com.example.blockentity;
+public final class ConvertedTileEntityCthulhuSpawner extends BlockEntity {
+    private final SimpleContainer guiInventory = new SimpleContainer(1);
+    @Override protected void saveAdditional(CompoundTag tag, HolderLookup.Provider registries) {
+        super.saveAdditional(tag, registries);
+    }
+    @Override protected void loadAdditional(CompoundTag tag, HolderLookup.Provider registries) {
+        super.loadAdditional(tag, registries);
+    }
+    public void serverTick() {
+        if (this.level != null && !this.level.isClientSide()) {
+            if (ModMachineRecipes.tick("cthulhu_spawner", this.guiInventory, this.machineState)) this.setChanged();
+        }
+    }
+}"#).unwrap();
+
+        let entity = NativeBlockEntityPlan {
+            registry_name: "cthulhu_spawner".into(),
+            source_class: "TileEntityCthulhuSpawner".into(),
+            source_path: "TileEntityCthulhuSpawner.java".into(),
+            associated_blocks: vec!["cthulhu_spawner".into()],
+            state_fields: Vec::new(),
+            integer_grid_sync: None,
+            generated_class: "ConvertedTileEntityCthulhuSpawner".into(),
+            generated_as: "native menu provider".into(),
+            gui: Some(crate::conversion::blocks::gui::NativeGuiPlan {
+                key: "cthulhu_spawner".into(),
+                source_gui_id: "cthulhu_spawner".into(),
+                source_handler_class: "GuiHandler".into(),
+                source_screen_class: "GuiCthulhuSpawner".into(),
+                source_menu_class: "ContainerCthulhuSpawner".into(),
+                source_path: "GuiHandler.java".into(),
+                texture_path: None,
+                image_width: 176,
+                image_height: 166,
+                slots: vec![crate::conversion::blocks::gui::NativeGuiSlot {
+                    index: 0, x: 80, y: 28, is_output: false, is_fuel: true,
+                }],
+                buttons: Vec::new(),
+                associated_blocks: vec!["cthulhu_spawner".into()],
+                associated_items: Vec::new(),
+                requires_sneaking: false,
+                requires_not_sneaking: true,
+                item_potion_effects: None,
+                warnings: Vec::new(),
+            }),
+            warnings: Vec::new(),
+        };
+        let patched = patch_spawner_block_entity(temp.path(), package, &entity, "lis:eterno_cell")
+            .unwrap().expect("generated spawner BE should be patched");
+        assert!(patched.ends_with("ConvertedTileEntityCthulhuSpawner.java"));
+        let java = std::fs::read_to_string(class_path).unwrap();
+        for expected in [
+            "modportCthulhuBurnTime", "modportCthulhuSpawned",
+            "modportGetGuiInventory", "CthulhuBossEvents.tickSpawner(this)",
+            "modport_cthulhu_burn_time", "modport_cthulhu_spawned",
+        ] {
+            assert!(java.contains(expected), "patched spawner BE lacks {expected}");
+        }
+    }
+}

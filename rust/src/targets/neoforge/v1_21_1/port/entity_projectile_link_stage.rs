@@ -78,13 +78,22 @@ if let Ok(index) = crate::discovery::compiled_registry::scan_compiled_registrati
     }
 }
 crate::timing::lap("e_multilife");
-let mut native_multi_life = crate::conversion::entities::multilife::discover_multi_life_entities(&graph, &native_entities);
+let mut native_multi_life = crate::conversion::entities::multilife::discover_multi_life_entities(&graph, &native_entities, target_mod_id);
 if let Some(life) = native_multi_life.as_ref() {
     if !life.entities.is_empty() {
         warnings.push(format!(
             "Recovered persistent multi-life behavior for {} registered entity type(s) from {} source base class(es).",
             life.entities.len(), life.detected_base_classes.len()
         ));
+    }
+    if let Some(cthulhu) = life.cthulhu_boss.as_ref() {
+        warnings.push(format!(
+            "Recovered Cthulhu's three-phase 15,000-life encounter plan (registered boss: {}).",
+            cthulhu.entity_registry_name
+        ));
+        if cthulhu.spawner_block_registry_name.is_none() {
+            warnings.push("Cthulhu's Rift Generator block registration was not resolved; the dedicated boss AI will be emitted without the four-block summoning ritual.".to_owned());
+        }
     }
     if let Some(droid_boss) = life.droid_boss.as_ref() {
         warnings.push(format!(

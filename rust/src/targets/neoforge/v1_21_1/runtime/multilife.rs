@@ -93,20 +93,30 @@ public final class MultiLifeEvents {{
         let ozor_life_hook = if plan.ozor_boss.is_some() {
             "            OzorBossEvents.onLifeConsumed(entity, nextUsed, maxLives);\n".to_owned()
         } else { String::new() };
+        let cthulhu_life_hook = if plan.cthulhu_boss.as_ref()
+            .is_some_and(|boss| boss.entity_registry_name == entry.registry_name) {
+            "            CthulhuBossEvents.onLifeConsumed(entity, nextUsed, maxLives);\n".to_owned()
+        } else { String::new() };
+        let cthulhu_final_death_hook = if plan.cthulhu_boss.as_ref()
+            .is_some_and(|boss| boss.entity_registry_name == entry.registry_name) {
+            "            if (nextUsed >= maxLives) CthulhuBossEvents.onFinalDeath(entity);\n".to_owned()
+        } else { String::new() };
         java.push_str(&format!(r#"        if (entity.getType() == ModEntities.{field}.get()) {{
             int used = entity.getPersistentData().getInt(LIVES_USED_KEY);
             int nextUsed = used + 1;
             int maxLives = {max_lives_expression}
                 + Math.max(0, entity.getPersistentData().getInt(EXTRA_LIVES_KEY));
-{ozor_life_hook}            entity.getPersistentData().putInt(LIVES_USED_KEY, nextUsed);
+{ozor_life_hook}{cthulhu_life_hook}            entity.getPersistentData().putInt(LIVES_USED_KEY, nextUsed);
             if (nextUsed < maxLives) {{
                 entity.setHealth(entity.getMaxHealth());
                 event.setCanceled(true);
             }}
-{final_death_action}{final_death_items}            return;
+{final_death_action}{final_death_items}{cthulhu_final_death_hook}            return;
         }}
 "#, max_lives_expression=entry.max_lives_expression,
     ozor_life_hook=ozor_life_hook,
+    cthulhu_life_hook=cthulhu_life_hook,
+    cthulhu_final_death_hook=cthulhu_final_death_hook,
     final_death_items=if entry.final_death_item_drops.is_empty() {
         String::new()
     } else {
@@ -192,7 +202,12 @@ public final class MultiLifeEvents {{
     java
 }
 
-pub fn write_multi_life_events_java(output_root: &Path, package: &str, plan: &NativeMultiLifePlan) -> anyhow::Result<Vec<String>> {
+pub fn write_multi_life_events_java(
+    output_root: &Path,
+    package: &str,
+    plan: &NativeMultiLifePlan,
+    block_entities: &[crate::targets::neoforge::v1_21_1::port::NativeBlockEntityPlan],
+) -> anyhow::Result<Vec<String>> {
     let java_root = output_root.join("src/main/java").join(package.replace('.', "/")).join("combat");
     fs::create_dir_all(&java_root)?;
     fs::write(java_root.join("MultiLifeEvents.java"), generate_multi_life_events_java(package, plan))?;
@@ -205,6 +220,11 @@ pub fn write_multi_life_events_java(output_root: &Path, package: &str, plan: &Na
     }
     if let Some(vycellia)=plan.vycellia_boss.as_ref(){
         generated.extend(crate::targets::neoforge::v1_21_1::runtime::vycellia_boss::write_vycellia_boss_events_java(output_root,package,vycellia)?);
+    }
+    if let Some(cthulhu)=plan.cthulhu_boss.as_ref(){
+        generated.extend(crate::targets::neoforge::v1_21_1::runtime::cthulhu_boss::write_cthulhu_boss_events_java(
+            output_root, package, cthulhu, block_entities
+        )?);
     }
     Ok(generated)
 }

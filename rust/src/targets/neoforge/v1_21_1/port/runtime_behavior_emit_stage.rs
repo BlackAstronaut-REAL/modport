@@ -31,11 +31,12 @@ pub(super) fn emit_registry_dependent_multi_life_runtime(
     output_root: &Path,
     target_package: &str,
     native_multi_life: Option<&crate::conversion::entities::multilife::NativeMultiLifePlan>,
+    block_entities: &[NativeBlockEntityPlan],
     generated_java_files: &mut Vec<String>,
 ) -> Result<()> {
     if let Some(life) = native_multi_life {
         generated_java_files.extend(crate::targets::neoforge::v1_21_1::runtime::multilife::write_multi_life_events_java(
-            output_root, target_package, life
+            output_root, target_package, life, block_entities
         )?);
     }
     Ok(())
