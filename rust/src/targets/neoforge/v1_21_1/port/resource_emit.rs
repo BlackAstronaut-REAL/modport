@@ -92,6 +92,28 @@ fn mode_item_texture_exists(
         .is_file()
 }
 
+
+fn mode_override_layer0_texture(
+    resources_root: &Path,
+    mod_id: &str,
+    textures: &TextureIndex,
+    model_id: &str,
+) -> Option<String> {
+    let (namespace, model_path) = model_id.split_once(':').unwrap_or((mod_id, model_id));
+    if namespace == "minecraft"
+        || Path::new(model_path).components().any(|component| {
+            matches!(component, std::path::Component::ParentDir)
+        })
+    {
+        return None;
+    }
+    let model_file = resources_root.join("assets").join(namespace)
+        .join("models").join(format!("{model_path}.json"));
+    let texture = flat_block_model_texture(resources_root, &model_file, &["layer0"])?;
+    mode_item_texture_exists(resources_root, mod_id, textures, &texture)
+        .then_some(texture)
+}
+
 pub(super) fn write_one_mode_item_model(
     resources_root: &Path,
     namespace_root: &Path,
@@ -150,6 +172,12 @@ pub(super) fn write_one_mode_item_model(
     let root_texture_exists = root_texture.as_deref().is_some_and(|texture| {
         mode_item_texture_exists(resources_root, mod_id, textures, texture)
     });
+    // Legacy element models keep their UV atlas in a named texture slot
+    // (commonly "0"), not layer0. They are real 3D geometry and must never be
+    // repaired by the flat-sprite fallback below.
+    let has_element_geometry = model.get("elements")
+        .and_then(Value::as_array)
+        .is_some_and(|elements| !elements.is_empty());
 
     // The resource pre-pass may already have rewritten legacy property
     // predicates (for example lostinfinity:empty) to custom_model_data before
@@ -166,7 +194,7 @@ pub(super) fn write_one_mode_item_model(
     // stacks. A stack without its CMD gets state zero, so its root model must
     // have a usable default texture regardless of whether the pre-pass already
     // translated the original legacy property predicate.
-    if has_model_state_overrides && !root_texture_exists {
+    if has_model_state_overrides && !root_texture_exists && !has_element_geometry {
         // A legacy item-property override describes an alternate state, not the
         // default icon. ISwitchModels properties return zero for ordinary stacks,
         // so a root model without its own texture disappears until a thrown/empty
@@ -199,13 +227,29 @@ pub(super) fn write_one_mode_item_model(
                 resources_root.join("assets").join(namespace).join("models")
                     .join(format!("{path}.json")).is_file()
             };
-            let first_available_model = legacy_override_models
-                .iter()
-                .find(|model_id| override_model_exists(model_id));
-            if let Some(model_id) = first_available_model {
-                model["parent"] = json!(model_id);
-                if let Some(textures) = model.get_mut("textures").and_then(Value::as_object_mut) {
-                    textures.remove("layer0");
+            let first_available_texture = legacy_override_models.iter()
+                .find_map(|model_id| {
+                    override_model_exists(model_id)
+                        .then(|| mode_override_layer0_texture(
+                            resources_root, mod_id, textures, model_id
+                        ))
+                        .flatten()
+                });
+            if let Some(texture) = first_available_texture {
+                // Some legacy state models inherit from this root item model.
+                // Pointing the root at one of those variants creates a parent
+                // cycle (root -> variant -> root) and leaves Dawn/Dusk blank.
+                // Recover the variant's flat sprite instead, keeping the root
+                // on the normal item parent so every override remains usable.
+                if model.get("parent").and_then(Value::as_str)
+                    .is_none_or(|value| value.trim().is_empty() || value == "minecraft:builtin/entity")
+                {
+                    model["parent"] = json!(parent);
+                }
+                if let Some(texture_map) = model.get_mut("textures").and_then(Value::as_object_mut) {
+                    texture_map.insert("layer0".to_owned(), json!(texture));
+                } else {
+                    model["textures"] = json!({ "layer0": texture });
                 }
                 changed = true;
             }
@@ -259,8 +303,9 @@ pub(super) fn write_one_mode_item_model(
     }
 
     if !overrides.is_empty() {
-        if model.get("parent").and_then(Value::as_str)
-            .is_none_or(|value| value.trim().is_empty())
+        if !has_element_geometry
+            && model.get("parent").and_then(Value::as_str)
+                .is_none_or(|value| value.trim().is_empty())
         {
             model["parent"] = json!(parent);
             changed = true;
@@ -1218,6 +1263,86 @@ mod tests {
         assert_eq!(generated["parent"], "minecraft:item/generated");
         assert_eq!(generated["gui_light"], "front");
         assert_eq!(generated["textures"]["layer0"], "example:block/emberleaf");
+    }
+}
+
+
+#[cfg(test)]
+mod mode_item_model_regression_tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn flat_mode_variant_supplies_root_sprite_without_creating_a_parent_cycle() {
+        let temp = tempdir().unwrap();
+        let resources = temp.path().join("resources");
+        let namespace = resources.join("assets/example");
+        fs::create_dir_all(namespace.join("models/item")).unwrap();
+        fs::create_dir_all(namespace.join("textures/item")).unwrap();
+        fs::write(namespace.join("textures/item/dawn_mode_zero.png"), b"sprite").unwrap();
+        fs::write(
+            namespace.join("models/item/dawn.json"),
+            r#"{"parent":"minecraft:item/generated","overrides":[{"predicate":{"custom_model_data":1},"model":"example:item/dawn_mode_1"}]}"#,
+        ).unwrap();
+        fs::write(
+            namespace.join("models/item/dawn_mode_1.json"),
+            r#"{"parent":"example:item/dawn","textures":{"layer0":"example:item/dawn_mode_zero"}}"#,
+        ).unwrap();
+
+        let texture_index = TextureIndex::build(&namespace.join("textures"));
+        let mut written = Vec::new();
+        write_one_mode_item_model(
+            &resources, &namespace, &texture_index, "example", "dawn",
+            "ItemDawn", "", "", "minecraft:item/generated", 2, &mut written,
+        ).unwrap();
+
+        let root: Value = serde_json::from_slice(
+            &fs::read(namespace.join("models/item/dawn.json")).unwrap()
+        ).unwrap();
+        assert_eq!(root["parent"], "minecraft:item/generated");
+        assert_eq!(root["textures"]["layer0"], "example:item/dawn_mode_zero");
+        assert_eq!(root["overrides"][0]["model"], "example:item/dawn_mode_1");
+        let variant: Value = serde_json::from_slice(
+            &fs::read(namespace.join("models/item/dawn_mode_1.json")).unwrap()
+        ).unwrap();
+        assert_eq!(variant["parent"], "example:item/dawn");
+    }
+
+    #[test]
+    fn element_based_weapon_models_keep_uv_slots_and_geometry_instead_of_getting_flattened() {
+        let temp = tempdir().unwrap();
+        let resources = temp.path().join("resources");
+        let namespace = resources.join("assets/example");
+        fs::create_dir_all(namespace.join("models/item")).unwrap();
+        fs::create_dir_all(namespace.join("textures/3d")).unwrap();
+        fs::write(namespace.join("textures/3d/avenger.png"), b"uv atlas").unwrap();
+        fs::write(
+            namespace.join("models/item/avenger.json"),
+            r##"{
+                "textures":{"0":"example:3d/avenger"},
+                "elements":[{"from":[6,0,6],"to":[10,19,10],"faces":{"north":{"uv":[0,0,1,1],"texture":"#0"}}}],
+                "overrides":[{"predicate":{"custom_model_data":1},"model":"example:item/avenger_empty"}]
+            }"##,
+        ).unwrap();
+        fs::write(
+            namespace.join("models/item/avenger_empty.json"),
+            r##"{"textures":{"0":"example:3d/avenger"},"elements":[{"from":[6,0,6],"to":[10,19,10],"faces":{"north":{"uv":[0,0,1,1],"texture":"#0"}}}]}"##,
+        ).unwrap();
+
+        let texture_index = TextureIndex::build(&namespace.join("textures"));
+        let mut written = Vec::new();
+        write_one_mode_item_model(
+            &resources, &namespace, &texture_index, "example", "avenger",
+            "ItemAvenger", "", "", "minecraft:item/generated", 2, &mut written,
+        ).unwrap();
+
+        let root: Value = serde_json::from_slice(
+            &fs::read(namespace.join("models/item/avenger.json")).unwrap()
+        ).unwrap();
+        assert!(root["elements"].as_array().is_some_and(|elements| !elements.is_empty()));
+        assert_eq!(root["textures"]["0"], "example:3d/avenger");
+        assert!(root["textures"].get("layer0").is_none());
+        assert!(root.get("parent").is_none());
     }
 }
 
