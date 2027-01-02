@@ -2556,11 +2556,15 @@ mod single_branch_mode_launcher_tests {
         );
         let gate = launcher.find("if (launchVariantValue == 0)")
             .expect("the primary tree shot must stay behind usetype_data == 0");
-        let launch = launcher.find("new ConvertedProjectileEntityDryadsGripAttack(")
+        let launch_expression = "new ConvertedProjectileEntityDryadsGripAttack(";
+        let launch = launcher.find(launch_expression)
             .expect("the primary mode must launch the tree projectile");
         assert!(gate < launch, "projectile spawn must be inside the source mode branch");
-        assert!(!launcher[launch..].contains("new ConvertedProjectileEntityDryadsGripAttack("),
-            "the alternate detonation branch must not also launch a projectile");
+        assert_eq!(
+            launcher.matches(launch_expression).count(),
+            1,
+            "the alternate detonation branch must not also launch a projectile"
+        );
     }
 }
 
