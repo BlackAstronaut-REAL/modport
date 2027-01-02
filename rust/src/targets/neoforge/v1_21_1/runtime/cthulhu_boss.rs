@@ -258,6 +258,19 @@ public final class CthulhuBossEvents {
         return swordIndex(stack) > 0;
     }
 
+    /** Client renderer accessors for state that is authoritative on the server. */
+    public static boolean isActivatedForRender(Entity boss) {
+        return boss != null && boss.getPersistentData().getBoolean(ACTIVATED_KEY);
+    }
+
+    public static boolean isBarrierActiveForRender(Entity boss) {
+        return boss != null && boss.getPersistentData().getBoolean(BARRIER_KEY);
+    }
+
+    public static int phaseForRender(Entity boss) {
+        return boss == null ? 1 : phase(boss);
+    }
+
     private static boolean matches(Entity entity, ResourceLocation id) {
         return entity != null && id != null
             && id.equals(BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()));
@@ -1492,6 +1505,201 @@ fn write_cthulhu_bedrock_animation_java(
     Ok(vec![animation_relative, model_relative])
 }
 
+
+fn write_cthulhu_renderer_effects_java(
+    output_root: &Path,
+    package: &str,
+    target_mod_id: &str,
+    boss_class: &str,
+) -> anyhow::Result<String> {
+    let relative = format!(
+        "src/main/java/{}/client/CthulhuBossRenderEffects.java",
+        package.replace('.', "/")
+    );
+    let file = output_root.join(&relative);
+    if let Some(parent) = file.parent() { fs::create_dir_all(parent)?; }
+    let java = r#"package @PACKAGE@.client;
+
+import @PACKAGE@.combat.CthulhuBossEvents;
+import @PACKAGE@.entity.@BOSS_CLASS@;
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.mojang.blaze3d.vertex.VertexFormat;
+import com.mojang.math.Axis;
+import net.minecraft.client.renderer.LightTexture;
+import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.OverlayTexture;
+import net.minecraft.client.renderer.RenderStateShard;
+import net.minecraft.client.renderer.RenderType;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.util.Mth;
+import java.util.HashMap;
+import java.util.Map;
+import org.joml.Matrix4f;
+
+/**
+ * Client-side recreation of the original Lost Infinity RenderCthulhu overlays.
+ * These are rendered after MobRenderer returns, so the recovered 4x body scale
+ * does not distort the portal or force-field dimensions.
+ */
+public final class CthulhuBossRenderEffects {
+    private static final ResourceLocation PORTAL = ResourceLocation.fromNamespaceAndPath(
+        "@MOD_ID@", "textures/entity/cthulhu/cthulhu_portal.png");
+    private static final ResourceLocation BARRIER_1 = ResourceLocation.fromNamespaceAndPath(
+        "@MOD_ID@", "textures/particles/cthulhu/barrier_1.png");
+    private static final ResourceLocation BARRIER_2 = ResourceLocation.fromNamespaceAndPath(
+        "@MOD_ID@", "textures/particles/cthulhu/barrier_2.png");
+    private static final Map<ResourceLocation, RenderType> ADDITIVE_BARRIER_TYPES = new HashMap<>();
+
+    private CthulhuBossRenderEffects() {}
+
+    public static void render(@BOSS_CLASS@ entity, float partialTick,
+            PoseStack poseStack, MultiBufferSource buffers) {
+        float ticks = entity.tickCount + partialTick;
+        float portalScale = CthulhuBossEvents.isActivatedForRender(entity)
+            ? 1.0F : Mth.clamp(ticks / 280.0F, 0.0F, 1.0F);
+        renderPortal(ticks, portalScale, poseStack, buffers);
+
+        if (CthulhuBossEvents.isBarrierActiveForRender(entity)) {
+            ResourceLocation texture = CthulhuBossEvents.phaseForRender(entity) == 2
+                ? BARRIER_1 : BARRIER_2;
+            renderBarrier(ticks, texture, poseStack, buffers);
+        }
+    }
+
+    /** Original spinning 60x60 portal quad, drawn just above the ground. */
+    private static void renderPortal(float ticks, float scale,
+            PoseStack poseStack, MultiBufferSource buffers) {
+        if (scale <= 0.0F) return;
+        poseStack.pushPose();
+        poseStack.mulPose(Axis.YP.rotationDegrees(ticks * 3.0F));
+        Matrix4f matrix = poseStack.last().pose();
+        VertexConsumer consumer = buffers.getBuffer(RenderType.entityTranslucent(PORTAL));
+        float radius = 30.0F * scale;
+        emit(consumer, matrix, radius, 0.1F, -radius, 1.0F, 0.0F, 255, 0.0F, 1.0F, 0.0F);
+        emit(consumer, matrix, -radius, 0.1F, -radius, 0.0F, 0.0F, 255, 0.0F, 1.0F, 0.0F);
+        emit(consumer, matrix, -radius, 0.1F, radius, 0.0F, 1.0F, 255, 0.0F, 1.0F, 0.0F);
+        emit(consumer, matrix, radius, 0.1F, radius, 1.0F, 1.0F, 255, 0.0F, 1.0F, 0.0F);
+        poseStack.popPose();
+    }
+
+    /** Original 24-sided, 48-block-radius phase barrier with additive alpha fade. */
+    private static void renderBarrier(float ticks, ResourceLocation texture,
+            PoseStack poseStack, MultiBufferSource buffers) {
+        VertexConsumer consumer = buffers.getBuffer(additiveBarrierType(texture));
+        Matrix4f matrix = poseStack.last().pose();
+        final int segments = 24;
+        float offset = ticks * 0.25F * 0.017453292F;
+        float delta = ((float) Math.PI * 2.0F) / (float) segments;
+        float radius = 48.0F;
+
+        for (int i = 0; i < segments; i++) {
+            float a1 = offset + (float) i * delta;
+            float a2 = offset + (float) (i + 1) * delta;
+            float x1 = Mth.sin(a1) * radius;
+            float z1 = Mth.cos(a1) * radius;
+            float x2 = Mth.sin(a2) * radius;
+            float z2 = Mth.cos(a2) * radius;
+            float edgeLength = (float) Math.sqrt(
+                (x2 - x1) * (x2 - x1) + (z2 - z1) * (z2 - z1));
+            float nx = (x1 + x2) / (2.0F * radius);
+            float nz = (z1 + z2) / (2.0F * radius);
+
+            for (float y = -16.0F; y < 256.0F; y += edgeLength) {
+                int alpha = Math.round(Mth.clamp((256.0F - y) / 256.0F,
+                    0.0F, 1.0F) * 255.0F);
+                emit(consumer, matrix, x2, y, z2, 1.0F, 0.0F, alpha, nx, 0.0F, nz);
+                emit(consumer, matrix, x1, y, z1, 0.0F, 0.0F, alpha, nx, 0.0F, nz);
+                emit(consumer, matrix, x1, y + edgeLength, z1, 0.0F, 1.0F, alpha, nx, 0.0F, nz);
+                emit(consumer, matrix, x2, y + edgeLength, z2, 1.0F, 1.0F, alpha, nx, 0.0F, nz);
+            }
+        }
+    }
+
+    private static RenderType additiveBarrierType(ResourceLocation texture) {
+        return ADDITIVE_BARRIER_TYPES.computeIfAbsent(texture, location ->
+            RenderType.create("lostinfinity_cthulhu_barrier",
+                DefaultVertexFormat.NEW_ENTITY, VertexFormat.Mode.QUADS,
+                256, false, true,
+                RenderType.CompositeState.builder()
+                    .setShaderState(RenderStateShard.RENDERTYPE_ENTITY_TRANSLUCENT_SHADER)
+                    .setTextureState(new RenderStateShard.TextureStateShard(location, false, false))
+                    .setTransparencyState(RenderStateShard.ADDITIVE_TRANSPARENCY)
+                    .setCullState(RenderStateShard.NO_CULL)
+                    .setDepthTestState(RenderStateShard.LEQUAL_DEPTH_TEST)
+                    .setWriteMaskState(RenderStateShard.COLOR_DEPTH_WRITE)
+                    .setLightmapState(RenderStateShard.LIGHTMAP)
+                    .setOverlayState(RenderStateShard.OVERLAY)
+                    .createCompositeState(true)));
+    }
+
+    private static void emit(VertexConsumer consumer, Matrix4f matrix,
+            float x, float y, float z, float u, float v, int alpha,
+            float nx, float ny, float nz) {
+        consumer.addVertex(matrix, x, y, z)
+            .setColor(255, 255, 255, alpha)
+            .setUv(u, v)
+            .setOverlay(OverlayTexture.NO_OVERLAY)
+            .setLight(LightTexture.FULL_BRIGHT)
+            .setNormal(nx, ny, nz);
+    }
+}
+"#
+    .replace("@PACKAGE@", package)
+    .replace("@MOD_ID@", target_mod_id)
+    .replace("@BOSS_CLASS@", boss_class);
+    fs::write(&file, java)?;
+    Ok(relative)
+}
+
+fn patch_cthulhu_entity_renderer_java(
+    output_root: &Path,
+    package: &str,
+    boss_class: &str,
+) -> anyhow::Result<String> {
+    let relative = format!(
+        "src/main/java/{}/client/ModEntityRenderers.java",
+        package.replace('.', "/")
+    );
+    let file = output_root.join(&relative);
+    if !file.is_file() {
+        anyhow::bail!("Cthulhu renderer registry was not generated: {}", file.display());
+    }
+    let mut java = fs::read_to_string(&file)?;
+    if java.contains("CthulhuBossRenderEffects.render(") {
+        return Ok(relative);
+    }
+    let model_class = format!("{boss_class}Model");
+    let constructor = format!(
+        "new {model_class}<>(context.bakeLayer({model_class}.LAYER_LOCATION))"
+    );
+    let model_at = java.find(&constructor).ok_or_else(|| anyhow::anyhow!(
+        "Generated entity renderer does not register the original Cthulhu model '{model_class}'"
+    ))?;
+    let registration_at = java[..model_at].rfind("event.registerEntityRenderer(")
+        .ok_or_else(|| anyhow::anyhow!("Could not locate Cthulhu entity renderer registration"))?;
+    let close_token = "        });";
+    let close_at = java[model_at..].find(close_token).map(|offset| model_at + offset)
+        .ok_or_else(|| anyhow::anyhow!("Cthulhu renderer registration has no closing boundary"))?;
+    if close_at <= registration_at {
+        anyhow::bail!("Cthulhu renderer registration boundary is invalid");
+    }
+    let render_override = r#"
+            @Override
+            public void render(@BOSS_CLASS@ entity, float entityYaw, float partialTick,
+                    PoseStack poseStack, net.minecraft.client.renderer.MultiBufferSource buffer, int packedLight) {
+                super.render(entity, entityYaw, partialTick, poseStack, buffer, packedLight);
+                @PACKAGE@.client.CthulhuBossRenderEffects.render(entity, partialTick, poseStack, buffer);
+            }
+"#
+        .replace("@BOSS_CLASS@", boss_class)
+        .replace("@PACKAGE@", package);
+    java.insert_str(close_at, &render_override);
+    fs::write(&file, java)?;
+    Ok(relative)
+}
+
 fn write_cthulhu_client_animations_java(
     output_root: &Path,
     package: &str,
@@ -1635,6 +1843,12 @@ pub fn write_cthulhu_boss_events_java(
             output_root, resources_root, package, target_mod_id, class
         )?);
         generated.push(write_cthulhu_client_animations_java(output_root, package)?);
+        generated.push(write_cthulhu_renderer_effects_java(
+            output_root, package, target_mod_id, class
+        )?);
+        generated.push(patch_cthulhu_entity_renderer_java(
+            output_root, package, class
+        )?);
     }
 
     if let (Some(entity), Some(fuel)) = (spawner_entity, plan.fuel_item_registry_name.as_deref()) {
@@ -1985,6 +2199,36 @@ public class ConvertedEntityCthulhuModel<T extends Entity> extends HierarchicalM
             &model_source, &[]
         ).unwrap();
         assert!(!parsed.parts.is_empty(), "the original Cthulhu model must yield geometry");
+        assert!(parsed.parts.len() >= 30,
+            "the original articulated body, wings, arms, fingers, and tentacles must be retained");
+        let parent_of = |name: &str| -> Option<&str> {
+            parsed.parts.iter().find(|part| part.name == name)
+                .and_then(|part| part.parent.as_deref())
+        };
+        for (part, parent) in [
+            ("Body_2", "Body_1"),
+            ("Wing_Left_1", "Body_2"), ("Wing_Left_2", "Wing_Left_1"),
+            ("Wing_Right_1", "Body_2"), ("Wing_Right_2", "Wing_Right_1"),
+            ("Arm_Left_1", "Body_2"), ("Arm_Left_2", "Arm_Left_1"),
+            ("Arm_Right_1", "Body_2"), ("Arm_Right_2", "Arm_Right_1"),
+            ("Finger_Left_1", "Arm_Left_2"), ("Finger_Left_2", "Arm_Left_2"),
+            ("Finger_Left_3", "Arm_Left_2"), ("Finger_Left_4", "Arm_Left_2"),
+            ("Finger_Right_1", "Arm_Right_2"), ("Finger_Right_2", "Arm_Right_2"),
+            ("Finger_Right_3", "Arm_Right_2"), ("Finger_Right_4", "Arm_Right_2"),
+            ("Body_3", "Body_2"),
+            ("Tentacles_Left_1", "Body_3"), ("Tentacles_Right_1", "Body_3"),
+            ("Head_1", "Body_3"), ("head3_r1", "Head_1"),
+            ("Head_Tentacle_Left_1", "Head_1"),
+            ("Head_Tentacle_Left_2", "Head_Tentacle_Left_1"),
+            ("Head_Tentacle_Left_3", "Head_1"),
+            ("Head_Tentacle_Left_4", "Head_Tentacle_Left_3"),
+            ("Head_Tentacle_Right_1", "Head_1"),
+            ("Head_Tentacle_Right_2", "Head_Tentacle_Right_1"),
+            ("Head_Tentacle_Right_3", "Head_1"),
+            ("Head_Tentacle_Right_4", "Head_Tentacle_Right_3"),
+        ] {
+            assert_eq!(parent_of(part), Some(parent), "incorrect original bone parent for {part}");
+        }
 
         let generated_model = crate::targets::neoforge::v1_21_1::models::generate_neoforge_entity_model_sources(
             &parsed, "ConvertedEntityCthulhuModel", "ported", "com.example"
@@ -2020,6 +2264,81 @@ public class ConvertedEntityCthulhuModel<T extends Entity> extends HierarchicalM
         assert!(model_java.contains("CthulhuAnimations.BREAK_IDLE"));
         assert!(model_java.contains("CthulhuAnimations.SPAWN"));
         assert!(model_java.contains("KeyframeAnimations.animate"));
+    }
+
+    #[test]
+    fn restores_original_cthulhu_portal_and_phase_barrier_rendering() {
+        let temp = tempfile::tempdir().unwrap();
+        let client_root = temp.path().join("src/main/java/com/example/client");
+        std::fs::create_dir_all(&client_root).unwrap();
+        let renderers_path = client_root.join("ModEntityRenderers.java");
+        std::fs::write(&renderers_path, r#"package com.example.client;
+public final class ModEntityRenderers {
+    void register() {
+        event.registerEntityRenderer(ModEntities.ENTITY_CTHULHU.get(), context -> new MobRenderer<>(
+            context, new ConvertedEntityCthulhuModel<>(context.bakeLayer(ConvertedEntityCthulhuModel.LAYER_LOCATION)), 0.0F) {
+            @Override public ResourceLocation getTextureLocation(ConvertedEntityCthulhu entity) { return TEXTURE; }
+        });
+    }
+}
+"#).unwrap();
+
+        patch_cthulhu_entity_renderer_java(temp.path(), "com.example", "ConvertedEntityCthulhu").unwrap();
+        let renderer = std::fs::read_to_string(renderers_path).unwrap();
+        assert!(renderer.contains("super.render(entity, entityYaw, partialTick, poseStack, buffer, packedLight)"));
+        assert!(renderer.contains("CthulhuBossRenderEffects.render(entity, partialTick, poseStack, buffer)"));
+
+        let effect_path = write_cthulhu_renderer_effects_java(
+            temp.path(), "com.example", "ported", "ConvertedEntityCthulhu"
+        ).unwrap();
+        let effects = std::fs::read_to_string(temp.path().join(effect_path)).unwrap();
+        for token in [
+            "textures/entity/cthulhu/cthulhu_portal.png",
+            "textures/particles/cthulhu/barrier_1.png",
+            "textures/particles/cthulhu/barrier_2.png",
+            "Axis.YP.rotationDegrees(ticks * 3.0F)",
+            "float radius = 30.0F * scale",
+            "final int segments = 24",
+            "float radius = 48.0F",
+            "RenderStateShard.ADDITIVE_TRANSPARENCY",
+            "CthulhuBossEvents.phaseForRender(entity) == 2",
+            "LightTexture.FULL_BRIGHT",
+        ] {
+            assert!(effects.contains(token), "missing original Cthulhu renderer behavior: {token}");
+        }
+
+        let plan = NativeCthulhuBossPlan {
+            entity_registry_name: "lostinfinity:cthulhu".to_owned(),
+            spawner_block_registry_name: None,
+            fuel_item_registry_name: None,
+            spawner_tile_entity_class: None,
+            turret_registry_name: None,
+            cloud_registry_name: None,
+            tentacle_registry_name: None,
+            persistent_tentacle_registry_name: None,
+            beam_registry_name: None,
+            black_hole_registry_name: None,
+            rift_registry_name: None,
+            healing_orb_registry_name: None,
+            statue_registry_name: None,
+            death_fx_registry_name: None,
+            missile_registry_name: None,
+            meteor_registry_name: None,
+            turret_bullet_registry_name: None,
+            spear_entity_registry_name: None,
+            spear_item_registry_name: None,
+            sword_balance_item_registry_name: None,
+            sword_war_item_registry_name: None,
+            sword_peace_item_registry_name: None,
+            sword_uncertainty_item_registry_name: None,
+            protected_effect_registry_name: None,
+        };
+        let event_java = generate_cthulhu_boss_events_java(
+            "com.example", &plan, None, Some("ConvertedEntityCthulhu")
+        );
+        assert!(event_java.contains("isActivatedForRender"));
+        assert!(event_java.contains("isBarrierActiveForRender"));
+        assert!(event_java.contains("phaseForRender"));
     }
 
 }
