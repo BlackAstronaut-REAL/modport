@@ -297,10 +297,14 @@ public final class LostInfinityProgressionEvents {
             event.setCanceled(true);
             return;
         }
-        if (isBlock(level, pos, ALIGNMENT_DIAL) && isComplexMap(held)) {
+        if (isBlock(level, pos, ALIGNMENT_DIAL)) {
             event.setCancellationResult(InteractionResult.SUCCESS);
             event.setCanceled(true);
-            useAlignmentDial(serverPlayer, pos, held, event.getHand());
+            if (isComplexMap(held)) {
+                useAlignmentDial(serverPlayer, pos, held, event.getHand());
+            } else {
+                resetAlignmentDial(serverPlayer, pos);
+            }
             return;
         }
         if (isBlock(level, pos, ARENA_BLOCK)) {
@@ -726,6 +730,25 @@ public final class LostInfinityProgressionEvents {
         return new BlockPos(522, 63, 438);
     }
 
+    private static void resetAlignmentDial(ServerPlayer player, BlockPos center) {
+        int rings = initializeAlignmentRings(player.level(), center);
+        if (rings == 0) {
+            message(player, "No complete alignment rings were found around this dial.", ChatFormatting.RED);
+        } else {
+            message(player, "The alignment dials have been reset.", ChatFormatting.GOLD);
+        }
+    }
+
+    private static int countAlignmentRings(Level level, BlockPos center) {
+        int count = 0;
+        for (int radius = 1; radius <= 15; radius++) {
+            List<BlockPos> ring = ringPositions(center, radius);
+            if (ring.stream().anyMatch(pos -> !isBlock(level, pos, ALIGNMENT_TILE))) break;
+            count++;
+        }
+        return count;
+    }
+
     private static boolean useAlignmentDial(ServerPlayer player, BlockPos center, ItemStack map, InteractionHand hand) {
         CompoundTag tag = stackData(map);
         if (tag.getInt(MAP_PROGRESS) != 2) return true;
@@ -734,7 +757,8 @@ public final class LostInfinityProgressionEvents {
             saveStackData(map, tag);
         }
         if (!tag.contains("MapRingCount")) {
-            int rings = initializeAlignmentRings(player.level(), center);
+            int rings = countAlignmentRings(player.level(), center);
+            if (rings == 0) rings = initializeAlignmentRings(player.level(), center);
             if (rings == 0) {
                 message(player, "No complete alignment rings were found around this dial.", ChatFormatting.RED);
                 return true;
@@ -800,7 +824,7 @@ public final class LostInfinityProgressionEvents {
                         break;
                     }
                 }
-                int next = active < 0 ? ring.indexOf(clicked) : (active + 1) % ring.size();
+                int next = active < 0 ? ring.indexOf(clicked) : Math.floorMod(active - 1, ring.size());
                 if (next < 0) return false;
                 if (active >= 0) setActive(level, ring.get(active), false);
                 setActive(level, ring.get(next), true);
@@ -823,8 +847,8 @@ public final class LostInfinityProgressionEvents {
         return switch (Math.floorMod(direction, 4)) {
             case 0 -> center.offset(0, 0, -radius);
             case 1 -> center.offset(radius, 0, 0);
-            case 2 -> center.offset(0, 0, radius);
-            default -> center.offset(-radius, 0, 0);
+            case 2 -> center.offset(-radius, 0, 0);
+            default -> center.offset(0, 0, radius);
         };
     }
 
@@ -832,8 +856,8 @@ public final class LostInfinityProgressionEvents {
         return switch (Math.floorMod(direction, 4)) {
             case 0 -> "North";
             case 1 -> "East";
-            case 2 -> "South";
-            default -> "West";
+            case 2 -> "West";
+            default -> "South";
         };
     }
 
@@ -980,6 +1004,9 @@ mod tests {
             "MapDirection",
             "BiomeComplete",
             "alignment_dial_game",
+            "resetAlignmentDial",
+            "countAlignmentRings",
+            "Math.floorMod(active - 1, ring.size())",
             "lostinfinity:celestialvoid",
             "ItemTooltipEvent",
             "addProgressionTooltip",
