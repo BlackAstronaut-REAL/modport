@@ -1505,15 +1505,15 @@ import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 @EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = EventBusSubscriber.Bus.GAME, value = Dist.CLIENT)
-public final class CthulhuBossClientAnimations {
-    private CthulhuBossClientAnimations() {}
+public final class CthulhuBossClientAnimations {{
+    private CthulhuBossClientAnimations() {{}}
 
     @SubscribeEvent
-    public static void onLeftClickEmpty(PlayerInteractEvent.LeftClickEmpty event) {
+    public static void onLeftClickEmpty(PlayerInteractEvent.LeftClickEmpty event) {{
         if (!CthulhuBossEvents.isBarrierSword(event.getItemStack())) return;
         PacketDistributor.sendToServer(new CthulhuBossEvents.BarrierSwingPayload(event.getHand().ordinal()));
-    }
-}
+    }}
+}}
 "#);
     fs::write(file, java)?;
     Ok(relative)
