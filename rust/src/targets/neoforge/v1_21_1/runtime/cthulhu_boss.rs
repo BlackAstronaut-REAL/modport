@@ -1174,6 +1174,319 @@ public final class CthulhuPart extends PartEntity<Entity> {{
     Ok(vec![entity_relative, part_relative])
 }
 
+
+
+fn animation_java_float(value: f64) -> String {
+    let mut formatted = format!("{value:.8}");
+    while formatted.contains('.') && formatted.ends_with('0') {
+        formatted.pop();
+    }
+    if formatted.ends_with('.') {
+        formatted.push('0');
+    }
+    if !formatted.contains('.') {
+        formatted.push_str(".0");
+    }
+    formatted.push('F');
+    formatted
+}
+
+fn animation_java_string(value: &str) -> String {
+    serde_json::to_string(value).unwrap_or_else(|_| "\"\"".to_owned())
+}
+
+fn animation_clip_field(name: &str) -> String {
+    let mut output = String::new();
+    let mut capitalize = true;
+    for ch in name.chars() {
+        if ch.is_ascii_alphanumeric() {
+            output.push(if capitalize { ch.to_ascii_uppercase() } else { ch });
+            capitalize = false;
+        } else {
+            capitalize = true;
+        }
+    }
+    output
+}
+
+fn bedrock_animation_keyframes(
+    value: &serde_json::Value,
+    animation_length: f64,
+) -> Vec<(f64, [f64; 3], &'static str)> {
+    fn vector(value: &serde_json::Value) -> Option<[f64; 3]> {
+        let values = value.as_array()?;
+        if values.len() != 3 { return None; }
+        Some([
+            values[0].as_f64()?,
+            values[1].as_f64()?,
+            values[2].as_f64()?,
+        ])
+    }
+
+    if let Some(vector) = vector(value) {
+        return vec![
+            (0.0, vector, "LINEAR"),
+            (animation_length.max(0.001), vector, "LINEAR"),
+        ];
+    }
+
+    let Some(object) = value.as_object() else { return Vec::new() };
+    let mut frames = Vec::new();
+    for (time, keyframe) in object {
+        let Ok(time) = time.parse::<f64>() else { continue };
+        let Some(keyframe_object) = keyframe.as_object() else { continue };
+        // The original LIS deserializer reads the keyframe's post vector and lerp_mode.
+        let Some(vector) = keyframe_object.get("post").and_then(vector) else { continue };
+        let interpolation = match keyframe_object.get("lerp_mode").and_then(serde_json::Value::as_str) {
+            Some("catmullrom") => "CATMULLROM",
+            _ => "LINEAR",
+        };
+        frames.push((time, vector, interpolation));
+    }
+    frames.sort_by(|left, right| left.0.total_cmp(&right.0));
+    if frames.len() == 1 {
+        let single = frames[0];
+        if single.0 < animation_length {
+            frames.push((animation_length, single.1, single.2));
+        }
+    }
+    frames
+}
+
+fn generate_cthulhu_bedrock_animation_java(
+    package: &str,
+    json: &serde_json::Value,
+) -> anyhow::Result<(String, Vec<String>)> {
+    let animations = json.get("animations").and_then(serde_json::Value::as_object)
+        .ok_or_else(|| anyhow::anyhow!("Cthulhu Bedrock animation JSON has no animations object"))?;
+    let required = ["idle", "spawn", "cast_1", "cast_2", "break", "break_idle", "recover"];
+    let missing = required.iter().filter(|name| !animations.contains_key(**name)).copied().collect::<Vec<_>>();
+    if !missing.is_empty() {
+        anyhow::bail!("Cthulhu animation JSON is missing original clips: {}", missing.join(", "));
+    }
+
+    let mut source = String::from(r#"package PACKAGE.client.model.animation;
+
+import net.minecraft.client.animation.AnimationChannel;
+import net.minecraft.client.animation.AnimationDefinition;
+import net.minecraft.client.animation.Keyframe;
+import net.minecraft.client.animation.KeyframeAnimations;
+
+/** Original Lost Infinity Cthulhu keyframes translated from Bedrock animation JSON. */
+public final class CthulhuAnimations {
+    private CthulhuAnimations() {}
+"#.replace("PACKAGE", package));
+
+    let mut clip_fields = Vec::new();
+    for clip_name in required {
+        let clip = &animations[clip_name];
+        let length = clip.get("animation_length").and_then(serde_json::Value::as_f64)
+            .ok_or_else(|| anyhow::anyhow!("Cthulhu clip '{clip_name}' has no animation_length"))?;
+        let looping = match clip.get("loop") {
+            Some(serde_json::Value::Bool(value)) => *value,
+            Some(serde_json::Value::String(value)) => value.eq_ignore_ascii_case("loop"),
+            _ => false,
+        };
+        let field = animation_clip_field(clip_name);
+        let build_method = format!("build{field}");
+        let mut helper_names = Vec::new();
+        let bones = clip.get("bones").and_then(serde_json::Value::as_object)
+            .ok_or_else(|| anyhow::anyhow!("Cthulhu clip '{clip_name}' has no bones object"))?;
+
+        for (bone_index, (bone_name, bone)) in bones.iter().enumerate() {
+            let mut channel_sources = Vec::new();
+            for (property, target, keyframe_method) in [
+                ("rotation", "ROTATION", "degreeVec"),
+                ("position", "POSITION", "posVec"),
+                ("scale", "SCALE", "scaleVec"),
+            ] {
+                let Some(value) = bone.get(property) else { continue };
+                let frames = bedrock_animation_keyframes(value, length);
+                if frames.is_empty() { continue; }
+                let mut keyframe_sources = Vec::new();
+                for (time, vector, interpolation) in frames {
+                    keyframe_sources.push(format!(
+                        "new Keyframe({}, KeyframeAnimations.{}({}, {}, {}), AnimationChannel.Interpolations.{})",
+                        animation_java_float(time),
+                        keyframe_method,
+                        animation_java_float(vector[0]),
+                        animation_java_float(vector[1]),
+                        animation_java_float(vector[2]),
+                        interpolation,
+                    ));
+                }
+                channel_sources.push(format!(
+                    ".addAnimation({}, new AnimationChannel(AnimationChannel.Targets.{}, {}))",
+                    animation_java_string(bone_name),
+                    target,
+                    keyframe_sources.join(", "),
+                ));
+            }
+            if channel_sources.is_empty() { continue; }
+            let helper_name = format!("add{field}Bone{bone_index}");
+            helper_names.push(helper_name.clone());
+            source.push_str(&format!(
+                "\n    private static AnimationDefinition.Builder {helper_name}(AnimationDefinition.Builder builder) {{\n        return builder\n            {}\n        ;\n    }}\n",
+                channel_sources.join("\n            ")
+            ));
+        }
+
+        if helper_names.is_empty() {
+            anyhow::bail!("Cthulhu clip '{clip_name}' contains no usable bone channels");
+        }
+        source.push_str(&format!(
+            "\n    private static AnimationDefinition {build_method}() {{\n        AnimationDefinition.Builder builder = AnimationDefinition.Builder.withLength({}){};\n",
+            animation_java_float(length),
+            if looping { ".looping()" } else { "" }
+        ));
+        for helper in &helper_names {
+            source.push_str(&format!("        builder = {helper}(builder);\n"));
+        }
+        source.push_str("        return builder.build();\n    }\n");
+        clip_fields.push((clip_name.to_owned(), field));
+    }
+
+    source.push_str("\n");
+    for (clip_name, field) in &clip_fields {
+        source.push_str(&format!(
+            "    public static final AnimationDefinition {field} = build{field}(); // {clip_name}\n"
+        ));
+    }
+    source.push_str("}\n");
+    Ok((source, clip_fields.into_iter().map(|(_, field)| field).collect()))
+}
+
+fn patch_cthulhu_animated_model_java(
+    output_root: &Path,
+    package: &str,
+    boss_class: &str,
+    animation_json: &serde_json::Value,
+) -> anyhow::Result<String> {
+    let model_class = format!("{boss_class}Model");
+    let relative = format!(
+        "src/main/java/{}/client/model/{model_class}.java",
+        package.replace('.', "/")
+    );
+    let path = output_root.join(&relative);
+    if !path.is_file() {
+        anyhow::bail!(
+            "Cthulhu renderer model was not emitted: {}",
+            path.display()
+        );
+    }
+    let mut source = fs::read_to_string(&path)?;
+    let animations = animation_json.get("animations").and_then(serde_json::Value::as_object)
+        .ok_or_else(|| anyhow::anyhow!("Cthulhu animation JSON has no animations object"))?;
+    let mut referenced_bones = std::collections::BTreeSet::new();
+    for clip in animations.values() {
+        if let Some(bones) = clip.get("bones").and_then(serde_json::Value::as_object) {
+            referenced_bones.extend(bones.keys().cloned());
+        }
+    }
+    for bone in referenced_bones {
+        let child = format!("getChild({})", animation_java_string(&bone));
+        if !source.contains(&child) {
+            anyhow::bail!(
+                "Cthulhu model '{}' does not expose animated bone '{}'",
+                model_class, bone
+            );
+        }
+    }
+
+    let marker = "public void setupAnim(";
+    let start = source.find(marker)
+        .ok_or_else(|| anyhow::anyhow!("Cthulhu model '{}' has no setupAnim method", model_class))?;
+    let open = start + source[start..].find('{')
+        .ok_or_else(|| anyhow::anyhow!("Cthulhu model setupAnim has no method body"))?;
+    let mut depth = 0i32;
+    let mut close = None;
+    for (offset, ch) in source[open..].char_indices() {
+        match ch {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    close = Some(open + offset);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let close = close.ok_or_else(|| anyhow::anyhow!("Cthulhu model setupAnim body is unclosed"))?;
+    let animation_class = format!("{package}.client.model.animation.CthulhuAnimations");
+    let body = format!(r#"
+        this.bridgeAgeInTicks = ageInTicks;
+        this.root.getAllParts().forEach(ModelPart::resetPose);
+        KeyframeAnimations.animate(this, {animation_class}.IDLE,
+            (long)(ageInTicks * 50.0F), 1.0F, new Vector3f());
+
+        if (entity instanceof {package}.entity.{boss_class} cthulhu) {{
+            long elapsedMillis = Math.max(0L,
+                entity.level().getGameTime() - (long)cthulhu.modportCthulhuAnimationStartTick()) * 50L;
+            switch (cthulhu.modportCthulhuAnimation()) {{
+                case 1 -> {{
+                    if (elapsedMillis < 16000L) KeyframeAnimations.animate(this, {animation_class}.SPAWN,
+                        elapsedMillis, 1.0F, new Vector3f());
+                }}
+                case 2 -> {{
+                    if (elapsedMillis < 3031L) KeyframeAnimations.animate(this, {animation_class}.BREAK,
+                        (long)(elapsedMillis * 0.33F), 1.0F, new Vector3f());
+                    KeyframeAnimations.animate(this, {animation_class}.BREAK_IDLE,
+                        elapsedMillis, 1.0F, new Vector3f());
+                }}
+                case 3 -> {{
+                    if (elapsedMillis < 500L) KeyframeAnimations.animate(this, {animation_class}.RECOVER,
+                        elapsedMillis, 1.0F, new Vector3f());
+                }}
+                case 4 -> {{
+                    if (elapsedMillis < 2000L) KeyframeAnimations.animate(this, {animation_class}.CAST_1,
+                        elapsedMillis, 1.0F, new Vector3f());
+                }}
+                case 5 -> {{
+                    if (elapsedMillis < 3000L) KeyframeAnimations.animate(this, {animation_class}.CAST_2,
+                        elapsedMillis, 1.0F, new Vector3f());
+                }}
+                default -> {{ }}
+            }}
+        }}
+    "#);
+    source.replace_range(open + 1..close, &body);
+    fs::write(&path, source)?;
+    Ok(relative)
+}
+
+fn write_cthulhu_bedrock_animation_java(
+    output_root: &Path,
+    resources_root: &Path,
+    package: &str,
+    target_mod_id: &str,
+    boss_class: &str,
+) -> anyhow::Result<Vec<String>> {
+    let relative_asset = format!("assets/{target_mod_id}/animation/cthulhu/cthulhu.json");
+    let asset_path = resources_root.join(&relative_asset);
+    if !asset_path.is_file() {
+        anyhow::bail!(
+            "Original Cthulhu animation asset was not copied into the target resources: {}",
+            asset_path.display()
+        );
+    }
+    let json: serde_json::Value = serde_json::from_slice(&fs::read(&asset_path)?)
+        .map_err(|error| anyhow::anyhow!("Could not parse {}: {error}", asset_path.display()))?;
+    let (java, _) = generate_cthulhu_bedrock_animation_java(package, &json)?;
+    let animation_relative = format!(
+        "src/main/java/{}/client/model/animation/CthulhuAnimations.java",
+        package.replace('.', "/")
+    );
+    let animation_path = output_root.join(&animation_relative);
+    if let Some(parent) = animation_path.parent() { fs::create_dir_all(parent)?; }
+    fs::write(&animation_path, java)?;
+    let model_relative = patch_cthulhu_animated_model_java(
+        output_root, package, boss_class, &json
+    )?;
+    Ok(vec![animation_relative, model_relative])
+}
+
 fn write_cthulhu_client_animations_java(
     output_root: &Path,
     package: &str,
@@ -1185,66 +1498,23 @@ fn write_cthulhu_client_animations_java(
     let java = format!(r#"package {package}.client;
 
 import {package}.NeoForgeMod;
-import {package}.entity.{boss_class};
 import {package}.combat.CthulhuBossEvents;
-import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.math.Axis;
-import net.minecraft.util.Mth;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
-import net.neoforged.neoforge.client.event.RenderLivingEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 @EventBusSubscriber(modid = NeoForgeMod.MOD_ID, bus = EventBusSubscriber.Bus.GAME, value = Dist.CLIENT)
-public final class CthulhuBossClientAnimations {{
-    private CthulhuBossClientAnimations() {{}}
+public final class CthulhuBossClientAnimations {
+    private CthulhuBossClientAnimations() {}
 
     @SubscribeEvent
-    public static void onLeftClickEmpty(PlayerInteractEvent.LeftClickEmpty event) {{
+    public static void onLeftClickEmpty(PlayerInteractEvent.LeftClickEmpty event) {
         if (!CthulhuBossEvents.isBarrierSword(event.getItemStack())) return;
         PacketDistributor.sendToServer(new CthulhuBossEvents.BarrierSwingPayload(event.getHand().ordinal()));
-    }}
-
-    @SubscribeEvent
-    public static void onRender(RenderLivingEvent.Pre<?, ?> event) {{
-        if (!(event.getEntity() instanceof {boss_class} boss)) return;
-        int animation = boss.modportCthulhuAnimation();
-        float elapsed = Math.max(0.0F,
-            (float)((int)boss.level().getGameTime() - boss.modportCthulhuAnimationStartTick())
-                + event.getPartialTick());
-        float scale = 1.0F;
-        float tilt = 0.0F;
-        switch (animation) {{
-            case 1 -> {{
-                float progress = Mth.clamp(elapsed / 40.0F, 0.0F, 1.0F);
-                scale = 0.35F + progress * 0.65F;
-                tilt = (1.0F - progress) * Mth.sin(elapsed * 0.25F) * 3.0F;
-            }}
-            case 2 -> scale = 1.0F + Mth.sin(elapsed * 0.12F) * 0.018F;
-            case 3 -> {{
-                float progress = Mth.clamp(elapsed / 24.0F, 0.0F, 1.0F);
-                scale = 1.08F - progress * 0.08F;
-                tilt = (1.0F - progress) * 3.0F;
-            }}
-            case 4 -> {{
-                tilt = Mth.sin(elapsed * 0.38F) * 5.0F;
-                scale = 1.0F + Mth.sin(elapsed * 0.38F) * 0.012F;
-            }}
-            case 5 -> {{
-                tilt = -Mth.sin(elapsed * 0.38F) * 5.0F;
-                scale = 1.0F + Mth.sin(elapsed * 0.38F) * 0.012F;
-            }}
-            default -> scale = 1.0F + Mth.sin(elapsed * 0.06F) * 0.004F;
-        }}
-        PoseStack pose = event.getPoseStack();
-        pose.translate(0.0D, boss.getBbHeight() * 0.5D, 0.0D);
-        pose.mulPose(Axis.ZP.rotationDegrees(tilt));
-        pose.scale(scale, scale, scale);
-        pose.translate(0.0D, -boss.getBbHeight() * 0.5D, 0.0D);
-    }}
-}}
+    }
+}
 "#);
     fs::write(file, java)?;
     Ok(relative)
@@ -1335,7 +1605,9 @@ fn patch_spawner_block_entity(
 
 pub fn write_cthulhu_boss_events_java(
     output_root: &Path,
+    resources_root: &Path,
     package: &str,
+    target_mod_id: &str,
     plan: &NativeCthulhuBossPlan,
     block_entities: &[NativeBlockEntityPlan],
     boss_class: Option<&str>,
@@ -1355,6 +1627,9 @@ pub fn write_cthulhu_boss_events_java(
 
     if let Some(class) = boss_class {
         generated.extend(write_cthulhu_part_java(output_root, package, class)?);
+        generated.extend(write_cthulhu_bedrock_animation_java(
+            output_root, resources_root, package, target_mod_id, class
+        )?);
         generated.push(write_cthulhu_client_animations_java(output_root, package, class)?);
     }
 
@@ -1445,8 +1720,6 @@ mod tests {
             "BarrierSwingPayload",
             "cthulhu_barrier_swing",
             "playToServer",
-            "onLeftClickEmpty",
-            "PacketDistributor.sendToServer",
             "modportSetCthulhuAnimation",
             "setBossAnimation",
             "seals ",
@@ -1582,8 +1855,8 @@ public final class ConvertedEntityCthulhu extends PathfinderMob {
             temp.path(), package, "ConvertedEntityCthulhu"
         ).unwrap();
         let animation_java = std::fs::read_to_string(temp.path().join(animation)).unwrap();
-        assert!(animation_java.contains("RenderLivingEvent.Pre"));
         assert!(animation_java.contains("PlayerInteractEvent.LeftClickEmpty"));
+        assert!(!animation_java.contains("RenderLivingEvent.Pre"));
         assert!(animation_java.contains("PacketDistributor.sendToServer"));
     }
 

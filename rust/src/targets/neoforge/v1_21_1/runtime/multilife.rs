@@ -224,7 +224,9 @@ fn generated_cthulhu_entity_class(
 
 pub fn write_multi_life_events_java(
     output_root: &Path,
+    resources_root: &Path,
     package: &str,
+    target_mod_id: &str,
     plan: &NativeMultiLifePlan,
     block_entities: &[crate::targets::neoforge::v1_21_1::port::NativeBlockEntityPlan],
     native_entities: &[crate::discovery::mod_graph::EntityMetadata],
@@ -245,7 +247,8 @@ pub fn write_multi_life_events_java(
     if let Some(cthulhu)=plan.cthulhu_boss.as_ref(){
         let boss_class = generated_cthulhu_entity_class(native_entities, &cthulhu.entity_registry_name);
         generated.extend(crate::targets::neoforge::v1_21_1::runtime::cthulhu_boss::write_cthulhu_boss_events_java(
-            output_root, package, cthulhu, block_entities, boss_class.as_deref()
+            output_root, resources_root, package, target_mod_id, cthulhu,
+            block_entities, boss_class.as_deref()
         )?);
     }
     Ok(generated)
