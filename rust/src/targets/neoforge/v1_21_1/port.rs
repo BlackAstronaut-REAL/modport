@@ -319,7 +319,6 @@ pub fn port_to_neoforge(
         native_armors: &native_armors,
         equipment: &equipment,
         item_records: &item_records,
-        block_records: &block_records,
         tool_records: &tool_records,
         block_sources: &block_sources,
         source_mod_id: &source_mod_id,
