@@ -300,7 +300,7 @@ public final class LostInfinityProgressionEvents {
         if (isBlock(level, pos, ALIGNMENT_DIAL)) {
             event.setCancellationResult(InteractionResult.SUCCESS);
             event.setCanceled(true);
-            if (isComplexMap(held)) {
+            if (isAlignmentReadyMap(held)) {
                 useAlignmentDial(serverPlayer, pos, held, event.getHand());
             } else {
                 resetAlignmentDial(serverPlayer, pos);
@@ -471,6 +471,10 @@ public final class LostInfinityProgressionEvents {
     private static boolean isComplexMap(ItemStack stack) {
         for (String map : COMPLEX_MAPS) if (isItem(stack, map)) return true;
         return false;
+    }
+
+    private static boolean isAlignmentReadyMap(ItemStack stack) {
+        return isComplexMap(stack) && stackData(stack).getInt(MAP_PROGRESS) == 2;
     }
 
     private static String simpleEntityName(String registryId) {
@@ -1006,6 +1010,7 @@ mod tests {
             "alignment_dial_game",
             "resetAlignmentDial",
             "countAlignmentRings",
+            "isAlignmentReadyMap",
             "Math.floorMod(active - 1, ring.size())",
             "lostinfinity:celestialvoid",
             "ItemTooltipEvent",
