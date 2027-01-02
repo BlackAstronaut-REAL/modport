@@ -110,7 +110,14 @@ fn mode_override_layer0_texture(
     let model_file = resources_root.join("assets").join(namespace)
         .join("models").join(format!("{model_path}.json"));
     let texture = flat_block_model_texture(resources_root, &model_file, &["layer0"])?;
-    mode_item_texture_exists(resources_root, mod_id, textures, &texture)
+    let texture_namespace = texture.split_once(':')
+        .map(|(namespace, _)| namespace)
+        .unwrap_or(mod_id);
+    // Vanilla layer0 values are valid references, but they are not copied
+    // default sprites for this mod's item. Keep the available override model
+    // itself as the fallback rather than flattening the vanilla texture.
+    (texture_namespace != "minecraft"
+        && mode_item_texture_exists(resources_root, mod_id, textures, &texture))
         .then_some(texture)
 }
 
