@@ -657,10 +657,24 @@ pub(super) fn write_native_registries(
         fs::create_dir_all(&client_root)?;
         fs::write(client_root.join("ModScreens.java"), generate_screens_java_with_grid_sync(package, mod_id, guis, block_entities))?;
         generated.push(format!("src/main/java/{}/client/ModScreens.java", package.replace('.', "/")));
-        if guis.iter().any(|gui| gui.associated_blocks.is_empty()) {
-            fs::write(registry_root.join("ModGuiCommands.java"), generate_gui_recovery_commands_java(package, mod_id, guis))?;
-            generated.push(format!("src/main/java/{}/registry/ModGuiCommands.java", package.replace('.', "/")));
-        }
+    }
+
+    let cthulhu_entity_registry_name = multi_life
+        .and_then(|plan| plan.cthulhu_boss.as_ref())
+        .map(|boss| boss.entity_registry_name.as_str());
+    let has_unbound_guis = guis.iter()
+        .any(|gui| gui.associated_blocks.is_empty() && gui.associated_items.is_empty());
+    if has_unbound_guis || cthulhu_entity_registry_name.is_some() {
+        fs::write(
+            registry_root.join("ModGuiCommands.java"),
+            generate_gui_recovery_commands_java(
+                package, mod_id, guis, cthulhu_entity_registry_name
+            ),
+        )?;
+        generated.push(format!(
+            "src/main/java/{}/registry/ModGuiCommands.java",
+            package.replace('.', "/")
+        ));
     }
 
     if let Some(overlay) = health_overlay {

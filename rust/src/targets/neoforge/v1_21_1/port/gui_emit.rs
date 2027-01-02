@@ -697,22 +697,49 @@ CHARGING_ON_TAKE_REPLACE
 
 /// `/<modid>_gui <key>` opens every recovered GUI that no block could be tied to,
 /// so those screens are reachable in game instead of being dropped.
-pub(super) fn generate_gui_recovery_commands_java(package: &str, mod_id: &str, guis: &[NativeGuiPlan]) -> String {
+/// Generates the unified mod command root, keeping detached GUI recovery
+/// under "/lostinfinity gui <gui>" and optionally adding the Cthulhu fight launcher.
+pub(super) fn generate_gui_recovery_commands_java(
+    package: &str,
+    mod_id: &str,
+    guis: &[NativeGuiPlan],
+    cthulhu_entity_registry_name: Option<&str>,
+) -> String {
+    let free_guis = guis.iter()
+        .filter(|gui| gui.associated_blocks.is_empty() && gui.associated_items.is_empty())
+        .collect::<Vec<_>>();
+    let cthulhu_field = cthulhu_entity_registry_name
+        .map(|registry_name| java_field_name(registry_name, "ENTITY"));
+
     let mut body = format!(r#"package {package}.registry;
 
 import {package}.NeoForgeMod;
 import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.SharedSuggestionProvider;
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.SimpleMenuProvider;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.inventory.ContainerLevelAccess;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
+"#);
 
+    if cthulhu_field.is_some() {
+        body.push_str(&format!("import {package}.combat.CthulhuBossEvents;\n"));
+    }
+
+    body.push_str(&format!(r#"
 @EventBusSubscriber(modid = NeoForgeMod.MOD_ID)
 public final class ModGuiCommands {{
     private ModGuiCommands() {{}}
@@ -720,21 +747,100 @@ public final class ModGuiCommands {{
     @SubscribeEvent
     public static void register(RegisterCommandsEvent event) {{
         CommandDispatcher<CommandSourceStack> dispatcher = event.getDispatcher();
-        var root = Commands.literal("{mod_id}_gui").requires(source -> source.hasPermission(2));
-"#);
-    for gui in guis.iter().filter(|gui| gui.associated_blocks.is_empty() && gui.associated_items.is_empty()) {
-        body.push_str(&format!(
-            "        root = root.then(Commands.literal(\"{key}\").executes(context -> {{\n\
-            ServerPlayer player = context.getSource().getPlayerOrException();\n\
-            player.openMenu(new SimpleMenuProvider((id, inventory, ignored) -> new ModMenus.{menu}(id, inventory, new SimpleContainer({slots}), ContainerLevelAccess.NULL), Component.translatable(\"container.{mod_id}.{key}\")));\n\
-            return 1;\n\
-        }}));\n",
-            key = gui.key,
-            menu = generated_gui_menu_class(gui),
-            slots = generated_gui_slot_count(gui),
-        ));
+        var root = Commands.literal("{root}").requires(source -> source.hasPermission(2));
+"#, root = mod_id.to_ascii_lowercase()));
+
+    if !free_guis.is_empty() {
+        let suggestions = free_guis.iter()
+            .map(|gui| serde_json::to_string(&gui.key).unwrap_or_else(|_| "\"gui\"".to_owned()))
+            .collect::<Vec<_>>()
+            .join(", ");
+        body.push_str(&format!(r#"
+        root.then(Commands.literal("gui").then(Commands.argument("gui", StringArgumentType.word())
+            .suggests((context, builder) -> SharedSuggestionProvider.suggest(new String[] {{{suggestions}}}, builder))
+            .executes(context -> openGui(context.getSource(), StringArgumentType.getString(context, "gui")))));
+"#));
     }
-    body.push_str("        dispatcher.register(root);\n    }\n}\n");
+
+    if cthulhu_field.is_some() {
+        body.push_str(r#"
+        root.then(Commands.literal("CthulhuFight").executes(context -> summonCthulhu(context.getSource())));
+        // Accept the conventional lowercase spelling as well.
+        root.then(Commands.literal("cthulhufight").executes(context -> summonCthulhu(context.getSource())));
+"#);
+    }
+
+    body.push_str("        dispatcher.register(root);\n    }\n");
+
+    if !free_guis.is_empty() {
+        body.push_str(r#"
+    private static int openGui(CommandSourceStack source, String guiKey)
+            throws CommandSyntaxException {
+        ServerPlayer player = source.getPlayerOrException();
+        switch (guiKey) {
+"#);
+        for gui in &free_guis {
+            let key = serde_json::to_string(&gui.key).unwrap_or_else(|_| "\"gui\"".to_owned());
+            body.push_str(&format!(r#"            case {key} -> {{
+                player.openMenu(new SimpleMenuProvider(
+                    (id, inventory, ignored) -> new ModMenus.{menu}(id, inventory,
+                        new SimpleContainer({slots}), ContainerLevelAccess.NULL),
+                    Component.translatable("{container}")));
+                return 1;
+            }}
+"#,
+                menu = generated_gui_menu_class(gui),
+                slots = generated_gui_slot_count(gui),
+                container = format!("container.{}.{}", mod_id, gui.key).replace('"', "\\\"")
+            ));
+        }
+        body.push_str(&format!(r#"            default -> {{
+                source.sendFailure(Component.literal("Unknown GUI '" + guiKey
+                    + "'. Available: {available}"));
+                return 0;
+            }}
+        }}
+    }}
+"#, available = free_guis.iter().map(|gui| gui.key.as_str()).collect::<Vec<_>>().join(", ")));
+    }
+
+    if let Some(field) = cthulhu_field {
+        body.push_str(&format!(r#"
+    private static int summonCthulhu(CommandSourceStack source)
+            throws CommandSyntaxException {{
+        ServerPlayer player = source.getPlayerOrException();
+        ServerLevel level = player.serverLevel();
+
+        // Place the boss on the terrain about 24 blocks in front of the command user.
+        double yaw = Math.toRadians(player.getYRot());
+        int offsetX = (int) Math.round(-Math.sin(yaw) * 24.0D);
+        int offsetZ = (int) Math.round(Math.cos(yaw) * 24.0D);
+        BlockPos target = player.blockPosition().offset(offsetX, 0, offsetZ);
+        BlockPos ground = level.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, target);
+
+        Entity boss = ModEntities.{field}.get().create(level);
+        if (boss == null) {{
+            source.sendFailure(Component.literal("Could not create the registered Cthulhu entity."));
+            return 0;
+        }}
+        boss.moveTo(ground.getX() + 0.5D, ground.getY(), ground.getZ() + 0.5D,
+            player.getYRot(), 0.0F);
+        if (boss instanceof Mob mob) {{
+            mob.setNoAi(true);
+            mob.setNoGravity(true);
+        }}
+        if (!level.addFreshEntity(boss)) {{
+            source.sendFailure(Component.literal("Cthulhu could not be added to this world."));
+            return 0;
+        }}
+        CthulhuBossEvents.beginCommandFight(level, boss);
+        source.sendSuccess(() -> Component.literal("Cthulhu has been summoned about 24 blocks ahead of you."), true);
+        return 1;
+    }}
+"#));
+    }
+
+    body.push_str("}\n");
     body
 }
 
@@ -926,3 +1032,70 @@ public final class ModScreens {{
     body.push_str("}\n");
     body
 }
+
+#[cfg(test)]
+mod recovery_command_tests {
+    use super::*;
+    use crate::conversion::blocks::gui::{NativeGuiButton, NativeGuiSlot};
+
+    fn detached_gui(key: &str) -> NativeGuiPlan {
+        NativeGuiPlan {
+            key: key.to_owned(),
+            source_gui_id: "test".to_owned(),
+            source_handler_class: "GuiHandler".to_owned(),
+            source_screen_class: "TestScreen".to_owned(),
+            source_menu_class: "TestMenu".to_owned(),
+            source_path: "GuiHandler.java".to_owned(),
+            texture_path: None,
+            image_width: 176,
+            image_height: 166,
+            slots: vec![NativeGuiSlot { index: 0, x: 8, y: 8, is_output: false, is_fuel: false }],
+            buttons: vec![NativeGuiButton { id: 0, x: 0, y: 0, width: 16, height: 16, packet_class: String::new() }],
+            associated_blocks: Vec::new(),
+            associated_items: Vec::new(),
+            requires_sneaking: false,
+            requires_not_sneaking: false,
+            item_potion_effects: None,
+            warnings: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn unifies_lost_infinity_gui_and_cthulhu_fight_commands() {
+        let guis = vec![detached_gui("cthulhu_spawner"), detached_gui("ancient_map")];
+        let java = generate_gui_recovery_commands_java(
+            "com.example", "lostinfinity", &guis, Some("lostinfinity:cthulhu")
+        );
+        for expected in [
+            "Commands.literal(\"lostinfinity\")",
+            "Commands.literal(\"gui\")",
+            "Commands.argument(\"gui\", StringArgumentType.word())",
+            "SharedSuggestionProvider.suggest(new String[] {\"cthulhu_spawner\", \"ancient_map\"}",
+            "case \"cthulhu_spawner\"",
+            "case \"ancient_map\"",
+            "Commands.literal(\"CthulhuFight\")",
+            "Commands.literal(\"cthulhufight\")",
+            "ModEntities.ENTITY_CTHULHU.get().create(level)",
+            "CthulhuBossEvents.beginCommandFight(level, boss)",
+            "Heightmap.Types.MOTION_BLOCKING_NO_LEAVES",
+        ] {
+            assert!(java.contains(expected), "unified Lost Infinity command output lacks {expected}");
+        }
+        assert!(!java.contains("lostinfinity_gui"));
+        assert!(!java.contains("cthulhu_spawner_gui"));
+    }
+
+    #[test]
+    fn generates_gui_only_root_without_a_cthulhu_entity() {
+        let guis = vec![detached_gui("ancient_map")];
+        let java = generate_gui_recovery_commands_java(
+            "com.example", "lostinfinity", &guis, None
+        );
+        assert!(java.contains("Commands.literal(\"lostinfinity\")"));
+        assert!(java.contains("Commands.literal(\"gui\")"));
+        assert!(java.contains("case \"ancient_map\""));
+        assert!(!java.contains("CthulhuFight"));
+        assert!(!java.contains("ModEntities.ENTITY_CTHULHU"));
+    }
+}
+

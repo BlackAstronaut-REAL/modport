@@ -468,6 +468,19 @@ public final class CthulhuBossEvents {
         tellPlayers(level, boss, "Cthulhu's barrier is active. Strike its four seals to break it.", ChatFormatting.DARK_PURPLE);
     }
 
+    /** Starts the original Cthulhu encounter sequence for an admin-spawned boss. */
+    public static void beginCommandFight(ServerLevel level, Entity boss) {
+        if (level == null || boss == null || !matches(boss, BOSS_ID)) return;
+        if (boss instanceof Mob mob) {
+            mob.setNoAi(true);
+            mob.setNoGravity(true);
+        }
+        syncRenderState(boss);
+        setBossAnimation(level, boss, 1);
+        level.playSound(null, boss.blockPosition(), SoundEvents.END_PORTAL_SPAWN,
+            SoundSource.HOSTILE, 1.5F, 1.0F);
+    }
+
     private static void spawnStatue(ServerLevel level, Entity boss, double offsetX, int type) {
         Entity statue = spawn(level, STATUE_ID, boss, boss.getX() + offsetX, boss.getY(), boss.getZ());
         if (statue != null) {
@@ -2016,6 +2029,7 @@ mod tests {
             "animation != 0 && boss instanceof",
             "modportSetCthulhuAnimation",
             "setBossAnimation",
+            "beginCommandFight",
             "seals ",
             "cooldown(boss, index) == 0",
             "PROTECTED_EFFECT_ID",
