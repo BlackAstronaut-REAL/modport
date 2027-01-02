@@ -28,21 +28,6 @@ pub(super) struct RuntimeBehaviorEmitContext<'a> {
     pub(super) warnings: &'a mut Vec<String>,
 }
 
-pub(super) fn emit_registry_dependent_multi_life_runtime(
-    output_root: &Path,
-    target_package: &str,
-    native_multi_life: Option<&crate::conversion::entities::multilife::NativeMultiLifePlan>,
-    block_entities: &[NativeBlockEntityPlan],
-    generated_java_files: &mut Vec<String>,
-) -> Result<()> {
-    if let Some(life) = native_multi_life {
-        generated_java_files.extend(crate::targets::neoforge::v1_21_1::runtime::multilife::write_multi_life_events_java(
-            output_root, target_package, life, block_entities
-        )?);
-    }
-    Ok(())
-}
-
 pub(super) fn emit_runtime_behavior_stage(context: RuntimeBehaviorEmitContext<'_>) -> Result<()> {
     let RuntimeBehaviorEmitContext {
         output_root, resources_root, target_package, target_mod_id, lost_infinity_adapter_active,

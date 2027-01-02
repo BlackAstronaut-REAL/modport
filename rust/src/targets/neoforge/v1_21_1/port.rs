@@ -419,9 +419,6 @@ pub fn port_to_neoforge(
         &legacy_effect_ticks,
     )?;
     crate::timing::lap("multi_life");
-    emit_registry_dependent_multi_life_runtime(
-        output_root, &target_package, native_multi_life.as_ref(), &native_block_entities, &mut generated_java_files
-    )?;
     crate::timing::lap("native_resources");
     let mut generated_resource_files = write_native_resources(
         &resources_root, &target_mod_id, &item_records, &tool_records, &block_records, &native_armors, &native_fluids
