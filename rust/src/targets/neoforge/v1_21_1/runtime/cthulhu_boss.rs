@@ -1045,15 +1045,15 @@ fn write_cthulhu_part_java(
     );
     let entity_path = output_root.join(&entity_relative);
     if !entity_path.is_file() {
-        return Ok(Vec::new());
+        anyhow::bail!("Cthulhu boss Java class was not generated: {}", entity_path.display());
     }
     let mut entity_java = fs::read_to_string(&entity_path)?;
     let class_anchor = format!("public final class {boss_class} ");
     let Some(class_index) = entity_java.find(&class_anchor) else {
-        return Ok(Vec::new());
+        anyhow::bail!("Generated Cthulhu boss class does not match expected name {boss_class}");
     };
     let Some(body_offset) = entity_java[class_index..].find('{') else {
-        return Ok(Vec::new());
+        anyhow::bail!("Generated Cthulhu boss class has no body");
     };
     let body_start = class_index + body_offset + 1;
     let members = format!(r#"
@@ -1098,7 +1098,7 @@ fn write_cthulhu_part_java(
         entity_java.insert_str(body_start, &members);
         let anchor = "super.defineSynchedData(builder);";
         if !entity_java.contains(anchor) {
-            return Ok(Vec::new());
+            anyhow::bail!("Generated Cthulhu boss defineSynchedData override does not call super");
         }
         entity_java = entity_java.replacen(anchor,
             "super.defineSynchedData(builder);\n        builder.define(MODPORT_CTHULHU_ANIMATION, 0);\n        builder.define(MODPORT_CTHULHU_ANIMATION_START, 0);",
