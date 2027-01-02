@@ -6171,6 +6171,37 @@ mod legacy_mob_attack_event_regression_tests {
     }
 
     #[test]
+    fn generic_mob_item_interactions_emit_entity_use_success_events() {
+        use crate::conversion::entities::legacy_interactions::{
+            LegacyBlockInteractionReward, LegacyMobInteractionReport,
+            LegacySpecificMobInteraction,
+        };
+        let interactions = LegacyMobInteractionReport {
+            mob_item_interactions: vec![LegacySpecificMobInteraction {
+                entity_class: "EntityCow".into(),
+                required_item: "raw_crystal".into(),
+                output_items: vec![LegacyBlockInteractionReward {
+                    item: "charged_crystal".into(),
+                    count: 2,
+                }],
+                consumes_item: true,
+                consume_count: 1,
+                rewards_to_inventory: true,
+            }],
+            ..Default::default()
+        };
+        let java = generate_legacy_item_events_java(
+            "com.example", "example", &[], &[], &interactions, &[], None
+        );
+        assert!(java.contains("onSpecificMobItemUse"));
+        assert!(java.contains("target.getType() == EntityType.COW"));
+        assert!(java.contains("player.getAbilities().instabuild"));
+        assert!(java.contains("new ItemStack(ModItems.ITEM_CHARGED_CRYSTAL.get(), 2)"));
+        assert!(java.contains("event.setCancellationResult(InteractionResult.SUCCESS)"));
+        assert!(java.contains("event.setCanceled(true)"));
+    }
+
+    #[test]
     fn relocator_captures_and_deploys_stack_stored_deviants_with_player_hit_mutation() {
         use crate::conversion::entities::legacy_interactions::LegacyDeviantRelocatorItem;
         use crate::discovery::mod_graph::{EntityBehavior, EntityMetadata};

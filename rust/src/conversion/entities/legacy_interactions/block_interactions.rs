@@ -352,10 +352,21 @@ pub(super) fn discover_projectile_block_drops(
     classes: &BTreeMap<String, JavaClassSource>,
     source_fields: &RegistryFields,
 ) -> Vec<LegacyProjectileBlockDrop> {
-    let Some(source) = classes.get(simple_class_name(&entity.class_name)).map(|class| class.source.as_str()) else {
+    discover_projectile_block_drops_for_projectile(
+        &entity.class_name, &entity.registry_name, classes, source_fields
+    )
+}
+
+pub(super) fn discover_projectile_block_drops_for_projectile(
+    projectile_class: &str,
+    projectile_registry_name: &str,
+    classes: &BTreeMap<String, JavaClassSource>,
+    source_fields: &RegistryFields,
+) -> Vec<LegacyProjectileBlockDrop> {
+    let Some(source) = classes.get(simple_class_name(projectile_class)).map(|class| class.source.as_str()) else {
         return Vec::new();
     };
-    let Some(body) = first_method_body(source, &["onImpact", "func_70184_a"]) else {
+    let Some(body) = first_method_body(source, &["onImpact", "func_70184_a", "func_70227_a"]) else {
         return Vec::new();
     };
     if !body.contains("Type.BLOCK") && !body.contains("field_72313_a") {
@@ -376,7 +387,7 @@ pub(super) fn discover_projectile_block_drops(
         r"(?is)(?:func_72838_d|spawnEntity|addFreshEntity)\s*\("
     ).unwrap();
     let vanilla_fields = include_str!("../../../source/forge/v1_7_10/mappings/item_block_fields.csv");
-    let namespace = entity.registry_name.split_once(':')
+    let namespace = projectile_registry_name.split_once(':')
         .map(|(namespace, _)| namespace).unwrap_or("mod");
     let mut rules = Vec::new();
 
@@ -448,9 +459,9 @@ pub(super) fn discover_projectile_block_drops(
             };
             for (drop_item_registry_name, drop_count) in &drop_stacks {
                 rules.push(LegacyProjectileBlockDrop {
-                    projectile_class: simple_class_name(&entity.class_name).to_owned(),
-                    projectile_registry_name: entity.registry_name.rsplit(':').next()
-                        .unwrap_or(&entity.registry_name).to_ascii_lowercase(),
+                    projectile_class: simple_class_name(projectile_class).to_owned(),
+                    projectile_registry_name: projectile_registry_name.rsplit(':').next()
+                        .unwrap_or(&projectile_registry_name).to_ascii_lowercase(),
                     required_block_registry_name: required_block_registry_name.clone(),
                     drop_item_registry_name: drop_item_registry_name.clone(),
                     drop_count: *drop_count,
@@ -514,14 +525,25 @@ pub(super) fn discover_compiled_projectile_block_drops(
     class: &ClassFile,
     source_fields: &RegistryFields,
 ) -> Vec<LegacyProjectileBlockDrop> {
+    discover_compiled_projectile_block_drops_for_projectile(
+        &entity.class_name, &entity.registry_name, class, source_fields
+    )
+}
+
+pub(super) fn discover_compiled_projectile_block_drops_for_projectile(
+    projectile_class: &str,
+    projectile_registry_name: &str,
+    class: &ClassFile,
+    source_fields: &RegistryFields,
+) -> Vec<LegacyProjectileBlockDrop> {
     let Some(method) = class.methods.iter().find(|method| {
-        matches!(method.name.as_str(), "onImpact" | "func_70184_a")
+        matches!(method.name.as_str(), "onImpact" | "func_70184_a" | "func_70227_a")
     }) else {
         return Vec::new();
     };
     let Some(code) = method.code.as_ref() else { return Vec::new() };
     let Ok(instructions) = decode_instructions(&code.code) else { return Vec::new() };
-    let namespace = entity.registry_name.split_once(':')
+    let namespace = projectile_registry_name.split_once(':')
         .map(|(namespace, _)| namespace).unwrap_or("mod");
     let vanilla_fields = include_str!("../../../source/forge/v1_7_10/mappings/item_block_fields.csv");
 
@@ -693,9 +715,9 @@ pub(super) fn discover_compiled_projectile_block_drops(
         if !has_entity_item || !spawns_entity || drop_stacks.is_empty() { continue; }
         for (drop_item_registry_name, drop_count) in drop_stacks {
             branch_drops.push(LegacyProjectileBlockDrop {
-                projectile_class: simple_class_name(&entity.class_name).to_owned(),
-                projectile_registry_name: entity.registry_name.rsplit(':').next()
-                    .unwrap_or(&entity.registry_name).to_ascii_lowercase(),
+                projectile_class: simple_class_name(projectile_class).to_owned(),
+                projectile_registry_name: projectile_registry_name.rsplit(':').next()
+                    .unwrap_or(&projectile_registry_name).to_ascii_lowercase(),
                 required_block_registry_name: block_id.clone(),
                 drop_item_registry_name,
                 drop_count,
@@ -811,9 +833,9 @@ pub(super) fn discover_compiled_projectile_block_drops(
     let required_block_registry_name = block_ids.into_iter().next().unwrap_or_default();
     drop_stacks.into_iter().map(|(drop_item_registry_name, drop_count)| {
         LegacyProjectileBlockDrop {
-            projectile_class: simple_class_name(&entity.class_name).to_owned(),
-            projectile_registry_name: entity.registry_name.rsplit(':').next()
-                .unwrap_or(&entity.registry_name).to_ascii_lowercase(),
+            projectile_class: simple_class_name(projectile_class).to_owned(),
+            projectile_registry_name: projectile_registry_name.rsplit(':').next()
+                .unwrap_or(&projectile_registry_name).to_ascii_lowercase(),
             required_block_registry_name: required_block_registry_name.clone(),
             drop_item_registry_name,
             drop_count,

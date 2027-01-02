@@ -2,6 +2,13 @@
 
 ## New priority regressions — 2026-12-31
 
+## Interaction parity update — 2027-01-02
+
+- [~] **Mob right-click item trades:** a generic source-backed adapter now recovers direct item-equality branches in registered mob interaction callbacks, including output stacks, fixed consumption, and inventory-vs-entity reward delivery. It emits a server-side entity-interaction handler with a successful cancellation result. Compound predicates, delegated helpers, and compiled-only mob callbacks remain outside this first conservative pass.
+- [~] **Block right-click item interactions:** recognized simple activation branches now return a successful interaction result when their item/reward/replacement action is handled. Complex world scans, arbitrary helper chains, and unrecognized block callbacks remain open.
+- [~] **Projectile-to-block impacts:** projectile records are scanned independently of living-entity metadata, and the Fireball func_70227_a impact hook is recognized for both source and compiled recovery. This covers the Devian Ghast's fireball mining iron ore for a Superheated Ingot and removing the ore; real collision/drop verification remains open.
+
+
 ## Visual asset and item-model regressions — 2027-01-01
 
 - [~] **Crystallized Soil / Empty Hivenite:** source blockstate JSONs use the legacy `normal` key and omit the `block/` prefix for model references. The shared resource migration now rewrites the default key and only prefixes model references when the matching `models/block/*.json` file exists. Generated and in-game block rendering still require verification.

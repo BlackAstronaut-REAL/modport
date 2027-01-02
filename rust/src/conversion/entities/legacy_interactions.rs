@@ -23,7 +23,8 @@ use special_mobs::*;
 mod block_interactions;
 use block_interactions::{
     compiled_projectile_integer_constant, discover_compiled_projectile_block_drops,
-    discover_projectile_block_drops, first_resolved_registry_field,
+    discover_compiled_projectile_block_drops_for_projectile, discover_projectile_block_drops,
+    discover_projectile_block_drops_for_projectile, first_resolved_registry_field,
     legacy_harvest_default_count, legacy_harvest_default_denominator,
     legacy_harvest_default_numerator, legacy_harvest_output_count,
     scan_specific_block_interaction,
@@ -208,12 +209,24 @@ pub struct LegacyDeviantEntityInput {
     pub output_item: String,
 }
 
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct LegacySpecificMobInteraction {
+    pub entity_class: String,
+    pub required_item: String,
+    pub output_items: Vec<LegacyBlockInteractionReward>,
+    pub consumes_item: bool,
+    pub consume_count: u32,
+    pub rewards_to_inventory: bool,
+}
+
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct LegacyMobInteractionReport {
     pub deviator_items: Vec<LegacyDeviatorItemAction>,
     pub deviant_relocator_items: Vec<LegacyDeviantRelocatorItem>,
     pub analyzers: Vec<LegacyMobAnalyzerAction>,
     pub deviant_entity_inputs: Vec<LegacyDeviantEntityInput>,
+    #[serde(default)]
+    pub mob_item_interactions: Vec<LegacySpecificMobInteraction>,
     pub block_interactions: Vec<LegacySpecificBlockInteraction>,
     pub special_harvests: Vec<LegacySpecialHarvest>,
     #[serde(default)]
@@ -238,6 +251,7 @@ impl LegacyMobInteractionReport {
             && self.deviant_relocator_items.is_empty()
             && self.analyzers.is_empty()
             && self.deviant_entity_inputs.is_empty()
+            && self.mob_item_interactions.is_empty()
             && self.block_interactions.is_empty()
             && self.special_harvests.is_empty()
             && self.projectile_block_drops.is_empty()
@@ -253,6 +267,7 @@ impl LegacyMobInteractionReport {
         !self.deviator_items.is_empty()
             || !self.deviant_relocator_items.is_empty()
             || !self.analyzers.is_empty()
+            || !self.mob_item_interactions.is_empty()
     }
 
     pub fn needs_event_handlers(&self) -> bool {
@@ -1469,6 +1484,204 @@ pub fn scan_legacy_mob_interactions_with_compiled(
     report
 }
 
+/// Recover simple source-backed right-click item trades on registered entities.
+/// Compound predicates and helper-delegated rewards are deliberately skipped.
+pub(crate) fn scan_legacy_specific_mob_interactions(
+    roots: &[PathBuf],
+    entities: &[EntityMetadata],
+    source_fields: &RegistryFields,
+) -> (Vec<LegacySpecificMobInteraction>, Vec<String>) {
+    let (classes, parents) = java_classes(roots);
+    let item_condition = crate::parsing::regex_cache::cached_regex(
+        r"(?is)(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)?(?:getItem|func_77973_b)\s*\(\s*\)\s*(?:==\s*|\.equals\s*\(\s*)ItemInit\.([A-Za-z_$][A-Za-z0-9_$]*)"
+    ).unwrap();
+    let item_stack = crate::parsing::regex_cache::cached_regex(
+        r"(?is)new\s+ItemStack\s*\(\s*ItemInit\.([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:,\s*(\d+)\s*)?"
+    ).unwrap();
+    let consume = crate::parsing::regex_cache::cached_regex(
+        r"(?is)(?:shrink|func_190918_g)\s*\(\s*(\d+)\s*\)"
+    ).unwrap();
+    let if_pattern = crate::parsing::regex_cache::cached_regex(r"(?is)\bif\s*\(").unwrap();
+    let method_names = ["mobInteract", "func_184645_a", "processInteract", "interact"];
+    let mut interactions = Vec::new();
+    let mut warnings = Vec::new();
+
+    for entity in entities {
+        let Some(class) = source_class_with_method(
+            &entity.class_name, &method_names, &classes, &parents
+        ) else {
+            continue;
+        };
+        let Some(method_body) = first_method_body(&class.source, &method_names) else {
+            continue;
+        };
+        let has_success_return = method_body.contains("return true")
+            || method_body.contains("InteractionResult.SUCCESS")
+            || method_body.contains("EnumActionResult.SUCCESS")
+            || method_body.contains("sidedSuccess");
+        if !has_success_return {
+            continue;
+        }
+
+        for found in if_pattern.find_iter(&method_body) {
+            let open = found.end().saturating_sub(1);
+            let Ok((condition, after_condition)) =
+                crate::source::java::extract_balanced(&method_body, open, '(', ')')
+            else {
+                continue;
+            };
+            if condition.contains("&&") || condition.contains("||") {
+                continue;
+            }
+            let Some(item_field) = item_condition.captures(&condition)
+                .and_then(|capture| capture.get(1))
+                .map(|value| value.as_str())
+            else {
+                continue;
+            };
+            let Some(required_item) = registry_id(source_fields, item_field) else {
+                warnings.push(format!(
+                    "{} has a mob interaction whose required ItemInit.{} registration could not be resolved.",
+                    entity.class_name, item_field
+                ));
+                continue;
+            };
+            let Some(relative_brace) = method_body[after_condition..].find('{') else {
+                continue;
+            };
+            let branch_open = after_condition + relative_brace;
+            if method_body[after_condition..branch_open].contains(';') {
+                continue;
+            }
+            let Ok((branch, _)) =
+                crate::source::java::extract_balanced(&method_body, branch_open, '{', '}')
+            else {
+                continue;
+            };
+
+            let output_items = item_stack.captures_iter(&branch)
+                .filter_map(|capture| {
+                    let item = registry_id(source_fields, capture.get(1)?.as_str())?;
+                    let count = capture.get(2)
+                        .and_then(|value| value.as_str().parse::<u32>().ok())
+                        .filter(|value| (1..=127).contains(value))
+                        .unwrap_or(1);
+                    Some(LegacyBlockInteractionReward { item, count })
+                })
+                .collect::<Vec<_>>();
+            if output_items.is_empty() {
+                continue;
+            }
+            let rewards_to_inventory = [
+                "addItemStackToInventory", "getInventory().add",
+                "inventory.add", "getInventory().addItem",
+            ].iter().any(|marker| branch.contains(marker));
+            let rewards_to_entity = [
+                "spawnAtLocation", "dropItem", "entityDropItem", "func_174827_a",
+            ].iter().any(|marker| branch.contains(marker));
+            if !rewards_to_inventory && !rewards_to_entity {
+                continue;
+            }
+
+            let consumes_item = branch.contains(".shrink(")
+                || branch.contains("func_190918_g(");
+            let consume_count = consume.captures(&branch)
+                .and_then(|capture| capture.get(1))
+                .and_then(|value| value.as_str().parse::<u32>().ok())
+                .filter(|value| (1..=127).contains(value))
+                .unwrap_or(1);
+            interactions.push(LegacySpecificMobInteraction {
+                entity_class: entity.class_name.clone(),
+                required_item,
+                output_items,
+                consumes_item,
+                consume_count,
+                rewards_to_inventory,
+            });
+        }
+    }
+
+    interactions.sort_by(|left, right| (
+        &left.entity_class, &left.required_item
+    ).cmp(&(
+        &right.entity_class, &right.required_item
+    )));
+    interactions.dedup_by(|left, right| {
+        left.entity_class == right.entity_class
+            && left.required_item == right.required_item
+            && left.output_items == right.output_items
+            && left.consumes_item == right.consumes_item
+            && left.consume_count == right.consume_count
+            && left.rewards_to_inventory == right.rewards_to_inventory
+    });
+    warnings.sort();
+    warnings.dedup();
+    (interactions, warnings)
+}
+
+/// Recover impact behavior from every registered/discovered projectile, including
+/// mob-fired projectiles that are not included in the living-entity metadata.
+pub(crate) fn scan_legacy_projectile_block_drops_with_compiled(
+    roots: &[PathBuf],
+    target_mod_id: &str,
+    source_fields: &RegistryFields,
+    projectiles: &[crate::conversion::projectiles::ProjectileRecord],
+    class_paths: &BTreeMap<String, PathBuf>,
+) -> Vec<LegacyProjectileBlockDrop> {
+    let (classes, _) = java_classes(roots);
+    let compiled: HashMap<String, ClassFile> = class_paths.values().filter_map(|path| {
+        let bytes = fs::read(path).ok()?;
+        let class = ClassFile::parse(&bytes).ok()?;
+        let name = class.this_name().map(simple_class_name)?.to_owned();
+        Some((name, class))
+    }).collect();
+    let mut rules = Vec::new();
+
+    for projectile in projectiles {
+        if projectile.class_name.trim().is_empty() || projectile.id.trim().is_empty() {
+            continue;
+        }
+        let mut recovered = discover_projectile_block_drops_for_projectile(
+            &projectile.class_name, &projectile.id, &classes, source_fields
+        );
+        if recovered.is_empty() {
+            if let Some(class) = compiled.get(simple_class_name(&projectile.class_name)) {
+                recovered.extend(discover_compiled_projectile_block_drops_for_projectile(
+                    &projectile.class_name, &projectile.id, class, source_fields
+                ));
+            }
+        }
+        for rule in &mut recovered {
+            if let Some(path) = rule.required_block_registry_name.strip_prefix("mod:") {
+                rule.required_block_registry_name = format!("{target_mod_id}:{path}");
+            }
+        }
+        rules.extend(recovered);
+    }
+
+    rules.sort_by(|left, right| (
+        &left.projectile_registry_name,
+        &left.required_block_registry_name,
+        &left.drop_item_registry_name,
+        left.drop_count,
+        left.removes_block,
+    ).cmp(&(
+        &right.projectile_registry_name,
+        &right.required_block_registry_name,
+        &right.drop_item_registry_name,
+        right.drop_count,
+        right.removes_block,
+    )));
+    rules.dedup_by(|left, right| {
+        left.projectile_registry_name == right.projectile_registry_name
+            && left.required_block_registry_name == right.required_block_registry_name
+            && left.drop_item_registry_name == right.drop_item_registry_name
+            && left.drop_count == right.drop_count
+            && left.removes_block == right.removes_block
+    });
+    rules
+}
+
 /// Map a legacy vanilla entity class to its Mojmap EntityType constant.
 pub fn vanilla_entity_type_field(class_name: &str) -> Option<String> {
     let name = class_name.rsplit('.').next().unwrap_or(class_name)
@@ -1805,6 +2018,67 @@ mod tests {
     }
 
     #[test]
+    fn fireball_projectile_records_recover_fireball_srg_impact_blocks() {
+        let temp = tempdir().unwrap();
+        fs::write(temp.path().join("EntityDeviantFireball.java"), r#"
+            class EntityDeviantFireball extends EntityFireball {
+                protected void func_70227_a(RayTraceResult result) {
+                    if (!world.isRemote) {
+                        if (result.entityHit != null) {
+                            result.entityHit.attackEntityFrom(source, 0.5F);
+                        } else if (result.typeOfHit == Type.BLOCK
+                                && world.getBlockState(result.getBlockPos()).getBlock()
+                                    == Blocks.field_150366_p) {
+                            EntityItem drop = new EntityItem(world, 0, 0, 0,
+                                new ItemStack(ItemInit.superheatedIngot));
+                            world.spawnEntity(drop);
+                            world.setBlockToAir(result.getBlockPos());
+                        }
+                    }
+                    if (result.typeOfHit == Type.BLOCK
+                            && world.getBlockState(result.getBlockPos()).getBlock()
+                                == BlockInit.customOre) {
+                        EntityItem customDrop = new EntityItem(world, 0, 0, 0,
+                            new ItemStack(ItemInit.superheatedIngot));
+                        world.spawnEntity(customDrop);
+                        world.setBlockToAir(result.getBlockPos());
+                    }
+                }
+            }
+        "#).unwrap();
+        let fields = BTreeMap::from([
+            ("superheatedIngot".to_owned(), BTreeSet::from(["superheated_ingot".to_owned()])),
+            ("customOre".to_owned(), BTreeSet::from(["custom_ore".to_owned()])),
+        ]);
+        let projectile = crate::conversion::projectiles::ProjectileRecord {
+            id: "lostinfinity:deviant_fireball".to_owned(),
+            class_name: "EntityDeviantFireball".to_owned(),
+            source_path: "projectile/entity/EntityDeviantFireball.java".to_owned(),
+            bound_item: None,
+            bound_items: Vec::new(),
+            primary_bound_items: Vec::new(),
+            is_arrow: false,
+            is_fireball: true,
+            impact: None,
+        };
+        let rules = scan_legacy_projectile_block_drops_with_compiled(
+            &[temp.path().to_path_buf()], "lostinfinity", &fields, &[projectile], &BTreeMap::new()
+        );
+        assert_eq!(rules.len(), 2, "{rules:?}");
+        let iron = rules.iter().find(|rule| rule.required_block_registry_name == "minecraft:iron_ore")
+            .expect("Fireball should retain its vanilla iron ore impact rule");
+        assert_eq!(iron.projectile_class, "EntityDeviantFireball");
+        assert_eq!(iron.projectile_registry_name, "deviant_fireball");
+        assert_eq!(iron.drop_item_registry_name, "superheated_ingot");
+        assert_eq!(iron.drop_count, 1);
+        assert!(iron.removes_block);
+        let custom = rules.iter().find(|rule| rule.required_block_registry_name == "lostinfinity:custom_ore")
+            .expect("unqualified custom block IDs should use the target mod namespace");
+        assert_eq!(custom.drop_item_registry_name, "superheated_ingot");
+        assert!(custom.removes_block);
+    }
+
+    #[test]
     fn recovers_multiple_projectile_block_drops_and_stack_counts() {
         let fireball = entity(
             "EntityDeviantFireball", "lostinfinity:deviant_fireball", "EntityFireball"
@@ -2098,6 +2372,42 @@ mod tests {
         assert_eq!(report.deviant_entity_inputs.len(), 1);
         assert_eq!(report.deviant_entity_inputs[0].input_item, "mechanicalpowercell");
         assert_eq!(report.deviant_entity_inputs[0].output_item, "superchargedcell");
+    }
+
+    #[test]
+    fn recovers_generic_mob_right_click_item_rewards_and_consumption() {
+        let temp = tempdir().unwrap();
+        fs::write(temp.path().join("EntityCrystalTrader.java"), r#"
+            class EntityCrystalTrader extends EntityMob {
+                public boolean processInteract(EntityPlayer player, EnumHand hand) {
+                    ItemStack held = player.getHeldItem(hand);
+                    if (held.getItem() == ItemInit.rawCrystal) {
+                        player.addItemStackToInventory(new ItemStack(ItemInit.chargedCrystal, 2));
+                        if (!player.capabilities.isCreativeMode) held.shrink(1);
+                        return true;
+                    }
+                    return false;
+                }
+            }
+        "#).unwrap();
+        let fields = BTreeMap::from([
+            ("rawCrystal".to_owned(), BTreeSet::from(["raw_crystal".to_owned()])),
+            ("chargedCrystal".to_owned(), BTreeSet::from(["charged_crystal".to_owned()])),
+        ]);
+        let entities = vec![entity("EntityCrystalTrader", "crystal_trader", "EntityMob")];
+        let (actions, warnings) = scan_legacy_specific_mob_interactions(
+            &[temp.path().to_path_buf()], &entities, &fields
+        );
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(actions.len(), 1, "{actions:?}");
+        assert_eq!(actions[0].entity_class, "EntityCrystalTrader");
+        assert_eq!(actions[0].required_item, "raw_crystal");
+        assert_eq!(actions[0].output_items, vec![
+            LegacyBlockInteractionReward { item: "charged_crystal".into(), count: 2 },
+        ]);
+        assert!(actions[0].consumes_item);
+        assert_eq!(actions[0].consume_count, 1);
+        assert!(actions[0].rewards_to_inventory);
     }
 
     #[test]

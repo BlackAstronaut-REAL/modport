@@ -41,6 +41,38 @@ pub(super) fn recover_legacy_behavior_stage(
 let mut legacy_mob_interactions = scan_legacy_mob_interactions_with_compiled(
     roots, &equipment, &native_registry_fields, &native_entities, &graph.class_files
 );
+let (mob_item_interactions, mob_item_warnings) =
+    crate::conversion::entities::legacy_interactions::scan_legacy_specific_mob_interactions(
+        roots, &native_entities, &native_registry_fields
+    );
+legacy_mob_interactions.mob_item_interactions = mob_item_interactions;
+legacy_mob_interactions.warnings.extend(mob_item_warnings);
+
+let projectile_block_drops =
+    crate::conversion::entities::legacy_interactions::scan_legacy_projectile_block_drops_with_compiled(
+        roots, target_mod_id, &native_registry_fields, native_projectile_records, &graph.class_files
+    );
+legacy_mob_interactions.projectile_block_drops.extend(projectile_block_drops);
+legacy_mob_interactions.projectile_block_drops.sort_by(|left, right| (
+    &left.projectile_registry_name,
+    &left.required_block_registry_name,
+    &left.drop_item_registry_name,
+    left.drop_count,
+    left.removes_block,
+).cmp(&(
+    &right.projectile_registry_name,
+    &right.required_block_registry_name,
+    &right.drop_item_registry_name,
+    right.drop_count,
+    right.removes_block,
+)));
+legacy_mob_interactions.projectile_block_drops.dedup_by(|left, right| {
+    left.projectile_registry_name == right.projectile_registry_name
+        && left.required_block_registry_name == right.required_block_registry_name
+        && left.drop_item_registry_name == right.drop_item_registry_name
+        && left.drop_count == right.drop_count
+        && left.removes_block == right.removes_block
+});
 if native_combat.is_none()
     && legacy_mob_interactions.supermutation_ai.iter()
         .any(|behavior| behavior.ranged_projectile_damage_divisor.is_some())
@@ -62,10 +94,11 @@ legacy_mob_interactions.warnings.sort();
 legacy_mob_interactions.warnings.dedup();
 if !legacy_mob_interactions.is_empty() {
     warnings.push(format!(
-        "Recovered {} deviator item(s), {} mob analyzer charge sequence(s), {} species-specific deviant input/output trade(s), {} simple block-use interaction(s), {} ISpecialHarvest block contract(s) ({} executable), and {} projectile block-impact reward branch(es).",
+        "Recovered {} deviator item(s), {} mob analyzer charge sequence(s), {} species-specific deviant input/output trade(s), {} generic mob right-click interaction(s), {} simple block-use interaction(s), {} ISpecialHarvest block contract(s) ({} executable), and {} projectile block-impact reward branch(es).",
         legacy_mob_interactions.deviator_items.len(),
         legacy_mob_interactions.analyzers.len(),
         legacy_mob_interactions.deviant_entity_inputs.len(),
+        legacy_mob_interactions.mob_item_interactions.len(),
         legacy_mob_interactions.block_interactions.len(),
         legacy_mob_interactions.special_harvests.len(),
         legacy_mob_interactions.special_harvests.iter().filter(|harvest| harvest.runtime_supported).count(),

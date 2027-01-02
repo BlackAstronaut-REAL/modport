@@ -554,7 +554,7 @@ pub(super) fn generate_legacy_mob_interaction_methods_java(
             } else if interaction.removes_block {
                 body.push_str("            level.removeBlock(pos, false);\n");
             }
-            body.push_str("            event.setCanceled(true);\n            return;\n        }\n");
+            body.push_str("            event.setCancellationResult(InteractionResult.SUCCESS);\n            event.setCanceled(true);\n            return;\n        }\n");
         }
         body.push_str("    }\n\n");
     }
@@ -697,6 +697,9 @@ public final class LegacyItemEvents {{
     }
     if !mob_interactions.analyzers.is_empty() {
         body.push_str("        NeoForge.EVENT_BUS.addListener(LegacyItemEvents::onMobAnalyzerUse);\n");
+    }
+    if !mob_interactions.mob_item_interactions.is_empty() {
+        body.push_str("        NeoForge.EVENT_BUS.addListener(LegacyItemEvents::onSpecificMobItemUse);\n");
     }
     if !mob_interactions.block_interactions.is_empty() {
         body.push_str("        NeoForge.EVENT_BUS.addListener(LegacyItemEvents::onSpecificBlockItemUse);\n");
@@ -948,6 +951,47 @@ public final class LegacyItemEvents {{
             "    private static void onSpecialProjectileBlockDrop{index}(ProjectileImpactEvent event) {{\n        if (event.getProjectile().getType() != ModEntities.{entity_field}.get()) return;\n        if (event.getProjectile().level().isClientSide) return;\n        if (!(event.getRayTraceResult() instanceof BlockHitResult hit)) return;\n        Level level = event.getProjectile().level();\n        BlockPos pos = hit.getBlockPos();\n        if (!level.getBlockState(pos).is({block_check})) return;\n{drop_code}{remove_block}    }}\n\n"
         ));
     }
+    if !mob_interactions.mob_item_interactions.is_empty() {
+        body.push_str(r#"
+    private static void onSpecificMobItemUse(PlayerInteractEvent.EntityInteract event) {
+        if (!(event.getEntity() instanceof ServerPlayer player)) return;
+        Entity target = event.getTarget();
+        ItemStack held = player.getItemInHand(event.getHand());
+"#);
+        for interaction in &mob_interactions.mob_item_interactions {
+            let Some(entity_type) = legacy_mob_entity_type_expression(&interaction.entity_class, entities) else { continue; };
+            let item_field = java_field_name(&interaction.required_item, "ITEM");
+            body.push_str(&format!(
+                "        if (target.getType() == {entity_type} && held.is(ModItems.{item_field}.get())) {{\n"
+            ));
+            if interaction.consumes_item {
+                body.push_str(&format!(
+                    "            if (!player.getAbilities().instabuild) held.shrink({});\n",
+                    interaction.consume_count.max(1)
+                ));
+            }
+            for (reward_index, reward) in interaction.output_items.iter().enumerate() {
+                let output_field = java_field_name(&reward.item, "ITEM");
+                let stack = if reward.count > 1 {
+                    format!("new ItemStack(ModItems.{output_field}.get(), {})", reward.count)
+                } else {
+                    format!("new ItemStack(ModItems.{output_field}.get())")
+                };
+                if interaction.rewards_to_inventory {
+                    body.push_str(&format!(
+                        "            ItemStack mob_reward_{reward_index} = {stack};\n            if (!player.getInventory().add(mob_reward_{reward_index})) target.spawnAtLocation(mob_reward_{reward_index});\n"
+                    ));
+                } else {
+                    body.push_str(&format!(
+                        "            target.spawnAtLocation({stack});\n"
+                    ));
+                }
+            }
+            body.push_str("            event.setCancellationResult(InteractionResult.SUCCESS);\n            event.setCanceled(true);\n            return;\n        }\n");
+        }
+        body.push_str("    }\n\n");
+    }
+
     body.push_str(&generate_legacy_mob_interaction_methods_java(package, mob_interactions, entities, multi_life));
     body.push_str("}\n");
     body
