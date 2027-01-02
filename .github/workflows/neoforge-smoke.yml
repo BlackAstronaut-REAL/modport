@@ -683,17 +683,28 @@ jobs:
           import xol.lostinfinity.item.weapon.ItemLifeVessel;
           import xol.lostinfinity.item.weapon.ItemPuppetMaster;
           import xol.lostinfinity.item.weapon.ItemNuclearReceiver;
+          import xol.lostinfinity.item.basics.ItemProgressionFixture;
 
           public final class ItemInit {
               public static final List<Item> ITEMS = new ArrayList<Item>();
               public static final Item LIFE_VESSEL = new ItemLifeVessel("lifevessel");
               public static final Item PUPPET_MASTER = new ItemPuppetMaster("puppet_master");
               public static final Item NUCLEAR_RECEIVER = new ItemNuclearReceiver("nuclear_receiver");
+              public static final Item MAP_CORRUPTION = new ItemProgressionFixture("map_corruption");
+              public static final Item JEWELED_SKULL_TROPHY = new ItemProgressionFixture("jeweledskulltrophy");
+              public static final Item TOKEN_UROGO = new ItemProgressionFixture("token_urogo");
+              public static final Item ELEMENT_STONE_UNPOWERED = new ItemProgressionFixture("element_stone_unpowered");
+              public static final Item ELEMENT_STONE = new ItemProgressionFixture("element_stone");
 
               public static void register() {
                   GameRegistry.registerItem(LIFE_VESSEL, "lifevessel");
                   GameRegistry.registerItem(PUPPET_MASTER, "puppet_master");
                   GameRegistry.registerItem(NUCLEAR_RECEIVER, "nuclear_receiver");
+                  GameRegistry.registerItem(MAP_CORRUPTION, "map_corruption");
+                  GameRegistry.registerItem(JEWELED_SKULL_TROPHY, "jeweledskulltrophy");
+                  GameRegistry.registerItem(TOKEN_UROGO, "token_urogo");
+                  GameRegistry.registerItem(ELEMENT_STONE_UNPOWERED, "element_stone_unpowered");
+                  GameRegistry.registerItem(ELEMENT_STONE, "element_stone");
               }
           }
           '@ | Set-Content -Encoding utf8 -Path (Join-Path $lisInit "ItemInit.java")
@@ -727,6 +738,21 @@ jobs:
               }
           }
           '@ | Set-Content -Encoding utf8 -Path (Join-Path $lisWeapons "ItemPuppetMaster.java")
+
+          @'
+          package xol.lostinfinity.item.basics;
+
+          import net.minecraft.item.Item;
+          import xol.lostinfinity.init.ItemInit;
+
+          public final class ItemProgressionFixture extends Item {
+              public ItemProgressionFixture(String registryName) {
+                  setRegistryName(registryName);
+                  setUnlocalizedName(registryName);
+                  ItemInit.ITEMS.add(this);
+              }
+          }
+          '@ | Set-Content -Encoding utf8 -Path (Join-Path $lisBasics "ItemProgressionFixture.java")
 
           @'
           package xol.lostinfinity.item.basics;
@@ -862,8 +888,9 @@ jobs:
           $puppetEventsPath = Join-Path $combat "PuppetMasterEvents.java"
           $puppetClientPath = Join-Path $lisOutput "src/main/java/com/modport/lostinfinity/client/PuppetMasterClient.java"
           $nuclearActionsPath = Join-Path $combat "LegacyMarkedBlockActions.java"
+          $progressionPath = Join-Path $combat "LostInfinityProgressionEvents.java"
           $nuclearPayloadPath = Join-Path $lisOutput "src/main/java/com/modport/lostinfinity/network/LegacyItemModePayload.java"
-          foreach ($required in @($lifePath, $lifeItemPath, $modItemsPath, $puppetEventsPath, $puppetClientPath, $nuclearActionsPath, $nuclearPayloadPath)) {
+          foreach ($required in @($lifePath, $lifeItemPath, $modItemsPath, $puppetEventsPath, $puppetClientPath, $nuclearActionsPath, $nuclearPayloadPath, $progressionPath)) {
               if (!(Test-Path $required)) { throw "Lost Infinity runtime file was not generated: $required" }
           }
 
@@ -873,6 +900,11 @@ jobs:
           $puppetServer = Get-Content -Raw $puppetEventsPath
           $puppetClient = Get-Content -Raw $puppetClientPath
           $nuclearActions = Get-Content -Raw $nuclearActionsPath
+          $progression = Get-Content -Raw $progressionPath
+          foreach ($expected in @("map_corruption", "jeweledskulltrophy", "token_urogo", "element_stone_unpowered", "element_stone", "ItemTooltipEvent", "BiomeComplete", "MapProgress", "PlayerInteractEvent.RightClickBlock", "EntityTickEvent.Post")) {
+              if ($progression -notmatch [regex]::Escape($expected)) { throw "Lost Infinity progression runtime is missing $expected." }
+          }
+          if ($progression -match "@@") { throw "Lost Infinity progression Java contains an unresolved template placeholder." }
           $nuclearPayload = Get-Content -Raw $nuclearPayloadPath
           if ($nuclearActions -notmatch 'PlayerInteractEvent\.RightClickItem' -or
               $nuclearActions -notmatch 'tracePosition\(level, player, rule\.traceDistance\(\)\)' -or
