@@ -1197,16 +1197,21 @@ fn animation_java_string(value: &str) -> String {
 
 fn animation_clip_field(name: &str) -> String {
     let mut output = String::new();
-    let mut capitalize = true;
     for ch in name.chars() {
         if ch.is_ascii_alphanumeric() {
-            output.push(if capitalize { ch.to_ascii_uppercase() } else { ch });
-            capitalize = false;
-        } else {
-            capitalize = true;
+            output.push(ch.to_ascii_uppercase());
+        } else if !output.is_empty() && !output.ends_with('_') {
+            output.push('_');
         }
     }
-    output
+    while output.ends_with('_') { output.pop(); }
+    if output.is_empty() {
+        "CLIP".to_owned()
+    } else if output.as_bytes()[0].is_ascii_digit() {
+        format!("CLIP_{output}")
+    } else {
+        output
+    }
 }
 
 fn bedrock_animation_keyframes(
